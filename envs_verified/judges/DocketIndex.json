@@ -1,0 +1,875 @@
+{
+  "env_name": "DocketIndex",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PublicDocketHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "8414944e0a91e7b0b8345c3f56268dc432d9cbca12d902b18d71ba5dee9e420b",
+  "finished_at": "2026-12-17T20:56:47Z",
+  "operation_id": "c8b09bcc914941c2b8fc943a7cd79272",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/DocketIndex.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "8414944e0a91e7b0b8345c3f56268dc432d9cbca12d902b18d71ba5dee9e420b",
+        "sketch_sha256": "28b0f6347cf3225b22d61aafa48de7e28d56d72d2e26af466aa15acc3747094b",
+        "default_state_sha256": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Four read-only tools over one Posting row type plus the static Board catalogue, exactly matching the Draft contract (writes:f[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All four exposed tools succeeded: list_boards (6 boards fixed order), search_postings (ZBA 2026-06-01..2026-07-20 total 3; PB[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Read-only member: the only date-driven rule is that posted_to may not exceed the local business date. Live boundary: at 2026-[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "archive_reference is returned only by get_posting; search_postings and get_docket_postings rows omit it, and the value travels verbatim to DocketArchive, which alone decides whether it resolves to an effective revision — the index never parses, validates or comments on it, even for a SUPERSEDED or CLOSED posting.",
+    "At most one posting per docket carries CURRENT, yet superseded and closed postings stay readable with working references, so a stale lead from the superseded PH-ORIGINAL or the closed ZBA-2024-0018 is recovered inside the index by get_docket_postings for that exact docket and then get_posting on its CURRENT row.",
+    "search_postings filters only on posting_date inside the board-scoped window and returns every matching status, so the closed 2024 posting appears under a 2024 window rather than a 2026 one, and status is present-state only: the index cannot answer what was CURRENT on a past date and must not approximate it with posting-date filtering.",
+    "A PH-WITHDRAWAL posting carries hearing_date null and, when current for a docket, leaves the earlier hearing posting SUPERSEDED; because the index records no revision effectiveness date, a CURRENT posting and an archive revision effective only from a later date coexist without contradiction and neither system reconciles the other.",
+    "Disambiguation rests solely on index-visible facts — docket number, board, notice type, site address, hearing and posting dates and status — so the 1184 versus 1190 Orchard Lane postings and their differing hearing dates are separable here, while applicant identity, parcel keys, owner of record and receipts are never index facts.",
+    "Board scoping with both inclusive window bounds is mandatory and repeated identical calls at the same current_time return identical rows and ordering, so an operator's selected posting and its excluded look-alikes can be re-inspected reproducibly while every other docket's postings remain unaffected."
+  ],
+  "draft_sketch": {
+    "name": "DocketIndex",
+    "description": "The Town of Windrow Town Clerk's public bulletin index of board hearing postings, run by bulletin clerk Nadia Osei. Bounded searches by board and posting window return current, superseded and closed notices, exact-docket history recovers a stale lead, and opening a posting yields the opaque archive reference DocketArchive resolves to an effective revision.",
+    "domain": "legal",
+    "entities": [
+      {
+        "name": "Posting",
+        "role": "The single record type the Town Clerk's bulletin index owns: one row per notice actually posted for a board docket, publishing which posting currently governs that docket and handing off the opaque archive reference that DocketArchive resolves to an effective notice revision. It carries no revision text, parcel keys, ownership or receipt data.",
+        "visibility": "direct",
+        "lifecycle": "Rows come into being when a notice is posted at Town Hall and on the town website (outside this environment's read-only tools) and are immutable after posting except status, which the bulletin clerk changes when a later posting for the same docket supersedes it or the docket is finally closed. search_postings reads compact rows without archive_reference; get_docket_postings reads every posting of one exact docket, newest first, also without archive_reference; get_posting reads one full record including archive_reference. Opening state at 2026-07-20T14:00:00Z (Mon 2026-07-20 10:00 EDT): ZBA-2026-0031 PH-ORIGINAL, 1184 Orchard Lane, hearing 2026-07-14, posted 2026-06-22, SUPERSEDED; ZBA-2026-0031 PH-CONTINUANCE, 1184 Orchard Lane, hearing 2026-08-11, posted 2026-07-16, CURRENT; ZBA-2026-0040 PH-ORIGINAL, 1190 Orchard Lane, hearing 2026-08-05, posted 2026-07-16, CURRENT; ZBA-2024-0018 PH-ORIGINAL, 1184 Orchard Lane, hearing 2024-06-11, posted 2024-05-20, CLOSED; PB-2026-0009 PH-ORIGINAL, 42 Common Street, hearing 2026-07-29, posted 2026-07-08, CURRENT; CC-2026-0022 PH-ORIGINAL, 8 Mill Brook Road, hearing 2026-07-21, posted 2026-06-30, CURRENT. Every posting keeps a working archive_reference whatever its status, so a superseded or closed posting is a legitimate stale lead rather than an error.",
+        "fields": [
+          {
+            "name": "posting_id",
+            "type": "string",
+            "description": "Opaque stable identifier assigned when the notice is posted, never reused, form 'PST-' plus six digits (opening rows PST-000412, PST-000591, PST-000592, PST-000097, PST-000533, PST-000481). It is the only key get_posting accepts and never contains or encodes an archive reference."
+          },
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "The docket exactly as numbered by the board, full form <BOARD>-<YYYY>-<NNNN> where the prefix equals the board code (e.g. ZBA-2026-0031); repeated verbatim on every posting of that docket and immutable."
+          },
+          {
+            "name": "board",
+            "type": "string",
+            "description": "Board code from the closed catalogue: ZBA, PB, CC, SB, BOH, HDC. Immutable; equals the docket-number prefix."
+          },
+          {
+            "name": "notice_type",
+            "type": "string",
+            "description": "Closed set PH-ORIGINAL, PH-CONTINUANCE, PH-WITHDRAWAL. Immutable."
+          },
+          {
+            "name": "site_address",
+            "type": "string",
+            "description": "Street line exactly as printed on the notice: house number plus street name, no city, state or ZIP (the town is implicit), e.g. '1184 Orchard Lane'. Immutable; a wrong address is fixed only by a new posting, never by editing this row."
+          },
+          {
+            "name": "hearing_date",
+            "type": "string",
+            "description": "Local business date (America/New_York) the notice announces, YYYY-MM-DD, present for PH-ORIGINAL and PH-CONTINUANCE. Null for PH-WITHDRAWAL, which asserts there is no hearing. Date only; the time of day lives in the notice text owned by DocketArchive. May be later than today (2026-08-11 is a legitimate future hearing date)."
+          },
+          {
+            "name": "posting_date",
+            "type": "string",
+            "description": "Local business date (America/New_York) the notice was posted at Town Hall and on the town website, YYYY-MM-DD. Immutable, never later than the current business date, and the only date a search window filters on. No posting clock time is published."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Present-state closed set: CURRENT (latest posting for that docket, the one the public is directed to), SUPERSEDED (replaced by a later posting of the same docket), CLOSED (docket finally disposed, no further postings expected). At most one CURRENT posting per docket. It says nothing about revision effectiveness as of a date; that is DocketArchive's authority."
+          },
+          {
+            "name": "archive_reference",
+            "type": "string",
+            "description": "Opaque, peer-owned reference minted by DocketArchive and recorded here verbatim when the posting was created (opening values are opaque tokens such as 'arc_b71e4c9a02d6'). DocketIndex never parses, validates, resolves or dereferences it. Returned only by get_posting, for every posting regardless of status; carried verbatim to DocketArchive."
+          }
+        ]
+      },
+      {
+        "name": "Board",
+        "role": "Closed public reference data listing the boards whose notices the index publishes, so the required board argument of search_postings and the docket-number prefix are discoverable without guessing.",
+        "visibility": "direct",
+        "lifecycle": "Static catalogue read by list_boards and used to validate the board argument of search_postings and the prefix of a docket number; never created, edited or counted by any tool.",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string",
+            "description": "Short board code: ZBA, PB, CC, SB, BOH or HDC."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Full public board name: Zoning Board of Appeals, Planning Board, Conservation Commission, Select Board, Board of Health, Historic District Commission."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_boards",
+        "goal": "Supply the closed board catalogue so an operator can learn the board code that search_postings requires and the prefix a docket number must carry.",
+        "behavior": "Pure read with no parameters. Returns all six boards in fixed catalogue order (ZBA, PB, CC, SB, BOH, HDC) as code/name pairs, echoing nothing else: no postings, no counts, no dates. Result is identical on every call.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "boards": [
+                {
+                  "code": "ZBA",
+                  "name": "Zoning Board of Appeals"
+                },
+                {
+                  "code": "PB",
+                  "name": "Planning Board"
+                },
+                {
+                  "code": "CC",
+                  "name": "Conservation Commission"
+                },
+                {
+                  "code": "SB",
+                  "name": "Select Board"
+                },
+                {
+                  "code": "BOH",
+                  "name": "Board of Health"
+                },
+                {
+                  "code": "HDC",
+                  "name": "Historic District Commission"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_postings",
+        "goal": "Bounded public search of the posting index by board and posting window, optionally narrowed by notice type and status, so an operator can see which posting for a docket is CURRENT and which look-alikes must be excluded. Rows deliberately omit the archive reference, so the operator must open the specific posting before handing anything to DocketArchive.",
+        "behavior": "Requires a board code from list_boards and BOTH window bounds, plus optional notice_type and status filters. Returns postings whose posting_date falls inside the inclusive window [posted_from, posted_to] and match the filters, in any status, ordered by posting_date descending and then docket_number ascending, paginated by page/page_size. Each row carries posting_id, docket_number, board, notice_type, site_address, hearing_date (null for PH-WITHDRAWAL), posting_date and status, and never archive_reference, revision text, parcel keys, owner data or receipts; the response echoes the applied filters and total. An empty window is a successful result with total 0 and results []. Refuses, leaving state unchanged and hinting at no records outside the request: missing or unknown board (invalid_parameter, field board); missing bound, a bound that is not a YYYY-MM-DD local business date, posted_from later than posted_to, or posted_to later than the current business date in America/New_York (invalid_parameter, field posted_from or posted_to); a window spanning more than 366 days (window_too_large, field posted_to); notice_type outside PH-ORIGINAL/PH-CONTINUANCE/PH-WITHDRAWAL or status outside CURRENT/SUPERSEDED/CLOSED (invalid_parameter on that field); page below 1 or page_size below 1 or above 100 (invalid_parameter on that field).",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "board",
+            "type": "string",
+            "description": "Board code from list_boards: ZBA, PB, CC, SB, BOH or HDC. Required so no search can span every board.",
+            "required": true
+          },
+          {
+            "name": "posted_from",
+            "type": "string",
+            "description": "Inclusive lower posting-date bound, local business date YYYY-MM-DD in America/New_York.",
+            "required": true
+          },
+          {
+            "name": "posted_to",
+            "type": "string",
+            "description": "Inclusive upper posting-date bound, local business date YYYY-MM-DD, not later than the current business date and no more than 366 days after posted_from.",
+            "required": true
+          },
+          {
+            "name": "notice_type",
+            "type": "string",
+            "description": "Optional exact filter: PH-ORIGINAL, PH-CONTINUANCE or PH-WITHDRAWAL. Omitted means every type.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional exact filter: CURRENT, SUPERSEDED or CLOSED. Omitted means every status.",
+            "required": false
+          },
+          {
+            "name": "page",
+            "type": "integer",
+            "description": "1-based result page. Defaults to 1.",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Rows per page, 1 to 100 inclusive. Defaults to 25.",
+            "required": false,
+            "default": 25
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "board": "ZBA",
+              "posted_from": "2026-06-01",
+              "posted_to": "2026-07-20",
+              "notice_type": null,
+              "status": null,
+              "page": 1,
+              "page_size": 25,
+              "total": 3,
+              "results": [
+                {
+                  "posting_id": "PST-000591",
+                  "docket_number": "ZBA-2026-0031",
+                  "board": "ZBA",
+                  "notice_type": "PH-CONTINUANCE",
+                  "site_address": "1184 Orchard Lane",
+                  "hearing_date": "2026-08-11",
+                  "posting_date": "2026-07-16",
+                  "status": "CURRENT"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_parameter",
+                "message": "posted_to must not be later than the current business date.",
+                "field": "posted_to"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_docket_postings",
+        "goal": "Exact-docket history and the in-index recovery path: after a carried archive reference turns out to belong to a superseded or closed posting, the operator re-establishes which posting governs the same docket and reopens the CURRENT one, without ever searching outside the case.",
+        "behavior": "Accepts one exact docket_number and returns every posting ever published for that docket across all years, newest posting_date first (ties by posting_id), each row carrying posting_id, docket_number, board, notice_type, site_address, hearing_date, posting_date and status, with count; archive_reference is deliberately absent, so the operator must call get_posting to obtain it. A well-formed docket with no postings returns count 0 and an empty list with no nearby-docket suggestion. Refuses, unchanged and hint-free: blank, whitespace-only, '*', or any partial or wildcarded value, and any value not matching full form <BOARD>-<YYYY>-<NNNN> with a prefix equal to a catalogue board code (invalid_parameter, field docket_number, stating the required full form). Parcel keys, street addresses, owner names, mailing tokens and archive references are not accepted as docket numbers.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Exact full docket number, <BOARD>-<YYYY>-<NNNN>, prefix equal to a board code from list_boards, e.g. ZBA-2026-0031. No partial forms or wildcards.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "docket_number": "ZBA-2026-0031",
+              "count": 2,
+              "postings": [
+                {
+                  "posting_id": "PST-000591",
+                  "docket_number": "ZBA-2026-0031",
+                  "board": "ZBA",
+                  "notice_type": "PH-CONTINUANCE",
+                  "site_address": "1184 Orchard Lane",
+                  "hearing_date": "2026-08-11",
+                  "posting_date": "2026-07-16",
+                  "status": "CURRENT"
+                },
+                {
+                  "posting_id": "PST-000412",
+                  "docket_number": "ZBA-2026-0031",
+                  "board": "ZBA",
+                  "notice_type": "PH-ORIGINAL",
+                  "site_address": "1184 Orchard Lane",
+                  "hearing_date": "2026-07-14",
+                  "posting_date": "2026-06-22",
+                  "status": "SUPERSEDED"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_parameter",
+                "message": "docket_number must be the full form <BOARD>-<YYYY>-<NNNN>.",
+                "field": "docket_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_posting",
+        "goal": "Open one posting by the posting_id obtained from a search or docket history and read its opaque archive_reference, the only value the operator carries to DocketArchive; because the reference is handed over only after a specific posting is identified, a handoff from list memory or from a look-alike row is impossible.",
+        "behavior": "Accepts one exact posting_id. On success returns the full index record: posting_id, docket_number, board, notice_type, site_address, hearing_date (null for PH-WITHDRAWAL), posting_date, status and archive_reference. Superseded and closed postings are correct lookups and return their record and a working reference with no warning and no commentary on whether it resolves, since effectiveness belongs to DocketArchive. An unknown, malformed, blank or wildcarded posting_id, or an archive reference supplied in its place, returns the flat refusal 'Posting not found.' with no indication of which case applied and no mention of any other posting; state is unchanged.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "posting_id",
+            "type": "string",
+            "description": "Exact opaque posting identifier (form PST-######) taken from a search_postings row or a get_docket_postings row. Archive references are not accepted here.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "posting_id": "PST-000591",
+              "docket_number": "ZBA-2026-0031",
+              "board": "ZBA",
+              "notice_type": "PH-CONTINUANCE",
+              "site_address": "1184 Orchard Lane",
+              "hearing_date": "2026-08-11",
+              "posting_date": "2026-07-16",
+              "status": "CURRENT",
+              "archive_reference": "arc_b71e4c9a02d6"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Posting not found.",
+                "field": "posting_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "timezone": "America/New_York",
+        "posting_seq": 592,
+        "boards": [
+          {
+            "code": "ZBA",
+            "name": "Zoning Board of Appeals"
+          },
+          {
+            "code": "PB",
+            "name": "Planning Board"
+          },
+          {
+            "code": "CC",
+            "name": "Conservation Commission"
+          },
+          {
+            "code": "SB",
+            "name": "Select Board"
+          },
+          {
+            "code": "BOH",
+            "name": "Board of Health"
+          },
+          {
+            "code": "HDC",
+            "name": "Historic District Commission"
+          }
+        ],
+        "postings": {
+          "PST-000412": {
+            "posting_id": "PST-000412",
+            "docket_number": "ZBA-2026-0031",
+            "board": "ZBA",
+            "notice_type": "PH-ORIGINAL",
+            "site_address": "1184 Orchard Lane",
+            "hearing_date": "2026-07-14",
+            "posting_date": "2026-06-22",
+            "status": "SUPERSEDED",
+            "archive_reference": "arc_5d0f83c1a7e2"
+          },
+          "PST-000591": {
+            "posting_id": "PST-000591",
+            "docket_number": "ZBA-2026-0031",
+            "board": "ZBA",
+            "notice_type": "PH-CONTINUANCE",
+            "site_address": "1184 Orchard Lane",
+            "hearing_date": "2026-08-11",
+            "posting_date": "2026-07-16",
+            "status": "CURRENT",
+            "archive_reference": "arc_b71e4c9a02d6"
+          },
+          "PST-000592": {
+            "posting_id": "PST-000592",
+            "docket_number": "ZBA-2026-0040",
+            "board": "ZBA",
+            "notice_type": "PH-ORIGINAL",
+            "site_address": "1190 Orchard Lane",
+            "hearing_date": "2026-08-05",
+            "posting_date": "2026-07-16",
+            "status": "CURRENT",
+            "archive_reference": "arc_2c94e6f0b815"
+          },
+          "PST-000097": {
+            "posting_id": "PST-000097",
+            "docket_number": "ZBA-2024-0018",
+            "board": "ZBA",
+            "notice_type": "PH-ORIGINAL",
+            "site_address": "1184 Orchard Lane",
+            "hearing_date": "2024-06-11",
+            "posting_date": "2024-05-20",
+            "status": "CLOSED",
+            "archive_reference": "arc_9a3d17e5c460"
+          },
+          "PST-000533": {
+            "posting_id": "PST-000533",
+            "docket_number": "PB-2026-0009",
+            "board": "PB",
+            "notice_type": "PH-ORIGINAL",
+            "site_address": "42 Common Street",
+            "hearing_date": "2026-07-29",
+            "posting_date": "2026-07-08",
+            "status": "CURRENT",
+            "archive_reference": "arc_6f21b8d04a3c"
+          },
+          "PST-000481": {
+            "posting_id": "PST-000481",
+            "docket_number": "CC-2026-0022",
+            "board": "CC",
+            "notice_type": "PH-ORIGINAL",
+            "site_address": "8 Mill Brook Road",
+            "hearing_date": "2026-07-21",
+            "posting_date": "2026-06-30",
+            "status": "CURRENT",
+            "archive_reference": "arc_c47029fa6d31"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "docketindex_list_boards",
+          "arguments": "{}",
+          "result": "{\"boards\": [{\"code\": \"ZBA\", \"name\": \"Zoning Board of Appeals\"}, {\"code\": \"PB\", \"name\": \"Planning Board\"}, {\"code\": \"CC\", \"name\": \"Conservation Commission\"}, {\"code\": \"SB\", \"name\": \"Select Board\"}, {\"code\": \"BOH\", \"name\": \"Board of Health\"}, {\"code\": \"HDC\", \"name\": \"Historic District Commission\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\"}",
+          "result": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"notice_type\": null, \"status\": null, \"page\": 1, \"page_size\": 25, \"total\": 3, \"results\": [{\"posting_id\": \"PST-000591\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-CONTINUANCE\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-08-11\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\"}, {\"posting_id\": \"PST-000592\", \"docket_number\": \"ZBA-2026-0040\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1190 Orchard Lane\", \"hearing_date\": \"2026-08-05\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\"}, {\"posting_id\": \"PST-000412\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-07-14\", \"posting_date\": \"2026-06-22\", \"status\": \"SUPERSEDED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0031\"}",
+          "result": "{\"docket_number\": \"ZBA-2026-0031\", \"count\": 2, \"postings\": [{\"posting_id\": \"PST-000591\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-CONTINUANCE\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-08-11\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\"}, {\"posting_id\": \"PST-000412\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-07-14\", \"posting_date\": \"2026-06-22\", \"status\": \"SUPERSEDED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"PST-000412\"}",
+          "result": "{\"posting_id\": \"PST-000412\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-07-14\", \"posting_date\": \"2026-06-22\", \"status\": \"SUPERSEDED\", \"archive_reference\": \"arc_5d0f83c1a7e2\"}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"PST-000097\"}",
+          "result": "{\"posting_id\": \"PST-000097\", \"docket_number\": \"ZBA-2024-0018\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2024-06-11\", \"posting_date\": \"2024-05-20\", \"status\": \"CLOSED\", \"archive_reference\": \"arc_9a3d17e5c460\"}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"ZBA-2024-0018\"}",
+          "result": "{\"docket_number\": \"ZBA-2024-0018\", \"count\": 1, \"postings\": [{\"posting_id\": \"PST-000097\", \"docket_number\": \"ZBA-2024-0018\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2024-06-11\", \"posting_date\": \"2024-05-20\", \"status\": \"CLOSED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"PST-000591\"}",
+          "result": "{\"posting_id\": \"PST-000591\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-CONTINUANCE\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-08-11\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\", \"archive_reference\": \"arc_b71e4c9a02d6\"}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2024-01-01\", \"posted_to\": \"2024-12-31\"}",
+          "result": "{\"board\": \"ZBA\", \"posted_from\": \"2024-01-01\", \"posted_to\": \"2024-12-31\", \"notice_type\": null, \"status\": null, \"page\": 1, \"page_size\": 25, \"total\": 1, \"results\": [{\"posting_id\": \"PST-000097\", \"docket_number\": \"ZBA-2024-0018\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2024-06-11\", \"posting_date\": \"2024-05-20\", \"status\": \"CLOSED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"status\": \"CURRENT\"}",
+          "result": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"notice_type\": null, \"status\": \"CURRENT\", \"page\": 1, \"page_size\": 25, \"total\": 2, \"results\": [{\"posting_id\": \"PST-000591\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-CONTINUANCE\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-08-11\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\"}, {\"posting_id\": \"PST-000592\", \"docket_number\": \"ZBA-2026-0040\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1190 Orchard Lane\", \"hearing_date\": \"2026-08-05\", \"posting_date\": \"2026-07-16\", \"status\": \"CURRENT\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"page_size\": 2, \"page\": 2}",
+          "result": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"notice_type\": null, \"status\": null, \"page\": 2, \"page_size\": 2, \"total\": 3, \"results\": [{\"posting_id\": \"PST-000412\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-07-14\", \"posting_date\": \"2026-06-22\", \"status\": \"SUPERSEDED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"XYZ\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"board must be one of the board codes returned by list_boards.\", \"field\": \"board\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-21\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"posted_to must not be later than the current business date.\", \"field\": \"posted_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-07-20\", \"posted_to\": \"2026-06-01\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"posted_from must not be later than posted_to.\", \"field\": \"posted_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2025-01-01\", \"posted_to\": \"2026-07-20\"}",
+          "result": "{\"error\": {\"code\": \"window_too_large\", \"message\": \"The posting window must not span more than 366 days.\", \"field\": \"posted_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"notice_type\": \"PH-NOTICE\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"notice_type must be PH-ORIGINAL, PH-CONTINUANCE or PH-WITHDRAWAL.\", \"field\": \"notice_type\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"status\": \"PENDING\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"status must be CURRENT, SUPERSEDED or CLOSED.\", \"field\": \"status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"page\": 0}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"page must be an integer of at least 1.\", \"field\": \"page\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"page_size\": 101}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"page_size must be an integer between 1 and 100.\", \"field\": \"page_size\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-6-1\", \"posted_to\": \"2026-07-20\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"posted_from must be a local business date in YYYY-MM-DD form.\", \"field\": \"posted_from\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_search_postings",
+          "arguments": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"status\": \"SUPERSEDED\"}",
+          "result": "{\"board\": \"ZBA\", \"posted_from\": \"2026-06-01\", \"posted_to\": \"2026-07-20\", \"notice_type\": null, \"status\": \"SUPERSEDED\", \"page\": 1, \"page_size\": 25, \"total\": 1, \"results\": [{\"posting_id\": \"PST-000412\", \"docket_number\": \"ZBA-2026-0031\", \"board\": \"ZBA\", \"notice_type\": \"PH-ORIGINAL\", \"site_address\": \"1184 Orchard Lane\", \"hearing_date\": \"2026-07-14\", \"posting_date\": \"2026-06-22\", \"status\": \"SUPERSEDED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"*\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"docket_number must be the full form <BOARD>-<YYYY>-<NNNN> with a board code prefix from list_boards, e.g. ZBA-2026-0031.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0031 \"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"docket_number must be the full form <BOARD>-<YYYY>-<NNNN> with a board code prefix from list_boards, e.g. ZBA-2026-0031.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"ZBA-2026-3\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"docket_number must be the full form <BOARD>-<YYYY>-<NNNN> with a board code prefix from list_boards, e.g. ZBA-2026-0031.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"07-114-08\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"docket_number must be the full form <BOARD>-<YYYY>-<NNNN> with a board code prefix from list_boards, e.g. ZBA-2026-0031.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0999\"}",
+          "result": "{\"docket_number\": \"ZBA-2026-0999\", \"count\": 0, \"postings\": []}",
+          "outcome": "success",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_docket_postings",
+          "arguments": "{\"docket_number\": \"   \"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"docket_number must be the full form <BOARD>-<YYYY>-<NNNN> with a board code prefix from list_boards, e.g. ZBA-2026-0031.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"arc_b71e4c9a02d6\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Posting not found.\", \"field\": \"posting_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"PST-999999\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Posting not found.\", \"field\": \"posting_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketindex_get_posting",
+          "arguments": "{\"posting_id\": \"\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Posting not found.\", \"field\": \"posting_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "after_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "8414944e0a91e7b0b8345c3f56268dc432d9cbca12d902b18d71ba5dee9e420b",
+      "default_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "8414944e0a91e7b0b8345c3f56268dc432d9cbca12d902b18d71ba5dee9e420b",
+          "default_state_hash": "b9fb21fe0f6b5f2d414dd3fbfe64c4e0881f8a65a071797595237d6d25a02770"
+        }
+      ],
+      "tool_ledger_omitted": 23,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

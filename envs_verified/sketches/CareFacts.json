@@ -1,0 +1,823 @@
+{
+  "name": "CareFacts",
+  "description": "CareFacts is the Ridgeway Community Clinic clinical data steward's console for fictional keyed allergy and medication facts on Nora Whitfield's spring 2026 follow-up episode. It serves the current keyed view separately from the full amendment, withdrawal and reinstatement history, and supplies the key labels, values, states and effective dates the reconciliation and summary work consume.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "PatientEpisode",
+      "role": "The shared chart identity the steward works under: fictional patient Nora Whitfield's spring 2026 follow-up episode. Every tool resolves the caller's patient_name + episode_label against this fixed record, so the keyed facts below are scoped to exactly the chart the reconciliation clerk and summary coordinator reference.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once with the opening world and never created, edited or deleted by any tool; resolved on every call and returned by find_episode and every read. A mismatched name or episode label is refused with not_found and creates nothing.",
+      "fields": [
+        {
+          "name": "patient_name",
+          "type": "string",
+          "description": "Patient display name, 'Nora Whitfield'; matched case-insensitively after trimming, and carried unchanged to downstream members."
+        },
+        {
+          "name": "episode_label",
+          "type": "string",
+          "description": "Episode label, 'spring 2026 follow-up'; the second half of the cross-system reference and the scope of all keyed facts."
+        },
+        {
+          "name": "period_start",
+          "type": "date",
+          "description": "Episode start, 2026-03-01, the earliest date appearing on supplied fictional records."
+        },
+        {
+          "name": "period_end",
+          "type": "date",
+          "description": "Episode end, 2026-07-15."
+        },
+        {
+          "name": "clinic",
+          "type": "string",
+          "description": "Fictional clinic display name, 'Ridgeway Community Clinic'."
+        },
+        {
+          "name": "locality",
+          "type": "string",
+          "description": "Clinic locality, 'Portland, Oregon, USA'."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Los_Angeles; effective dates are Pacific calendar dates and the read clock 2026-07-20T14:00:00Z is 07:00 Pacific on 2026-07-20."
+        }
+      ]
+    },
+    {
+      "name": "KeyedFact",
+      "role": "One keyed allergy or medication fact per key label for the episode: the record the steward discovers, targets for amendment, withdrawal or reinstatement, and whose newest version supplies the business value carried downstream.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_fact as version 1 in state Active; never edited in place and never deleted. amend_fact, withdraw_fact and reinstate_fact each append a FactVersion and move record_version, latest_state and latest_effective_date. Read by find_episode as a directory row, by read_current_facts when the selected version is Active or Amended, and by read_fact_history.",
+      "fields": [
+        {
+          "name": "key_label",
+          "type": "string",
+          "description": "Canonical business key, unique per episode after trimming and case-folding, e.g. 'amlodipine' or 'penicillin allergy'; the same string downstream members call subject_key_label. Never changes after creation; a new fact under an existing label is refused."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "'medication' or 'allergy', fixed at creation; governs whether dose_value/dose_unit may be present."
+        },
+        {
+          "name": "record_version",
+          "type": "integer",
+          "description": "Version number of the newest FactVersion (starts at 1); the token every amend/withdraw/reinstate must quote as expected_record_version, and the version returned by a current read at the operator's clock."
+        },
+        {
+          "name": "latest_state",
+          "type": "string",
+          "description": "State of the newest FactVersion: Active, Amended or Withdrawn. Withdrawn means the label is absent from current retrieval until a reinstate_fact version is written."
+        },
+        {
+          "name": "latest_effective_date",
+          "type": "date",
+          "description": "Effective date of the newest version (e.g. amlodipine 2026-06-10, omeprazole 2026-07-02); any new version must use a date on or after it and no later than the Pacific date of current_time."
+        }
+      ]
+    },
+    {
+      "name": "FactVersion",
+      "role": "The immutable recorded version of a keyed fact: the authoritative value, state, effective date and asserted evidence for that point in the chain. It is what current retrieval selects from and what history retrieval replays, keeping history distinct from current truth.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_fact (version 1) and by amend_fact, withdraw_fact or reinstate_fact (version n+1, supersedes_version = n). Never modified and never removed, so a wrong value or wrong date is repaired by a further version while the superseded one stays readable. Returned by read_fact_history (all versions, ordered by version) and by read_current_facts (the single selected current version).",
+      "fields": [
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer, monotonic per key starting at 1; public identity of the version inside its key chain."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'Active' (in use now, unchanged since recorded), 'Amended' (in use now, value changed on this version's effective date) or 'Withdrawn' (no longer in current use from this version's effective date)."
+        },
+        {
+          "name": "value_text",
+          "type": "string",
+          "description": "The transcribed value line, e.g. '10 mg by mouth once daily' for a medication or the allergy note wording for an allergy; a plain transcription with no clinical interpretation."
+        },
+        {
+          "name": "dose_value",
+          "type": "number",
+          "description": "Quantified dose for medication facts, greater than zero (e.g. 10); null for allergy facts and for withdrawn versions that copied a valueless fact. Never converted between units."
+        },
+        {
+          "name": "dose_unit",
+          "type": "string",
+          "description": "Unit exactly as supplied on the fictional record, e.g. 'mg'; present only together with dose_value."
+        },
+        {
+          "name": "effective_date",
+          "type": "date",
+          "description": "Outcome date this value/state took effect, e.g. 2026-06-10 for the amlodipine amendment or 2026-07-02 for the omeprazole withdrawal; non-decreasing within a key and never after the Pacific date of current_time."
+        },
+        {
+          "name": "asserted_at",
+          "type": "date-time",
+          "description": "Instant the version was recorded; server-stamped with the operator's current_time (2026-07-20T14:00:00Z for every write made in this session), never caller-supplied."
+        },
+        {
+          "name": "asserted_by",
+          "type": "string",
+          "description": "Fixed steward attribution 'Ridgeway clinical data steward'; audit metadata, not part of any handoff."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version in the same key chain, or null for version 1."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short free text with no clinical interpretation, e.g. 'dose changed 5 mg -> 10 mg effective 2026-06-10', 'withdrawn 2026-07-02 per supplied prescription record' or 'corrects version 2 effective date'; null when none was supplied."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Reference to the supplied fictional source line the value was transcribed from, e.g. 'June 2026 visit note supplied 2026-06-10'; audit metadata only, never verified against another console."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived at read time: true only for the newest version of a key whose state is Active or Amended; false for superseded versions and for every version of a currently Withdrawn key."
+        }
+      ]
+    },
+    {
+      "name": "KeySnapshot",
+      "role": "Non-stored read model computed by read_current_facts: the ordered one-line current facts at a given instant that the operator carries to CareFollowup line reconciliation and to CareDigest's conformance check, plus the fingerprint that only proves two reads are the same.",
+      "visibility": "internal",
+      "lifecycle": "Recomputed on every read_current_facts call from the stored version chains; it holds no state and grants no authority, and any write in CareFacts makes a previously carried snapshot stale until re-read.",
+      "fields": [
+        {
+          "name": "as_of",
+          "type": "date-time",
+          "description": "Instant the snapshot was computed for; defaults to the operator's current_time 2026-07-20T14:00:00Z and may not be later than it."
+        },
+        {
+          "name": "fact_lines",
+          "type": "array",
+          "description": "Ordered snapshot_line strings, one per current fact, formatted '<key_label> | <value_text> | <state> as of <effective_date>'."
+        },
+        {
+          "name": "total",
+          "type": "integer",
+          "description": "Number of current facts in the snapshot (3 at the opening world; omeprazole withdrawn)."
+        },
+        {
+          "name": "snapshot_fingerprint",
+          "type": "string",
+          "description": "Deterministic 'sfp-<compact as_of UTC>-<count>-<8 hex chars derived from the ordered key_label:record_version pairs>', e.g. 'sfp-20260720T140000Z-3-a91f4c07'; downstream matching must use key_label + effective_date, not this string."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_fact",
+      "goal": "Appends an amended version of an existing keyed fact with a new value and effective date, keeping the superseded value readable in history and the key in the current view, so downstream members read the corrected transcription.",
+      "behavior": "Preconditions, all evaluated before anything is written: the episode resolves, the key exists and its newest version is Active or Amended, and expected_record_version equals that newest version's record_version. Effect: creates version n+1 with state 'Amended', supersedes_version n, asserted_at 2026-07-20T14:00:00Z, the supplied value_text and evidence_reference, and the supplied dose; omitted dose_value/dose_unit are retained from the newest version for category 'medication', and dose rules (positive value, unit as supplied, none on 'allergy') apply to the resulting record. Refusals write nothing: a stale expected_record_version is code conflict and reports the observed record_version for a one-read recovery; an effective_date earlier than the key's latest effective_date, or later than the Pacific date of current_time, is code business_rule; amending a key whose newest version is Withdrawn is code business_rule directing to reinstate_fact; a blank value_text or invalid dose is invalid_request. Returns the resulting version and its snapshot line so the effect is verifiable without a second call.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Canonical label to amend, from find_episode, e.g. 'amlodipine'.",
+          "name": "key_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected transcribed value line, e.g. '10 mg by mouth once daily'.",
+          "name": "value_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific calendar date the amendment took effect, YYYY-MM-DD.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplied fictional source line for the new value.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "record_version observed for this key; a mismatch refuses.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional new dose greater than zero for medication facts.",
+          "nullable": true,
+          "name": "dose_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unit exactly as supplied, e.g. 'mg'; required with dose_value.",
+          "nullable": true,
+          "name": "dose_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note such as 'corrects version 2 effective date'.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_label": "penicillin allergy",
+            "category": "allergy",
+            "record_version": 3,
+            "state": "Amended",
+            "effective_date": "2026-07-19",
+            "value_text": "Penicillin - rash and hives reported after an oral dose; avoid penicillins.",
+            "dose_value": null,
+            "dose_unit": null,
+            "supersedes_version": 2,
+            "asserted_at": "2026-07-20T14:00:00Z",
+            "snapshot_line": "penicillin allergy | Penicillin - rash and hives reported after an oral dose; avoid penicillins. | Amended as of 2026-07-19"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "expected_record_version 1 does not match current record_version 2 for key 'amlodipine'; nothing was written.",
+              "field": "expected_record_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_episode",
+      "goal": "Entry point for the steward: resolves the chart identity from a patient name and episode label and returns every key label on file with its latest state and record version, which is where write tokens and withdrawal dates are discovered before reading values or history.",
+      "behavior": "Matches patient_name and episode_label case-insensitively after trimming against the single seeded fictional chart. On match returns the episode identity, current_key_labels (labels visible to read_current_facts at the operator's clock) and a keys directory listing every label ever recorded, including labels whose latest version is Withdrawn with latest_state 'Withdrawn' so they can be found for history or reinstatement. Read-only; nothing is created or changed. An unknown patient or a wrong episode label is refused with code not_found and leaves state untouched. No clinical interpretation is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name as it appears on the chart, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "episode": {
+              "patient_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up",
+              "period_start": "2026-03-01",
+              "period_end": "2026-07-15",
+              "clinic": "Ridgeway Community Clinic",
+              "locality": "Portland, Oregon, USA",
+              "time_zone": "America/Los_Angeles"
+            },
+            "as_of": "2026-07-20T14:00:00Z",
+            "current_key_labels": [
+              "amlodipine",
+              "metformin",
+              "penicillin allergy"
+            ],
+            "keys": [
+              {
+                "key_label": "amlodipine",
+                "category": "medication",
+                "latest_state": "Amended",
+                "latest_effective_date": "2026-06-10",
+                "latest_record_version": 2
+              },
+              {
+                "key_label": "omeprazole",
+                "category": "medication",
+                "latest_state": "Withdrawn",
+                "latest_effective_date": "2026-07-02",
+                "latest_record_version": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No chart matches patient 'Nora Whitfield' with episode label 'spring 2026 followup'; use the exact episode label 'spring 2026 follow-up'.",
+              "field": "episode_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_current_facts",
+      "goal": "Produces the handoff: the current keyed allergy and medication facts to carry into CareFollowup's line reconciliation and CareDigest's conformance check, with a snapshot fingerprint and one-line text per fact.",
+      "behavior": "Resolves the episode, then for each key selects the newest version whose effective_date is on or before the Pacific calendar date of as_of, and returns it only if its state is Active or Amended. Every superseded version and every key whose selected version is Withdrawn is excluded, so at the default clock the result is amlodipine (Amended, 10 mg, 2026-06-10), metformin (Active) and penicillin allergy (Amended, reworded wording, 2026-07-08), with omeprazole absent. A past as_of replays the chain: as_of 2026-05-31T23:59:59Z returns the 5 mg amlodipine version, omeprazole still Active and the earlier allergy wording, and reports that version's number as record_version. Rows are sorted by key_label; total and snapshot_fingerprint cover the returned rows. An as_of later than the operator's current_time is refused with code business_rule. Read-only, and no advice, interaction check or dose judgement is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant to replay the chart at; defaults to the operator's current time. A value without an offset is read as clinic local time. It may not be later than the current time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "episode": {
+              "patient_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up",
+              "period_start": "2026-03-01",
+              "period_end": "2026-07-15",
+              "time_zone": "America/Los_Angeles"
+            },
+            "as_of": "2026-07-20T14:00:00Z",
+            "total": 3,
+            "snapshot_fingerprint": "sfp-20260720T140000Z-3-a91f4c07",
+            "facts": [
+              {
+                "key_label": "amlodipine",
+                "category": "medication",
+                "value_text": "10 mg by mouth once daily",
+                "dose_value": 10,
+                "dose_unit": "mg",
+                "state": "Amended",
+                "effective_date": "2026-06-10",
+                "record_version": 2,
+                "snapshot_line": "amlodipine | 10 mg by mouth once daily | Amended as of 2026-06-10"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "business_rule",
+              "message": "as_of 2026-08-01T00:00:00Z is later than the operator's current time 2026-07-20T14:00:00Z; read the chart at or before the current instant.",
+              "field": "as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_fact_history",
+      "goal": "Keeps history distinct from current truth: returns the full ordered version chain for one key or for every key, so the steward can show the earlier 5 mg amlodipine value, the prior penicillin wording and the omeprazole withdrawal without touching the current view.",
+      "behavior": "Resolves the episode, then returns each key's versions ordered by version ascending, each carrying state, value_text, dose_value, dose_unit, effective_date, asserted_at, asserted_by, supersedes_version, note, evidence_reference and a derived is_current that is true only for the newest version of a key whose state is Active or Amended. Withdrawn versions are returned and marked; every version of a currently Withdrawn key has is_current false. Omit key_label to get every chain (amlodipine 2 versions, metformin 1, omeprazole 2 including the 2026-07-02 Withdrawn version, penicillin allergy 2). An unknown key_label is refused with code not_found naming the label; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional canonical label to read, e.g. 'amlodipine' or 'penicillin allergy'; matched case-insensitively after trimming, with no wildcard.",
+          "nullable": true,
+          "name": "key_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "episode": {
+              "patient_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up"
+            },
+            "key_label": "omeprazole",
+            "category": "medication",
+            "total_versions": 2,
+            "versions": [
+              {
+                "version": 1,
+                "state": "Active",
+                "value_text": "20 mg by mouth once daily",
+                "dose_value": 20,
+                "dose_unit": "mg",
+                "effective_date": "2026-03-04",
+                "asserted_at": "2026-03-04T17:20:00Z",
+                "asserted_by": "Ridgeway clinical data steward",
+                "supersedes_version": null,
+                "note": null,
+                "evidence_reference": "March 2026 prescription record supplied 2026-03-04",
+                "is_current": false
+              },
+              {
+                "version": 2,
+                "state": "Withdrawn",
+                "value_text": "20 mg by mouth once daily",
+                "dose_value": 20,
+                "dose_unit": "mg",
+                "effective_date": "2026-07-02",
+                "asserted_at": "2026-07-02T19:02:00Z",
+                "asserted_by": "Ridgeway clinical data steward",
+                "supersedes_version": 1,
+                "note": "withdrawn 2026-07-02 per supplied prescription record",
+                "evidence_reference": "July 2026 prescription record supplied 2026-07-02",
+                "is_current": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No key 'amladipine' is on file for this episode; read find_episode for the canonical key labels.",
+              "field": "key_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fact",
+      "goal": "Creates a new keyed allergy or medication fact for the episode as version 1 in state Active, so the steward can transcribe a supplied fictional line that has no key yet and have it appear in the next current read.",
+      "behavior": "Resolves the episode, then requires a key_label not already on file in any state and a category of 'medication' or 'allergy'. The value_text must be non-blank. For category 'medication' a dose may be supplied as a positive dose_value together with a dose_unit exactly as written on the source (e.g. 'mg'); a dose number without a unit, a unit without a number, a non-positive dose, or any dose on a category 'allergy' fact is refused as invalid_request. An effective_date later than the Pacific date of the operator's current time (2026-07-20) is refused as business_rule; earlier dates are allowed so prior records can be transcribed. Evidence_reference is required and stored with the version; note is optional. Effect: KeyedFact plus FactVersion 1 with asserted_at 2026-07-20T14:00:00Z, supersedes_version null, so the key immediately appears in read_current_facts and read_fact_history. An existing label, including a Withdrawn one, is refused as conflict with no write: a withdrawn label returns only through reinstate_fact. Returns the new version and its snapshot line. No advice, dose check or unit conversion is performed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New canonical business key, unique per episode after trimming and case-folding, e.g. 'potassium chloride'.",
+          "name": "key_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'medication' or 'allergy'; fixed for the life of the key.",
+          "enum": [
+            "medication",
+            "allergy"
+          ],
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transcribed value line, e.g. '500 mg by mouth twice daily'.",
+          "name": "value_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific calendar date the value took effect, YYYY-MM-DD, no later than the Pacific date of the current time.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplied fictional source line transcribed, e.g. 'June 2026 visit note supplied 2026-06-10'.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional dose greater than zero, medication facts only.",
+          "nullable": true,
+          "name": "dose_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unit exactly as supplied, e.g. 'mg'; required with dose_value.",
+          "nullable": true,
+          "name": "dose_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short transcription note with no clinical interpretation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_label": "potassium chloride",
+            "category": "medication",
+            "record_version": 1,
+            "state": "Active",
+            "effective_date": "2026-07-14",
+            "value_text": "20 mEq by mouth once daily",
+            "dose_value": 20,
+            "dose_unit": "mEq",
+            "supersedes_version": null,
+            "asserted_at": "2026-07-20T14:00:00Z",
+            "snapshot_line": "potassium chloride | 20 mEq by mouth once daily | Active as of 2026-07-14"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "Key 'omeprazole' already exists for this episode with latest state Withdrawn; reinstate it with reinstate_fact instead of creating a second chain. Nothing was written.",
+              "field": "key_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_fact",
+      "goal": "Brings a currently Withdrawn key back into the current view with a later effective date, so a withdrawal entered in error or reversed by a later supplied record can be corrected while history keeps both the withdrawal and reinstatement dates.",
+      "behavior": "Preconditions, all checked before writing: the episode resolves, the key exists, its newest version is Withdrawn (any other state is refused as business_rule directing to amend_fact), and expected_record_version equals the newest record_version. The state is derived, never supplied: the restored value is the most recent version before the withdrawal whose state was Active or Amended, overridden by any supplied value_text or dose; the new version is 'Active' when the restored value equals that pre-withdrawal value and 'Amended' when it differs. Effect: creates version n+1 with supersedes_version n, asserted_at 2026-07-20T14:00:00Z, the supplied effective_date, evidence_reference and optional note; the key reappears in read_current_facts from that date and history shows the withdrawal date and the reinstatement date. Refusals write nothing: an effective_date earlier than the withdrawal version's effective_date (or later than the Pacific date of current_time) is business_rule, a stale expected_record_version is conflict reporting the observed record_version, and invalid dose or blank value is invalid_request. Returns the resulting version and its snapshot line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Canonical label of the Withdrawn key, e.g. 'omeprazole'.",
+          "name": "key_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific calendar date the reinstatement took effect, YYYY-MM-DD, on or after the withdrawal date and no later than today.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplied fictional source line supporting the reinstatement.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "record_version of the withdrawal version; a mismatch refuses.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reinstated value line; omit to restore the pre-withdrawal one.",
+          "nullable": true,
+          "name": "value_text",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional reinstated dose greater than zero for medication facts.",
+          "nullable": true,
+          "name": "dose_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unit exactly as supplied, e.g. 'mg'; required with dose_value.",
+          "nullable": true,
+          "name": "dose_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note such as 'reinstated 2026-07-14 per supplied prescription record'.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_label": "omeprazole",
+            "category": "medication",
+            "record_version": 3,
+            "state": "Active",
+            "effective_date": "2026-07-14",
+            "value_text": "20 mg by mouth once daily",
+            "dose_value": 20,
+            "dose_unit": "mg",
+            "supersedes_version": 2,
+            "asserted_at": "2026-07-20T14:00:00Z",
+            "snapshot_line": "omeprazole | 20 mg by mouth once daily | Active as of 2026-07-14"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "business_rule",
+              "message": "Key 'amlodipine' is currently Amended with record_version 2, not Withdrawn; use amend_fact to change its value. Nothing was written.",
+              "field": "key_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_fact",
+      "goal": "Appends a withdrawal version so a keyed fact stops appearing in current retrieval from its effective date while the withdrawal and the earlier value stay readable in history, matching the CareFacts side of a prescription withdrawal.",
+      "behavior": "Preconditions, all checked before writing: the episode resolves, the key exists, its newest version is Active or Amended (a key already Withdrawn is refused as business_rule naming the existing withdrawal date and directing to reinstate_fact), and expected_record_version equals the newest record_version. Effect: creates version n+1 with state 'Withdrawn' that copies the newest version's value_text, dose_value and dose_unit, sets supersedes_version to n, effective_date to the supplied withdrawal date, asserted_at to 2026-07-20T14:00:00Z, and stores evidence_reference plus the optional reason note. From that date the key is excluded from read_current_facts and from every as-of read at or after it; every earlier version remains in read_fact_history. Refusals write nothing: stale expected_record_version is conflict and reports the observed record_version; an effective_date earlier than the key's latest effective_date or later than the Pacific date of current_time is business_rule. Returns the withdrawal line rather than a current snapshot line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, e.g. 'Nora Whitfield'.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, e.g. 'spring 2026 follow-up'.",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Canonical label being withdrawn, e.g. 'omeprazole'.",
+          "name": "key_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific calendar date the withdrawal took effect, YYYY-MM-DD, on or after the key's latest effective date and no later than today.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplied fictional source line supporting the withdrawal.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "record_version observed for this key; a mismatch refuses.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short reason, e.g. 'withdrawn 2026-07-02 per supplied prescription record'.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_label": "omeprazole",
+            "category": "medication",
+            "record_version": 3,
+            "state": "Withdrawn",
+            "effective_date": "2026-07-16",
+            "value_text": "20 mg by mouth once daily",
+            "dose_value": 20,
+            "dose_unit": "mg",
+            "supersedes_version": 2,
+            "asserted_at": "2026-07-20T14:00:00Z",
+            "in_current_view": false,
+            "withdrawal_line": "omeprazole | 20 mg by mouth once daily | Withdrawn as of 2026-07-16"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "business_rule",
+              "message": "Key 'omeprazole' is already Withdrawn effective 2026-07-02; use reinstate_fact with a later effective date instead of withdrawing twice. Nothing was written.",
+              "field": "key_label"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

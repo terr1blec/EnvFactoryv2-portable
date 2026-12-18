@@ -1,0 +1,591 @@
+{
+  "name": "CareDigest",
+  "description": "CareDigest is the Ridgeway Community Clinic records coordinator's console for Nora Whitfield's spring 2026 follow-up summary. It maintains a 2,500-character active and history document with atomic writes, capacity reporting, and a read-only conformance check against operator-supplied keyed facts and reconciled follow-up lines.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "SummaryDocument",
+      "role": "The single capped follow-up summary for Nora Whitfield's spring 2026 episode; owns the fixed chart identity, monotonic revision, capacity policy, and the active/history block collection.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at revision 7, last_written_at 2026-07-08T17:30:00+00:00, with exactly 2,468 Unicode code points. Active blocks in order: blk_act_metformin|len 68|label metformin|date 2026-03-01|text Metformin 500 mg twice daily with meals; unchanged since 2026-03-01. || blk_act_amlodipine|len 42|label amlodipine|date 2026-05-06|text Amlodipine 5 mg daily as of the May visit. || blk_act_omeprazole|len 34|label omeprazole|date 2026-05-06|text Omeprazole 20 mg daily (May list). || blk_act_penicillin|len 51|label penicillin allergy|date 2026-07-08|text Penicillin allergy: rash; note reworded 2026-07-08. || blk_act_fu_0408|len 31|date 2026-04-08|text 2026-04-08 follow-up Completed. || blk_act_fu_0506|len 31|date 2026-05-06|text 2026-05-06 follow-up Completed. || blk_act_fu_0610|len 53|date 2026-06-10|text 2026-06-10 follow-up: outcome pending reconciliation. || blk_act_plan_dup|len 52|date null|text Follow-up plan reviewed with patient at every visit. || History blocks in order: blk_hist_para_a|len 140|date 2026-05-06|text May clinical note: patient tolerated the prior medication list; the May summary retained the original 5 mg daily amlodipine entry unchanged. || blk_hist_para_b|len 140|date 2026-05-06|same text as blk_hist_para_a. || blk_hist_plan_dup|len 52|date null|same text as blk_act_plan_dup. || blk_hist_apr|len 348|date 2026-04-08|text April 8 follow-up note: Nora Whitfield attended the spring follow-up visit at Ridgeway Community Clinic. The medication list reviewed that day included metformin, amlodipine 5 mg daily, and omeprazole. No allergy changes were recorded. The follow-up outcome was Completed, and the prescription lines for April were reconciled during the same visit. || blk_hist_may|len 274|date 2026-05-06|text May 6 follow-up note: The May visit confirmed the same medication list and allergy entries. Amlodipine remained at 5 mg daily, and omeprazole remained listed at that time. The follow-up outcome was Completed. The May reconciliation was completed and should remain unchanged. || blk_hist_jun|len 312|date 2026-06-10|text June 10 follow-up note: The June visit printout still displayed amlodipine 5 mg daily. The clinical data steward later amended the keyed value to 10 mg per day effective 2026-06-10. The June follow-up outcome remained pending reconciliation, and the stale printout was flagged rather than edited in this summary. || blk_hist_jul|len 321|date null|text Working note: The May visit reviewed the prior medication list and allergy entries. The June printout still remained in the record as a stale source, while the current keyed facts supplied the operative values. The May prescription lines were reconciled and the May follow-up outcome was Completed. July is not reconciled. || blk_hist_admin|len 219|date null|text Administrative note: The summary was maintained by the clinic records coordinator for the spring 2026 follow-up episode. Earlier values remain readable in CareFacts history. No medical advice is included in this record. || blk_hist_close|len 300|date 2026-07-15|text Episode close-out: The spring 2026 follow-up episode covered visits from 2026-03-01 through 2026-07-15. The coordinator aligned this summary with keyed facts and reconciled lines. All entries are fictional transcriptions; no medical advice is included. The saved summary transcribes supplied records. || Active subtotal 362 plus history subtotal 2,106 equals 2,468, leaving 32. read_summary observes the document; append_block, replace_block and remove_block are the only writes; each accepted write increments revision by exactly one, updates last_written_at to the environment clock, and never changes document identity. check_conformance reads it without changing revision. No tool creates another document or patient.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Stable local identifier sum_whitfield_spring2026; returned on every read and check, never accepted from a peer system."
+        },
+        {
+          "name": "patient_display_name",
+          "type": "string",
+          "description": "Fixed chart identity Nora Whitfield; echoed on every read and check."
+        },
+        {
+          "name": "episode_label",
+          "type": "string",
+          "description": "Fixed episode label spring 2026 follow-up; part of the case identity."
+        },
+        {
+          "name": "episode_start",
+          "type": "string",
+          "description": "Fixed episode start date 2026-03-01 in ISO calendar form."
+        },
+        {
+          "name": "episode_end",
+          "type": "string",
+          "description": "Fixed episode end date 2026-07-15 in ISO calendar form."
+        },
+        {
+          "name": "clinic",
+          "type": "string",
+          "description": "Fixed clinic name Ridgeway Community Clinic."
+        },
+        {
+          "name": "character_limit",
+          "type": "integer",
+          "description": "Fixed hard cap of 2,500 Unicode code points; not operator-settable."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Monotonic document revision, seeded at 7; incremented exactly once by each accepted append, replace or remove, and unchanged by refusals or checks."
+        },
+        {
+          "name": "last_written_at",
+          "type": "string",
+          "description": "ISO date-time of the last accepted write, seeded at 2026-07-08T17:30:00+00:00 and set to the environment current_time on each accepted write."
+        },
+        {
+          "name": "last_written_by_role",
+          "type": "string",
+          "description": "Fixed display value clinic records coordinator; not a permission selector."
+        }
+      ]
+    },
+    {
+      "name": "TextBlock",
+      "role": "An addressable unit of summary text; active blocks are the current view, while history blocks are dated statements about earlier changes and withdrawals.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as the 17 blocks listed on SummaryDocument. append_block creates a block at the end of the chosen section; replace_block updates text, label or effective date in place while preserving block_id, section and order; remove_block deletes it. read_summary observes all blocks; check_conformance consumes active labeled blocks for keyed findings and all blocks for duplicate detection. CareDigest never deletes or edits text automatically when a fact is withdrawn; the operator must replace or remove the active block. Order gaps are allowed after removal.",
+      "fields": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Opaque local identifier stable for the life of the block; seed IDs are listed on SummaryDocument and new IDs are assigned as blk_<revision>_<order> after an accepted append."
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Either active for current truth or history for dated change statements."
+        },
+        {
+          "name": "order",
+          "type": "integer",
+          "description": "Display sequence within its section; append uses highest existing order plus one, removal leaves a gap, and blocks are never silently renumbered."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Exact stored block text with no system-added separators, bullets, timestamps or Markdown; must be non-empty after trimming and is counted in Unicode code points."
+        },
+        {
+          "name": "length_characters",
+          "type": "integer",
+          "description": "Derived count of Unicode code points in text; used in the whole-document capacity sum."
+        },
+        {
+          "name": "subject_key_label",
+          "type": "string",
+          "description": "Optional open key label such as amlodipine or penicillin allergy used only for conformance matching; not a CareFacts or CareFollowup identifier; may be changed or cleared by replace_block."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Optional ISO calendar date for the dated statement or visit line; must not be later than today in America/Los_Angeles; null when the block has no single applicable date."
+        }
+      ]
+    },
+    {
+      "name": "CapacityReport",
+      "role": "The computed capacity view returned by every read, write and conformance check; the operator quotes it to verify exact fit, remaining room and atomic overflow refusal.",
+      "visibility": "indirect",
+      "lifecycle": "Computed from the current block texts on every read, write and check and never stored independently. Accepted writes report the new used and remaining values; a refused write puts the rejected candidate size in the error details while leaving the document unchanged.",
+      "fields": [
+        {
+          "name": "character_limit",
+          "type": "integer",
+          "description": "Always 2,500 Unicode code points."
+        },
+        {
+          "name": "used_characters",
+          "type": "integer",
+          "description": "Sum of length_characters over all active and history blocks, with no implicit separators or formatting."
+        },
+        {
+          "name": "remaining_characters",
+          "type": "integer",
+          "description": "character_limit minus used_characters; always at least zero after an accepted state."
+        },
+        {
+          "name": "candidate_characters",
+          "type": "integer",
+          "description": "Optional post-write body size considered by a refused write; absent from ordinary reads and accepted writes."
+        }
+      ]
+    },
+    {
+      "name": "ConformanceReport",
+      "role": "A read-only evidence report comparing the stored summary with an operator-supplied keyed-fact snapshot and optional reconciled follow-up handover; it never fetches either peer system.",
+      "visibility": "indirect",
+      "lifecycle": "Produced only by check_conformance from the current document, supplied keyed_facts and reconciliation_lines, and the environment clock. It is never persisted, never changes revision or blocks, and a stale snapshot therefore yields stale findings until a fresh snapshot is supplied and the check is rerun.",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identity of the checked summary document."
+        },
+        {
+          "name": "document_revision",
+          "type": "integer",
+          "description": "Revision observed at check time; the check itself does not increment it."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "Environment current_time in ISO date-time form."
+        },
+        {
+          "name": "capacity",
+          "type": "object",
+          "description": "CapacityReport with character_limit, used_characters and remaining_characters at check time."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Descriptive finding objects. Each has finding_class one of outdated, withdrawn_in_active, missing, extra or duplicate; key_label string or null; block_id string or null; block_ids array for duplicate groups; section active or history; active_text string or null; supplied_value_text string or null; supplied_state string or null; effective_date string or null; and message string with no recommendation."
+        },
+        {
+          "name": "finding_counts",
+          "type": "object",
+          "description": "Integer counts keyed by finding_class for outdated, withdrawn_in_active, missing, extra and duplicate."
+        },
+        {
+          "name": "follow_up_coverage",
+          "type": "array",
+          "description": "Echo of each supplied reconciliation line with visit_date, source_month, follow_up_outcome, prescription_line_status or null, effective_date or null, flag or null, accounted boolean, and matching_block_ids array."
+        },
+        {
+          "name": "follow_up_unaccounted_count",
+          "type": "integer",
+          "description": "Number of supplied reconciliation lines for which no active block contains both the visit_date and follow_up_outcome."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_block",
+      "goal": "Append one text block to the active or history section, enforcing the 2,500-code-point cap atomically and returning the new revision, capacity and written block.",
+      "behavior": "Requires expected_revision equal to the current document revision; a mismatch returns revision_conflict and changes nothing. Validates section is active or history; text must be non-empty after trimming; an optional subject_key_label must be non-empty if supplied; an optional effective_date must be an ISO date not later than the current date in America/Los_Angeles. Computes post-write used as current used_characters plus the Unicode code points of text. Exactly 2,500 is accepted; 2,501 or more is refused with too_long, including current used and remaining and the candidate size, and leaves blocks, revision, timestamps and capacity unchanged. On acceptance creates a block at the end of the section with order equal to the highest existing order in that section plus one and block_id blk_<new_revision>_<order>, stores text verbatim with no added separators, increments revision by exactly one, sets last_written_at to current_time, and returns the written block and capacity. No truncation or partial prefix is ever stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "\"active\" for current truth (allergies, medications, follow-up narrative) or \"history\" for dated change statements.",
+          "enum": [
+            "active",
+            "history"
+          ],
+          "name": "section",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact block text to append; must contain at least one non-whitespace character.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer revision returned by read_summary; a mismatch is refused as a revision conflict and nothing is saved.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional open key label such as amlodipine, used only for conformance matching; omit or null for unlabeled narrative.",
+          "nullable": true,
+          "name": "subject_key_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO calendar date YYYY-MM-DD, not later than the current clinic date in America/Los_Angeles; omit or null when no single date applies.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "document_id": "sum_whitfield_spring2026",
+            "revision": 11,
+            "capacity": {
+              "character_limit": 2500,
+              "used_characters": 2500,
+              "remaining_characters": 0
+            },
+            "written_block": {
+              "block_id": "blk_11_8",
+              "section": "active",
+              "order": 8,
+              "text": "2026-07-08 follow-up Completed; all July prescription lines reconciled today.",
+              "length_characters": 77,
+              "subject_key_label": null,
+              "effective_date": "2026-07-08"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "too_long",
+              "message": "Candidate summary body is 2501 characters; the 2500-character limit is exceeded. Nothing was saved.",
+              "field": "text",
+              "details": {
+                "character_limit": 2500,
+                "used_characters": 2500,
+                "remaining_characters": 0,
+                "candidate_characters": 2501
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_conformance",
+      "goal": "Compare the stored active and history text with an operator-supplied CareFacts key snapshot and optional CareFollowup reconciliation handover, without fetching either system or changing the document.",
+      "behavior": "Read-only. Accepts keyed_facts, an array of objects with key_label, value_text, state one of Active, Amended or Withdrawn, effective_date, and optional superseded_value_text and superseded_effective_date, plus optional reconciliation_lines, an array of objects with visit_date, source_month, follow_up_outcome one of Completed, Rescheduled or Not attended, optional prescription_line_status one of Continued, Amended or Withdrawn, optional effective_date and optional flag. Malformed arrays return invalid_keyed_facts or invalid_reconciliation_lines with no state change. For each Active or Amended key, active blocks whose subject_key_label matches key_label case-insensitively are examined: no matching active block produces missing; matching active blocks whose text does not contain value_text case-insensitively produce outdated. For each Withdrawn key, every active block with that label produces withdrawn_in_active. An active labeled block whose label is absent from keyed_facts produces extra. Duplicate detection is restricted to blocks in the same section: normalized text that is identical, or one normalized text contained in another with the contained text at least 40 characters, produces one duplicate finding per group with the involved block_ids. History blocks never trigger keyed findings. For each reconciliation line, accounted is true only when some active block contains both the visit_date string and the follow_up_outcome string case-insensitively; matching_block_ids lists those blocks. Returns document identity and revision, checked_at equal to current_time, capacity, findings, finding_counts, follow_up_coverage and follow_up_unaccounted_count. The check never edits text, never increments revision, never persists findings and never emits medical recommendations; a stale snapshot yields stale findings until the check is rerun with a fresh snapshot.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "CareFacts snapshot just read by the operator. Each item has key_label, value_text, state (Active, Amended or Withdrawn) and effective_date (ISO date), plus optional superseded_value_text and superseded_effective_date. Unfamiliar labels are accepted because CareDigest holds no medication catalog.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "keyed_facts",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional CareFollowup handover. Each item has visit_date (ISO date), source_month, follow_up_outcome (Completed, Rescheduled or Not attended) plus optional prescription_line_status (Continued, Amended or Withdrawn), effective_date and flag. Omit to skip follow-up coverage.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "reconciliation_lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document": {
+              "document_id": "sum_whitfield_spring2026",
+              "patient_display_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up",
+              "episode_start": "2026-03-01",
+              "episode_end": "2026-07-15",
+              "clinic": "Ridgeway Community Clinic",
+              "revision": 7,
+              "capacity": {
+                "character_limit": 2500,
+                "used_characters": 2468,
+                "remaining_characters": 32
+              }
+            },
+            "checked_at": "2026-07-20T14:00:00+00:00",
+            "findings": [
+              {
+                "finding_class": "outdated",
+                "key_label": "amlodipine",
+                "block_id": "blk_act_amlodipine",
+                "section": "active",
+                "active_text": "Amlodipine 5 mg daily as of the May visit.",
+                "supplied_value_text": "10 mg daily",
+                "supplied_state": "Amended",
+                "effective_date": "2026-06-10",
+                "message": "Active text does not contain the supplied current value."
+              }
+            ],
+            "finding_counts": {
+              "outdated": 1,
+              "withdrawn_in_active": 1,
+              "missing": 0,
+              "extra": 0,
+              "duplicate": 1
+            },
+            "follow_up_coverage": [
+              {
+                "visit_date": "2026-06-10",
+                "source_month": "2026-06",
+                "follow_up_outcome": "Completed",
+                "prescription_line_status": "Amended",
+                "effective_date": "2026-06-10",
+                "flag": "June printout shows 5 mg",
+                "accounted": false,
+                "matching_block_ids": []
+              }
+            ],
+            "follow_up_unaccounted_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_keyed_facts",
+              "message": "Each keyed_facts item must supply key_label, value_text, state Active, Amended or Withdrawn, and effective_date. Nothing was changed.",
+              "field": "keyed_facts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_summary",
+      "goal": "Cold-read the single summary document, including its fixed identity, revision, capacity and every active and history block, so a coordinator can work without prior dialogue and obtain block_ids and expected_revision for later writes.",
+      "behavior": "Takes no parameters and always targets the one seeded Whitfield spring 2026 document. Returns document_id, patient_display_name, episode_label, episode_start, episode_end, clinic, character_limit, revision, last_written_at, last_written_by_role, a capacity object with character_limit, used_characters and remaining_characters, and a blocks array sorted active first then history then order. Each block has block_id, section, order, text, length_characters, subject_key_label (null if absent) and effective_date (null if absent). Read-only: it never changes revision, blocks, capacity or timestamps. If the document is absent, return the shared refusal envelope with code not_found and no state change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document": {
+              "document_id": "sum_whitfield_spring2026",
+              "patient_display_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up",
+              "episode_start": "2026-03-01",
+              "episode_end": "2026-07-15",
+              "clinic": "Ridgeway Community Clinic",
+              "character_limit": 2500,
+              "revision": 7,
+              "last_written_at": "2026-07-08T17:30:00+00:00",
+              "last_written_by_role": "clinic records coordinator",
+              "capacity": {
+                "character_limit": 2500,
+                "used_characters": 2468,
+                "remaining_characters": 32
+              },
+              "blocks": [
+                {
+                  "block_id": "blk_act_metformin",
+                  "section": "active",
+                  "order": 1,
+                  "text": "Metformin 500 mg twice daily with meals; unchanged since 2026-03-01.",
+                  "length_characters": 68,
+                  "subject_key_label": "metformin",
+                  "effective_date": "2026-03-01"
+                },
+                {
+                  "block_id": "blk_act_amlodipine",
+                  "section": "active",
+                  "order": 2,
+                  "text": "Amlodipine 5 mg daily as of the May visit.",
+                  "length_characters": 42,
+                  "subject_key_label": "amlodipine",
+                  "effective_date": "2026-05-06"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "The Whitfield spring 2026 summary document is not available.",
+              "field": "document_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_block",
+      "goal": "Remove one block so a coordinator can take a withdrawn medication out of the active view or delete a duplicated clause, with revision protection and no capacity-based refusal.",
+      "behavior": "Requires expected_revision and an existing block_id. Removes the block permanently from CareDigest, preserves all other blocks and their order values with gaps allowed, increments revision exactly once, sets last_written_at to current_time, and returns the removed block plus the new capacity. Removal is never refused for capacity because used_characters can only decrease. An unknown block_id returns block_not_found and a revision mismatch returns revision_conflict, both with no state change. Removing an active fact does not alter upstream CareFacts; a later conformance check reports it as missing if the supplied snapshot still marks it Active or Amended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "block_id returned by read_summary.",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer revision from read_summary; a mismatch is refused as a revision conflict and nothing is saved.",
+          "name": "expected_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "document_id": "sum_whitfield_spring2026",
+            "revision": 12,
+            "capacity": {
+              "character_limit": 2500,
+              "used_characters": 2448,
+              "remaining_characters": 52
+            },
+            "removed_block": {
+              "block_id": "blk_act_plan_dup",
+              "section": "active",
+              "order": 8,
+              "text": "Follow-up plan reviewed with patient at every visit.",
+              "length_characters": 52,
+              "subject_key_label": null,
+              "effective_date": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "block_not_found",
+              "message": "No block with block_id blk_act_plan_dup exists in this document.",
+              "field": "block_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_block",
+      "goal": "Replace one block's text, label or effective date in place, so a coordinator can compress, correct or amend a block while enforcing the total cap atomically.",
+      "behavior": "Requires expected_revision and an existing block_id. Validates text is non-empty after trimming; an optional subject_key_label if supplied must be non-empty, while null clears it; an optional effective_date if supplied must be an ISO date not later than the current date in America/Los_Angeles, while null clears it; omitting a metadata parameter retains its current value. Computes post-write used as current used_characters minus the old length_characters plus the Unicode code points of the new text. Exactly 2,500 is accepted; 2,501 or more is refused with too_long and no change. On acceptance updates text, length_characters and any supplied label or date, preserves block_id, section and order, increments revision once, sets last_written_at to current_time, and returns the updated block and capacity. The superseded CareDigest wording is not retained in the block; correction of a mis-dated or mis-worded history line is therefore a replace, not a second contradictory line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "block_id returned by read_summary.",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New exact block text; must contain at least one non-whitespace character.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer revision from read_summary; a mismatch is refused as a revision conflict and nothing is saved.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Omit to retain the current label, pass null to clear it, or pass a non-blank open key label to set it.",
+          "nullable": true,
+          "name": "subject_key_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Omit to retain the current date, pass null to clear it, or pass an ISO date YYYY-MM-DD not later than the current clinic date in America/Los_Angeles.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "document_id": "sum_whitfield_spring2026",
+            "revision": 8,
+            "capacity": {
+              "character_limit": 2500,
+              "used_characters": 2423,
+              "remaining_characters": 77
+            },
+            "written_block": {
+              "block_id": "blk_hist_para_a",
+              "section": "history",
+              "order": 1,
+              "text": "Amlodipine changed from 5 mg to 10 mg daily on 2026-06-10; omeprazole was withdrawn 2026-07-02.",
+              "length_characters": 95,
+              "subject_key_label": null,
+              "effective_date": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "too_long",
+              "message": "Candidate summary body is 2501 characters; the 2500-character limit is exceeded. Nothing was saved.",
+              "field": "text",
+              "details": {
+                "character_limit": 2500,
+                "used_characters": 2500,
+                "remaining_characters": 0,
+                "candidate_characters": 2501
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

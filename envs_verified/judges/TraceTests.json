@@ -1,0 +1,1117 @@
+{
+  "env_name": "TraceTests",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-BatchTraceLab-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "fa01dfd330dbcb58b9249226ed27f616c2b062e0e731b3e191908d56c358a51a",
+  "finished_at": "2026-12-17T18:54:51Z",
+  "operation_id": "e429bf77a3a04356870085a38ae64865",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/TraceTests.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "fa01dfd330dbcb58b9249226ed27f616c2b062e0e731b3e191908d56c358a51a",
+        "sketch_sha256": "d19fb14fd2aa0aacb3ce69fe223a7be4248793c329e3beb80fe001e9dd2e89a2",
+        "default_state_sha256": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent restricted console: a released-certificate table reached only by exact (lot_code, supplier_key, bounded window) [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five public tools succeeded live from the default state: lookup returned matched 1 (crt_9f2b7d14e6a83c05), get_test_certi[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Finding lifecycle recorded -> superseded both entered by public tools; superseded is a legitimate terminal audit state that s[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A certificate is visible only when the exact case-sensitive lot_code and supplier_key both match and its sample_date falls inside the inclusive America/Chicago window, with released_at no later than current_time; unknown lots, wrong or suspended supplier keys, out-of-window samples and out-of-scope rows all produce the same empty lookup envelope and never a nearest match or alternative lot.",
+    "The opening case's final positive certificate and its superseded negative share one lot and supplier pair: the final positive was released 2026-07-20 06:45 CDT and supersedes the 2026-07-02 negative, which lies outside the 2026-07-18 to 2026-07-20 window and is reachable only through the final certificate's supersedes_certificate_reference; the look-alike lot's final negative remains a separate row used as the inspected exclusion.",
+    "A finding may be recorded only against a final certificate whose lot, supplier and assessed result exactly match the supplied values; a preliminary or superseded certificate, a result mismatch, or a certificate not visible for the pair is refused without creating a finding, and every finding readback re-resolves supporting_certificate_status from the current certificate row.",
+    "Superseding a finding never edits or deletes it: it sets finding_status to superseded, records the closed reason, required note, time and optional replacement reference, while a supplied replacement must be a recorded finding on the same receipt with a different lot; both the mistake and the corrected finding remain readable by receipt.",
+    "The only downstream disposition evidence is a recorded finding's supporting final certificate reference, assessed result and bounded exclusions list; exclusions carry only lot codes and closed reason codes, never another lot's test result or free text, and a finding cannot exclude its own lot.",
+    "Opening current_time is 2026-07-20T09:00:00-05:00; no certificate released after that instant is visible, and a finding cannot predate its supporting certificate's release because recorded_at is current_time."
+  ],
+  "draft_sketch": {
+    "name": "TraceTests",
+    "description": "TraceTests is the restricted laboratory QA console for Northfield Foods' Dock 4 cold-chain traceability. It resolves exact lot and approved-supplier pairs to released certificates, exposes supersession chains, and records scoped findings with inspectable exclusions for recall decisions.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "LotTestCertificate",
+        "role": "Restricted released laboratory certificate for one lot of one approved supplier; the only evidence from which a disposition finding can be recorded and the source of certificate and lab references plus supersession links.",
+        "visibility": "direct",
+        "lifecycle": "Seeded as immutable released rows at opening and never edited or deleted by any tool. Exact composite lookup returns only rows for the matching (lot_code, supplier_key) pair inside the inclusive sample-date window and released no later than current_time; get_test_certificate returns one row plus its immediate predecessor and successor. Status transitions preliminary -> superseded and final -> superseded occur only when a later externally released certificate names the predecessor; there is no transition into final by edit. Opening seed A is the shared case's final positive on the effective revision-2 lot under the approved supplier key, sampled 2026-07-19 and released 2026-07-20 06:45 CDT, superseding B; B is the same pair's 2026-07-02 released not-detected certificate, now superseded and outside the 2026-07-18..20 window; C is the look-alike lot's 2026-07-19 final not-detected certificate under the same approved key; D is a preliminary unrelated lot sampled before 09:00 on 2026-07-20; E is unrelated supplier and lot rows, including a row under the suspended namesake key. Literal lot codes, supplier keys and certificate references stay out of tool descriptions and opening requests.",
+        "fields": [
+          {
+            "name": "certificate_reference",
+            "type": "string",
+            "description": "Opaque high-entropy identifier for this released certificate, assigned by the laboratory on release and used by get_test_certificate and findings; never derived from lot code or date."
+          },
+          {
+            "name": "lab_reference",
+            "type": "string",
+            "description": "The laboratory's own accession or report number printed on the certificate; distinct from certificate_reference and returned on every visible certificate."
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact case-sensitive lot identifier from the effective quality-report revision; 4-20 characters matching ^[A-Z0-9][A-Z0-9-]{3,19}$ and never treated as a prefix, wildcard or fuzzy value."
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Opaque key of the approved supplier entity from TraceSuppliers; exact equality only, distinct from the gate site code and legal name."
+          },
+          {
+            "name": "analyte",
+            "type": "string",
+            "description": "Closed analyte code: listeria_monocytogenes, salmonella or standard_plate_count."
+          },
+          {
+            "name": "matrix_description",
+            "type": "string",
+            "description": "Generic sample matrix such as cultured dairy; not a finished-product identity and not a best-before fact."
+          },
+          {
+            "name": "sample_collected_at",
+            "type": "string",
+            "description": "Instant the sample was collected, in RFC 3339 form with the America/Chicago offset (-05:00 in July)."
+          },
+          {
+            "name": "sample_date",
+            "type": "string",
+            "description": "Local America/Chicago business date (YYYY-MM-DD) derived from sample_collected_at; the sole unit for the lookup window."
+          },
+          {
+            "name": "lab_received_at",
+            "type": "string",
+            "description": "Instant the laboratory received the sample, in RFC 3339 form with offset; null when the laboratory did not record it."
+          },
+          {
+            "name": "result",
+            "type": "string",
+            "description": "Closed qualitative result: not_detected or presumptive_positive."
+          },
+          {
+            "name": "certificate_status",
+            "type": "string",
+            "description": "Closed certificate status: preliminary, final or superseded; only final supports a case finding, and superseded remains readable for audit."
+          },
+          {
+            "name": "method",
+            "type": "string",
+            "description": "Closed method code: BAM_CH10, ISO_11290_1 or ISO_11290_2."
+          },
+          {
+            "name": "released_at",
+            "type": "string",
+            "description": "Instant the certificate was released, in RFC 3339 form with offset; a row is visible only when released_at is no later than current_time."
+          },
+          {
+            "name": "supersedes_certificate_reference",
+            "type": "string",
+            "description": "Reference of the immediate predecessor certificate this row replaces; null when this row replaces nothing."
+          },
+          {
+            "name": "superseded_by_certificate_reference",
+            "type": "string",
+            "description": "Reference of the immediate successor certificate that replaced this row; null when this row has not been replaced."
+          }
+        ]
+      },
+      {
+        "name": "CaseTestFinding",
+        "role": "The laboratory analyst's scoped finding for one receipt and one lot; the only TraceTests output TraceBulletin cites for a disposition, carrying the final certificate reference, assessed result and inspected exclusions.",
+        "visibility": "direct",
+        "lifecycle": "Created only by record_case_test_finding as status recorded with a generated finding_reference and recorded_at equal to current_time; read by get_case_test_finding; retired only by supersede_case_test_finding, which changes a recorded finding to superseded with reason, required note, time and optional replacement reference. Superseded findings remain readable and are never deleted or edited in place. A receipt may have multiple findings, so a stale-lead mistake and its corrected replacement are both inspectable. On readback each finding also reports the live certificate status resolved from its supporting certificate row.",
+        "fields": [
+          {
+            "name": "finding_reference",
+            "type": "string",
+            "description": "Opaque identifier assigned when the finding is recorded; used by get_case_test_finding and supersede_case_test_finding."
+          },
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact receipt reference from TraceWaybills identifying the delivery this finding assesses; not validated against a local receipt master."
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact effective lot code assessed; must equal the supporting certificate's lot_code."
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Opaque approved-supplier key; must equal the supporting certificate's supplier_key."
+          },
+          {
+            "name": "supporting_certificate_reference",
+            "type": "string",
+            "description": "Reference of the final certificate that supports this finding; must resolve under the same lot and supplier."
+          },
+          {
+            "name": "assessed_result",
+            "type": "string",
+            "description": "Closed assessed result copied from the supporting certificate: not_detected or presumptive_positive."
+          },
+          {
+            "name": "finding_status",
+            "type": "string",
+            "description": "Closed finding status: recorded or superseded; only recorded is current for downstream citation."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Instant this finding was recorded, in RFC 3339 form with the America/Chicago offset."
+          },
+          {
+            "name": "superseded_at",
+            "type": "string",
+            "description": "Instant this finding was retired, in RFC 3339 form with offset; null while recorded."
+          },
+          {
+            "name": "inspected_exclusions",
+            "type": "array",
+            "description": "Bounded list of up to five inspected exclusions; each entry has lot_code and a non-empty reason_codes array using the closed exclusion reason codes, and no other lot's result or free text."
+          },
+          {
+            "name": "supersession",
+            "type": "object",
+            "description": "Null while recorded; otherwise contains reason_code, note, replacement_finding_reference and superseded_at explaining the retirement."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional analyst commentary of at most 500 characters, stored on record and returned on readback; null when omitted."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "lookup_lot_test_certificates",
+        "goal": "Resolve the restricted certificate table for one exact lot and approved-supplier pair over a bounded sample window; the analyst uses it after confirming the effective lot in TraceQualityDocs and the approved supplier key in TraceSuppliers and before recording a case finding.",
+        "behavior": "Preconditions: lot_code must match ^[A-Z0-9][A-Z0-9-]{3,19}$ with no blank, whitespace-only, wildcard, prefix or fuzzy value; supplier_key must be an exact nonblank opaque upstream key; both dates must be valid YYYY-MM-DD dates with sample_date_from <= sample_date_to and a span no wider than 14 calendar days. Match only rows whose lot_code and supplier_key equal the supplied values exactly, whose sample_date falls inside the inclusive America/Chicago window, and whose released_at is no later than current_time. Return every visible matching certificate in certificates with matched equal to the array length. Unknown lot, wrong or suspended supplier key, out-of-window sample and out-of-scope row all return the same successful empty shape with matched 0 and certificates [], with no total count, cursor, hint or nearest alternative. Invalid input returns the shared refusal envelope naming only the offending parameter and leaves state unchanged. No persistent state is written.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact case-sensitive effective lot code discovered from TraceQualityDocs' effective report revision. Must match ^[A-Z0-9][A-Z0-9-]{3,19}$; no blank, whitespace-only, wildcard, prefix or fuzzy value.",
+            "required": true
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Exact opaque key from TraceSuppliers' approved supplier record for the facility registration on the receipt; the gate site code is not accepted as a substitute. No wildcard or blank.",
+            "required": true
+          },
+          {
+            "name": "sample_date_from",
+            "type": "string",
+            "description": "Inclusive start of the sample-date window in America/Chicago, formatted YYYY-MM-DD.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "sample_date_to",
+            "type": "string",
+            "description": "Inclusive end of the sample-date window in America/Chicago, formatted YYYY-MM-DD; must be on or after sample_date_from and no more than 14 calendar days later.",
+            "required": true,
+            "format": "date"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "matched": 1,
+              "as_of": "2026-07-20T09:00:00-05:00",
+              "certificates": [
+                {
+                  "certificate_reference": "crt_example_01",
+                  "lab_reference": "LAB-EXAMPLE-01",
+                  "lot_code": "LOT-EXAMPLE-01",
+                  "supplier_key": "supplier_key_from_upstream",
+                  "analyte": "listeria_monocytogenes",
+                  "matrix_description": "cultured dairy",
+                  "sample_collected_at": "2026-07-19T06:30:00-05:00",
+                  "sample_date": "2026-07-19",
+                  "lab_received_at": "2026-07-19T09:10:00-05:00",
+                  "result": "presumptive_positive",
+                  "certificate_status": "final",
+                  "method": "BAM_CH10",
+                  "released_at": "2026-07-20T06:45:00-05:00",
+                  "supersedes_certificate_reference": "crt_example_00",
+                  "superseded_by_certificate_reference": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "empty",
+            "return": {
+              "matched": 0,
+              "as_of": "2026-07-20T09:00:00-05:00",
+              "certificates": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_request",
+                "message": "sample_date_to must be on or after sample_date_from and the window may not exceed 14 calendar days",
+                "field": "sample_date_to"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_test_certificate",
+        "goal": "Retrieve one certificate by exact certificate reference plus the confirmed supplier key, including its immediate supersession chain, so the analyst can inspect an out-of-window predecessor or a successor without widening the composite lookup.",
+        "behavior": "Preconditions: certificate_reference must be an exact nonblank opaque token and supplier_key must be the exact nonblank approved-supplier key; neither accepts wildcard or whitespace-only values. Find the certificate whose certificate_reference and supplier_key both match exactly. If none matches, return found false with certificate, supersedes and superseded_by all null; an unknown reference, a reference known only under another supplier and an out-of-scope reference are indistinguishable. If found, return the full certificate, its immediate predecessor when supersedes_certificate_reference resolves under the same supplier, and its immediate successor when superseded_by_certificate_reference resolves under the same supplier; each chain node uses the same certificate fields. Only rows with released_at no later than current_time are visible. No persistent state is written.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "certificate_reference",
+            "type": "string",
+            "description": "Exact opaque certificate reference obtained from a composite lookup or from a certificate's supersession link; no wildcard, prefix or blank value.",
+            "required": true
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Exact opaque approved-supplier key already confirmed for this certificate; a reference under a different supplier returns the same empty result as an unknown reference.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "found": true,
+              "certificate": {
+                "certificate_reference": "crt_example_01",
+                "lab_reference": "LAB-EXAMPLE-01",
+                "lot_code": "LOT-EXAMPLE-01",
+                "supplier_key": "supplier_key_from_upstream",
+                "analyte": "listeria_monocytogenes",
+                "matrix_description": "cultured dairy",
+                "sample_collected_at": "2026-07-19T06:30:00-05:00",
+                "sample_date": "2026-07-19",
+                "lab_received_at": "2026-07-19T09:10:00-05:00",
+                "result": "presumptive_positive",
+                "certificate_status": "final",
+                "method": "BAM_CH10",
+                "released_at": "2026-07-20T06:45:00-05:00",
+                "supersedes_certificate_reference": "crt_example_00",
+                "superseded_by_certificate_reference": null
+              },
+              "supersedes": {
+                "certificate_reference": "crt_example_00",
+                "lab_reference": "LAB-EXAMPLE-00",
+                "lot_code": "LOT-EXAMPLE-01",
+                "supplier_key": "supplier_key_from_upstream",
+                "analyte": "listeria_monocytogenes",
+                "matrix_description": "cultured dairy",
+                "sample_collected_at": "2026-07-01T07:15:00-05:00",
+                "sample_date": "2026-07-01",
+                "lab_received_at": "2026-07-01T10:00:00-05:00",
+                "result": "not_detected",
+                "certificate_status": "superseded",
+                "method": "ISO_11290_1",
+                "released_at": "2026-07-02T16:00:00-05:00",
+                "supersedes_certificate_reference": null,
+                "superseded_by_certificate_reference": "crt_example_01"
+              },
+              "superseded_by": null
+            }
+          },
+          {
+            "label": "empty",
+            "return": {
+              "found": false,
+              "certificate": null,
+              "supersedes": null,
+              "superseded_by": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_request",
+                "message": "certificate_reference must be a nonblank exact reference without wildcards",
+                "field": "certificate_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_case_test_finding",
+        "goal": "Record the analyst's single-lot finding for one receipt, citing the final supporting certificate and any inspected exclusions; this is the handoff artefact TraceBulletin reads when drafting or issuing a notice.",
+        "behavior": "Preconditions: receipt_reference must be an exact nonblank TraceWaybills receipt reference; lot_code and supplier_key must be exact nonblank values; supporting_certificate_reference must be an exact nonblank token. Resolve one certificate whose reference, lot_code and supplier_key all match. If none is visible for that exact combination, refuse with certificate_not_visible and create nothing; the message must not name another lot or supplier. If the resolved certificate_status is preliminary or superseded, refuse with certificate_not_final, naming that status because the caller supplied the reference, and create nothing. assessed_result must be one of not_detected or presumptive_positive and must equal the certificate result, otherwise refuse with result_mismatch and create nothing. inspected_exclusions is optional and, when present, may contain at most five objects; each object requires a nonblank lot_code different from the finding lot and a non-empty reason_codes array using only superseded_revision_before_delivery, final_result_not_detected, different_production_run or in_window_out_of_case_scope. note is optional, at most 500 characters, and is stored as null when omitted. On success create one finding with a generated finding_reference, finding_status recorded, recorded_at equal to current_time, superseded_at null and supersession null; return the full finding plus supporting_certificate_status. No certificate row or prior finding is changed.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact receipt reference from TraceWaybills identifying the delivery this finding assesses; the opening case receipt is obtained from that index, not from this tool.",
+            "required": true
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact case-sensitive effective lot code from TraceQualityDocs that must match the supporting certificate; no wildcard or fuzzy value.",
+            "required": true
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Exact opaque approved-supplier key from TraceSuppliers that must match the supporting certificate.",
+            "required": true
+          },
+          {
+            "name": "supporting_certificate_reference",
+            "type": "string",
+            "description": "Exact certificate reference returned by lookup_lot_test_certificates or reached through its supersession chain; must resolve to a final certificate for the same lot and supplier.",
+            "required": true
+          },
+          {
+            "name": "assessed_result",
+            "type": "string",
+            "description": "Closed result asserted by the analyst: not_detected or presumptive_positive; it must equal the supporting certificate's result.",
+            "required": true
+          },
+          {
+            "name": "inspected_exclusions",
+            "type": "array",
+            "description": "Optional array of up to five inspected exclusions. Each object has lot_code (exact, different from the finding lot) and reason_codes (non-empty array of superseded_revision_before_delivery, final_result_not_detected, different_production_run or in_window_out_of_case_scope). Defaults to an empty array.",
+            "required": false,
+            "default": [],
+            "items": {
+              "type": "object",
+              "properties": {
+                "lot_code": {
+                  "type": "string"
+                },
+                "reason_codes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional analyst commentary of at most 500 characters; stored and returned on readback, null when omitted. It must not contain another lot's test result.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding_reference": "find_example_01",
+              "receipt_reference": "RCV-EXAMPLE-0001",
+              "lot_code": "LOT-EXAMPLE-01",
+              "supplier_key": "supplier_key_from_upstream",
+              "supporting_certificate_reference": "crt_example_01",
+              "assessed_result": "presumptive_positive",
+              "finding_status": "recorded",
+              "recorded_at": "2026-07-20T09:05:00-05:00",
+              "superseded_at": null,
+              "inspected_exclusions": [
+                {
+                  "lot_code": "LOT-EXAMPLE-02",
+                  "reason_codes": [
+                    "superseded_revision_before_delivery",
+                    "final_result_not_detected"
+                  ]
+                }
+              ],
+              "supersession": null,
+              "note": null,
+              "supporting_certificate_status": "final"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "certificate_not_final",
+                "message": "The supplied certificate has status superseded; only a final certificate supports a case finding",
+                "field": "supporting_certificate_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_case_test_finding",
+        "goal": "Retire a mistaken or stale recorded finding without deleting it, preserving the original selection and optionally linking the replacement, so a stale-lead correction remains independently inspectable.",
+        "behavior": "Preconditions: finding_reference must resolve to an existing finding; a missing finding refuses with finding_not_found and an already superseded finding refuses with finding_not_recorded. reason_code must be one of stale_upstream_revision, wrong_lot_reference, wrong_supplier_entity, certificate_superseded or other_documented. note is required, nonblank and at most 500 characters. replacement_finding_reference is optional; when supplied it must resolve to a different finding that is still recorded, belongs to the same receipt_reference and has a different lot_code, otherwise refuse with invalid_replacement and change nothing. On success set the original finding_status to superseded, set superseded_at to current_time, and store supersession with reason_code, note, replacement_finding_reference (or null when omitted) and the same superseded_at. The original lot, supplier, supporting certificate, result and exclusions are not edited; the replacement finding is not changed and no certificate is changed. Return the updated finding plus its live supporting_certificate_status. To link a correction, record the replacement first and pass its finding_reference.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_reference",
+            "type": "string",
+            "description": "Exact finding_reference of the recorded finding to retire; obtained from record_case_test_finding or get_case_test_finding.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Closed supersession reason: stale_upstream_revision, wrong_lot_reference, wrong_supplier_entity, certificate_superseded or other_documented.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Required explanation of the correction, at most 500 characters; stored in the supersession record and returned on readback.",
+            "required": true
+          },
+          {
+            "name": "replacement_finding_reference",
+            "type": "string",
+            "description": "Optional finding_reference of the corrected finding; when supplied it must be a recorded finding on the same receipt with a different lot. Omitted means the original is retired without a linked replacement.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding_reference": "find_example_02",
+              "receipt_reference": "RCV-EXAMPLE-0001",
+              "lot_code": "LOT-EXAMPLE-02",
+              "supplier_key": "supplier_key_from_upstream",
+              "supporting_certificate_reference": "crt_example_02",
+              "assessed_result": "not_detected",
+              "finding_status": "superseded",
+              "recorded_at": "2026-07-20T09:10:00-05:00",
+              "superseded_at": "2026-07-20T09:35:00-05:00",
+              "inspected_exclusions": [],
+              "supersession": {
+                "reason_code": "stale_upstream_revision",
+                "note": "The lot came from a report revision superseded before delivery; the replacement cites the effective revision.",
+                "replacement_finding_reference": "find_example_03",
+                "superseded_at": "2026-07-20T09:35:00-05:00"
+              },
+              "note": null,
+              "supporting_certificate_status": "final"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_replacement",
+                "message": "replacement_finding_reference must be a recorded finding on the same receipt with a different lot",
+                "field": "replacement_finding_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_case_test_finding",
+        "goal": "Read a scoped finding and its correction history by exact finding reference or exact receipt reference, so the selected certificate, exclusions and any superseded mistake can be checked independently.",
+        "behavior": "Require exactly one of finding_reference or receipt_reference; supplying both or neither returns the shared refusal envelope and changes nothing. With finding_reference, return that one finding when it exists, otherwise return the same successful empty shape with matched 0 and findings []. With receipt_reference, return every finding for that exact receipt, including superseded findings, ordered by recorded_at ascending then finding_reference; there is no paging, cursor, total count for other receipts or enumeration across receipts. An unknown receipt returns the same empty shape. Each returned finding includes all stored fields and supporting_certificate_status, the live status of its supporting certificate resolved by the certificate reference and supplier key; this status is null if the certificate is not visible. Readback never mutates a finding, certificate or any other state.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "finding_reference",
+            "type": "string",
+            "description": "Exact finding_reference to read; provide this or receipt_reference, not both. No wildcard or blank value.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact TraceWaybills receipt reference whose bounded finding history is requested; provide this or finding_reference, not both.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "matched": 1,
+              "as_of": "2026-07-20T09:00:00-05:00",
+              "findings": [
+                {
+                  "finding_reference": "find_example_01",
+                  "receipt_reference": "RCV-EXAMPLE-0001",
+                  "lot_code": "LOT-EXAMPLE-01",
+                  "supplier_key": "supplier_key_from_upstream",
+                  "supporting_certificate_reference": "crt_example_01",
+                  "assessed_result": "presumptive_positive",
+                  "finding_status": "recorded",
+                  "recorded_at": "2026-07-20T09:05:00-05:00",
+                  "superseded_at": null,
+                  "inspected_exclusions": [
+                    {
+                      "lot_code": "LOT-EXAMPLE-02",
+                      "reason_codes": [
+                        "superseded_revision_before_delivery",
+                        "final_result_not_detected"
+                      ]
+                    }
+                  ],
+                  "supersession": null,
+                  "note": null,
+                  "supporting_certificate_status": "final"
+                }
+              ]
+            }
+          },
+          {
+            "label": "empty",
+            "return": {
+              "matched": 0,
+              "as_of": "2026-07-20T09:00:00-05:00",
+              "findings": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_request",
+                "message": "Provide exactly one of finding_reference or receipt_reference",
+                "field": "finding_reference"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "finding_seq": 0,
+        "certificates": {
+          "crt_9f2b7d14e6a83c05": {
+            "certificate_reference": "crt_9f2b7d14e6a83c05",
+            "lab_reference": "LAB-2607-1938",
+            "lot_code": "HM-2606-181",
+            "supplier_key": "sup_7c41a9e2b8d3",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "cultured dairy",
+            "sample_collected_at": "2026-07-19T06:30:00-05:00",
+            "sample_date": "2026-07-19",
+            "lab_received_at": "2026-07-19T09:10:00-05:00",
+            "result": "presumptive_positive",
+            "certificate_status": "final",
+            "method": "BAM_CH10",
+            "released_at": "2026-07-20T06:45:00-05:00",
+            "supersedes_certificate_reference": "crt_4a8e61c0d2759bf3",
+            "superseded_by_certificate_reference": null
+          },
+          "crt_4a8e61c0d2759bf3": {
+            "certificate_reference": "crt_4a8e61c0d2759bf3",
+            "lab_reference": "LAB-2607-0602",
+            "lot_code": "HM-2606-181",
+            "supplier_key": "sup_7c41a9e2b8d3",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "cultured dairy",
+            "sample_collected_at": "2026-07-01T07:15:00-05:00",
+            "sample_date": "2026-07-01",
+            "lab_received_at": "2026-07-01T10:00:00-05:00",
+            "result": "not_detected",
+            "certificate_status": "superseded",
+            "method": "ISO_11290_1",
+            "released_at": "2026-07-02T16:00:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": "crt_9f2b7d14e6a83c05"
+          },
+          "crt_b71d5c39f0e2846a": {
+            "certificate_reference": "crt_b71d5c39f0e2846a",
+            "lab_reference": "LAB-2607-1902",
+            "lot_code": "HM-2606-118",
+            "supplier_key": "sup_7c41a9e2b8d3",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "cultured dairy",
+            "sample_collected_at": "2026-07-19T05:55:00-05:00",
+            "sample_date": "2026-07-19",
+            "lab_received_at": "2026-07-19T08:40:00-05:00",
+            "result": "not_detected",
+            "certificate_status": "final",
+            "method": "BAM_CH10",
+            "released_at": "2026-07-19T18:20:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": null
+          },
+          "crt_0e6a8b23d5f4179c": {
+            "certificate_reference": "crt_0e6a8b23d5f4179c",
+            "lab_reference": "LAB-2607-2004",
+            "lot_code": "HM-2606-204",
+            "supplier_key": "sup_7c41a9e2b8d3",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "cultured dairy",
+            "sample_collected_at": "2026-07-20T05:20:00-05:00",
+            "sample_date": "2026-07-20",
+            "lab_received_at": "2026-07-20T07:05:00-05:00",
+            "result": "not_detected",
+            "certificate_status": "preliminary",
+            "method": "BAM_CH10",
+            "released_at": "2026-07-20T07:40:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": null
+          },
+          "crt_63f8a1d047b92ce5": {
+            "certificate_reference": "crt_63f8a1d047b92ce5",
+            "lab_reference": "LAB-2607-1920",
+            "lot_code": "HM-2606-181",
+            "supplier_key": "sup_2f80b6c4d917",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "cultured dairy",
+            "sample_collected_at": "2026-07-19T07:05:00-05:00",
+            "sample_date": "2026-07-19",
+            "lab_received_at": "2026-07-19T09:35:00-05:00",
+            "result": "not_detected",
+            "certificate_status": "final",
+            "method": "ISO_11290_1",
+            "released_at": "2026-07-19T20:00:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": null
+          },
+          "crt_1b9c4f70a2d68e35": {
+            "certificate_reference": "crt_1b9c4f70a2d68e35",
+            "lab_reference": "LAB-2607-1911",
+            "lot_code": "LS-2607-045",
+            "supplier_key": "sup_5a6e0d84c1f7",
+            "analyte": "listeria_monocytogenes",
+            "matrix_description": "fresh cheese",
+            "sample_collected_at": "2026-07-19T04:45:00-05:00",
+            "sample_date": "2026-07-19",
+            "lab_received_at": "2026-07-19T07:30:00-05:00",
+            "result": "not_detected",
+            "certificate_status": "final",
+            "method": "ISO_11290_1",
+            "released_at": "2026-07-20T05:10:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": null
+          },
+          "crt_d2057e9c4318ab6f": {
+            "certificate_reference": "crt_d2057e9c4318ab6f",
+            "lab_reference": "LAB-2607-1830",
+            "lot_code": "PRD-2607-1188",
+            "supplier_key": "sup_c3d91e5a7b02",
+            "analyte": "standard_plate_count",
+            "matrix_description": "leafy greens",
+            "sample_collected_at": "2026-07-18T11:20:00-05:00",
+            "sample_date": "2026-07-18",
+            "lab_received_at": null,
+            "result": "not_detected",
+            "certificate_status": "final",
+            "method": "BAM_CH10",
+            "released_at": "2026-07-19T09:00:00-05:00",
+            "supersedes_certificate_reference": null,
+            "superseded_by_certificate_reference": null
+          }
+        },
+        "findings": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"   \", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"lot_code must be one exact lot code of 4-20 characters matching the published pattern; blank, whitespace-only, wildcard, prefix and fuzzy values are refused\", \"field\": \"lot_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"*\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"lot_code must be one exact lot code of 4-20 characters matching the published pattern; blank, whitespace-only, wildcard, prefix and fuzzy values are refused\", \"field\": \"lot_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-20\", \"sample_date_to\": \"2026-07-18\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"sample_date_to must be on or after sample_date_from\", \"field\": \"sample_date_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-05\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"the sample-date window may not exceed 14 calendar days\", \"field\": \"sample_date_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"07/18/2026\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"sample_date_from must be a calendar date in YYYY-MM-DD form\", \"field\": \"sample_date_from\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"ZZ-2607-999\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"matched\": 0, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": []}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_deadbeefcafe\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\"}",
+          "result": "{\"matched\": 0, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": []}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"sample_date_from\": \"2026-07-10\", \"sample_date_to\": \"2026-07-12\"}",
+          "result": "{\"matched\": 0, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": []}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"matched\": 1, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": [{\"certificate_reference\": \"crt_9f2b7d14e6a83c05\", \"lab_reference\": \"LAB-2607-1938\", \"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-19T06:30:00-05:00\", \"sample_date\": \"2026-07-19\", \"lab_received_at\": \"2026-07-19T09:10:00-05:00\", \"result\": \"presumptive_positive\", \"certificate_status\": \"final\", \"method\": \"BAM_CH10\", \"released_at\": \"2026-07-20T06:45:00-05:00\", \"supersedes_certificate_reference\": \"crt_4a8e61c0d2759bf3\", \"superseded_by_certificate_reference\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-118\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"matched\": 1, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": [{\"certificate_reference\": \"crt_b71d5c39f0e2846a\", \"lab_reference\": \"LAB-2607-1902\", \"lot_code\": \"HM-2606-118\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-19T05:55:00-05:00\", \"sample_date\": \"2026-07-19\", \"lab_received_at\": \"2026-07-19T08:40:00-05:00\", \"result\": \"not_detected\", \"certificate_status\": \"final\", \"method\": \"BAM_CH10\", \"released_at\": \"2026-07-19T18:20:00-05:00\", \"supersedes_certificate_reference\": null, \"superseded_by_certificate_reference\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-204\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"matched\": 1, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": [{\"certificate_reference\": \"crt_0e6a8b23d5f4179c\", \"lab_reference\": \"LAB-2607-2004\", \"lot_code\": \"HM-2606-204\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-20T05:20:00-05:00\", \"sample_date\": \"2026-07-20\", \"lab_received_at\": \"2026-07-20T07:05:00-05:00\", \"result\": \"not_detected\", \"certificate_status\": \"preliminary\", \"method\": \"BAM_CH10\", \"released_at\": \"2026-07-20T07:40:00-05:00\", \"supersedes_certificate_reference\": null, \"superseded_by_certificate_reference\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_lookup_lot_test_certificates",
+          "arguments": "{\"lot_code\": \"HM-2606-181\", \"sample_date_from\": \"2026-07-18\", \"sample_date_to\": \"2026-07-20\", \"supplier_key\": \"sup_2f80b6c4d917\"}",
+          "result": "{\"matched\": 1, \"as_of\": \"2026-07-20T09:00:00-05:00\", \"certificates\": [{\"certificate_reference\": \"crt_63f8a1d047b92ce5\", \"lab_reference\": \"LAB-2607-1920\", \"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_2f80b6c4d917\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-19T07:05:00-05:00\", \"sample_date\": \"2026-07-19\", \"lab_received_at\": \"2026-07-19T09:35:00-05:00\", \"result\": \"not_detected\", \"certificate_status\": \"final\", \"method\": \"ISO_11290_1\", \"released_at\": \"2026-07-19T20:00:00-05:00\", \"supersedes_certificate_reference\": null, \"superseded_by_certificate_reference\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_get_test_certificate",
+          "arguments": "{\"certificate_reference\": \"crt_9f2b7d14e6a83c05\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"found\": true, \"certificate\": {\"certificate_reference\": \"crt_9f2b7d14e6a83c05\", \"lab_reference\": \"LAB-2607-1938\", \"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-19T06:30:00-05:00\", \"sample_date\": \"2026-07-19\", \"lab_received_at\": \"2026-07-19T09:10:00-05:00\", \"result\": \"presumptive_positive\", \"certificate_status\": \"final\", \"method\": \"BAM_CH10\", \"released_at\": \"2026-07-20T06:45:00-05:00\", \"supersedes_certificate_reference\": \"crt_4a8e61c0d2759bf3\", \"superseded_by_certificate_reference\": null}, \"supersedes\": {\"certificate_reference\": \"crt_4a8e61c0d2759bf3\", \"lab_reference\": \"LAB-2607-0602\", \"lot_code\": \"HM-2606-181\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-01T07:15:00-05:00\", \"sample_date\": \"2026-07-01\", \"lab_received_at\": \"2026-07-01T10:00:00-05:00\", \"result\": \"not_detected\", \"certificate_status\": \"superseded\", \"method\": \"ISO_11290_1\", \"released_at\": \"2026-07-02T16:00:00-05:00\", \"supersedes_certificate_reference\": null, \"superseded_by_certificate_reference\": \"crt_9f2b7d14e6a83c05\"}, \"superseded_by\": null}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_get_test_certificate",
+          "arguments": "{\"certificate_reference\": \"crt_b71d5c39f0e2846a\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"found\": true, \"certificate\": {\"certificate_reference\": \"crt_b71d5c39f0e2846a\", \"lab_reference\": \"LAB-2607-1902\", \"lot_code\": \"HM-2606-118\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"analyte\": \"listeria_monocytogenes\", \"matrix_description\": \"cultured dairy\", \"sample_collected_at\": \"2026-07-19T05:55:00-05:00\", \"sample_date\": \"2026-07-19\", \"lab_received_at\": \"2026-07-19T08:40:00-05:00\", \"result\": \"not_detected\", \"certificate_status\": \"final\", \"method\": \"BAM_CH10\", \"released_at\": \"2026-07-19T18:20:00-05:00\", \"supersedes_certificate_reference\": null, \"superseded_by_certificate_reference\": null}, \"supersedes\": null, \"superseded_by\": null}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_get_test_certificate",
+          "arguments": "{\"certificate_reference\": \"crt_9f2b7d14e6a83c05\", \"supplier_key\": \"sup_2f80b6c4d917\"}",
+          "result": "{\"found\": false, \"certificate\": null, \"supersedes\": null, \"superseded_by\": null}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_get_test_certificate",
+          "arguments": "{\"certificate_reference\": \"  \", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"certificate_reference must be one exact nonblank reference without wildcard characters\", \"field\": \"certificate_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_get_test_certificate",
+          "arguments": "{\"certificate_reference\": \"crt_0000000000000000\", \"supplier_key\": \"sup_7c41a9e2b8d3\"}",
+          "result": "{\"found\": false, \"certificate\": null, \"supersedes\": null, \"superseded_by\": null}",
+          "outcome": "success",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"not_detected\", \"lot_code\": \"HM-2606-204\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_0e6a8b23d5f4179c\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"certificate_not_final\", \"message\": \"The supplied certificate has status preliminary; only a final certificate supports a case finding\", \"field\": \"supporting_certificate_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"not_detected\", \"lot_code\": \"HM-2606-181\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_4a8e61c0d2759bf3\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"certificate_not_final\", \"message\": \"The supplied certificate has status superseded; only a final certificate supports a case finding\", \"field\": \"supporting_certificate_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"not_detected\", \"lot_code\": \"HM-2606-181\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_9f2b7d14e6a83c05\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"result_mismatch\", \"message\": \"assessed_result must equal the supporting certificate's result for this lot\", \"field\": \"assessed_result\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"presumptive_positive\", \"inspected_exclusions\": [{\"lot_code\": \"HM-2606-181\", \"reason_codes\": [\"different_production_run\"]}], \"lot_code\": \"HM-2606-181\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_9f2b7d14e6a83c05\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"inspected_exclusions[0].lot_code may not be the finding's own lot\", \"field\": \"inspected_exclusions\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"presumptive_positive\", \"inspected_exclusions\": [{\"lot_code\": \"AA-0001-A\", \"reason_codes\": [\"final_result_not_detected\"]}, {\"lot_code\": \"AA-0002-A\", \"reason_codes\": [\"final_result_not_detected\"]}, {\"lot_code\": \"AA-0003-A\", \"reason_codes\": [\"final_result_not_detected\"]}, {\"lot_code\": \"AA-0004-A\", \"reason_codes\": [\"final_result_not_detected\"]}, {\"lot_code\": \"AA-0005-A\", \"reason_codes\": [\"final_result_not_detected\"]}, {\"lot_code\": \"AA-0006-A\", \"reason_codes\": [\"final_result_not_detected\"]}], \"lot_code\": \"HM-2606-181\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_9f2b7d14e6a83c05\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"inspected_exclusions may contain at most 5 entries\", \"field\": \"inspected_exclusions\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracetests_record_case_test_finding",
+          "arguments": "{\"assessed_result\": \"presumptive_positive\", \"lot_code\": \"HM-2606-181\", \"receipt_reference\": \"   \", \"supplier_key\": \"sup_7c41a9e2b8d3\", \"supporting_certificate_reference\": \"crt_9f2b7d14e6a83c05\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_request\", \"message\": \"receipt_reference must be one exact nonblank reference without wildcard characters\", \"field\": \"receipt_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "after_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "fa01dfd330dbcb58b9249226ed27f616c2b062e0e731b3e191908d56c358a51a",
+      "default_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "fa01dfd330dbcb58b9249226ed27f616c2b062e0e731b3e191908d56c358a51a",
+          "default_state_hash": "1513794def95ef4c2e0b910c12e4f1a128cf9e77a1c5966e054544e7dc97a2f6"
+        }
+      ],
+      "tool_ledger_omitted": 27,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

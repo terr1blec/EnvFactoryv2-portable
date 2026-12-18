@@ -1,0 +1,412 @@
+{
+  "name": "ProbeMinutes",
+  "description": "ProbeMinutes is the read-only Reimbursement Review Committee minutes system used by the City of Larkspur Office of Internal Audit. The governance clerk resolves an exact committee name and Denver-local meeting date, reads approved items and attendance, and returns the filed packet title plus exact nested folder pointer used by ProbeFiles.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Committee",
+      "role": "Static published municipal body used to convert the exact committee name named in the confidential tip into the stable committee_code required to resolve a meeting.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data only; read by resolve_committee and consumed by resolve_meeting. Never created, updated, listed, or searched here. Seeded committees are RRC (Reimbursement Review Committee), AUD (Audit Committee), PARC (Parks & Recreation Advisory Board), FAC (Financial Advisory Committee), and TPC (Transportation Policy Committee).",
+      "fields": [
+        {
+          "name": "committee_code",
+          "type": "string",
+          "description": "Stable short committee key used by resolve_meeting; seeded values are RRC, AUD, PARC, FAC and TPC."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Canonical published committee name used for exact, case-sensitive matching, such as Reimbursement Review Committee."
+        },
+        {
+          "name": "clerk_name",
+          "type": "string",
+          "description": "Governance clerk printed name for the body."
+        },
+        {
+          "name": "meeting_cadence",
+          "type": "string",
+          "description": "Published meeting cadence, such as monthly, 3rd Thursday."
+        }
+      ]
+    },
+    {
+      "name": "Meeting",
+      "role": "One convened committee session; provides the stable meeting_reference, publication gate, and revision metadata consumed by item and attendance reads.",
+      "visibility": "direct",
+      "lifecycle": "Seeded opening records; resolve_meeting returns headers, while list_meeting_items, read_minutes_item and read_meeting_attendance consume meeting_reference. APPROVED minutes serve items and attendance; DRAFT is header-only and refuses those reads. External republication may increment minutes_revision and reset minutes_approved_on while keeping meeting_reference and item_number stable. Seeded opening state at 2026-07-20T14:00:00Z is RRC-2026-06-18 REGULAR APPROVED approved 2026-07-02 revision 1; RRC-2026-05-21 REGULAR APPROVED approved 2026-06-04 revision 1; RRC-2026-07-16 REGULAR DRAFT revision 1; PARC-2026-06-18 REGULAR APPROVED approved 2026-06-30 revision 1; AUD-2026-07-09 SPECIAL APPROVED approved 2026-07-14 revision 1. Reads are stable and there is no write path; a post-finding re-read must return the same approved header, revision, item and attendance values.",
+      "fields": [
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Exact stable local identifier derived from committee code and meeting date, with a session discriminator when more than one session exists, e.g. CODE-YYYY-MM-DD or CODE-YYYY-MM-DD-2; stable across republication."
+        },
+        {
+          "name": "committee_code",
+          "type": "string",
+          "description": "Committee that convened the session; must match a seeded Committee committee_code."
+        },
+        {
+          "name": "meeting_date",
+          "type": "string",
+          "description": "Calendar date in America/Denver in ISO YYYY-MM-DD form; no UTC conversion is performed."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Printed local start time in America/Denver as 24-hour HH:MM."
+        },
+        {
+          "name": "session_type",
+          "type": "string",
+          "description": "Closed set: REGULAR or SPECIAL."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Printed meeting location."
+        },
+        {
+          "name": "minutes_status",
+          "type": "string",
+          "description": "Closed set: DRAFT or APPROVED. Only APPROVED allows item and attendance reads."
+        },
+        {
+          "name": "minutes_approved_on",
+          "type": "string",
+          "description": "ISO YYYY-MM-DD date the current minutes revision was approved; null while minutes_status is DRAFT."
+        },
+        {
+          "name": "minutes_revision",
+          "type": "integer",
+          "description": "Integer at least 1; increments only when the committee corrects and republishes the same meeting's minutes."
+        },
+        {
+          "name": "item_count",
+          "type": "integer",
+          "description": "Number of readable minutes items in the current revision; 0 while DRAFT."
+        }
+      ]
+    },
+    {
+      "name": "MinutesItem",
+      "role": "One numbered line of approved minutes; the travel-exception line carries the printed exception context and the sole attachment-family pointer into ProbeFiles.",
+      "visibility": "direct",
+      "lifecycle": "Seeded approved minutes items; list_meeting_items returns summaries and read_minutes_item returns the full item. Item numbers stay stable across external republication; corrected text is reflected on the same item_number with the meeting's incremented minutes_revision. DRAFT items are inaccessible. The target RRC-2026-06-18 item 4 records a Spring Utility Leadership Conference travel exception for J. Alvarez (Public Works), travel 2026-05-19 to 2026-05-22, action RECEIVED_AND_FILED, and one pointer to Spring Conference Exception Packet at Audit Evidence/2026/June/Reimbursement Review Committee/2026-06-18; it contains no staff ID, voucher reference, amount, file version or tip source.",
+      "fields": [
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Exact meeting identifier to which this printed item belongs."
+        },
+        {
+          "name": "item_number",
+          "type": "integer",
+          "description": "Printed minutes item number, unique within the meeting; not an agenda sequence."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short printed subject line of the item."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Closed set: RECEIVED_AND_FILED, APPROVED, APPROVED_AS_AMENDED, REFERRED, TABLED, NO_ACTION."
+        },
+        {
+          "name": "discussion_text",
+          "type": "string",
+          "description": "Prose record of what was said or decided; may contain printed names and departments only, never staff IDs, voucher data, amounts, file versions or tip-source data."
+        },
+        {
+          "name": "motion",
+          "type": "object",
+          "description": "Nullable object with mover (string printed name), seconder (string printed name), ayes (integer), nays (integer) and abstentions (integer); null when no motion was recorded."
+        },
+        {
+          "name": "exception_detail",
+          "type": "object",
+          "description": "Nullable travel-exception object with traveler_printed_name (string as printed), printed_affiliation (department only), event_name (string), travel_start_date (ISO YYYY-MM-DD) and travel_end_date (ISO YYYY-MM-DD); null for ordinary items."
+        },
+        {
+          "name": "attachment_pointers",
+          "type": "array",
+          "description": "Ordered pointer objects, each with attachment_title (exact filed document-family title), folder_path (array of exact display segments root first), media_type (string) and declared_pages (integer or null). Version-agnostic: no file ID, CURRENT/SUPERSEDED state, content, staff ID, voucher reference or amount."
+        }
+      ]
+    },
+    {
+      "name": "AttendanceEntry",
+      "role": "A person recorded as present at a meeting; corroborates printed department context and exposes namesake decoys without resolving employee identity.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for approved meetings and read only through read_meeting_attendance after an exact meeting_reference. Printed names are display labels, never identity keys; there is no attendee search or cross-meeting name query. RRC-2026-06-18 lists J. Alvarez with affiliation Public Works as staff present; PARC-2026-06-18 lists J. Alvarez with affiliation Parks & Recreation as the same-date namesake decoy. No employee number, email or staff ID is stored.",
+      "fields": [
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Exact meeting identifier for this attendance entry."
+        },
+        {
+          "name": "printed_name",
+          "type": "string",
+          "description": "Name exactly as printed in the minutes, which may be an initial form such as J. Alvarez; not an identity key."
+        },
+        {
+          "name": "printed_affiliation",
+          "type": "string",
+          "description": "Printed department, body or citizen role, such as Public Works or Parks & Recreation."
+        },
+        {
+          "name": "attendance_role",
+          "type": "string",
+          "description": "Closed set: COMMITTEE_MEMBER, STAFF_PRESENT, PRESENTER, CLERK, LEGAL_COUNSEL."
+        },
+        {
+          "name": "presence",
+          "type": "string",
+          "description": "Closed set: PRESENT, ABSENT, EXCUSED."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_meeting_items",
+      "goal": "List ordered minutes-item summaries for one approved meeting so the analyst can locate the travel-exception item without reading full text or searching across meetings.",
+      "behavior": "Requires an exact meeting_reference returned by resolve_meeting. A blank or wildcard meeting_reference is VALIDATION_ERROR before lookup; an unknown reference is NOT_FOUND; a DRAFT meeting is NOT_YET_APPROVED and reveals no item titles. An APPROVED meeting returns meeting_reference, minutes_revision and items sorted by item_number, each summary having item_number, title, action and has_attachment. The list is bounded to that one meeting, is never paginated and never combines another meeting. No title search or cross-meeting query is accepted. No state changes; refusals use the shared envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable reference returned by resolve_meeting, for example RRC-2026-06-18; blank and wildcard values are refused.",
+          "name": "meeting_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "ABC-2026-01-15",
+            "minutes_revision": 1,
+            "items": [
+              {
+                "item_number": 4,
+                "title": "Travel exception - Example Conference",
+                "action": "RECEIVED_AND_FILED",
+                "has_attachment": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_meeting_attendance",
+      "goal": "Read the printed attendance of one approved meeting so the analyst can corroborate printed department context and see namesake decoys without resolving employee identity.",
+      "behavior": "Requires an exact meeting_reference returned by resolve_meeting. A blank or wildcard reference is VALIDATION_ERROR; a DRAFT meeting is NOT_YET_APPROVED; an unknown reference is NOT_FOUND. An APPROVED meeting returns meeting_reference, minutes_revision and attendance in printed order, each entry having printed_name, printed_affiliation, attendance_role and presence. There is no attendee-name parameter, no cross-meeting attendance search and no staff ID, email or employee number in the response. No state changes; refusals use the shared envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable reference returned by resolve_meeting for an APPROVED meeting; blank and wildcard values are refused.",
+          "name": "meeting_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "ABC-2026-01-15",
+            "minutes_revision": 1,
+            "attendance": [
+              {
+                "printed_name": "J. Example",
+                "printed_affiliation": "Public Works",
+                "attendance_role": "STAFF_PRESENT",
+                "presence": "PRESENT"
+              },
+              {
+                "printed_name": "R. Chair",
+                "printed_affiliation": "Committee",
+                "attendance_role": "COMMITTEE_MEMBER",
+                "presence": "PRESENT"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_minutes_item",
+      "goal": "Read one full approved minutes item, including the travel-exception detail and the exact version-agnostic attachment pointer that the records custodian resolves in ProbeFiles.",
+      "behavior": "Requires the exact meeting_reference returned by resolve_meeting and an integer item_number printed in that meeting. A blank or wildcard meeting_reference is VALIDATION_ERROR; a DRAFT meeting is NOT_YET_APPROVED; an unknown meeting or item_number is NOT_FOUND. An APPROVED meeting returns meeting_reference, minutes_revision, item_number, title, action, discussion_text, motion, exception_detail and attachment_pointers. motion is null when no motion was recorded; exception_detail is null for ordinary items, otherwise it carries traveler_printed_name, printed_affiliation, event_name, travel_start_date and travel_end_date as copied from the printed record, with dates in YYYY-MM-DD and no recomputation. attachment_pointers is ordered; each pointer has attachment_title, folder_path as exact display segments root first, media_type and declared_pages (integer or null). Pointers never contain file IDs, CURRENT/SUPERSEDED state, file content, staff IDs, voucher references, amounts or tip-source data. No title search is offered, and no state changes; refusals use the shared envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable reference returned by resolve_meeting for an APPROVED meeting.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Printed minutes item number unique within that meeting (an integer, not an agenda sequence or a title).",
+          "name": "item_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "ABC-2026-01-15",
+            "minutes_revision": 1,
+            "item_number": 4,
+            "title": "Travel exception - Example Conference",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The committee received the exception request and filed the supporting packet.",
+            "motion": {
+              "mover": "Chair A. Person",
+              "seconder": "B. Person",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 1
+            },
+            "exception_detail": {
+              "traveler_printed_name": "J. Example",
+              "printed_affiliation": "Public Works",
+              "event_name": "Example Conference",
+              "travel_start_date": "2026-01-10",
+              "travel_end_date": "2026-01-13"
+            },
+            "attachment_pointers": [
+              {
+                "attachment_title": "Example Conference Exception Packet",
+                "folder_path": [
+                  "Audit Evidence",
+                  "2026",
+                  "January",
+                  "Example Committee",
+                  "2026-01-15"
+                ],
+                "media_type": "application/pdf",
+                "declared_pages": 12
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_committee",
+      "goal": "Resolve the exact published committee name from the confidential tip to the stable committee_code required by resolve_meeting; this is the only discovery operation and it never lists committees.",
+      "behavior": "Accepts only a non-empty exact canonical display name, matched case-sensitively with no trimming or wildcard interpretation. A blank or whitespace-only name, or any value containing *, %, or _, is refused with VALIDATION_ERROR; an exact-match miss is refused with NOT_FOUND and a neutral message that lists no candidate committees or codes. On success returns committee_code, display_name, clerk_name and meeting_cadence. This is a pure read and changes no state. Refusals use the shared envelope {success:false,error:{code,message,field}}.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Canonical published committee name, case-sensitive and matched exactly with no trimming.",
+          "name": "committee_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "committee_code": "ABC",
+            "display_name": "Canonical Published Committee Name",
+            "clerk_name": "Clerk Name",
+            "meeting_cadence": "monthly, 3rd Thursday"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No committee matches the supplied canonical name.",
+              "field": "committee_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_meeting",
+      "goal": "Resolve one committee meeting from the committee_code returned by resolve_committee and the Denver-local ISO meeting date, returning the stable meeting_reference and publication state used by the item and attendance reads; multiple same-day sessions are returned for explicit selection.",
+      "behavior": "Requires committee_code to match a seeded Committee and meeting_date in strict YYYY-MM-DD form interpreted as an America/Denver calendar date with no UTC conversion. Blank, wildcard, non-ISO or impossible dates are VALIDATION_ERROR; an unknown code or committee/date pair is NOT_FOUND with no candidate references. Omit meeting_reference when the pair has one session: the response has requires_selection false and a meeting object. If two or more sessions exist, omit meeting_reference and the response has requires_selection true plus a sessions array of {meeting_reference,session_type,start_time,location}; re-issue with one returned meeting_reference and the same code/date to receive that header. A meeting_reference that does not belong to the supplied pair is NOT_FOUND. A DRAFT meeting is returned successfully as a header with minutes_status DRAFT, minutes_approved_on null and item_count 0, but grants no item or attendance access. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable code returned by resolve_committee, exact match only (for example RRC).",
+          "name": "committee_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Meeting calendar date in YYYY-MM-DD form, America/Denver.",
+          "format": "date",
+          "name": "meeting_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact session reference taken from a prior requires_selection true response; must belong to the supplied code and date.",
+          "nullable": true,
+          "name": "meeting_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requires_selection": false,
+            "meeting": {
+              "meeting_reference": "ABC-2026-01-15",
+              "committee_code": "ABC",
+              "meeting_date": "2026-01-15",
+              "start_time": "18:00",
+              "session_type": "REGULAR",
+              "location": "Municipal Complex, Room 1",
+              "minutes_status": "APPROVED",
+              "minutes_approved_on": "2026-02-01",
+              "minutes_revision": 1,
+              "item_count": 8
+            }
+          }
+        },
+        {
+          "label": "session_selection",
+          "return": {
+            "requires_selection": true,
+            "sessions": [
+              {
+                "meeting_reference": "ABC-2026-01-15",
+                "session_type": "REGULAR",
+                "start_time": "18:00",
+                "location": "Municipal Complex, Room 1"
+              },
+              {
+                "meeting_reference": "ABC-2026-01-15-2",
+                "session_type": "SPECIAL",
+                "start_time": "09:00",
+                "location": "Municipal Complex, Room 2"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

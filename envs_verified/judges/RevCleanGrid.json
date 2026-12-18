@@ -1,0 +1,1263 @@
+{
+  "env_name": "RevCleanGrid",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-RevenueRevOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "6a947306bae2a4c465d43196aae7fd99fdf3da9de0e6965f09b566ba34334199",
+  "finished_at": "2026-12-17T18:24:20Z",
+  "operation_id": "c38ba22f21174fa9aacabd94a3a67532",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/RevCleanGrid.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "6a947306bae2a4c465d43196aae7fd99fdf3da9de0e6965f09b566ba34334199",
+        "sketch_sha256": "17651759748a9cf0f9d6cbc47b9349bac2e5c71960e5f4c99af56d635da34ae4",
+        "default_state_sha256": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single seeded workbook 1RevCleanGridJuly2026, one 'Review' GRID tab (60x12, frozen row 1), five distinct tools (list_sheets, [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools succeeded live: list_sheets returned the id/tab/bounds; read_range succeeded on A1:J9, H:J, A20:L25 (values om[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way paths were exercised and recovered: wrong-row write WR-0001 (H3:J3) was undone by clear_range WR-0003 an[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A syntactically valid in-bounds write or clear always commits verbatim and returns 200 with transport counts only — into CR-02 Pending, CR-03 Cancelled, the CR-04 same-name decoy, a single cell like H2 without note or date, or with blank/unknown values — so business correctness is established solely by reading the written rectangle back alongside the neighbouring rows A1:J9.",
+    "The write log is append-only and keeps every accepted write and clear including a wrongly targeted one, so recovery is clear_range on a rectangle that was blank at opening (or re-writing a populated row's opening values, such as CR-06 Verified) followed by write_range on the correct rectangle, and the original wrong write is never deleted, rewritten or hidden by the later corrective entry.",
+    "CR-01 is selected by matching the plain-text cells C2/D2 against the ACC-10482 / CON-7781 references obtained from RevContacts; the grid never resolves, validates or fuzzy-matches account, contact or quote references, so a row whose C/D cells differ is not the target even when its company or person name is identical.",
+    "Reads trim trailing blank rows and columns and omit values entirely for a wholly empty range, so a partial decision write of H2 leaves I2/J2 absent from a compact read while a blank interior cell returns \"\"; verification dates are operator-supplied RAW text and the grid never stamps, derives or expires any row from the clock."
+  ],
+  "draft_sketch": {
+    "name": "RevCleanGrid",
+    "description": "Duplicate-review worksheet for Harborline Software's revenue operations: a Sheets-style two-dimensional grid where the data steward reads arbitrary A1 ranges, writes exact verification cells for the Cobalt Ridge renewal case, clears ranges for recovery, and reads back persisted cells plus an append-only write log that proves what actually changed.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Spreadsheet",
+        "role": "Owns the single seeded duplicate-review workbook that every range tool addresses; it carries the workbook identity and Chicago time zone that make A1 reads and writes unambiguous.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once before the opening instant and never created, renamed or deleted through any tool; read by list_sheets and referenced through spreadsheet_id in read_range, write_range, clear_range and read_write_log.",
+        "fields": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Local workbook identifier \"1RevCleanGridJuly2026\"; obtained from list_sheets and required by every range and log tool. It is not a RevenueRevOps business reference — ACC, CON and Q values live only as plain text cells in the grid."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "\"Duplicate Review — July 2026 Renewals\"; display title returned by list_sheets and never changed."
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "description": "\"en_US\"; fixed workbook locale with no formatting layer behind it."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "\"America/Chicago\"; declared workbook zone matching the shared Chicago opening state. No cell value is derived from the clock."
+          }
+        ]
+      },
+      {
+        "name": "Sheet",
+        "role": "The GRID tab holding the review block; supplies the tab title and addressable bounds the operator needs to build legal A1 ranges.",
+        "visibility": "direct",
+        "lifecycle": "Seeded as the only tab and read through list_sheets; its title prefixes every range (Review!A1:J9) and its bounds cap legal ranges; no tool adds, renames, freezes differently or resizes it.",
+        "fields": [
+          {
+            "name": "sheet_id",
+            "type": "integer",
+            "description": "Internal tab identifier 0; returned by list_sheets only and not accepted as input elsewhere."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "\"Review\"; the legal A1 tab name that must prefix every range string, else the read or write is refused."
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "description": "0; tab position in the sheet collection."
+          },
+          {
+            "name": "sheet_type",
+            "type": "string",
+            "description": "\"GRID\"; values-only worksheet — no formulas, charts, named ranges or protected ranges."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "60; last addressable row. Ranges past row 60 are refused as out of bounds."
+          },
+          {
+            "name": "column_count",
+            "type": "integer",
+            "description": "12 (columns A–L); last addressable column. Column L is inside the grid but empty at opening."
+          },
+          {
+            "name": "frozen_row_count",
+            "type": "integer",
+            "description": "1; header row A1:J1 is frozen for display only and remains writable like any other cell."
+          }
+        ]
+      },
+      {
+        "name": "CellGrid",
+        "role": "The persisted worksheet content itself — the seeded review block plus every operator write and clear — observable only through rectangular range reads.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at opening with the header row and rows 2–9 (A1:J9); mutated in place by write_range and emptied by clear_range; no tool derives, reclassifies, corrects, timestamps or expires a cell; observed through read_range and audited through read_write_log.",
+        "fields": [
+          {
+            "name": "cells",
+            "type": "object",
+            "description": "Sparse map from cell coordinate (row, column) to a scalar string, number or boolean; an absent coordinate is a truly empty cell. Seeded A1:J1 header = Row ID, Review Status, Account ID, Contact ID, Legacy Account ID, Match Email, Match Basis, Verified By, Verification Note, Verification Date. Row 2 CR-01 Eligible / ACC-10482 / CON-7781 / ACC-09117 / dana.whitfield@cobaltridgelogistics.com / exact email match; legacy duplicate account, with H2:J2 empty. Row 3 CR-02 Pending / ACC-10482 / CON-7784 / ACC-09117 / elliot.park@cobaltridgelogistics.com / same-account contact; consent outstanding. Row 4 CR-03 Cancelled / ACC-10483 / CON-7790. Row 5 CR-04 Decoy / ACC-10489 / CON-7782 / d.whitfield@cobaltridgegroup.com. Row 6 CR-05 Eligible / ACC-10355 / CON-7610. Row 7 CR-06 Verified / ACC-10510 / CON-7803 with H7 J. Alvarez, I7 CRM identity checked, J7 2026-07-14. Row 8 CR-07 Pending / ACC-10288 / CON-7551. Row 9 CR-08 Cancelled / ACC-10608 / CON-7820. Rows 10–60 are empty. Written values are stored verbatim and never validated for status vocabulary, row identity, approval or consent."
+          }
+        ]
+      },
+      {
+        "name": "WriteLogEntry",
+        "role": "Append-only evidence that a write or clear was accepted, independent of whether it targeted the right row; supplies ordering and the exact payload for the recovery audit.",
+        "visibility": "direct",
+        "lifecycle": "Created only by write_range and clear_range, one entry per accepted request in ascending sequence; never updated, reordered or deleted; read by read_write_log. The log is empty at the opening instant 2026-07-20T14:00:00Z.",
+        "fields": [
+          {
+            "name": "write_id",
+            "type": "string",
+            "description": "\"WR-0001\", \"WR-0002\", … assigned in append order."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "1-based append order; strictly increasing, so a wrong-row write always precedes any corrective write."
+          },
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook the accepted request addressed."
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "Canonical A1 range actually written or cleared, e.g. Review!H3:J3."
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "ROWS or COLUMNS as supplied (default ROWS), recording the orientation of values."
+          },
+          {
+            "name": "value_input_option",
+            "type": "string",
+            "description": "RAW or USER_ENTERED as supplied (default RAW); storage is verbatim under either mode."
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "Exact 2-D values persisted, in the supplied orientation; null for a clear_range entry."
+          },
+          {
+            "name": "updated_cells",
+            "type": "integer",
+            "description": "Area of the canonical range in cells; transport metadata only, never proof that the right row was edited."
+          },
+          {
+            "name": "cleared",
+            "type": "boolean",
+            "description": "true for a clear_range request, false for a write_range request."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "\"Priya Raman\"; the signed-in data steward. No acting-as parameter exists."
+          },
+          {
+            "name": "written_at",
+            "type": "string",
+            "description": "ISO-8601 UTC timestamp copied from the environment current_time when the request was accepted (2026-07-20T14:00:00Z at opening)."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_sheets",
+        "goal": "Discover the workbook identifier, tab title and grid bounds the operator needs before addressing any A1 range, and confirm the single Review tab that holds the CR-01 through CR-08 review block.",
+        "behavior": "Returns the one seeded spreadsheet with its properties and sheet collection. It takes no input, changes no state and has no refusal path. The returned spreadsheetId is the value every other tool requires; the returned tab title (Review) plus gridProperties.rowCount/columnCount bound legal ranges, and the sheet is never created, renamed or resized by a tool.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1RevCleanGridJuly2026",
+              "properties": {
+                "title": "Duplicate Review — July 2026 Renewals",
+                "locale": "en_US",
+                "timeZone": "America/Chicago"
+              },
+              "sheets": [
+                {
+                  "sheetId": 0,
+                  "title": "Review",
+                  "index": 0,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 60,
+                    "columnCount": 12,
+                    "frozenRowCount": 1
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_range",
+        "goal": "Read any rectangular A1 block so the operator can locate CR-01 through its ACC-10482 / CON-7781 cells, inspect the pending, cancelled, decoy and unrelated rows, and independently verify what a write or clear actually changed.",
+        "behavior": "Parses range as an A1 reference optionally prefixed by the tab title (Review!H2:J2). Single cells, blocks, whole columns (Review!H:J) and whole rows are accepted; open-ended references expand to the sheet bounds of 60 rows × 12 columns. Returns range in canonical expanded A1 form, majorDimension, and values as a 2-D array of scalars, with trailing all-blank rows and columns omitted and interior blank cells returned as \"\"; a wholly empty requested range omits values entirely. Nothing about Review Status, row identity, business field completeness, approval or consent is evaluated. An unparsable range returns 400 INVALID_ARGUMENT, an unknown spreadsheetId or tab title 404 NOT_FOUND, and a range outside the grid 400 OUT_OF_RANGE; refusals change no state.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook identifier returned by list_sheets; \"1RevCleanGridJuly2026\" for the seeded workbook.",
+            "required": true
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "A1 range including the tab title, e.g. \"Review!A1:J9\", \"Review!H2:J2\" or \"Review!H:J\".",
+            "required": true
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "Orientation of the returned values: \"ROWS\" (default) returns one inner array per row; \"COLUMNS\" returns one inner array per column.",
+            "required": false,
+            "default": "ROWS"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "Review!C2:D2",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "ACC-10482",
+                  "CON-7781"
+                ]
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unable to parse range: Review!A1:",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "write_range",
+        "goal": "Persist the steward's exact verification cells for the selected review row — or any other rectangle the operator names — so the cleanup decision becomes readable evidence for the CRM update, the quote reconciliation and the channel handoff.",
+        "behavior": "Overwrites every cell in range with values verbatim, in the supplied orientation, and returns transport counts only. Accepts writes into any existing row — CR-02 Pending, CR-03 Cancelled, the CR-04 same-name decoy, the already-Verified CR-06 row, or a blank row below the block — plus partial decision writes (H2 alone, name without note or date), blank strings, and unrecognised status text. It never redirects a write, never fuzzy-matches company or person names, and never fills missing business fields. Structural checks only: the range must parse and name an existing tab, must lie inside 60 rows × 12 columns, and values must be a rectangular 2-D array whose dimensions match the canonical range (ragged arrays are refused). On acceptance the cells and one append-only write-log entry (cleared=false) commit, and the response echoes updatedRange, updatedRows, updatedColumns, updatedCells — identical counts for a correct and a wrong row. Refusals return 400 INVALID_ARGUMENT for a bad range or a dimension mismatch, 404 NOT_FOUND for an unknown spreadsheet or tab, and 400 OUT_OF_RANGE beyond the grid, writing no cell and appending no log entry.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook identifier from list_sheets.",
+            "required": true
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "A1 target rectangle including the tab title, e.g. \"Review!H2:J2\" for the CR-01 decision cells or \"Review!H3:J3\" for the CR-02 row.",
+            "required": true
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "2-D array of scalars (string, number or boolean) to store verbatim, oriented by major_dimension; row count and column count must match the canonical range. Empty strings are accepted as ordinary blank writes.",
+            "required": true
+          },
+          {
+            "name": "value_input_option",
+            "type": "string",
+            "description": "\"RAW\" (default) stores scalars verbatim so an ISO date such as 2026-07-20 stays text; \"USER_ENTERED\" is also accepted and stores scalars verbatim too, because this values-only worksheet has no parsing or number-format layer.",
+            "required": false,
+            "default": "RAW"
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "Orientation of values: \"ROWS\" (default) reads one inner array per row; \"COLUMNS\" reads one inner array per column.",
+            "required": false,
+            "default": "ROWS"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1RevCleanGridJuly2026",
+              "updatedRange": "Review!H2:J2",
+              "updatedRows": 1,
+              "updatedColumns": 3,
+              "updatedCells": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Requested writing within range [Review!H2:J2], but got 2 rows and 3 columns of data.",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "clear_range",
+        "goal": "Restore a wrongly written rectangle to truly empty cells during recovery, without touching any other row, while preserving the original wrong write in the append-only log.",
+        "behavior": "Empties every cell in the canonical range so the cells become absent rather than empty strings, which keeps compact reads identical to the opening shape. Returns spreadsheetId and clearedRange. It does not restore previous content and does not check whether the target was blank at opening, so clearing a populated row such as CR-06 Verified destroys that row's evidence and is visible only through read_range. Appends one write-log entry with cleared=true and values null. Uses the same structural refusals as write_range — 400 INVALID_ARGUMENT for an unparsable range or unknown tab syntax, 404 NOT_FOUND for an unknown spreadsheet or tab title, 400 OUT_OF_RANGE beyond the grid — and on refusal clears nothing and appends no entry.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook identifier from list_sheets.",
+            "required": true
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "A1 rectangle to empty, including the tab title, e.g. \"Review!H3:J3\" to restore the wrongly edited CR-02 cells or \"Review!H2:J2\" to start the CR-01 write over.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1RevCleanGridJuly2026",
+              "clearedRange": "Review!H3:J3"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Range Review!A61:J61 exceeds grid bounds (60 rows × 12 columns).",
+                "status": "OUT_OF_RANGE"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_write_log",
+        "goal": "Show the ordered evidence of every accepted write and clear — including a wrongly targeted one — so the operator can audit recovery and prove which rows were touched, independently of the 200 responses.",
+        "behavior": "Returns spreadsheetId and entries sorted by ascending sequence, each carrying writeId, sequence, range, majorDimension, valueInputOption, values (null for a clear), updatedCells, cleared, actor (\"Priya Raman\") and writtenAt taken from the environment clock. The log is empty at opening and is never modified, truncated or reordered by any tool, so a wrong-row write stays visible after the corrective write. An unknown spreadsheetId returns 404 NOT_FOUND; there is no parameter that filters or deletes history.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook identifier from list_sheets; only the accepted writes and clears for this workbook are returned.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1RevCleanGridJuly2026",
+              "entries": [
+                {
+                  "writeId": "WR-0001",
+                  "sequence": 1,
+                  "range": "Review!H3:J3",
+                  "majorDimension": "ROWS",
+                  "valueInputOption": "RAW",
+                  "values": [
+                    [
+                      "Priya Raman",
+                      "CRM identity checked: ACC-10482 / CON-7781",
+                      "2026-07-20"
+                    ]
+                  ],
+                  "updatedCells": 3,
+                  "cleared": false,
+                  "actor": "Priya Raman",
+                  "writtenAt": "2026-07-20T14:12:03Z"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "spreadsheets": {
+          "1RevCleanGridJuly2026": {
+            "spreadsheet_id": "1RevCleanGridJuly2026",
+            "title": "Duplicate Review — July 2026 Renewals",
+            "locale": "en_US",
+            "time_zone": "America/Chicago"
+          }
+        },
+        "sheets": {
+          "Review": {
+            "title": "Review",
+            "sheet_id": 0,
+            "index": 0,
+            "sheet_type": "GRID",
+            "row_count": 60,
+            "column_count": 12,
+            "frozen_row_count": 1,
+            "spreadsheet_id": "1RevCleanGridJuly2026"
+          }
+        },
+        "cells": {
+          "Review!R1C1": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 1,
+            "value": "Row ID"
+          },
+          "Review!R1C2": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 2,
+            "value": "Review Status"
+          },
+          "Review!R1C3": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 3,
+            "value": "Account ID"
+          },
+          "Review!R1C4": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 4,
+            "value": "Contact ID"
+          },
+          "Review!R1C5": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 5,
+            "value": "Legacy Account ID"
+          },
+          "Review!R1C6": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 6,
+            "value": "Match Email"
+          },
+          "Review!R1C7": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 7,
+            "value": "Match Basis"
+          },
+          "Review!R1C8": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 8,
+            "value": "Verified By"
+          },
+          "Review!R1C9": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 9,
+            "value": "Verification Note"
+          },
+          "Review!R1C10": {
+            "sheet": "Review",
+            "row": 1,
+            "column": 10,
+            "value": "Verification Date"
+          },
+          "Review!R2C1": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 1,
+            "value": "CR-01"
+          },
+          "Review!R2C2": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 2,
+            "value": "Eligible"
+          },
+          "Review!R2C3": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 3,
+            "value": "ACC-10482"
+          },
+          "Review!R2C4": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 4,
+            "value": "CON-7781"
+          },
+          "Review!R2C5": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 5,
+            "value": "ACC-09117"
+          },
+          "Review!R2C6": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 6,
+            "value": "dana.whitfield@cobaltridgelogistics.com"
+          },
+          "Review!R2C7": {
+            "sheet": "Review",
+            "row": 2,
+            "column": 7,
+            "value": "exact email match; legacy duplicate account"
+          },
+          "Review!R3C1": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 1,
+            "value": "CR-02"
+          },
+          "Review!R3C2": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 2,
+            "value": "Pending"
+          },
+          "Review!R3C3": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 3,
+            "value": "ACC-10482"
+          },
+          "Review!R3C4": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 4,
+            "value": "CON-7784"
+          },
+          "Review!R3C5": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 5,
+            "value": "ACC-09117"
+          },
+          "Review!R3C6": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 6,
+            "value": "elliot.park@cobaltridgelogistics.com"
+          },
+          "Review!R3C7": {
+            "sheet": "Review",
+            "row": 3,
+            "column": 7,
+            "value": "same-account contact; consent outstanding"
+          },
+          "Review!R4C1": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 1,
+            "value": "CR-03"
+          },
+          "Review!R4C2": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 2,
+            "value": "Cancelled"
+          },
+          "Review!R4C3": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 3,
+            "value": "ACC-10483"
+          },
+          "Review!R4C4": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 4,
+            "value": "CON-7790"
+          },
+          "Review!R4C5": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 5,
+            "value": "ACC-09882"
+          },
+          "Review!R4C6": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 6,
+            "value": "r.iyer@cobaltridgeconsulting.com"
+          },
+          "Review!R4C7": {
+            "sheet": "Review",
+            "row": 4,
+            "column": 7,
+            "value": "duplicate cancelled by steward"
+          },
+          "Review!R5C1": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 1,
+            "value": "CR-04"
+          },
+          "Review!R5C2": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 2,
+            "value": "Decoy"
+          },
+          "Review!R5C3": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 3,
+            "value": "ACC-10489"
+          },
+          "Review!R5C4": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 4,
+            "value": "CON-7782"
+          },
+          "Review!R5C5": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 5,
+            "value": "ACC-09118"
+          },
+          "Review!R5C6": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 6,
+            "value": "d.whitfield@cobaltridgegroup.com"
+          },
+          "Review!R5C7": {
+            "sheet": "Review",
+            "row": 5,
+            "column": 7,
+            "value": "same person name; different company domain"
+          },
+          "Review!R6C1": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 1,
+            "value": "CR-05"
+          },
+          "Review!R6C2": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 2,
+            "value": "Eligible"
+          },
+          "Review!R6C3": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 3,
+            "value": "ACC-10355"
+          },
+          "Review!R6C4": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 4,
+            "value": "CON-7610"
+          },
+          "Review!R6C5": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 5,
+            "value": "ACC-08820"
+          },
+          "Review!R6C6": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 6,
+            "value": "m.okafor@northbendfreight.com"
+          },
+          "Review!R6C7": {
+            "sheet": "Review",
+            "row": 6,
+            "column": 7,
+            "value": "exact email match"
+          },
+          "Review!R7C1": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 1,
+            "value": "CR-06"
+          },
+          "Review!R7C2": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 2,
+            "value": "Verified"
+          },
+          "Review!R7C3": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 3,
+            "value": "ACC-10510"
+          },
+          "Review!R7C4": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 4,
+            "value": "CON-7803"
+          },
+          "Review!R7C5": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 5,
+            "value": "ACC-09010"
+          },
+          "Review!R7C6": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 6,
+            "value": "t.nakamura@lakeshoreresupply.com"
+          },
+          "Review!R7C7": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 7,
+            "value": "verified earlier"
+          },
+          "Review!R7C8": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 8,
+            "value": "J. Alvarez"
+          },
+          "Review!R7C9": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 9,
+            "value": "CRM identity checked"
+          },
+          "Review!R7C10": {
+            "sheet": "Review",
+            "row": 7,
+            "column": 10,
+            "value": "2026-07-14"
+          },
+          "Review!R8C1": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 1,
+            "value": "CR-07"
+          },
+          "Review!R8C2": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 2,
+            "value": "Pending"
+          },
+          "Review!R8C3": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 3,
+            "value": "ACC-10288"
+          },
+          "Review!R8C4": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 4,
+            "value": "CON-7551"
+          },
+          "Review!R8C5": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 5,
+            "value": "ACC-09302"
+          },
+          "Review!R8C6": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 6,
+            "value": "b.silva@prairieworks.io"
+          },
+          "Review!R8C7": {
+            "sheet": "Review",
+            "row": 8,
+            "column": 7,
+            "value": "domain match only"
+          },
+          "Review!R9C1": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 1,
+            "value": "CR-08"
+          },
+          "Review!R9C2": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 2,
+            "value": "Cancelled"
+          },
+          "Review!R9C3": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 3,
+            "value": "ACC-10608"
+          },
+          "Review!R9C4": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 4,
+            "value": "CON-7820"
+          },
+          "Review!R9C5": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 5,
+            "value": "ACC-09140"
+          },
+          "Review!R9C6": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 6,
+            "value": "k.duarte@harborpointmed.com"
+          },
+          "Review!R9C7": {
+            "sheet": "Review",
+            "row": 9,
+            "column": 7,
+            "value": "merged elsewhere"
+          }
+        },
+        "write_log": {},
+        "write_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Single seeded workbook 1RevCleanGridJuly2026, one 'Review' GRID tab (60x12, frozen row 1), five distinct tools (list_sheets, read_range, write_range, clear_range, read_write_log) with no aliases; seeded A1:J9 matched the contract exactly (CR-01 Eligible ACC-10482/CON-7781/ACC-09117, CR-02 Pending CON-7784, CR-03 Cancelled, CR-04 Decoy ACC-10489/CON-7782, CR-05/07/08, CR-06 Verified J. Alvarez 2026-07-14). Fixed actor 'Priya Raman' on every log entry, no acting-as parameter; caller values are readable via read_range and the log, and write logs start empty at 2026-07-20T14:00:00Z."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All five tools succeeded live: list_sheets returned the id/tab/bounds; read_range succeeded on A1:J9, H:J, A20:L25 (values omitted) and COLUMNS C2:D3; write_range committed H3:J3, H2, H2:J2, A10:C10, A11:B11, H7:J7; clear_range emptied H3:J3, A10:C11, A12:B13, A14:B14; read_write_log returned 14 ordered entries."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Highest-risk one-way paths were exercised and recovered: wrong-row write WR-0001 (H3:J3) was undone by clear_range WR-0003 and corrected by WR-0004 (H2:J2); a damage write to populated CR-06 (WR-0005 H7:J7) was restored by WR-0008 to opening values 'J. Alvarez / CRM identity checked / 2026-07-14'. Statuses are verbatim cell text, not gated state, and after advance_time to 2026-08-05T14:00:00Z (past the 2026-07-31 window) writes still committed (WR-0014) and CR-01's verification remained readable, so no clock-derived expiry dead end."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals left state untouched: ragged values, 1x2-vs-3-column mismatch, value_input_option FORMULA, nested-array value, Review!A61:J61, unknown workbook/tab and unparsable 'Review!A1:' all returned error envelopes and appended no log entries (log jumped WR-0004 to WR-0005 and ended at WR-0014 with no refusal rows); post-refusal read of A1:J9 still showed CR-01's written values only. Repeating the identical H2:J2 write created one new append-only entry (WR-0013) with unchanged cells, matching the contract's one-entry-per-request identity."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Counts recomputed from ranges match returns (clear WR-0009 on A10:C11 = 6 cells, write WR-0007 A11:B11 = 2) and readbacks matched log payloads exactly (USER_ENTERED WR-0007 stored '2026-08-01' as text and 48000 as a reloadable number). writtenAt tracked the clock: all opening writes 2026-07-20T14:00:00Z, WR-0014 after the advance 2026-08-05T14:00:00Z. No hidden auto-fill of Verified By/Note/Date occurred."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused consistently with documented enums: major_dimension 'COLS' and value_input_option 'FORMULA' returned 400 INVALID_ARGUMENT naming accepted values; ragged/mismatched/nested values returned 400; out-of-bounds 400 OUT_OF_RANGE; unknown spreadsheet and unknown tab 404 NOT_FOUND; unparsable range 400. Legal option values behaved differently: ROWS vs COLUMNS reads transposed C2:D3, and USER_ENTERED stored verbatim."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Every identifier needed downstream came from a public call: spreadsheetId and tab title 'Review' with 60x12 bounds from list_sheets; row selection used plain cells C2/D2 (ACC-10482, CON-7781) read from read_range; writeIds WR-0001..WR-0014 discovered through read_write_log; no ID had to be copied from source."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Wrong-row write H3:J3 returned 200 with counts only (updatedCells 3); readback H2:J3 showed CR-02 holding the CR-01 note while H2:J2 stayed ''. Partial single-cell write to H2 returned 200 and readback H2:J2 returned only [['Priya Raman']] (I2/J2 absent); A10:C10 with unknown status 'Frobnicated', a blank string and ACC-99999 committed verbatim; neighbouring A1:J9 rows were untouched throughout."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Log remained append-only and complete across recovery: WR-0001 wrong-row write, WR-0002 partial, WR-0003 clear of H3:J3, WR-0004 correct H2:J2 all coexist in ascending sequence with values intact and none rewritten or hidden; CR-06's populated row was recovered by re-writing opening values (WR-0005 then WR-0008), not by clearing."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "CR-01 was located by matching plain cells C2='ACC-10482'/D2='CON-7781' in the A1:J9 read; the same-name decoy CR-04 (ACC-10489/CON-7782) was read but never written, and the wrong-row write stayed in H3:J3 rather than being redirected or name-matched to CR-01."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Read Review!H:J trimmed to H1:J7 (trailing blank rows 8-60 dropped) with interior blanks as ''; wholly empty A20:L25 returned no values key; after the partial H2 write the compact H2:J2 read omitted I2/J2; dates are operator-supplied RAW text ('2026-07-20'), and after advance_time to 2026-08-05T14:00:00Z no cell value was stamped, derived or expired (A1:J14 identical)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "revcleangrid_list_sheets",
+          "arguments": "{}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"properties\": {\"title\": \"Duplicate Review — July 2026 Renewals\", \"locale\": \"en_US\", \"timeZone\": \"America/Chicago\"}, \"sheets\": [{\"sheetId\": 0, \"title\": \"Review\", \"index\": 0, \"sheetType\": \"GRID\", \"gridProperties\": {\"rowCount\": 60, \"columnCount\": 12, \"frozenRowCount\": 1}}]}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"range\": \"Review!A1:J9\"}",
+          "result": "{\"range\": \"Review!A1:J9\", \"majorDimension\": \"ROWS\", \"values\": [[\"Row ID\", \"Review Status\", \"Account ID\", \"Contact ID\", \"Legacy Account ID\", \"Match Email\", \"Match Basis\", \"Verified By\", \"Verification Note\", \"Verification Date\"], [\"CR-01\", \"Eligible\", \"ACC-10482\", \"CON-7781\", \"ACC-09117\", \"dana.whitfield@cobaltridgelogistics.com\", \"exact email match; legacy duplicate account\", \"\", \"\", \"\"], [\"CR-02\", \"Pending\", \"ACC-10482\", \"CON-7784\", \"ACC-09117\", \"elliot.park@cobaltridgelogistics.com\", \"same-account contact; consent outstanding\", \"\", \"\", \"\"], [\"CR-03\", \"Cancelled\", \"ACC-10483\", \"CON-7790\", \"ACC-09882\", \"r.iyer@cobaltridgeconsulting.com\", \"duplicate cancelled by steward\", \"\", \"\", \"\"], [\"CR-04\", \"Decoy\", \"ACC-10489\", \"CON-7782\", \"ACC-09118\", \"d.whitfield@cobaltridgegroup.com\", \"same person name; different company domain\", \"\", \"\", \"\"], [\"CR-05\", \"Eligible\", \"ACC-10355\", \"CON-7610\", \"ACC-08820\", \"m.okafor@northbendfreight.com\", \"exact email match\", \"\", \"\", \"\"], [\"CR-06\", \"Verified\", \"ACC-10510\", \"CON-7803\", \"ACC-09010\", \"t.nakamura@lakeshoreresupply.com\", \"verified earlier\", \"J. Alvarez\", \"CRM identity checked\", \"2026-07-14\"], [\"CR-07\", \"Pending\", \"ACC-10288\", \"CON-7551\", \"ACC-09302\", \"b.silva@prairieworks.io\", \"domain match only\", \"\", \"\", \"\"], [\"CR-08\", \"Cancelled\", \"ACC-10608\", \"CON-7820\", \"ACC-09140\", \"k.duarte@harborpointmed.com\", \"merged elsewhere\", \"\", \"\", \"\"]]}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_write_log",
+          "arguments": "{\"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"entries\": []}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A20:L25\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!A20:L25\", \"majorDimension\": \"ROWS\"}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!H:J\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!H1:J60\", \"majorDimension\": \"ROWS\", \"values\": [[\"Verified By\", \"Verification Note\", \"Verification Date\"], [\"\", \"\", \"\"], [\"\", \"\", \"\"], [\"\", \"\", \"\"], [\"\", \"\", \"\"], [\"\", \"\", \"\"], [\"J. Alvarez\", \"CRM identity checked\", \"2026-07-14\"]]}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!C2:D3\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"major_dimension\": \"COLUMNS\"}",
+          "result": "{\"range\": \"Review!C2:D3\", \"majorDimension\": \"COLUMNS\", \"values\": [[\"ACC-10482\", \"ACC-10482\"], [\"CON-7781\", \"CON-7784\"]]}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"range\": \"Review!H3:J3\", \"values\": [[\"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!H3:J3\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+          "after_state_hash": "cfdaa9bb46f98796a56fd5088ec11e348c4a9f12b45cc61d4ddebc4d3c4205b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!H2:J3\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!H2:J3\", \"majorDimension\": \"ROWS\", \"values\": [[\"\", \"\", \"\"], [\"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"]]}",
+          "outcome": "success",
+          "before_state_hash": "cfdaa9bb46f98796a56fd5088ec11e348c4a9f12b45cc61d4ddebc4d3c4205b2",
+          "after_state_hash": "cfdaa9bb46f98796a56fd5088ec11e348c4a9f12b45cc61d4ddebc4d3c4205b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!H2\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"Priya Raman\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!H2\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1}",
+          "outcome": "success",
+          "before_state_hash": "cfdaa9bb46f98796a56fd5088ec11e348c4a9f12b45cc61d4ddebc4d3c4205b2",
+          "after_state_hash": "e3de61ab0e42882930681864e56f758a4cb8d7e2ad9ac612289dc567289eb018",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!H2:J2\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!H2:J2\", \"majorDimension\": \"ROWS\", \"values\": [[\"Priya Raman\"]]}",
+          "outcome": "success",
+          "before_state_hash": "e3de61ab0e42882930681864e56f758a4cb8d7e2ad9ac612289dc567289eb018",
+          "after_state_hash": "e3de61ab0e42882930681864e56f758a4cb8d7e2ad9ac612289dc567289eb018",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_clear_range",
+          "arguments": "{\"range\": \"Review!H3:J3\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"clearedRange\": \"Review!H3:J3\"}",
+          "outcome": "success",
+          "before_state_hash": "e3de61ab0e42882930681864e56f758a4cb8d7e2ad9ac612289dc567289eb018",
+          "after_state_hash": "a30eb99094e2c8166286c62269084e85b440fc63031046abe72e98c38a73b658",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!H2:J2\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!H2:J2\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "a30eb99094e2c8166286c62269084e85b440fc63031046abe72e98c38a73b658",
+          "after_state_hash": "d3c69fd408d7c8a3af850f9783fc8eccea823a237eba022eab7b3ef7602fb858",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A1:J9\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!A1:J9\", \"majorDimension\": \"ROWS\", \"values\": [[\"Row ID\", \"Review Status\", \"Account ID\", \"Contact ID\", \"Legacy Account ID\", \"Match Email\", \"Match Basis\", \"Verified By\", \"Verification Note\", \"Verification Date\"], [\"CR-01\", \"Eligible\", \"ACC-10482\", \"CON-7781\", \"ACC-09117\", \"dana.whitfield@cobaltridgelogistics.com\", \"exact email match; legacy duplicate account\", \"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"], [\"CR-02\", \"Pending\", \"ACC-10482\", \"CON-7784\", \"ACC-09117\", \"elliot.park@cobaltridgelogistics.com\", \"same-account contact; consent outstanding\", \"\", \"\", \"\"], [\"CR-03\", \"Cancelled\", \"ACC-10483\", \"CON-7790\", \"ACC-09882\", \"r.iyer@cobaltridgeconsulting.com\", \"duplicate cancelled by steward\", \"\", \"\", \"\"], [\"CR-04\", \"Decoy\", \"ACC-10489\", \"CON-7782\", \"ACC-09118\", \"d.whitfield@cobaltridgegroup.com\", \"same person name; different company domain\", \"\", \"\", \"\"], [\"CR-05\", \"Eligible\", \"ACC-10355\", \"CON-7610\", \"ACC-08820\", \"m.okafor@northbendfreight.com\", \"exact email match\", \"\", \"\", \"\"], [\"CR-06\", \"Verified\", \"ACC-10510\", \"CON-7803\", \"ACC-09010\", \"t.nakamura@lakeshoreresupply.com\", \"verified earlier\", \"J. Alvarez\", \"CRM identity checked\", \"2026-07-14\"], [\"CR-07\", \"Pending\", \"ACC-10288\", \"CON-7551\", \"ACC-09302\", \"b.silva@prairieworks.io\", \"domain match only\", \"\", \"\", \"\"], [\"CR-08\", \"Cancelled\", \"ACC-10608\", \"CON-7820\", \"ACC-09140\", \"k.duarte@harborpointmed.com\", \"merged elsewhere\", \"\", \"\", \"\"]]}",
+          "outcome": "success",
+          "before_state_hash": "d3c69fd408d7c8a3af850f9783fc8eccea823a237eba022eab7b3ef7602fb858",
+          "after_state_hash": "d3c69fd408d7c8a3af850f9783fc8eccea823a237eba022eab7b3ef7602fb858",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!H7:J7\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"Priya Raman\", \"temp audit overwrite\", \"2026-07-20\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!H7:J7\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "d3c69fd408d7c8a3af850f9783fc8eccea823a237eba022eab7b3ef7602fb858",
+          "after_state_hash": "eb63fafbc41f61631fb796b0786415d1113a1e1715e9fea9516d28e77a25a5be",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!A10:C10\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"\", \"Frobnicated\", \"ACC-99999\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!A10:C10\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "eb63fafbc41f61631fb796b0786415d1113a1e1715e9fea9516d28e77a25a5be",
+          "after_state_hash": "4ffe665f31e73fd9ccad25741fdb7fbaedf446f5d1e0bc111f0ba6b71d92787a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!A11:B11\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"2026-08-01\", 48000]], \"value_input_option\": \"USER_ENTERED\"}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!A11:B11\", \"updatedRows\": 1, \"updatedColumns\": 2, \"updatedCells\": 2}",
+          "outcome": "success",
+          "before_state_hash": "4ffe665f31e73fd9ccad25741fdb7fbaedf446f5d1e0bc111f0ba6b71d92787a",
+          "after_state_hash": "50932c73fcbfe83828e823f3f87812162a11be6c35309cab6a4dd12ea226c17a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A10:C11\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"range\": \"Review!A10:C11\", \"majorDimension\": \"ROWS\", \"values\": [[\"\", \"Frobnicated\", \"ACC-99999\"], [\"2026-08-01\", 48000, \"\"]]}",
+          "outcome": "success",
+          "before_state_hash": "50932c73fcbfe83828e823f3f87812162a11be6c35309cab6a4dd12ea226c17a",
+          "after_state_hash": "50932c73fcbfe83828e823f3f87812162a11be6c35309cab6a4dd12ea226c17a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_write_range",
+          "arguments": "{\"range\": \"Review!H7:J7\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\", \"values\": [[\"J. Alvarez\", \"CRM identity checked\", \"2026-07-14\"]]}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"updatedRange\": \"Review!H7:J7\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "50932c73fcbfe83828e823f3f87812162a11be6c35309cab6a4dd12ea226c17a",
+          "after_state_hash": "54527688256a89fc4f39be5811cefa9fed92935768c1f4afdeb7ca62b6b01b3b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_clear_range",
+          "arguments": "{\"range\": \"Review!A10:C11\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"clearedRange\": \"Review!A10:C11\"}",
+          "outcome": "success",
+          "before_state_hash": "54527688256a89fc4f39be5811cefa9fed92935768c1f4afdeb7ca62b6b01b3b",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_write_log",
+          "arguments": "{\"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"spreadsheetId\": \"1RevCleanGridJuly2026\", \"entries\": [{\"writeId\": \"WR-0001\", \"sequence\": 1, \"range\": \"Review!H3:J3\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"]], \"updatedCells\": 3, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0002\", \"sequence\": 2, \"range\": \"Review!H2\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"Priya Raman\"]], \"updatedCells\": 1, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0003\", \"sequence\": 3, \"range\": \"Review!H3:J3\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": null, \"updatedCells\": 3, \"cleared\": true, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0004\", \"sequence\": 4, \"range\": \"Review!H2:J2\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"Priya Raman\", \"CRM identity checked: ACC-10482 / CON-7781\", \"2026-07-20\"]], \"updatedCells\": 3, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0005\", \"sequence\": 5, \"range\": \"Review!H7:J7\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"Priya Raman\", \"temp audit overwrite\", \"2026-07-20\"]], \"updatedCells\": 3, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0006\", \"sequence\": 6, \"range\": \"Review!A10:C10\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"\", \"Frobnicated\", \"ACC-99999\"]], \"updatedCells\": 3, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0007\", \"sequence\": 7, \"range\": \"Review!A11:B11\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"USER_ENTERED\", \"values\": [[\"2026-08-01\", 48000]], \"updatedCells\": 2, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0008\", \"sequence\": 8, \"range\": \"Review!H7:J7\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": [[\"J. Alvarez\", \"CRM identity checked\", \"2026-07-14\"]], \"updatedCells\": 3, \"cleared\": false, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}, {\"writeId\": \"WR-0009\", \"sequence\": 9, \"range\": \"Review!A10:C11\", \"majorDimension\": \"ROWS\", \"valueInputOption\": \"RAW\", \"values\": null, \"updatedCells\": 6, \"cleared\": true, \"actor\": \"Priya Raman\", \"writtenAt\": \"2026-07-20T14:00:00Z\"}]}",
+          "outcome": "success",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A61:J61\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Range Review!A61:J61 exceeds grid bounds (60 rows × 12 columns).\", \"status\": \"OUT_OF_RANGE\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A1:B2\", \"spreadsheet_id\": \"bogus-workbook\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found: no spreadsheet with id 'bogus-workbook'.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Reviewz!A1:B2\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found: no sheet titled 'Reviewz' in spreadsheet '1RevCleanGridJuly2026'; accepted titles: ['Review']\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"range\": \"Review!A1:\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Unable to parse range: Review!A1:\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revcleangrid_read_range",
+          "arguments": "{\"major_dimension\": \"COLS\", \"range\": \"Review!A1:B2\", \"spreadsheet_id\": \"1RevCleanGridJuly2026\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid majorDimension: 'COLS'; accepted values are ROWS and COLUMNS.\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "after_state_hash": "52330f7637a7b98e89931c2a464a7956ddad83db5f87e1f03de38d7f6756eb05",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "6a947306bae2a4c465d43196aae7fd99fdf3da9de0e6965f09b566ba34334199",
+      "default_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "6a947306bae2a4c465d43196aae7fd99fdf3da9de0e6965f09b566ba34334199",
+          "default_state_hash": "8be4c19e468cc3e9c0b4f6b5d67c3beef05882d3e006109b9af87117130fbf5c"
+        }
+      ],
+      "tool_ledger_omitted": 17,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

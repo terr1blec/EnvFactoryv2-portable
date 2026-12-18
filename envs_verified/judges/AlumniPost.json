@@ -1,0 +1,1425 @@
+{
+  "env_name": "AlumniPost",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-AlumniDonorDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "cffab9e8d9308f6c3fcd4d107153ccc9e8835a619930517ec212f83dcfb94d78",
+  "finished_at": "2026-12-17T20:02:12Z",
+  "operation_id": "91dadea4145846f08820e9cdd23983ae",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/AlumniPost.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "cffab9e8d9308f6c3fcd4d107153ccc9e8835a619930517ec212f83dcfb94d78",
+        "sketch_sha256": "76ed6078e5ae99bbae740d6dd6fddaa444456921a0c56e928ccf3a7bbcf2b233",
+        "default_state_sha256": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Nine public tools (send_message, get_message, list_messages, create_draft, list_drafts, get_draft, update_draft, send_draft, [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool succeeded live: send_message (18f5000000000005), get_message, list_messages, create_draft (r-7291846355021187332),[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way path tested: draft r-7291846355021187332 was updated (inner message id 18f5000000000001→...0004, draft i[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A 200 from send_message or send_draft proves syntax only: the mailbox never checks donor identity, ANONYMOUS/DO_NOT_CONTACT suppression, gift status, duplicate content or the ACK-2026-07-OB citation, so an acknowledgement is only correct once a get_message readback of its To header, subject and body is compared with the AlumniGifts donor record and the AlumniGrid cleared row for the cited gift ID.",
+    "Stored equals submitted and sent mail is immutable: get_message returns the typed To/Cc/Bcc, subject and decoded body with the server internalDate, and no tool edits, deletes or unsends a SENT message, so a wrong recipient or wording is corrected by sending a new message and identifying the right one by id and internalDate while the wrong one remains in every SENT listing.",
+    "Sends are never deduplicated: each send_message or send_draft call creates a distinct id, threadId and internalDate, so the acknowledgement set for ACK-2026-07-OB is counted from distinct SENT messages citing that reference, never from the number of distinct addresses.",
+    "Drafts are staging, not delivery: a draft never appears under label:SENT or in list_messages, update_draft replaces its content wholesale while keeping the draft id, and send_draft issues a different message id and removes the draft, so only the id returned by send_message or send_draft is valid evidence of what went out.",
+    "Recipients are typed characters with no address book or donor ownership: the mailbox stores no donor ids and cannot tell that an address belongs to the wrong alum, so the address to type comes from AlumniGifts and the stored To header is the sole record of what was actually addressed, remaining readable after later sends to the same donor.",
+    "internalDate is server-assigned in UTC epoch milliseconds at the instant of the call and displayed in America/New_York; the mailbox enforces no deadline, so lateness of ACK-2026-07-OB against its 2026-07-24 due date is derived by comparing each SENT message's internalDate with that date."
+  ],
+  "draft_sketch": {
+    "name": "AlumniPost",
+    "description": "AlumniPost is the outreach mailbox of Calderbrook University's Office of Alumni & Donor Relations. The alumni relations outreach coordinator composes, stages, sends and independently reads back acknowledgement emails to addresses typed by hand, through Gmail API v1-shaped message, draft and thread resources that perform no donor, eligibility or suppression check of their own.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Mailbox",
+        "role": "The single office account that owns every stored message, draft and thread and fixes the From identity of everything it sends; it holds no donor records, address book or suppression list.",
+        "visibility": "internal",
+        "lifecycle": "Fixed at opening and never created, edited or deleted through a tool. Its from_header is written onto every SENT message created by send_message and send_draft and is read back in the message payload headers.",
+        "fields": [
+          {
+            "name": "address",
+            "type": "string",
+            "description": "alumni@calderbrook.edu — the account every message is sent from; the API's userId path parameter is fixed to this signed-in user and is not exposed."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Calderbrook University Office of Alumni & Donor Relations — the display name paired with the address in the From header."
+          },
+          {
+            "name": "from_header",
+            "type": "string",
+            "description": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu> — the verbatim value stored in the From header of every sent message; not caller-settable (sendAs aliases are out of scope)."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "America/New_York (EDT, UTC-4 in July) — the offset used when rendering the Date header and when operators read internalDate."
+          },
+          {
+            "name": "history_counter",
+            "type": "integer",
+            "description": "Monotonically increasing sequence behind historyId; advanced by one on every stored message or draft content, starting from the seeded value 482915."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "An immutable stored email: a sent acknowledgement or other outgoing note, a seeded inbound or outbound piece of ordinary correspondence, or the staged message inside a draft.",
+        "visibility": "direct",
+        "lifecycle": "Created by send_message or send_draft as SENT, and by create_draft/update_draft as a DRAFT held inside a Draft. Seeded at opening with ordinary correspondence only: SENT 'Homecoming brunch — October 2026' (id 18f3a01c7d24b910, to classvolunteer@example.com, 2026-06-15) with an INBOX reply (id 18f3c55e2a09d417) in the same thread, INBOX 'Update my mailing address' (id 18f40d9b61c3e2a7, 2026-07-14), and SENT 'Thank you — Library Fund volunteer evening' (id 18f2b7c02e5a81f3, 2026-06-24, cites no gift ID). No seeded message mentions ACK-2026-07-OB, any OB-2026-07 gift ID, or any donor address for that batch. A SENT message is never modified, relabelled, deleted or un-sent; only a DRAFT message is replaced, by update_draft. Read through get_message and get_thread; enumerated through list_messages.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Server-assigned 16-character lowercase hex identifier, unique and stable for the life of the message; the key for get_message, get_thread and every later readback."
+          },
+          {
+            "name": "threadId",
+            "type": "string",
+            "description": "Thread holding the message; equals id for any newly composed message, and equals the first message's id for seeded threads."
+          },
+          {
+            "name": "labelIds",
+            "type": "array",
+            "description": "Array of strings drawn from SENT (every accepted send), DRAFT (staged inside a Draft), INBOX and UNREAD (seeded inbound mail); stored with the message and never rewritten by a read."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Server-generated preview of the stored body, first ~120 characters of decoded text."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Numeric string from the mailbox history_counter at the time the message was stored."
+          },
+          {
+            "name": "internalDate",
+            "type": "string",
+            "description": "Milliseconds since the Unix epoch in UTC, assigned by the mailbox at the instant the message was stored; 2026-07-20T14:00:00Z is \"1784556000000\". Server-authoritative; never supplied by the operator."
+          },
+          {
+            "name": "sizeEstimate",
+            "type": "integer",
+            "description": "Approximate size in bytes of the stored RFC 2822 message."
+          },
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "{mimeType: 'text/plain', headers: [{name, value}] for From, To, Cc when present, Bcc when present, Subject, Date, Message-ID (and In-Reply-To/References on seeded replies), body: {size, data (base64url of the UTF-8 body), text (the same body decoded, added by this simulator so a reader can verify content without decoding)}}. Headers and body hold exactly what was submitted or seeded, with no correction."
+          },
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "base64url RFC 2822 source of the message; returned only when a read is requested with format raw."
+          }
+        ]
+      },
+      {
+        "name": "Draft",
+        "role": "A prepared but unsent message the coordinator can revise before sending; staging that keeps an acknowledgement out of the sent record until it is really sent.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_draft, wholly replaced by update_draft, and consumed by send_draft, which stores a new SENT message and removes the draft. Seeded at opening with one unrelated save-the-date reminder (id r-7291846355021187331, to events@example.com, 2026-07-16) that is not an acknowledgement. Listed by list_drafts and read by get_draft; never returned by list_messages and never counted as sent.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Server-assigned draft identifier of the form 'r-' followed by decimal digits; stable across update_draft and used by get_draft, update_draft and send_draft."
+          },
+          {
+            "name": "messageId",
+            "type": "string",
+            "description": "Identifier of the inner Message carrying labelIds ['DRAFT']; replaced with a new id on every update_draft, and never the id of the SENT message produced by send_draft."
+          },
+          {
+            "name": "threadId",
+            "type": "string",
+            "description": "Thread of the inner draft message, equal to its messageId; a draft has no separate thread behaviour until it is sent."
+          },
+          {
+            "name": "internalDate",
+            "type": "string",
+            "description": "Epoch-millisecond string of when the draft content was created or last replaced."
+          },
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "Same payload shape as Message: the typed To/Cc/Bcc, Subject and UTF-8 text/plain body, stored verbatim so a draft can be verified before it goes out."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "Server-side grouping of messages, used to show whether a stored acknowledgement stands alone or sits with earlier correspondence to the same address.",
+        "visibility": "indirect",
+        "lifecycle": "Created when the first message of a thread is stored. Seeded threads: 18f3a01c7d24b910 (homecoming brunch, two messages), 18f40d9b61c3e2a7 (mailing-address question) and 18f2b7c02e5a81f3 (library volunteer thank-you). Every composed message starts a new thread whose id equals its message id, so an acknowledgement is never joined to a donor's earlier correspondence. Read only through get_thread; no tool creates or edits a thread directly.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Thread identifier; the message id of its first message. Supplied to get_thread."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Preview drawn from the most recent message in the thread."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Numeric string of the mailbox history at the time the thread's latest message was stored."
+          },
+          {
+            "name": "messages",
+            "type": "array",
+            "description": "Array of full Message resources in server order (oldest first); rendered according to the requested format."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "send_message",
+        "goal": "Compose and send one email from the office mailbox to freely typed recipients — the step that actually delivers each FY27 opening-batch acknowledgement (citing gift IDs and ACK-2026-07-OB as free text) or any ordinary note. Its result is verified independently with get_message or list_messages.",
+        "behavior": "Syntax-only gate: refuses with 400 invalidArgument, changing nothing, only when no To/Cc/Bcc recipient is supplied or an address is not a valid addr-spec (exactly one '@', non-empty local part, domain containing a dot). Everything else is accepted and stored verbatim: an address belonging to a suppressed or unrelated donor, a blank subject, a blank body, no gift ID, or content identical to a message already sent. Effects: assigns a 16-character lowercase hex id and a threadId equal to it (a brand-new thread), the next historyId, internalDate = the mailbox clock (current_time) in UTC epoch milliseconds as a string, and sizeEstimate; stores header From 'Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>', Date in RFC 5322 with the America/New_York offset (e.g. 'Mon, 20 Jul 2026 10:20:00 -0400'), a Message-ID, the submitted To/Cc/Bcc values comma-joined in submitted order and exactly as typed (given names included), the Subject verbatim, and a UTF-8 text/plain body equal to body with no trimming, autocorrection or templating; payload.body.data is its base64url encoding and payload.body.text the decoded string; labelIds is ['SENT']. No dedupe and no suppression check exist. Returns the identifier envelope only; the stored content must be read back with get_message.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Array of To addresses typed by the operator, e.g. [\"Rosalind T. Achebe <r.achebe@example.com>\"]. Taken from the AlumniGifts donor record; the mailbox resolves nothing. May be empty only when cc or bcc supplies a recipient.",
+            "required": true
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Array of Cc addresses, stored verbatim; defaults to none.",
+            "required": false
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Array of Bcc addresses, stored verbatim and returned in the Bcc header on readback (simulator choice, so a wrong blind copy stays visible); defaults to none.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject text stored character for character; an empty string is legal. Defaults to the empty string when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored character for character, including line breaks; an empty string is legal. Defaults to the empty string when omitted.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f4c2a91b7d3e55",
+              "threadId": "18f4c2a91b7d3e55",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784557200000"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid To header",
+                "errors": [
+                  {
+                    "message": "Invalid To header",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ],
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Independently read one stored message by id, without consulting what was submitted, so the coordinator can confirm the exact recipients, subject, body and server timestamp of an acknowledgement after sending it.",
+        "behavior": "Returns the message with the requested format and never alters labels, so repeated reads are side-effect-free. format 'full' (default) returns id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (mimeType, headers, body{size, data, text}). 'metadata' returns the identifying fields plus snippet and internalDate and only the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID when that list is omitted. 'minimal' returns id, threadId and labelIds only. 'raw' adds raw, the base64url RFC 2822 source. A message that does not exist returns 404 notFound and nothing is created.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Message id from send_message, send_draft, list_messages, get_thread or get_draft.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full, metadata, minimal, raw; defaults to full.",
+            "required": false,
+            "default": "full"
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return when format is metadata (e.g. [\"To\", \"Subject\"]); ignored for other formats. Defaults to the seven standard headers.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f4c2a91b7d3e55",
+              "threadId": "18f4c2a91b7d3e55",
+              "labelIds": [
+                "SENT"
+              ],
+              "snippet": "Dear Ms. Achebe, thank you for your gift of $500.00",
+              "historyId": "482916",
+              "internalDate": "1784557200000",
+              "sizeEstimate": 2314,
+              "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                  },
+                  {
+                    "name": "Date",
+                    "value": "Mon, 20 Jul 2026 10:20:00 -0400"
+                  },
+                  {
+                    "name": "Message-ID",
+                    "value": "<18f4c2a91b7d3e55@mail.calderbrook.edu>"
+                  }
+                ],
+                "body": {
+                  "size": 612,
+                  "data": "RGVhciBNcy4gQWNoZWJlLCB0aGFuayB5b3UgZm9yIHlvdXIgZ2lmdCBvZiAkNTAwLjAw",
+                  "text": "Dear Ms. Achebe, thank you for your gift of $500.00"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ],
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_messages",
+        "goal": "Find stored messages so the coordinator can prove the acknowledgement set — one message per contactable donor under label:SENT subject:ACK-2026-07-OB, nothing to a suppressed donor, and each result then read individually with get_message.",
+        "behavior": "Returns identifiers only, newest first by internalDate then id, each with its threadId; proving recipient, subject or body needs one get_message per id. q is a space-separated list of AND terms: label:<SENT|DRAFT|INBOX|UNREAD>, subject:<text>, to:<text>, from:<text>, newer_than:<N>d (internalDate within N days before current_time), or bare text matched against subject and snippet; matching is case-insensitive substring and 'OR' is not an operator (it is treated as a bare term). Omitted q matches every stored message. maxResults defaults to 100; values above 500 are clamped to 500. pageToken is the opaque nextPageToken of a previous response; an unparsable token returns 400 invalidArgument. resultSizeEstimate is the number of matching messages. Drafts appear only through list_drafts, never here as messages.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Search expression such as 'label:SENT subject:ACK-2026-07-OB' or 'to:r.achebe@example.com'; empty or omitted matches all.",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size 1-500; defaults to 100.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "nextPageToken from the previous page of the same query; omitted for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "messages": [
+                {
+                  "id": "18f4c2a91b7d3e55",
+                  "threadId": "18f4c2a91b7d3e55"
+                },
+                {
+                  "id": "18f4c2b07c8a11de",
+                  "threadId": "18f4c2b07c8a11de"
+                }
+              ],
+              "nextPageToken": "Cg0IABIIGAAQABgBIAE",
+              "resultSizeEstimate": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid page token",
+                "errors": [
+                  {
+                    "message": "Invalid page token",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ],
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_draft",
+        "goal": "Stage a composed message without sending it, so an acknowledgement can be checked before delivery; the result stays out of the sent record and is read with get_draft or listed by list_drafts until send_draft consumes it.",
+        "behavior": "Applies the same syntax-only gate as send_message: 400 invalidArgument, nothing stored, only when no To/Cc/Bcc recipient is supplied or an address is not a valid addr-spec. Everything else is stored verbatim with no eligibility, identity or suppression check, including blank subject, blank body, wrong-but-valid recipient, and text that duplicates an existing draft. Effects: assigns the draft id ('r-' plus decimal digits), a new inner message id (16 lowercase hex), threadId equal to that message id, the next historyId, internalDate = current_time in epoch milliseconds, sizeEstimate, From header of the office account, Date, Message-ID, the submitted To/Cc/Bcc/Subject and a UTF-8 text/plain body equal to body; inner labelIds is ['DRAFT']. Nothing is transmitted and no SENT message exists afterwards. Returns the draft identifier envelope; content is read with get_draft.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Array of To addresses as typed; may be empty only when cc or bcc supplies a recipient.",
+            "required": true
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Array of Cc addresses stored verbatim; defaults to none.",
+            "required": false
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Array of Bcc addresses stored verbatim; defaults to none.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject stored character for character; defaults to the empty string.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored character for character; defaults to the empty string.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-7291846355021187332",
+              "message": {
+                "id": "18f4c1f0aa21c9b7",
+                "threadId": "18f4c1f0aa21c9b7",
+                "labelIds": [
+                  "DRAFT"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid To header",
+                "errors": [
+                  {
+                    "message": "Invalid To header",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ],
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_drafts",
+        "goal": "Enumerate the drafts still held by the mailbox, so the coordinator can prove which acknowledgements were prepared but not sent and pick the draft id for get_draft, update_draft or send_draft.",
+        "behavior": "Returns drafts newest first by their inner internalDate, each with the draft id and its inner message identifier fields; drafts are ordered and paged independently of list_messages and never appear there. q applies to the stored draft content as space-separated AND terms: subject:<text>, to:<text>, from:<text>, or bare text matched against subject and body, case-insensitive substring; omitted q returns every draft. maxResults defaults to 100; values above 500 are clamped to 500. An unparsable pageToken returns 400 invalidArgument. resultSizeEstimate is the number of matching drafts. A draft that has been sent is gone from this listing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Search expression over draft content, e.g. 'subject:ACK-2026-07-OB'; empty or omitted returns all drafts.",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size 1-500; defaults to 100.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "nextPageToken from the previous page; omitted for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "drafts": [
+                {
+                  "id": "r-7291846355021187331",
+                  "message": {
+                    "id": "18f3e77a55c0b1d9",
+                    "threadId": "18f3e77a55c0b1d9",
+                    "labelIds": [
+                      "DRAFT"
+                    ]
+                  }
+                }
+              ],
+              "resultSizeEstimate": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid page token",
+                "errors": [
+                  {
+                    "message": "Invalid page token",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ],
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_draft",
+        "goal": "Read one draft's stored recipients, subject, body and timestamp before it is sent or revised, so an acknowledgement is checked while it is still correctable.",
+        "behavior": "Returns the draft envelope {id, message} with the inner message rendered in the requested format and never marks or changes it. format 'full' (default) returns the inner id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (From/To/Cc/Bcc/Subject/Date/Message-ID headers plus body{size, data, text}). 'metadata' returns identifying fields plus the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID. 'minimal' returns id, threadId and labelIds only. 'raw' adds raw, the base64url RFC 2822 source. An unknown draft id returns 404 notFound and nothing changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Draft id from create_draft or list_drafts, in the form 'r-' plus digits.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full, metadata, minimal, raw; defaults to full.",
+            "required": false,
+            "default": "full"
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return when format is metadata; ignored for other formats. Defaults to the seven standard headers.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-7291846355021187332",
+              "message": {
+                "id": "18f4c1f0aa21c9b7",
+                "threadId": "18f4c1f0aa21c9b7",
+                "labelIds": [
+                  "DRAFT"
+                ],
+                "internalDate": "1784556600000",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "To",
+                      "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                    }
+                  ],
+                  "body": {
+                    "size": 412,
+                    "data": "RGVhciBNcy4gQWNoZWJl",
+                    "text": "Dear Ms. Achebe"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ],
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_draft",
+        "goal": "Correct a mis-worded or mis-typed unsent draft in place, so a wrong subject, body or recipient is fixed before anything is delivered and no known-wrong draft has to be sent first.",
+        "behavior": "Requires an existing draft id and full replacement content: the draft's To, Cc, Bcc, Subject and body are replaced entirely by the supplied values (fields omitted become empty), the draft id is kept, and a new inner message id, threadId and internalDate = current_time are assigned; the replaced content is discarded and is not readable anywhere afterwards. The same syntax-only gate applies: 400 invalidArgument with no change when no recipient is supplied or an address is not a valid addr-spec; no business check of donor, contact flag, gift ID or duplication is made. An unknown draft id returns 404 notFound. Returns the draft identifier envelope; read the result with get_draft before sending.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Draft id from create_draft or list_drafts, in the form 'r-' plus digits.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Replacement To addresses, stored verbatim; may be empty only when cc or bcc supplies a recipient.",
+            "required": true
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Replacement Cc addresses; omitted means no Cc on the revised draft.",
+            "required": false
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Replacement Bcc addresses; omitted means no Bcc on the revised draft.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Replacement subject stored character for character; defaults to the empty string.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Replacement plain-text body stored character for character; defaults to the empty string.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-7291846355021187332",
+              "message": {
+                "id": "18f4c58d0b31aa42",
+                "threadId": "18f4c58d0b31aa42",
+                "labelIds": [
+                  "DRAFT"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ],
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_draft",
+        "goal": "Deliver a previously staged acknowledgement, turning the draft into a SENT message with its own server timestamp while removing the draft from the drafts list.",
+        "behavior": "Requires an existing draft id; the stored draft content (already syntax-checked when it was created or last revised) is transmitted without any further business validation, so a wrong-but-valid recipient or a suppressed donor still goes out. Effects: stores a new SENT message with a newly assigned 16-character hex id (never equal to the draft's inner message id), a new threadId equal to that id, the next historyId, internalDate = current_time in epoch milliseconds, the draft's exact headers and body, and labelIds ['SENT']; the draft is then removed from draft storage so it no longer appears in list_drafts or get_draft. Returns the sent message identifier envelope, and the content is read back with get_message using the returned id. An unknown draft id returns 404 notFound and changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Draft id from create_draft or list_drafts, in the form 'r-' plus digits.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f4c2c31e07d942",
+              "threadId": "18f4c2c31e07d942",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784557800000"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ],
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Read one thread with all of its messages, so the coordinator can show that a sent acknowledgement stands in its own thread rather than being grouped with an earlier note to the same address, or inspect seeded correspondence.",
+        "behavior": "Returns {id, snippet, historyId, messages}, with messages in server order (oldest first) and each rendered per format. format 'full' (default) returns each message's id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (headers plus body{size, data, text}); 'metadata' returns identifying fields plus snippet and the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID; 'minimal' returns each message's id, threadId and labelIds; 'raw' additionally gives each message's base64url RFC 2822 source. Only stored messages are returned — a message still sitting in a draft is invisible here. An unknown thread id returns 404 notFound and no state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Thread id: the threadId returned by send_message, send_draft, get_message or list_messages.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full, metadata, minimal, raw; defaults to full.",
+            "required": false,
+            "default": "full"
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return when format is metadata; ignored for other formats. Defaults to the seven standard headers.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f4c2a91b7d3e55",
+              "snippet": "Dear Ms. Achebe, thank you for your gift of $500.00",
+              "historyId": "482916",
+              "messages": [
+                {
+                  "id": "18f4c2a91b7d3e55",
+                  "threadId": "18f4c2a91b7d3e55",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "internalDate": "1784557200000",
+                  "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                      {
+                        "name": "To",
+                        "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                      },
+                      {
+                        "name": "Subject",
+                        "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                      }
+                    ],
+                    "body": {
+                      "size": 612,
+                      "data": "RGVhciBNcy4gQWNoZWJl",
+                      "text": "Dear Ms. Achebe"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ],
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "mailbox": {
+          "address": "alumni@calderbrook.edu",
+          "display_name": "Calderbrook University Office of Alumni & Donor Relations",
+          "from_header": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>",
+          "time_zone": "America/New_York",
+          "history_counter": 482915
+        },
+        "message_seq": 0,
+        "draft_seq": 0,
+        "messages": {
+          "18f3a01c7d24b910": {
+            "id": "18f3a01c7d24b910",
+            "threadId": "18f3a01c7d24b910",
+            "labelIds": [
+              "SENT"
+            ],
+            "snippet": "Hi Patty, Thank you for agreeing to host the class of 1996 homecoming brunch on Saturday, October 24, 2026. I will send ",
+            "historyId": "482911",
+            "internalDate": "1781529120000",
+            "sizeEstimate": 601,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "To",
+                  "value": "Patty Vance <classvolunteer@example.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Homecoming brunch — October 2026"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 15 Jun 2026 09:12:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f3a01c7d24b910@mail.calderbrook.edu>"
+                }
+              ],
+              "body": {
+                "size": 326,
+                "data": "SGkgUGF0dHksCgpUaGFuayB5b3UgZm9yIGFncmVlaW5nIHRvIGhvc3QgdGhlIGNsYXNzIG9mIDE5OTYgaG9tZWNvbWluZyBicnVuY2ggb24gU2F0dXJkYXksIE9jdG9iZXIgMjQsIDIwMjYuIEkgd2lsbCBzZW5kIHRoZSByb29tIGxheW91dCBhbmQgdGhlIHZvbHVudGVlciByb3N0ZXIgaW4gZWFybHkgU2VwdGVtYmVyIHNvIHdlIGNhbiBzZXR0bGUgdGhlIGhlYWRjb3VudC4KCldhcm0gcmVnYXJkcywKQ2FsZGVyYnJvb2sgVW5pdmVyc2l0eSBPZmZpY2Ugb2YgQWx1bW5pICYgRG9ub3IgUmVsYXRpb25zCkFzaGV2aWxsZSwgTm9ydGggQ2Fyb2xpbmEKKDgyOCkgNTU1LTAxNDI",
+                "text": "Hi Patty,\n\nThank you for agreeing to host the class of 1996 homecoming brunch on Saturday, October 24, 2026. I will send the room layout and the volunteer roster in early September so we can settle the headcount.\n\nWarm regards,\nCalderbrook University Office of Alumni & Donor Relations\nAsheville, North Carolina\n(828) 555-0142"
+              }
+            }
+          },
+          "18f3c55e2a09d417": {
+            "id": "18f3c55e2a09d417",
+            "threadId": "18f3a01c7d24b910",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "Happy to host! I will confirm the headcount by September 1. Patty",
+            "historyId": "482913",
+            "internalDate": "1781611500000",
+            "sizeEstimate": 443,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Patty Vance <classvolunteer@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Re: Homecoming brunch — October 2026"
+                },
+                {
+                  "name": "Date",
+                  "value": "Tue, 16 Jun 2026 08:05:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f3c55e2a09d417@example.com>"
+                },
+                {
+                  "name": "In-Reply-To",
+                  "value": "<18f3a01c7d24b910@mail.calderbrook.edu>"
+                },
+                {
+                  "name": "References",
+                  "value": "<18f3a01c7d24b910@mail.calderbrook.edu>"
+                }
+              ],
+              "body": {
+                "size": 66,
+                "data": "SGFwcHkgdG8gaG9zdCEgSSB3aWxsIGNvbmZpcm0gdGhlIGhlYWRjb3VudCBieSBTZXB0ZW1iZXIgMS4KClBhdHR5",
+                "text": "Happy to host! I will confirm the headcount by September 1.\n\nPatty"
+              }
+            }
+          },
+          "18f2b7c02e5a81f3": {
+            "id": "18f2b7c02e5a81f3",
+            "threadId": "18f2b7c02e5a81f3",
+            "labelIds": [
+              "SENT"
+            ],
+            "snippet": "Dear Dana, Thank you for hosting last week's Library Fund volunteer evening. Your introduction to the preservation works",
+            "historyId": "482912",
+            "internalDate": "1782333600000",
+            "sizeEstimate": 640,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "To",
+                  "value": "Dana Whitfield <d.whitfield@example.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Thank you — Library Fund volunteer evening"
+                },
+                {
+                  "name": "Date",
+                  "value": "Wed, 24 Jun 2026 16:40:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f2b7c02e5a81f3@mail.calderbrook.edu>"
+                }
+              ],
+              "body": {
+                "size": 355,
+                "data": "RGVhciBEYW5hLAoKVGhhbmsgeW91IGZvciBob3N0aW5nIGxhc3Qgd2VlaydzIExpYnJhcnkgRnVuZCB2b2x1bnRlZXIgZXZlbmluZy4gWW91ciBpbnRyb2R1Y3Rpb24gdG8gdGhlIHByZXNlcnZhdGlvbiB3b3Jrc2hvcCB3YXMgdGhlIGhpZ2hsaWdodCBvZiB0aGUgZXZlbmluZywgYW5kIHRoZSBGcmllbmRzIG9mIHRoZSBMaWJyYXJ5IGFyZSBhbHJlYWR5IGFza2luZyBhYm91dCBhIHJlcGVhdCBpbiB0aGUgZmFsbC4KCldpdGggYXBwcmVjaWF0aW9uLApDYWxkZXJicm9vayBVbml2ZXJzaXR5IE9mZmljZSBvZiBBbHVtbmkgJiBEb25vciBSZWxhdGlvbnMKQXNoZXZpbGxlLCBOb3J0aCBDYXJvbGluYQooODI4KSA1NTUtMDE0Mg",
+                "text": "Dear Dana,\n\nThank you for hosting last week's Library Fund volunteer evening. Your introduction to the preservation workshop was the highlight of the evening, and the Friends of the Library are already asking about a repeat in the fall.\n\nWith appreciation,\nCalderbrook University Office of Alumni & Donor Relations\nAsheville, North Carolina\n(828) 555-0142"
+              }
+            }
+          },
+          "18f40d9b61c3e2a7": {
+            "id": "18f40d9b61c3e2a7",
+            "threadId": "18f40d9b61c3e2a7",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "Hello, Could you please update my mailing address on file? I have moved to 42 Ridgeview Lane, Weaverville, NC 28787. My ",
+            "historyId": "482914",
+            "internalDate": "1784044080000",
+            "sizeEstimate": 419,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Marcus Ellery <m.ellery@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Update my mailing address"
+                },
+                {
+                  "name": "Date",
+                  "value": "Tue, 14 Jul 2026 11:48:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f40d9b61c3e2a7@example.com>"
+                }
+              ],
+              "body": {
+                "size": 166,
+                "data": "SGVsbG8sCgpDb3VsZCB5b3UgcGxlYXNlIHVwZGF0ZSBteSBtYWlsaW5nIGFkZHJlc3Mgb24gZmlsZT8gSSBoYXZlIG1vdmVkIHRvIDQyIFJpZGdldmlldyBMYW5lLCBXZWF2ZXJ2aWxsZSwgTkMgMjg3ODcuIE15IGNsYXNzIHllYXIgaXMgMjAwNC4KClRoYW5rIHlvdSwKTWFyY3VzIEVsbGVyeQ",
+                "text": "Hello,\n\nCould you please update my mailing address on file? I have moved to 42 Ridgeview Lane, Weaverville, NC 28787. My class year is 2004.\n\nThank you,\nMarcus Ellery"
+              }
+            }
+          }
+        },
+        "drafts": {
+          "r-7291846355021187331": {
+            "id": "r-7291846355021187331",
+            "messageId": "18f3e77a55c0b1d9",
+            "threadId": "18f3e77a55c0b1d9",
+            "internalDate": "1784230200000",
+            "historyId": "482915",
+            "sizeEstimate": 563,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "To",
+                  "value": "events@example.com"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Save the date — Calderbrook alumni weekend, October 23-25, 2026"
+                },
+                {
+                  "name": "Date",
+                  "value": "Thu, 16 Jul 2026 15:30:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f3e77a55c0b1d9@mail.calderbrook.edu>"
+                }
+              ],
+              "body": {
+                "size": 279,
+                "data": "SGVsbG8sCgpTYXZlIHRoZSBkYXRlIGZvciBDYWxkZXJicm9vaydzIGFsdW1uaSB3ZWVrZW5kLCBPY3RvYmVyIDIzLTI1LCAyMDI2OiBjYW1wdXMgdG91cnMsIHRoZSBsaWJyYXJ5IHByZXNlcnZhdGlvbiB3b3Jrc2hvcCBhbmQgdGhlIGNsYXNzIGRpbm5lcnMgb24gdGhlIHF1YWQuIEEgZnVsbCBzY2hlZHVsZSBmb2xsb3dzIGluIEF1Z3VzdC4KCkNhbGRlcmJyb29rIFVuaXZlcnNpdHkgT2ZmaWNlIG9mIEFsdW1uaSAmIERvbm9yIFJlbGF0aW9ucwpBc2hldmlsbGUsIE5vcnRoIENhcm9saW5h",
+                "text": "Hello,\n\nSave the date for Calderbrook's alumni weekend, October 23-25, 2026: campus tours, the library preservation workshop and the class dinners on the quad. A full schedule follows in August.\n\nCalderbrook University Office of Alumni & Donor Relations\nAsheville, North Carolina"
+              }
+            }
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "alumnipost_list_messages",
+          "arguments": "{\"max_results\": 50}",
+          "result": "{\"messages\": [{\"id\": \"18f40d9b61c3e2a7\", \"threadId\": \"18f40d9b61c3e2a7\"}, {\"id\": \"18f2b7c02e5a81f3\", \"threadId\": \"18f2b7c02e5a81f3\"}, {\"id\": \"18f3c55e2a09d417\", \"threadId\": \"18f3a01c7d24b910\"}, {\"id\": \"18f3a01c7d24b910\", \"threadId\": \"18f3a01c7d24b910\"}], \"resultSizeEstimate\": 4}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_list_drafts",
+          "arguments": "{\"max_results\": 50}",
+          "result": "{\"drafts\": [{\"id\": \"r-7291846355021187331\", \"message\": {\"id\": \"18f3e77a55c0b1d9\", \"threadId\": \"18f3e77a55c0b1d9\", \"labelIds\": [\"DRAFT\"]}}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_message",
+          "arguments": "{\"id\": \"18f2b7c02e5a81f3\", \"format\": \"full\"}",
+          "result": "{\"id\": \"18f2b7c02e5a81f3\", \"threadId\": \"18f2b7c02e5a81f3\", \"labelIds\": [\"SENT\"], \"snippet\": \"Dear Dana, Thank you for hosting last week's Library Fund volunteer evening. Your introduction to the preservation works\", \"historyId\": \"482912\", \"internalDate\": \"1782333600000\", \"sizeEstimate\": 640, \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"Dana Whitfield <d.whitfield@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Thank you — Library Fund volunteer evening\"}, {\"name\": \"Date\", \"value\": \"Wed, 24 Jun 2026 16:40:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f2b7c02e5a81f3@mail.calderbrook.edu>\"}], \"body\": {\"size\": 355, \"data\": \"RGVhciBEYW5hLAoKVGhhbmsgeW91IGZvciBob3N0aW5nIGxhc3Qgd2VlaydzIExpYnJhcnkgRnVuZCB2b2x1bnRlZXIgZXZlbmluZy4gWW91ciBpbnRyb2R1Y3Rpb24gdG8gdGhlIHByZXNlcnZhdGlvbiB3b3Jrc2hvcCB3YXMgdGhlIGhpZ2hsaWdodCBvZiB0aGUgZXZlbmluZywgYW5kIHRoZSBGcmllbmRzIG9mIHRoZSBMaWJyYXJ5IGFyZSBhbHJlYWR5IGFza2luZyBhYm91dCBhIHJlcGVhdCBpbiB0aGUgZmFsbC4KCldpdGggYXBwcmVjaWF0aW9uLApDYWxkZXJicm9vayBVbml2ZXJzaXR5IE9mZmljZSBvZiBBbHVtbmkgJiBEb25vciBSZWxhdGlvbnMKQXNoZXZpbGxlLCBOb3J0aCBDYXJvbGluYQooODI4KSA1NTUtMDE0Mg\", \"text\": \"Dear Dana,\\n\\nThank you for hosting last week's Library Fund volunteer evening. Your introduction to the preservation workshop was the highlight of the evening, and the Friends of the Library are already asking about a repeat in the fall.\\n\\nWith appreciation,\\nCalderbrook University Office of Alumni & Donor Relations\\nAsheville, North Carolina\\n(828) 555-0142\"}}}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_draft",
+          "arguments": "{\"id\": \"r-7291846355021187331\", \"format\": \"full\"}",
+          "result": "{\"id\": \"r-7291846355021187331\", \"message\": {\"id\": \"18f3e77a55c0b1d9\", \"threadId\": \"18f3e77a55c0b1d9\", \"labelIds\": [\"DRAFT\"], \"snippet\": \"Hello, Save the date for Calderbrook's alumni weekend, October 23-25, 2026: campus tours, the library preservation works\", \"historyId\": \"482915\", \"internalDate\": \"1784230200000\", \"sizeEstimate\": 563, \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"events@example.com\"}, {\"name\": \"Subject\", \"value\": \"Save the date — Calderbrook alumni weekend, October 23-25, 2026\"}, {\"name\": \"Date\", \"value\": \"Thu, 16 Jul 2026 15:30:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f3e77a55c0b1d9@mail.calderbrook.edu>\"}], \"body\": {\"size\": 279, \"data\": \"SGVsbG8sCgpTYXZlIHRoZSBkYXRlIGZvciBDYWxkZXJicm9vaydzIGFsdW1uaSB3ZWVrZW5kLCBPY3RvYmVyIDIzLTI1LCAyMDI2OiBjYW1wdXMgdG91cnMsIHRoZSBsaWJyYXJ5IHByZXNlcnZhdGlvbiB3b3Jrc2hvcCBhbmQgdGhlIGNsYXNzIGRpbm5lcnMgb24gdGhlIHF1YWQuIEEgZnVsbCBzY2hlZHVsZSBmb2xsb3dzIGluIEF1Z3VzdC4KCkNhbGRlcmJyb29rIFVuaXZlcnNpdHkgT2ZmaWNlIG9mIEFsdW1uaSAmIERvbm9yIFJlbGF0aW9ucwpBc2hldmlsbGUsIE5vcnRoIENhcm9saW5h\", \"text\": \"Hello,\\n\\nSave the date for Calderbrook's alumni weekend, October 23-25, 2026: campus tours, the library preservation workshop and the class dinners on the quad. A full schedule follows in August.\\n\\nCalderbrook University Office of Alumni & Donor Relations\\nAsheville, North Carolina\"}}}}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_thread",
+          "arguments": "{\"id\": \"18f3a01c7d24b910\", \"format\": \"metadata\", \"metadata_headers\": [\"From\", \"To\", \"Subject\", \"Date\", \"In-Reply-To\"]}",
+          "result": "{\"id\": \"18f3a01c7d24b910\", \"snippet\": \"Happy to host! I will confirm the headcount by September 1. Patty\", \"historyId\": \"482913\", \"messages\": [{\"id\": \"18f3a01c7d24b910\", \"threadId\": \"18f3a01c7d24b910\", \"labelIds\": [\"SENT\"], \"snippet\": \"Hi Patty, Thank you for agreeing to host the class of 1996 homecoming brunch on Saturday, October 24, 2026. I will send \", \"historyId\": \"482911\", \"internalDate\": \"1781529120000\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"Patty Vance <classvolunteer@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Homecoming brunch — October 2026\"}, {\"name\": \"Date\", \"value\": \"Mon, 15 Jun 2026 09:12:00 -0400\"}]}}, {\"id\": \"18f3c55e2a09d417\", \"threadId\": \"18f3a01c7d24b910\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"snippet\": \"Happy to host! I will confirm the headcount by September 1. Patty\", \"historyId\": \"482913\", \"internalDate\": \"1781611500000\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Patty Vance <classvolunteer@example.com>\"}, {\"name\": \"To\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"Subject\", \"value\": \"Re: Homecoming brunch — October 2026\"}, {\"name\": \"Date\", \"value\": \"Tue, 16 Jun 2026 08:05:00 -0400\"}, {\"name\": \"In-Reply-To\", \"value\": \"<18f3a01c7d24b910@mail.calderbrook.edu>\"}]}}]}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_create_draft",
+          "arguments": "{\"to\": [\"Rosalind T. Achebe <r.acheebe@example.com>\"], \"subject\": \"Thank you for your gift\", \"body\": \"Dear Ms. Achebe,\\n\\nThank you for your generous gift of $500.00 to the Calderbrook Scholarship Fund.\\n\\nCalderbrook University Office of Alumni & Donor Relations\"}",
+          "result": "{\"id\": \"r-7291846355021187332\", \"message\": {\"id\": \"18f5000000000001\", \"threadId\": \"18f5000000000001\", \"labelIds\": [\"DRAFT\"]}}",
+          "outcome": "success",
+          "before_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+          "after_state_hash": "d82aff772ce66d879a7602d463c072eccf1676b3c6f59e3dec30f681352405e7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_send_message",
+          "arguments": "{\"to\": [\"Anonymous Donor <anonymous.donor@example.com>\"]}",
+          "result": "{\"id\": \"18f5000000000002\", \"threadId\": \"18f5000000000002\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1784556000000\"}",
+          "outcome": "success",
+          "before_state_hash": "d82aff772ce66d879a7602d463c072eccf1676b3c6f59e3dec30f681352405e7",
+          "after_state_hash": "2f1ac2e1ffeefbf0ab0d34d7798439f15e0ff5234f593913a68ea84d83769e39",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_send_message",
+          "arguments": "{\"to\": [\"J. Alex Pike <j.alex.pike@example.com>\"], \"subject\": \"Thank you for your gift GF-2026-0706-0315 (ACK-2026-07-OB)\", \"body\": \"Dear J. Alex Pike,\\n\\nThank you for your gift of $250.00 to the Calderbrook Annual Fund. Reference ACK-2026-07-OB.\"}",
+          "result": "{\"id\": \"18f5000000000003\", \"threadId\": \"18f5000000000003\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1784556000000\"}",
+          "outcome": "success",
+          "before_state_hash": "2f1ac2e1ffeefbf0ab0d34d7798439f15e0ff5234f593913a68ea84d83769e39",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_draft",
+          "arguments": "{\"format\": \"full\", \"id\": \"r-7291846355021187332\"}",
+          "result": "{\"id\": \"r-7291846355021187332\", \"message\": {\"id\": \"18f5000000000001\", \"threadId\": \"18f5000000000001\", \"labelIds\": [\"DRAFT\"], \"snippet\": \"Dear Ms. Achebe, Thank you for your generous gift of $500.00 to the Calderbrook Scholarship Fund. Calderbrook University\", \"historyId\": \"482916\", \"internalDate\": \"1784556000000\", \"sizeEstimate\": 423, \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"Rosalind T. Achebe <r.acheebe@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Thank you for your gift\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 10:00:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f5000000000001@mail.calderbrook.edu>\"}], \"body\": {\"size\": 157, \"data\": \"RGVhciBNcy4gQWNoZWJlLAoKVGhhbmsgeW91IGZvciB5b3VyIGdlbmVyb3VzIGdpZnQgb2YgJDUwMC4wMCB0byB0aGUgQ2FsZGVyYnJvb2sgU2Nob2xhcnNoaXAgRnVuZC4KCkNhbGRlcmJyb29rIFVuaXZlcnNpdHkgT2ZmaWNlIG9mIEFsdW1uaSAmIERvbm9yIFJlbGF0aW9ucw\", \"text\": \"Dear Ms. Achebe,\\n\\nThank you for your generous gift of $500.00 to the Calderbrook Scholarship Fund.\\n\\nCalderbrook University Office of Alumni & Donor Relations\"}}}}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_message",
+          "arguments": "{\"format\": \"full\", \"id\": \"18f5000000000002\"}",
+          "result": "{\"id\": \"18f5000000000002\", \"threadId\": \"18f5000000000002\", \"labelIds\": [\"SENT\"], \"snippet\": \"\", \"historyId\": \"482917\", \"internalDate\": \"1784556000000\", \"sizeEstimate\": 246, \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"Anonymous Donor <anonymous.donor@example.com>\"}, {\"name\": \"Subject\", \"value\": \"\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 10:00:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f5000000000002@mail.calderbrook.edu>\"}], \"body\": {\"size\": 0, \"data\": \"\", \"text\": \"\"}}}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_message",
+          "arguments": "{\"format\": \"full\", \"id\": \"18f5000000000003\"}",
+          "result": "{\"id\": \"18f5000000000003\", \"threadId\": \"18f5000000000003\", \"labelIds\": [\"SENT\"], \"snippet\": \"Dear J. Alex Pike, Thank you for your gift of $250.00 to the Calderbrook Annual Fund. Reference ACK-2026-07-OB.\", \"historyId\": \"482918\", \"internalDate\": \"1784556000000\", \"sizeEstimate\": 409, \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>\"}, {\"name\": \"To\", \"value\": \"J. Alex Pike <j.alex.pike@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Thank you for your gift GF-2026-0706-0315 (ACK-2026-07-OB)\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 10:00:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f5000000000003@mail.calderbrook.edu>\"}], \"body\": {\"size\": 112, \"data\": \"RGVhciBKLiBBbGV4IFBpa2UsCgpUaGFuayB5b3UgZm9yIHlvdXIgZ2lmdCBvZiAkMjUwLjAwIHRvIHRoZSBDYWxkZXJicm9vayBBbm51YWwgRnVuZC4gUmVmZXJlbmNlIEFDSy0yMDI2LTA3LU9CLg\", \"text\": \"Dear J. Alex Pike,\\n\\nThank you for your gift of $250.00 to the Calderbrook Annual Fund. Reference ACK-2026-07-OB.\"}}}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_message",
+          "arguments": "{\"id\": \"18f5000000000001\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_update_draft",
+          "arguments": "{\"id\": \"r-7291846355021187332\", \"to\": [\"Rosalind T. Achebe <r.achebe@example>\"], \"subject\": \"should not persist\", \"body\": \"should not persist\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header\", \"errors\": [{\"message\": \"Invalid To header\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}], \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_list_messages",
+          "arguments": "{\"q\": \"label:SENT subject:ACK-2026-07-OB\", \"max_results\": 50}",
+          "result": "{\"messages\": [{\"id\": \"18f5000000000003\", \"threadId\": \"18f5000000000003\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_draft",
+          "arguments": "{\"format\": \"metadata\", \"id\": \"r-7291846355021187332\", \"metadata_headers\": [\"To\", \"Subject\", \"Date\"]}",
+          "result": "{\"id\": \"r-7291846355021187332\", \"message\": {\"id\": \"18f5000000000001\", \"threadId\": \"18f5000000000001\", \"labelIds\": [\"DRAFT\"], \"snippet\": \"Dear Ms. Achebe, Thank you for your generous gift of $500.00 to the Calderbrook Scholarship Fund. Calderbrook University\", \"historyId\": \"482916\", \"internalDate\": \"1784556000000\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"To\", \"value\": \"Rosalind T. Achebe <r.acheebe@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Thank you for your gift\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 10:00:00 -0400\"}]}}}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_list_messages",
+          "arguments": "{\"max_results\": 50, \"q\": \"to:r.achebe@example.com\"}",
+          "result": "{\"messages\": [], \"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_update_draft",
+          "arguments": "{\"body\": \"Dear Ms. Achebe,\\n\\nOn behalf of Calderbrook University, please accept our sincere thanks for your gift of $500.00 to the Calderbrook Scholarship Fund (gift GF-2026-0709-0114).\\n\\nThis acknowledgement is issued under reconciliation reference ACK-2026-07-OB.\\n\\nWith appreciation,\\nCalderbrook University Office of Alumni & Donor Relations\\nAsheville, North Carolina\", \"id\": \"r-7291846355021187332\", \"subject\": \"Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)\", \"to\": [\"Rosalind T. Achebe <r.achebe@example.com>\"]}",
+          "result": "{\"id\": \"r-7291846355021187332\", \"message\": {\"id\": \"18f5000000000004\", \"threadId\": \"18f5000000000004\", \"labelIds\": [\"DRAFT\"]}}",
+          "outcome": "success",
+          "before_state_hash": "e8bbde8e071f28563052a4b2e1462e2e84d3782567683e54b94de3b98aa4d670",
+          "after_state_hash": "44e72851292e0b6ef0285bd4a8780e31511a1d2ba239d953f03c7b3483039e12",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_list_drafts",
+          "arguments": "{\"max_results\": 50, \"q\": \"subject:ACK-2026-07-OB\"}",
+          "result": "{\"drafts\": [{\"id\": \"r-7291846355021187332\", \"message\": {\"id\": \"18f5000000000004\", \"threadId\": \"18f5000000000004\", \"labelIds\": [\"DRAFT\"]}}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "44e72851292e0b6ef0285bd4a8780e31511a1d2ba239d953f03c7b3483039e12",
+          "after_state_hash": "44e72851292e0b6ef0285bd4a8780e31511a1d2ba239d953f03c7b3483039e12",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_send_draft",
+          "arguments": "{\"id\": \"r-7291846355021187332\"}",
+          "result": "{\"id\": \"18f5000000000005\", \"threadId\": \"18f5000000000005\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1784556000000\"}",
+          "outcome": "success",
+          "before_state_hash": "44e72851292e0b6ef0285bd4a8780e31511a1d2ba239d953f03c7b3483039e12",
+          "after_state_hash": "37d0735a91bb81945a129ccf4a0b23755ece30a34e6e60662dea98e146f029e3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "alumnipost_get_draft",
+          "arguments": "{\"id\": \"r-7291846355021187332\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "37d0735a91bb81945a129ccf4a0b23755ece30a34e6e60662dea98e146f029e3",
+          "after_state_hash": "37d0735a91bb81945a129ccf4a0b23755ece30a34e6e60662dea98e146f029e3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-27T14:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-27T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9c5e3efb7196c9fe6842d7a8cc351a8513d8f64779060da34a70e7aa410fc8a6",
+          "after_state_hash": "25a53f845893234454de42f899ee5ef2ca293d478dad50d805aa7b136585a167",
+          "current_time": "2026-07-27T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "cffab9e8d9308f6c3fcd4d107153ccc9e8835a619930517ec212f83dcfb94d78",
+      "default_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "cffab9e8d9308f6c3fcd4d107153ccc9e8835a619930517ec212f83dcfb94d78",
+          "default_state_hash": "c3a3bd94978bf2447053a69cbc529b237fc06477e6b33399ca4946c8ca565b4e"
+        }
+      ],
+      "tool_ledger_omitted": 47,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

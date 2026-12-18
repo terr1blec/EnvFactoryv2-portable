@@ -1,0 +1,1303 @@
+{
+  "env_name": "PatchMerge",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-CodePatchBench-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "d5f4d6f251f36a782734beba81df9672391ca02f13fc6458b911cff401d32586",
+  "finished_at": "2026-12-18T05:42:30Z",
+  "operation_id": "01a8d65fb97a4a2aa0621bb7cd4fd665",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/PatchMerge.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "d5f4d6f251f36a782734beba81df9672391ca02f13fc6458b911cff401d32586",
+        "sketch_sha256": "89d739a23b180ead223f36a27597734130ce1159eb5476f2dc1294a73d7d6a02",
+        "default_state_sha256": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six distinct tools with coherent roles: ingest_evidence (append-once producer intake), list_evidence/list_approvals (bounded [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool produced a legitimate success in this audit: ingest_evidence (16 accepted refs), list_evidence (coverage p[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Source review: evidence rows are append-once (identical payload idempotent, differing fingerprint refused) and approvals appe[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "All five named evidence refs must resolve to the exact requested 40-hex revision digest; a ref bound to another digest, including a valid old run or coverage record, makes that slot stale with digest_mismatch and the decision blocked.",
+    "The CHG-2041 gate catalog requires approved inventory inv-2041-v1 with 6 required/6 observed and no missing, extra or skipped nodes; a full verified run with totals 6/6/0/0 and node_count 6; verified coverage with changed_lines_covered equal to changed_lines_total and at least 18 changed lines for 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034 or 34 for b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14; clean lint-policy-v3 with zero findings; and an intact log with at least one line; any selected, partial, skipped, failed, open-finding or short-coverage record blocks.",
+    "issue_approval must read the stored verdicts and attributes for the five named refs, never a caller assertion, and a blocked decision returns the completed negative outcome with approval_id null, written false and the store unchanged; only a passing decision appends an apr-2041-NN approval and freezes the judged values in gate_snapshot.",
+    "Evidence ingestion is append-once and idempotent only for an identical payload; a second registration of the same ref_id with a different digest, verdict or attribute fingerprint refuses evidence_conflict, while old evidence remains readable and can never satisfy a newer digest.",
+    "An approved approval is append-once and valid only for its own ticket and revision digest; a second issue_approval for the same ticket and digest refuses active_approval_exists, whereas a new upstream revision with a new digest may receive the next sequential approval without editing or voiding the old readback.",
+    "Decision time must fall inside 2026-07-20T14:00:00Z..2026-07-21T18:00:00Z and be at or after every cited evidence registered_at; preflight_merge and both list tools are pure reads, so repeating them never creates evidence, approvals or approval ids."
+  ],
+  "draft_sketch": {
+    "name": "PatchMerge",
+    "description": "PatchMerge is CodePatchBench's simulator-local, evidence-bound merge-approval desk for Halcyon Systems' release manager. It ingests producer readbacks for CHG-2041, runs a repeatable five-slot preflight against one exact revision digest, and issues the single apr-2041-NN approval that PatchRepo can consume.",
+    "domain": "code",
+    "entities": [
+      {
+        "name": "EvidenceReference",
+        "role": "Immutable local ingestion of one producer readback; supplies the five gate slots used by preflight_merge and issue_approval.",
+        "visibility": "direct",
+        "lifecycle": "Created only by ingest_evidence. An exact repeat is idempotent; a re-ingest of the same ref_id with a different digest, verdict or attribute fingerprint refuses evidence_conflict. Read by list_evidence and resolved by preflight_merge/issue_approval. Never updated or deleted; old refs remain readable but fail digest binding for a different revision.",
+        "fields": [
+          {
+            "name": "ref_id",
+            "type": "string",
+            "description": "Producer-owned reference id exactly as supplied by the peer, such as inv-2041-v1, inv-review-2041-002, run-2041-003, cov-2041-003, lint-2041-b or log-2041-003."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Closed set: inventory, run, coverage, lint, log."
+          },
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "Closed set: patchtests, patchrepo, patchlint, patchlogs. inventory must come from patchtests; run and coverage from patchrepo; lint from patchlint; log from patchlogs."
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Exact join string; must be CHG-2041 for this bench."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Lowercase 40-hex revision digest the producer readback is bound to."
+          },
+          {
+            "name": "verdict",
+            "type": "string",
+            "description": "Kind-scoped producer verdict: inventory approved|rejected; run verified|partial|incomplete_skipped|failed; coverage verified|incomplete; lint clean|open_findings; log intact|broken, with only intact accepted (the full chain vocabulary is PatchLogs-owned)."
+          },
+          {
+            "name": "attributes",
+            "type": "object",
+            "description": "Kind-scoped gate attributes. inventory: inventory_id string, required_count int, observed_count int, missing string[], extra string[], skipped string[], reason_code string. run: run_id string, mode full|selected, inventory_id string, totals {collected int, passed int, skipped int, failed int}, node_count int. coverage: statements int, covered int, ratio number, changed_lines_covered int, changed_lines_total int. lint: policy_id string, finding_count int. log: run_id string, line_count int, chain_state string."
+          },
+          {
+            "name": "registered_at",
+            "type": "string",
+            "description": "ISO-8601 UTC event time supplied at ingestion; must be at or after 2026-07-20T14:00:00Z and at or before 2026-07-21T18:00:00Z."
+          },
+          {
+            "name": "content_fingerprint",
+            "type": "string",
+            "description": "Local sha256 over the canonical registered payload; produced by ingest_evidence, returned by list_evidence and consumed for evidence_conflict detection."
+          }
+        ]
+      },
+      {
+        "name": "MergeApproval",
+        "role": "The single consumable decision for a ticket and exact revision digest; PatchRepo promotes main only with an approved record matching the target digest.",
+        "visibility": "direct",
+        "lifecycle": "Created only by issue_approval when every gate passes; blocked decisions write no approval and allocate no id. Read by list_approvals. Append-once and never edited; a new revision/digest gets a new approval, while an old approval remains readable for its own digest and cannot satisfy a different digest.",
+        "fields": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Sequential apr-2041-NN id allocated only for approved decisions; the first approved decision in a fresh store is apr-2041-01."
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Exact join string; CHG-2041."
+          },
+          {
+            "name": "branch",
+            "type": "string",
+            "description": "Fixed target branch main."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Lowercase 40-hex candidate digest the approval authorizes; PatchRepo must be given this same value."
+          },
+          {
+            "name": "decision",
+            "type": "string",
+            "description": "Stored approvals always have decision approved; blocked requests return blocked without creating this record."
+          },
+          {
+            "name": "evidence_refs",
+            "type": "array",
+            "description": "Exactly five strings in fixed order: [inventory_ref, run_ref, coverage_ref, lint_ref, log_ref]. Canonical path is [inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b, log-2041-003]."
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "ISO-8601 UTC decision event time; must fall inside the merge window and be at or after every cited evidence registered_at. Canonical value is 2026-07-20T15:40:00Z."
+          },
+          {
+            "name": "decided_by_role",
+            "type": "string",
+            "description": "Fixed business role release.manager; no caller role parameter exists."
+          },
+          {
+            "name": "gate_snapshot",
+            "type": "object",
+            "description": "Frozen object with the five resolved slots, each carrying ref_id, status ok, digest, verdict and the attributes judged; makes the approval self-contained evidence later."
+          }
+        ]
+      },
+      {
+        "name": "MergeGateCatalog",
+        "role": "Static, non-editable pass predicates for CHG-2041; explains why a partial, skipped, stale or otherwise incomplete evidence set cannot be accepted.",
+        "visibility": "direct",
+        "lifecycle": "Seeded with the fixed CHG-2041 gates; no create, update or delete path. Read by get_gate_catalog and consumed by preflight_merge and issue_approval.",
+        "fields": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "CHG-2041."
+          },
+          {
+            "name": "branch",
+            "type": "string",
+            "description": "main."
+          },
+          {
+            "name": "accepted_inventory_id",
+            "type": "string",
+            "description": "inv-2041-v1; a successor manifest id cannot be approved by this catalog."
+          },
+          {
+            "name": "accepted_policy_id",
+            "type": "string",
+            "description": "lint-policy-v3; any other lint policy id is policy_mismatch."
+          },
+          {
+            "name": "coverage_min_changed_lines",
+            "type": "object",
+            "description": "Digest-keyed minimum changed_lines_total: 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034 maps to 18 and b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14 maps to 34."
+          },
+          {
+            "name": "slots",
+            "type": "array",
+            "description": "Five fixed slot definitions with slot name, required kind, source_member, required verdict, and numeric or emptiness thresholds for inventory, run, coverage, lint and log."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "ingest_evidence",
+        "goal": "Register one producer readback as an immutable evidence reference so preflight_merge and issue_approval can judge the exact five gate slots; exact repeats are idempotent and conflicting re-ingests are detectable.",
+        "behavior": "Preconditions: ticket_id must be CHG-2041; revision_digest must be 40 lowercase hex; kind and source_member must be in their closed sets and consistent (inventory -> patchtests, run/coverage -> patchrepo, lint -> patchlint, log -> patchlogs); attributes must carry exactly the documented keys for the kind with correct types; registered_at must be ISO-8601 UTC between 2026-07-20T14:00:00Z and 2026-07-21T18:00:00Z. If ref_id already exists with the same content fingerprint, return the stored row unchanged. If ref_id already exists with a different digest, verdict or attribute fingerprint, refuse evidence_conflict and write nothing. Otherwise append the EvidenceReference, compute content_fingerprint, and return the stored row. This tool writes evidence only; it never creates an approval or allocates an approval id. Refusals: invalid_evidence, evidence_conflict, invalid_time.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "source_member",
+            "type": "string",
+            "description": "Producer member: patchtests, patchrepo, patchlint or patchlogs. inventory must be patchtests; run and coverage patchrepo; lint patchlint; log patchlogs.",
+            "required": true
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Evidence kind: inventory, run, coverage, lint or log.",
+            "required": true
+          },
+          {
+            "name": "ref_id",
+            "type": "string",
+            "description": "Producer-owned reference id, for example inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b or log-2041-003. It is the later evidence_refs join value.",
+            "required": true
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Exact ticket join; must be CHG-2041.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Lowercase 40-hex revision digest the readback is bound to, for example b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14.",
+            "required": true
+          },
+          {
+            "name": "verdict",
+            "type": "string",
+            "description": "Kind-scoped verdict: inventory approved|rejected; run verified|partial|incomplete_skipped|failed; coverage verified|incomplete; lint clean|open_findings; log intact|broken, with only intact accepted. Full PatchLogs chain vocabulary beyond intact is peer-owned.",
+            "required": true
+          },
+          {
+            "name": "attributes",
+            "type": "object",
+            "description": "Kind-scoped attributes with exact keys. inventory: inventory_id string, required_count int, observed_count int, missing string[], extra string[], skipped string[], reason_code string. run: run_id string, mode full|selected, inventory_id string, totals {collected int, passed int, skipped int, failed int}, node_count int. coverage: statements int, covered int, ratio number in [0.0,1.0], changed_lines_covered int, changed_lines_total int. lint: policy_id string, finding_count int. log: run_id string, line_count int, chain_state string.",
+            "required": true
+          },
+          {
+            "name": "registered_at",
+            "type": "string",
+            "description": "ISO-8601 UTC event time; must be at or after 2026-07-20T14:00:00Z and at or before 2026-07-21T18:00:00Z.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ref_id": "run-2041-003",
+              "kind": "run",
+              "source_member": "patchrepo",
+              "ticket_id": "CHG-2041",
+              "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+              "verdict": "verified",
+              "attributes": {
+                "run_id": "run-2041-003",
+                "mode": "full",
+                "inventory_id": "inv-2041-v1",
+                "totals": {
+                  "collected": 6,
+                  "passed": 6,
+                  "skipped": 0,
+                  "failed": 0
+                },
+                "node_count": 6
+              },
+              "registered_at": "2026-07-20T15:10:00Z",
+              "content_fingerprint": "sha256:1a2b3c4d5e6f7890"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "evidence_conflict",
+                "message": "ref_id run-2041-003 is already registered with a different content fingerprint",
+                "field": "ref_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_evidence",
+        "goal": "Discover and read back evidence references by exact join keys with bounded pagination, including silently empty pages.",
+        "behavior": "Pure read with no state change. Filters are combined with AND. Results are ordered by registered_at ascending, then ref_id ascending. offset must be >= 0 and limit must be 1..50; defaults are offset 0 and limit 50. Returns items as full EvidenceReference objects, next_offset as offset + len(items) when more matches remain, otherwise null, truncated true exactly when next_offset is non-null, and total as the number of matching records. A digest with no registered evidence, such as base digest 8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21, returns items [], next_offset null, truncated false and total 0.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Optional exact 40-hex digest filter; omit to search all revisions.",
+            "required": false
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Optional kind filter: inventory, run, coverage, lint or log.",
+            "required": false
+          },
+          {
+            "name": "ref_id",
+            "type": "string",
+            "description": "Optional exact producer reference id filter, used as the independent readback after ingestion.",
+            "required": false
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Optional exact ticket filter; CHG-2041 for this bench.",
+            "required": false
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based result offset; must be >= 0. Default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 50 inclusive. Default 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_empty",
+            "return": {
+              "items": [],
+              "next_offset": null,
+              "truncated": false,
+              "total": 0
+            }
+          },
+          {
+            "label": "success_page",
+            "return": {
+              "items": [
+                {
+                  "ref_id": "run-2041-003",
+                  "kind": "run",
+                  "source_member": "patchrepo",
+                  "ticket_id": "CHG-2041",
+                  "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                  "verdict": "verified",
+                  "attributes": {
+                    "run_id": "run-2041-003",
+                    "mode": "full",
+                    "inventory_id": "inv-2041-v1",
+                    "totals": {
+                      "collected": 6,
+                      "passed": 6,
+                      "skipped": 0,
+                      "failed": 0
+                    },
+                    "node_count": 6
+                  },
+                  "registered_at": "2026-07-20T15:10:00Z",
+                  "content_fingerprint": "sha256:1a2b3c4d5e6f7890"
+                }
+              ],
+              "next_offset": 1,
+              "truncated": true,
+              "total": 5
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_pagination",
+                "message": "limit must be between 1 and 50",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "preflight_merge",
+        "goal": "Run the read-only CHG-2041 gate catalog over the five named evidence refs for an exact revision digest; repeatable and independent of whether an approval exists.",
+        "behavior": "Pure read with no state change. Requires ticket_id CHG-2041, a 40-hex revision_digest, and an evidence object with exactly inventory_ref, run_ref, coverage_ref, lint_ref and log_ref. For each slot, resolve the named ref from the local store: absent ref -> status missing and reason_code missing_evidence; wrong kind -> wrong_kind; stored digest different from revision_digest -> stale and digest_mismatch; otherwise apply the fixed gate. Inventory gate requires verdict approved, attributes.inventory_id inv-2041-v1, required_count 6, observed_count 6 and empty missing/extra/skipped, otherwise inventory_not_approved or inventory_mismatch. Run gate requires verdict verified, mode full, totals collected 6, passed 6, skipped 0, failed 0 and node_count 6, otherwise partial_run, required_case_skipped or run_failed. Coverage gate requires verdict verified, changed_lines_covered equal to changed_lines_total and changed_lines_total at least the digest threshold (18 for 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034, 34 for b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14), otherwise coverage_incomplete. Lint gate requires verdict clean, policy_id lint-policy-v3 and finding_count 0, otherwise lint_open_findings or policy_mismatch. Log gate requires chain_state intact and line_count >= 1, otherwise log_chain_not_intact. Returns decision approved when every slot status is ok, otherwise blocked; slots retain slot, ref_id, status and reason_code (null when ok); blockers lists each non-ok slot and reason. A malformed evidence object or invalid digest refuses invalid_evidence and stores nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Exact ticket join; must be CHG-2041.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Lowercase 40-hex candidate digest being proposed for main.",
+            "required": true
+          },
+          {
+            "name": "evidence",
+            "type": "object",
+            "description": "Required object with exactly five string keys: inventory_ref, run_ref, coverage_ref, lint_ref, log_ref. Canonical values are inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b and log-2041-003.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "approved",
+            "return": {
+              "ticket_id": "CHG-2041",
+              "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+              "decision": "approved",
+              "slots": [
+                {
+                  "slot": "inventory_ref",
+                  "ref_id": "inv-2041-v1",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "run_ref",
+                  "ref_id": "run-2041-003",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "coverage_ref",
+                  "ref_id": "cov-2041-003",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "lint_ref",
+                  "ref_id": "lint-2041-b",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "log_ref",
+                  "ref_id": "log-2041-003",
+                  "status": "ok",
+                  "reason_code": null
+                }
+              ],
+              "blockers": []
+            }
+          },
+          {
+            "label": "blocked",
+            "return": {
+              "ticket_id": "CHG-2041",
+              "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "decision": "blocked",
+              "slots": [
+                {
+                  "slot": "inventory_ref",
+                  "ref_id": "inv-review-2041-002",
+                  "status": "not_ready",
+                  "reason_code": "inventory_not_approved"
+                },
+                {
+                  "slot": "run_ref",
+                  "ref_id": "run-2041-002",
+                  "status": "not_ready",
+                  "reason_code": "required_case_skipped"
+                },
+                {
+                  "slot": "coverage_ref",
+                  "ref_id": "cov-2041-002",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "lint_ref",
+                  "ref_id": "lint-2041-a",
+                  "status": "not_ready",
+                  "reason_code": "lint_open_findings"
+                },
+                {
+                  "slot": "log_ref",
+                  "ref_id": "log-2041-002",
+                  "status": "ok",
+                  "reason_code": null
+                }
+              ],
+              "blockers": [
+                "inventory_ref: inventory_not_approved",
+                "run_ref: required_case_skipped",
+                "lint_ref: lint_open_findings"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_evidence",
+                "message": "evidence must contain inventory_ref, run_ref, coverage_ref, lint_ref and log_ref",
+                "field": "evidence"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_approval",
+        "goal": "Issue the single digest-bound CHG-2041 merge approval only when every gate passes; blocked decisions return the same slot detail but write no approval and allocate no id.",
+        "behavior": "Resolve the five named evidence refs exactly as preflight_merge does and apply the same fixed gate catalog. On any gate failure, return decision blocked with slots, blockers, approval_id null and written false; no state changes and no approval id is consumed. Additional preconditions before a passing decision: ticket_id must be CHG-2041; decided_at must be ISO-8601 UTC between 2026-07-20T14:00:00Z and 2026-07-21T18:00:00Z, otherwise refuse outside_merge_window; decided_at must be at or after every cited evidence registered_at, otherwise refuse evidence_not_yet_available; and no approved approval may already exist for the same ticket_id and revision_digest, otherwise refuse active_approval_exists. When every gate passes, allocate the next sequential apr-2041-NN id, append a MergeApproval with branch main, decision approved, the five evidence_refs in slot order, decided_by_role release.manager, and a gate_snapshot of the five resolved slots, then return the stored record. Approvals are append-once and have no edit or void path; a new revision/digest can receive a new approval, while an old approval remains readable for its own digest and cannot satisfy a different digest. This tool never runs tests, lint or coverage and never writes repository files.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Exact ticket join; must be CHG-2041.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Lowercase 40-hex candidate digest the approval will authorize; must match every cited evidence ref.",
+            "required": true
+          },
+          {
+            "name": "evidence",
+            "type": "object",
+            "description": "Required object with exactly five string keys: inventory_ref, run_ref, coverage_ref, lint_ref, log_ref. Canonical values are inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b and log-2041-003.",
+            "required": true
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "ISO-8601 UTC decision event time inside 2026-07-20T14:00:00Z..2026-07-21T18:00:00Z and not before any cited evidence registered_at. Canonical value 2026-07-20T15:40:00Z.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "approved",
+            "return": {
+              "approval_id": "apr-2041-01",
+              "ticket_id": "CHG-2041",
+              "branch": "main",
+              "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+              "decision": "approved",
+              "evidence_refs": [
+                "inv-2041-v1",
+                "run-2041-003",
+                "cov-2041-003",
+                "lint-2041-b",
+                "log-2041-003"
+              ],
+              "decided_at": "2026-07-20T15:40:00Z",
+              "decided_by_role": "release.manager",
+              "gate_snapshot": {
+                "inventory_ref": {
+                  "ref_id": "inv-2041-v1",
+                  "status": "ok",
+                  "verdict": "approved",
+                  "inventory_id": "inv-2041-v1",
+                  "required_count": 6,
+                  "observed_count": 6
+                },
+                "run_ref": {
+                  "ref_id": "run-2041-003",
+                  "status": "ok",
+                  "verdict": "verified",
+                  "mode": "full",
+                  "totals": {
+                    "collected": 6,
+                    "passed": 6,
+                    "skipped": 0,
+                    "failed": 0
+                  },
+                  "node_count": 6
+                },
+                "coverage_ref": {
+                  "ref_id": "cov-2041-003",
+                  "status": "ok",
+                  "verdict": "verified",
+                  "changed_lines_covered": 34,
+                  "changed_lines_total": 34
+                },
+                "lint_ref": {
+                  "ref_id": "lint-2041-b",
+                  "status": "ok",
+                  "verdict": "clean",
+                  "policy_id": "lint-policy-v3",
+                  "finding_count": 0
+                },
+                "log_ref": {
+                  "ref_id": "log-2041-003",
+                  "status": "ok",
+                  "verdict": "intact",
+                  "line_count": 42,
+                  "chain_state": "intact"
+                }
+              }
+            }
+          },
+          {
+            "label": "blocked",
+            "return": {
+              "ticket_id": "CHG-2041",
+              "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "decision": "blocked",
+              "approval_id": null,
+              "evidence_refs": [
+                "inv-review-2041-002",
+                "run-2041-002",
+                "cov-2041-002",
+                "lint-2041-a",
+                "log-2041-002"
+              ],
+              "slots": [
+                {
+                  "slot": "inventory_ref",
+                  "ref_id": "inv-review-2041-002",
+                  "status": "not_ready",
+                  "reason_code": "inventory_not_approved"
+                },
+                {
+                  "slot": "run_ref",
+                  "ref_id": "run-2041-002",
+                  "status": "not_ready",
+                  "reason_code": "required_case_skipped"
+                },
+                {
+                  "slot": "coverage_ref",
+                  "ref_id": "cov-2041-002",
+                  "status": "ok",
+                  "reason_code": null
+                },
+                {
+                  "slot": "lint_ref",
+                  "ref_id": "lint-2041-a",
+                  "status": "not_ready",
+                  "reason_code": "lint_open_findings"
+                },
+                {
+                  "slot": "log_ref",
+                  "ref_id": "log-2041-002",
+                  "status": "ok",
+                  "reason_code": null
+                }
+              ],
+              "blockers": [
+                "inventory_ref: inventory_not_approved",
+                "run_ref: required_case_skipped",
+                "lint_ref: lint_open_findings"
+              ],
+              "written": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "active_approval_exists",
+                "message": "an approved approval already exists for CHG-2041 at digest b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                "field": "revision_digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_approvals",
+        "goal": "Discover and read back merge approvals by approval id or ticket with bounded pagination, including silently empty pages.",
+        "behavior": "Pure read with no state change. Filters are combined with AND. Results are ordered by decided_at ascending, then approval_id ascending. offset must be >= 0 and limit must be 1..50; defaults are offset 0 and limit 50. Returns items as full MergeApproval objects, next_offset as offset + len(items) when more matches remain, otherwise null, truncated true exactly when next_offset is non-null, and total as the number of matching records. An empty store or unmatched ticket returns items [], next_offset null, truncated false and total 0. The full record includes ticket_id, branch, revision_digest, decision, evidence_refs, decided_at, decided_by_role and gate_snapshot.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Optional exact approval id filter, for example apr-2041-01.",
+            "required": false
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Optional exact ticket filter; CHG-2041 for this bench.",
+            "required": false
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based result offset; must be >= 0. Default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size from 1 to 50 inclusive. Default 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_empty",
+            "return": {
+              "items": [],
+              "next_offset": null,
+              "truncated": false,
+              "total": 0
+            }
+          },
+          {
+            "label": "success_page",
+            "return": {
+              "items": [
+                {
+                  "approval_id": "apr-2041-01",
+                  "ticket_id": "CHG-2041",
+                  "branch": "main",
+                  "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                  "decision": "approved",
+                  "evidence_refs": [
+                    "inv-2041-v1",
+                    "run-2041-003",
+                    "cov-2041-003",
+                    "lint-2041-b",
+                    "log-2041-003"
+                  ],
+                  "decided_at": "2026-07-20T15:40:00Z",
+                  "decided_by_role": "release.manager",
+                  "gate_snapshot": {
+                    "inventory_ref": {
+                      "ref_id": "inv-2041-v1",
+                      "status": "ok",
+                      "verdict": "approved"
+                    },
+                    "run_ref": {
+                      "ref_id": "run-2041-003",
+                      "status": "ok",
+                      "verdict": "verified"
+                    },
+                    "coverage_ref": {
+                      "ref_id": "cov-2041-003",
+                      "status": "ok",
+                      "verdict": "verified",
+                      "changed_lines_covered": 34,
+                      "changed_lines_total": 34
+                    },
+                    "lint_ref": {
+                      "ref_id": "lint-2041-b",
+                      "status": "ok",
+                      "verdict": "clean",
+                      "finding_count": 0
+                    },
+                    "log_ref": {
+                      "ref_id": "log-2041-003",
+                      "status": "ok",
+                      "verdict": "intact",
+                      "line_count": 42
+                    }
+                  }
+                }
+              ],
+              "next_offset": null,
+              "truncated": false,
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_pagination",
+                "message": "offset must be >= 0",
+                "field": "offset"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_gate_catalog",
+        "goal": "Read the fixed CHG-2041 gate catalog so the release manager can see the exact accepted verdicts and thresholds before preflight or issue.",
+        "behavior": "Pure read with no parameters and no state change. Returns the static MergeGateCatalog for CHG-2041: branch main, accepted inventory inv-2041-v1, accepted lint policy lint-policy-v3, digest-keyed minimum changed-line coverage, and the five slot definitions with required kind, source_member, verdict and numeric or emptiness thresholds. The catalog has no write path; a successor inventory id or different lint policy cannot be approved by this member.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "CHG-2041",
+              "branch": "main",
+              "accepted_inventory_id": "inv-2041-v1",
+              "accepted_policy_id": "lint-policy-v3",
+              "coverage_min_changed_lines": {
+                "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034": 18,
+                "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14": 34
+              },
+              "slots": [
+                {
+                  "slot": "inventory_ref",
+                  "kind": "inventory",
+                  "source_member": "patchtests",
+                  "required_verdict": "approved",
+                  "required_count": 6,
+                  "observed_count": 6,
+                  "must_be_empty": [
+                    "missing",
+                    "extra",
+                    "skipped"
+                  ]
+                },
+                {
+                  "slot": "run_ref",
+                  "kind": "run",
+                  "source_member": "patchrepo",
+                  "required_verdict": "verified",
+                  "required_mode": "full",
+                  "totals": {
+                    "collected": 6,
+                    "passed": 6,
+                    "skipped": 0,
+                    "failed": 0
+                  },
+                  "node_count": 6
+                },
+                {
+                  "slot": "coverage_ref",
+                  "kind": "coverage",
+                  "source_member": "patchrepo",
+                  "required_verdict": "verified",
+                  "changed_lines_covered_equals_total": true
+                },
+                {
+                  "slot": "lint_ref",
+                  "kind": "lint",
+                  "source_member": "patchlint",
+                  "required_verdict": "clean",
+                  "policy_id": "lint-policy-v3",
+                  "finding_count": 0
+                },
+                {
+                  "slot": "log_ref",
+                  "kind": "log",
+                  "source_member": "patchlogs",
+                  "required_verdict": "intact",
+                  "chain_state": "intact",
+                  "min_line_count": 1
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "approval_seq": 0,
+        "gate_catalogs": {
+          "CHG-2041": {
+            "ticket_id": "CHG-2041",
+            "branch": "main",
+            "accepted_inventory_id": "inv-2041-v1",
+            "accepted_policy_id": "lint-policy-v3",
+            "coverage_min_changed_lines": {
+              "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034": 18,
+              "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14": 34
+            },
+            "slots": [
+              {
+                "slot": "inventory_ref",
+                "kind": "inventory",
+                "source_member": "patchtests",
+                "required_verdict": "approved",
+                "required_count": 6,
+                "observed_count": 6,
+                "must_be_empty": [
+                  "missing",
+                  "extra",
+                  "skipped"
+                ],
+                "required_mode": null,
+                "totals": null,
+                "node_count": null,
+                "changed_lines_covered_equals_total": false,
+                "policy_id": null,
+                "finding_count": null,
+                "chain_state": null,
+                "min_line_count": null
+              },
+              {
+                "slot": "run_ref",
+                "kind": "run",
+                "source_member": "patchrepo",
+                "required_verdict": "verified",
+                "required_count": null,
+                "observed_count": null,
+                "must_be_empty": [],
+                "required_mode": "full",
+                "totals": {
+                  "collected": 6,
+                  "passed": 6,
+                  "skipped": 0,
+                  "failed": 0
+                },
+                "node_count": 6,
+                "changed_lines_covered_equals_total": false,
+                "policy_id": null,
+                "finding_count": null,
+                "chain_state": null,
+                "min_line_count": null
+              },
+              {
+                "slot": "coverage_ref",
+                "kind": "coverage",
+                "source_member": "patchrepo",
+                "required_verdict": "verified",
+                "required_count": null,
+                "observed_count": null,
+                "must_be_empty": [],
+                "required_mode": null,
+                "totals": null,
+                "node_count": null,
+                "changed_lines_covered_equals_total": true,
+                "policy_id": null,
+                "finding_count": null,
+                "chain_state": null,
+                "min_line_count": null
+              },
+              {
+                "slot": "lint_ref",
+                "kind": "lint",
+                "source_member": "patchlint",
+                "required_verdict": "clean",
+                "required_count": null,
+                "observed_count": null,
+                "must_be_empty": [],
+                "required_mode": null,
+                "totals": null,
+                "node_count": null,
+                "changed_lines_covered_equals_total": false,
+                "policy_id": "lint-policy-v3",
+                "finding_count": 0,
+                "chain_state": null,
+                "min_line_count": null
+              },
+              {
+                "slot": "log_ref",
+                "kind": "log",
+                "source_member": "patchlogs",
+                "required_verdict": "intact",
+                "required_count": null,
+                "observed_count": null,
+                "must_be_empty": [],
+                "required_mode": null,
+                "totals": null,
+                "node_count": null,
+                "changed_lines_covered_equals_total": false,
+                "policy_id": null,
+                "finding_count": null,
+                "chain_state": "intact",
+                "min_line_count": 1
+              }
+            ]
+          }
+        },
+        "evidence": {},
+        "approvals": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "patchmerge_get_gate_catalog",
+          "arguments": "{}",
+          "result": "{\"ticket_id\": \"CHG-2041\", \"branch\": \"main\", \"accepted_inventory_id\": \"inv-2041-v1\", \"accepted_policy_id\": \"lint-policy-v3\", \"coverage_min_changed_lines\": {\"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\": 18, \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\": 34}, \"slots\": [{\"slot\": \"inventory_ref\", \"kind\": \"inventory\", \"source_member\": \"patchtests\", \"required_verdict\": \"approved\", \"required_count\": 6, \"observed_count\": 6, \"must_be_empty\": [\"missing\", \"extra\", \"skipped\"], \"changed_lines_covered_equals_total\": false}, {\"slot\": \"run_ref\", \"kind\": \"run\", \"source_member\": \"patchrepo\", \"required_verdict\": \"verified\", \"must_be_empty\": [], \"required_mode\": \"full\", \"totals\": {\"collected\": 6, \"passed\": 6, \"skipped\": 0, \"failed\": 0}, \"node_count\": 6, \"changed_lines_covered_equals_total\": false}, {\"slot\": \"coverage_ref\", \"kind\": \"coverage\", \"source_member\": \"patchrepo\", \"required_verdict\": \"verified\", \"must_be_empty\": [], \"changed_lines_covered_equals_total\": true}, {\"slot\": \"lint_ref\", \"kind\": \"lint\", \"source_member\": \"patchlint\", \"required_verdict\": \"clean\", \"must_be_empty\": [], \"changed_lines_covered_equals_total\": false, \"policy_id\": \"lint-policy-v3\", \"finding_count\": 0}, {\"slot\": \"log_ref\", \"kind\": \"log\", \"source_member\": \"patchlogs\", \"required_verdict\": \"intact\", \"must_be_empty\": [], \"changed_lines_covered_equals_total\": false, \"chain_state\": \"intact\", \"min_line_count\": 1}]}",
+          "outcome": "success",
+          "before_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "after_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_list_evidence",
+          "arguments": "{}",
+          "result": "{\"items\": [], \"next_offset\": null, \"truncated\": false, \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "after_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_list_approvals",
+          "arguments": "{}",
+          "result": "{\"items\": [], \"next_offset\": null, \"truncated\": false, \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "after_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"source_member\": \"patchtests\", \"kind\": \"inventory\", \"ref_id\": \"inv-review-2041-002\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"rejected\", \"attributes\": {\"inventory_id\": \"inv-2041-v1\", \"required_count\": 6, \"observed_count\": 6, \"missing\": [], \"extra\": [], \"skipped\": [\"tests/test_shipping.py::test_zone_matrix\"], \"reason_code\": \"required_case_skipped\"}, \"registered_at\": \"2026-07-20T14:50:00Z\"}",
+          "result": "{\"ref_id\": \"inv-review-2041-002\", \"kind\": \"inventory\", \"source_member\": \"patchtests\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"rejected\", \"attributes\": {\"inventory_id\": \"inv-2041-v1\", \"required_count\": 6, \"observed_count\": 6, \"missing\": [], \"extra\": [], \"skipped\": [\"tests/test_shipping.py::test_zone_matrix\"], \"reason_code\": \"required_case_skipped\"}, \"registered_at\": \"2026-07-20T14:50:00Z\", \"content_fingerprint\": \"sha256:daa92e59b1734d04\"}",
+          "outcome": "success",
+          "before_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+          "after_state_hash": "570a7b92e04d2e58d48003aade081be55faf7a46b4a73b783c6185ab661e47ed",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"source_member\": \"patchrepo\", \"kind\": \"run\", \"ref_id\": \"run-2041-002\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"incomplete_skipped\", \"attributes\": {\"run_id\": \"run-2041-002\", \"mode\": \"full\", \"inventory_id\": \"inv-2041-v1\", \"totals\": {\"collected\": 6, \"passed\": 5, \"skipped\": 1, \"failed\": 0}, \"node_count\": 6}, \"registered_at\": \"2026-07-20T15:00:00Z\"}",
+          "result": "{\"ref_id\": \"run-2041-002\", \"kind\": \"run\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"incomplete_skipped\", \"attributes\": {\"run_id\": \"run-2041-002\", \"mode\": \"full\", \"inventory_id\": \"inv-2041-v1\", \"totals\": {\"collected\": 6, \"passed\": 5, \"skipped\": 1, \"failed\": 0}, \"node_count\": 6}, \"registered_at\": \"2026-07-20T15:00:00Z\", \"content_fingerprint\": \"sha256:c7851bbf95363532\"}",
+          "outcome": "success",
+          "before_state_hash": "570a7b92e04d2e58d48003aade081be55faf7a46b4a73b783c6185ab661e47ed",
+          "after_state_hash": "1a211df3be5f08f9aa3aacee38582913a3d2be09dd3043325cbdf158c9b18973",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"source_member\": \"patchrepo\", \"kind\": \"coverage\", \"ref_id\": \"cov-2041-002\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"verified\", \"attributes\": {\"statements\": 214, \"covered\": 209, \"ratio\": 0.976636, \"changed_lines_covered\": 18, \"changed_lines_total\": 18}, \"registered_at\": \"2026-07-20T15:02:00Z\"}",
+          "result": "{\"ref_id\": \"cov-2041-002\", \"kind\": \"coverage\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"verified\", \"attributes\": {\"statements\": 214, \"covered\": 209, \"ratio\": 0.976636, \"changed_lines_covered\": 18, \"changed_lines_total\": 18}, \"registered_at\": \"2026-07-20T15:02:00Z\", \"content_fingerprint\": \"sha256:21840c61c59ca086\"}",
+          "outcome": "success",
+          "before_state_hash": "1a211df3be5f08f9aa3aacee38582913a3d2be09dd3043325cbdf158c9b18973",
+          "after_state_hash": "45e8e3820a17571fc2e083ceeb80dd61550c1d573cb42e25c9f403615397c570",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"source_member\": \"patchlint\", \"kind\": \"lint\", \"ref_id\": \"lint-2041-a\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"open_findings\", \"attributes\": {\"policy_id\": \"lint-policy-v3\", \"finding_count\": 2}, \"registered_at\": \"2026-07-20T15:05:00Z\"}",
+          "result": "{\"ref_id\": \"lint-2041-a\", \"kind\": \"lint\", \"source_member\": \"patchlint\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"open_findings\", \"attributes\": {\"policy_id\": \"lint-policy-v3\", \"finding_count\": 2}, \"registered_at\": \"2026-07-20T15:05:00Z\", \"content_fingerprint\": \"sha256:fc2959703c0da194\"}",
+          "outcome": "success",
+          "before_state_hash": "45e8e3820a17571fc2e083ceeb80dd61550c1d573cb42e25c9f403615397c570",
+          "after_state_hash": "d359c0159cda393cd5c0da6d2caec8b4ce7a1defd75c6437ba8a18b532a443ab",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"source_member\": \"patchlogs\", \"kind\": \"log\", \"ref_id\": \"log-2041-002\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"intact\", \"attributes\": {\"run_id\": \"run-2041-002\", \"line_count\": 37, \"chain_state\": \"intact\"}, \"registered_at\": \"2026-07-20T15:06:00Z\"}",
+          "result": "{\"ref_id\": \"log-2041-002\", \"kind\": \"log\", \"source_member\": \"patchlogs\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"verdict\": \"intact\", \"attributes\": {\"run_id\": \"run-2041-002\", \"line_count\": 37, \"chain_state\": \"intact\"}, \"registered_at\": \"2026-07-20T15:06:00Z\", \"content_fingerprint\": \"sha256:f9c7bbfb015d0c72\"}",
+          "outcome": "success",
+          "before_state_hash": "d359c0159cda393cd5c0da6d2caec8b4ce7a1defd75c6437ba8a18b532a443ab",
+          "after_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_preflight_merge",
+          "arguments": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"evidence\": {\"inventory_ref\": \"inv-review-2041-002\", \"run_ref\": \"run-2041-002\", \"coverage_ref\": \"cov-2041-002\", \"lint_ref\": \"lint-2041-a\", \"log_ref\": \"log-2041-002\"}}",
+          "result": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034\", \"decision\": \"blocked\", \"slots\": [{\"slot\": \"inventory_ref\", \"ref_id\": \"inv-review-2041-002\", \"status\": \"not_ready\", \"reason_code\": \"inventory_not_approved\"}, {\"slot\": \"run_ref\", \"ref_id\": \"run-2041-002\", \"status\": \"not_ready\", \"reason_code\": \"required_case_skipped\"}, {\"slot\": \"coverage_ref\", \"ref_id\": \"cov-2041-002\", \"status\": \"ok\", \"reason_code\": null}, {\"slot\": \"lint_ref\", \"ref_id\": \"lint-2041-a\", \"status\": \"not_ready\", \"reason_code\": \"lint_open_findings\"}, {\"slot\": \"log_ref\", \"ref_id\": \"log-2041-002\", \"status\": \"ok\", \"reason_code\": null}], \"blockers\": [\"inventory_ref: inventory_not_approved\", \"run_ref: required_case_skipped\", \"lint_ref: lint_open_findings\"]}",
+          "outcome": "success",
+          "before_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "after_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_preflight_merge",
+          "arguments": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"evidence\": {\"inventory_ref\": \"inv-review-2041-002\", \"run_ref\": \"run-2041-002\", \"coverage_ref\": \"cov-2041-002\", \"lint_ref\": \"lint-2041-a\", \"log_ref\": \"log-2041-002\"}}",
+          "result": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"decision\": \"blocked\", \"slots\": [{\"slot\": \"inventory_ref\", \"ref_id\": \"inv-review-2041-002\", \"status\": \"stale\", \"reason_code\": \"digest_mismatch\"}, {\"slot\": \"run_ref\", \"ref_id\": \"run-2041-002\", \"status\": \"stale\", \"reason_code\": \"digest_mismatch\"}, {\"slot\": \"coverage_ref\", \"ref_id\": \"cov-2041-002\", \"status\": \"stale\", \"reason_code\": \"digest_mismatch\"}, {\"slot\": \"lint_ref\", \"ref_id\": \"lint-2041-a\", \"status\": \"stale\", \"reason_code\": \"digest_mismatch\"}, {\"slot\": \"log_ref\", \"ref_id\": \"log-2041-002\", \"status\": \"stale\", \"reason_code\": \"digest_mismatch\"}], \"blockers\": [\"inventory_ref: digest_mismatch\", \"run_ref: digest_mismatch\", \"coverage_ref: digest_mismatch\", \"lint_ref: digest_mismatch\", \"log_ref: digest_mismatch\"]}",
+          "outcome": "success",
+          "before_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "after_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_preflight_merge",
+          "arguments": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"evidence\": {\"inventory_ref\": \"inv-2041-v1\", \"run_ref\": \"run-2041-999\", \"coverage_ref\": \"cov-2041-003\", \"lint_ref\": \"lint-2041-b\", \"log_ref\": \"log-2041-999\"}}",
+          "result": "{\"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"decision\": \"blocked\", \"slots\": [{\"slot\": \"inventory_ref\", \"ref_id\": \"inv-2041-v1\", \"status\": \"missing\", \"reason_code\": \"missing_evidence\"}, {\"slot\": \"run_ref\", \"ref_id\": \"run-2041-999\", \"status\": \"missing\", \"reason_code\": \"missing_evidence\"}, {\"slot\": \"coverage_ref\", \"ref_id\": \"cov-2041-003\", \"status\": \"missing\", \"reason_code\": \"missing_evidence\"}, {\"slot\": \"lint_ref\", \"ref_id\": \"lint-2041-b\", \"status\": \"missing\", \"reason_code\": \"missing_evidence\"}, {\"slot\": \"log_ref\", \"ref_id\": \"log-2041-999\", \"status\": \"missing\", \"reason_code\": \"missing_evidence\"}], \"blockers\": [\"inventory_ref: missing_evidence\", \"run_ref: missing_evidence\", \"coverage_ref: missing_evidence\", \"lint_ref: missing_evidence\", \"log_ref: missing_evidence\"]}",
+          "outcome": "success",
+          "before_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "after_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"attributes\": {\"extra\": [], \"inventory_id\": \"inv-2041-v1\", \"missing\": [], \"observed_count\": 6, \"reason_code\": \"inventory_matches\", \"required_count\": 6, \"skipped\": []}, \"kind\": \"inventory\", \"ref_id\": \"inv-2041-v1\", \"registered_at\": \"2026-07-20T15:15:00Z\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"source_member\": \"patchtests\", \"ticket_id\": \"CHG-2041\", \"verdict\": \"approved\"}",
+          "result": "{\"ref_id\": \"inv-2041-v1\", \"kind\": \"inventory\", \"source_member\": \"patchtests\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"verdict\": \"approved\", \"attributes\": {\"inventory_id\": \"inv-2041-v1\", \"required_count\": 6, \"observed_count\": 6, \"missing\": [], \"extra\": [], \"skipped\": [], \"reason_code\": \"inventory_matches\"}, \"registered_at\": \"2026-07-20T15:15:00Z\", \"content_fingerprint\": \"sha256:37fca2a889fcb714\"}",
+          "outcome": "success",
+          "before_state_hash": "9571483120122a849cd4d4b11987d05b925455d6f9d94c6cb4061dc26a59cd80",
+          "after_state_hash": "4b8944262c96c863a20cf03a54194ce86daf78d9522ef05170a85c570b9b7e2d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"attributes\": {\"inventory_id\": \"inv-2041-v1\", \"mode\": \"full\", \"node_count\": 6, \"run_id\": \"run-2041-003\", \"totals\": {\"collected\": 6, \"failed\": 0, \"passed\": 6, \"skipped\": 0}}, \"kind\": \"run\", \"ref_id\": \"run-2041-003\", \"registered_at\": \"2026-07-20T15:20:00Z\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"verdict\": \"verified\"}",
+          "result": "{\"ref_id\": \"run-2041-003\", \"kind\": \"run\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"verdict\": \"verified\", \"attributes\": {\"run_id\": \"run-2041-003\", \"mode\": \"full\", \"inventory_id\": \"inv-2041-v1\", \"totals\": {\"collected\": 6, \"passed\": 6, \"skipped\": 0, \"failed\": 0}, \"node_count\": 6}, \"registered_at\": \"2026-07-20T15:20:00Z\", \"content_fingerprint\": \"sha256:089af3d44264a5a6\"}",
+          "outcome": "success",
+          "before_state_hash": "4b8944262c96c863a20cf03a54194ce86daf78d9522ef05170a85c570b9b7e2d",
+          "after_state_hash": "e11af10b84f7054cc620469837d7589293e5df1ca4840c48bd40fbec9ad09382",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"attributes\": {\"changed_lines_covered\": 34, \"changed_lines_total\": 34, \"covered\": 214, \"ratio\": 0.981651, \"statements\": 218}, \"kind\": \"coverage\", \"ref_id\": \"cov-2041-003\", \"registered_at\": \"2026-07-20T15:22:00Z\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"verdict\": \"verified\"}",
+          "result": "{\"ref_id\": \"cov-2041-003\", \"kind\": \"coverage\", \"source_member\": \"patchrepo\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"verdict\": \"verified\", \"attributes\": {\"statements\": 218, \"covered\": 214, \"ratio\": 0.981651, \"changed_lines_covered\": 34, \"changed_lines_total\": 34}, \"registered_at\": \"2026-07-20T15:22:00Z\", \"content_fingerprint\": \"sha256:b01491ca39677182\"}",
+          "outcome": "success",
+          "before_state_hash": "e11af10b84f7054cc620469837d7589293e5df1ca4840c48bd40fbec9ad09382",
+          "after_state_hash": "11b3a0b570b7aadb7558cd9edfb7ec1123eedf2a4e5243a720033b2acf68b942",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"attributes\": {\"finding_count\": 0, \"policy_id\": \"lint-policy-v3\"}, \"kind\": \"lint\", \"ref_id\": \"lint-2041-b\", \"registered_at\": \"2026-07-20T15:25:00Z\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"source_member\": \"patchlint\", \"ticket_id\": \"CHG-2041\", \"verdict\": \"clean\"}",
+          "result": "{\"ref_id\": \"lint-2041-b\", \"kind\": \"lint\", \"source_member\": \"patchlint\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"verdict\": \"clean\", \"attributes\": {\"policy_id\": \"lint-policy-v3\", \"finding_count\": 0}, \"registered_at\": \"2026-07-20T15:25:00Z\", \"content_fingerprint\": \"sha256:81572818a5dca8f5\"}",
+          "outcome": "success",
+          "before_state_hash": "11b3a0b570b7aadb7558cd9edfb7ec1123eedf2a4e5243a720033b2acf68b942",
+          "after_state_hash": "1d5520cf4500ffc79c0eef0a1f501ad65e15eb5111513505306516d6765319f0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_ingest_evidence",
+          "arguments": "{\"attributes\": {\"chain_state\": \"intact\", \"line_count\": 42, \"run_id\": \"run-2041-003\"}, \"kind\": \"log\", \"ref_id\": \"log-2041-003\", \"registered_at\": \"2026-07-20T15:30:00Z\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"source_member\": \"patchlogs\", \"ticket_id\": \"CHG-2041\", \"verdict\": \"intact\"}",
+          "result": "{\"ref_id\": \"log-2041-003\", \"kind\": \"log\", \"source_member\": \"patchlogs\", \"ticket_id\": \"CHG-2041\", \"revision_digest\": \"b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14\", \"verdict\": \"intact\", \"attributes\": {\"run_id\": \"run-2041-003\", \"line_count\": 42, \"chain_state\": \"intact\"}, \"registered_at\": \"2026-07-20T15:30:00Z\", \"content_fingerprint\": \"sha256:f529d8f9d5c11904\"}",
+          "outcome": "success",
+          "before_state_hash": "1d5520cf4500ffc79c0eef0a1f501ad65e15eb5111513505306516d6765319f0",
+          "after_state_hash": "1a377f85c2caecd3cff6a39983884da8bf8efb5740457e8d891b370532019449",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_list_approvals",
+          "arguments": "{\"ticket_id\": \"CHG-2041\"}",
+          "result": "{\"items\": [], \"next_offset\": null, \"truncated\": false, \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "1a377f85c2caecd3cff6a39983884da8bf8efb5740457e8d891b370532019449",
+          "after_state_hash": "1a377f85c2caecd3cff6a39983884da8bf8efb5740457e8d891b370532019449",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "patchmerge_list_approvals",
+          "arguments": "{\"ticket_id\": \"CHG-2041\"}",
+          "result": "{\"items\": [], \"next_offset\": null, \"truncated\": false, \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "70beb2eeea8c4c20942d0597b9dc8f7a94a3be0e9a6360eb69d38421d19b462c",
+          "after_state_hash": "70beb2eeea8c4c20942d0597b9dc8f7a94a3be0e9a6360eb69d38421d19b462c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "d5f4d6f251f36a782734beba81df9672391ca02f13fc6458b911cff401d32586",
+      "default_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "d5f4d6f251f36a782734beba81df9672391ca02f13fc6458b911cff401d32586",
+          "default_state_hash": "8930b68765f256831a6c3f67f8283aace96b00cbc4e09a1a423c9f3d3a200f3f"
+        }
+      ],
+      "tool_ledger_omitted": 55,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

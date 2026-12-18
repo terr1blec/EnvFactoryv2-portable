@@ -1,0 +1,990 @@
+{
+  "name": "MigrationDB",
+  "description": "Isolated release-lab console over one real in-memory SQLite database for Kestrel Freight's Manchester depot migration trial. The database engineer resets the revision-17 fixture, snapshots it, runs approved migration SQL in one transaction with real engine errors, verifies schema, key coverage, counts, foreign keys and digest by fresh queries, and restores an authorized backup in place.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Depot",
+      "role": "Reference depot table and the parent side of the dispatch foreign key; the ZZZ staging row has no matching depot, which is what makes any staging-based copy fail for real.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its three canonical rows by reset_fixture and rewound by a successful restore_backup; read page-wise through read_source_page; consumed by caller-supplied change SQL and by the PRAGMA foreign_key_check run in verify_change and read_state; no public tool inserts, edits or deletes depots.",
+      "fields": [
+        {
+          "name": "depot_id",
+          "type": "string",
+          "description": "TEXT PRIMARY KEY: NTH, SOU, EAS."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "TEXT NOT NULL human name: Northgate Depot, Southbank Depot, Eastfield Depot."
+        }
+      ]
+    },
+    {
+      "name": "DispatchOrder",
+      "role": "Migration source table: the rows CR-204 should copy into dispatch_orders_v2, and the current facts every count, key-coverage page and digest is derived from.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with seven canonical rows by reset_fixture and rewound by restore_backup; never edited by a public tool; rows reach dispatch_orders_v2 only through SQL supplied to execute_change; counted, key-compared and digested by verify_change and read_state, and paged by read_source_page.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "TEXT PRIMARY KEY, D-1001 to D-1007."
+        },
+        {
+          "name": "depot_id",
+          "type": "string",
+          "description": "TEXT NOT NULL REFERENCES depots(depot_id); NTH, SOU or EAS."
+        },
+        {
+          "name": "customer_ref",
+          "type": "string",
+          "description": "TEXT NOT NULL customer name, e.g. Birch Retail."
+        },
+        {
+          "name": "dispatched_on",
+          "type": "string",
+          "description": "Nullable TEXT ISO date YYYY-MM-DD; rendered as NULL in the canonical digest when absent."
+        },
+        {
+          "name": "total_pence",
+          "type": "integer",
+          "description": "INTEGER NOT NULL, GBP pence, no conversion anywhere in the lab."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "TEXT NOT NULL CHECK in paid|open|void|cancelled; paid and open are eligible for coverage, void and cancelled are excluded from coverage yet still counted in source_count."
+        }
+      ]
+    },
+    {
+      "name": "IntakeStagingRow",
+      "role": "Decoy staging input declared without a depot foreign key, so S-9002 (depot ZZZ) is stored in staging yet copying it into the FK-bearing target raises a genuine constraint error.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with two canonical rows by reset_fixture and rewound by restore_backup; read page-wise by read_source_page; consulted only when an operator's supplied SQL references it.",
+      "fields": [
+        {
+          "name": "staging_id",
+          "type": "string",
+          "description": "TEXT PRIMARY KEY: S-9001, S-9002."
+        },
+        {
+          "name": "depot_id",
+          "type": "string",
+          "description": "TEXT NOT NULL with no foreign key declared; S-9002 holds ZZZ, which is absent from depots."
+        },
+        {
+          "name": "customer_ref",
+          "type": "string",
+          "description": "TEXT NOT NULL customer name, e.g. Iris Tools."
+        },
+        {
+          "name": "total_pence",
+          "type": "integer",
+          "description": "INTEGER NOT NULL, GBP pence."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "TEXT NOT NULL using the shared code set paid|open|void|cancelled."
+        }
+      ]
+    },
+    {
+      "name": "RevisionLedgerEntry",
+      "role": "Authoritative current revision of the lab database: it gates execute_change base_revision and create_backup expected_revision and is rewound by a restore.",
+      "visibility": "indirect",
+      "lifecycle": "reset_fixture seeds the single row 17|CR-198 and restore_backup rewinds the table to the backup's revision; execute_change inserts the target revision row inside the committed transaction only; read by read_state and by every verify_change.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "INTEGER PRIMARY KEY; 17 at opening, 18 after a committed change from base 17."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "TEXT NOT NULL change that produced the revision: CR-198 for 17, the executed change_id for 18."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "TEXT ISO 8601 with the Europe/London offset in force at current_time (+01:00 in July 2026), e.g. 2026-07-13T16:00:00+01:00."
+        }
+      ]
+    },
+    {
+      "name": "DispatchOrderV2",
+      "role": "Target table created by the change SQL; its presence, row count, key coverage and foreign keys are the facts the trial verifies and the check desk audits.",
+      "visibility": "indirect",
+      "lifecycle": "Absent at revision 17; created only when execute_change commits SQL that creates it, and populated by that same SQL inside the same transaction; read page-wise by read_source_page (refused as TARGET_TABLE_ABSENT while missing), counted and key-compared by verify_change and read_state, and removed by restore_backup or reset_fixture.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "TEXT PRIMARY KEY copied from dispatch_orders.order_id."
+        },
+        {
+          "name": "depot_id",
+          "type": "string",
+          "description": "TEXT NOT NULL REFERENCES depots(depot_id); the constraint that rejects staging depot ZZZ."
+        },
+        {
+          "name": "customer_ref",
+          "type": "string",
+          "description": "TEXT NOT NULL customer name."
+        },
+        {
+          "name": "dispatched_on",
+          "type": "string",
+          "description": "Nullable TEXT ISO date YYYY-MM-DD."
+        },
+        {
+          "name": "total_pence",
+          "type": "integer",
+          "description": "INTEGER NOT NULL, GBP pence, copied unchanged."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "TEXT NOT NULL CHECK in paid|open|void|cancelled; eligibility is never rewritten by the copy."
+        }
+      ]
+    },
+    {
+      "name": "MigrationAttempt",
+      "role": "Process-local audit record of every execute_change call that reached the SQLite engine, held outside the database so a restore that rewinds the fixture cannot erase the failed or committed trial.",
+      "visibility": "direct",
+      "lifecycle": "Written only by execute_change calls that were accepted and actually ran SQL, and only in one of the two completed outcomes: committed or rolled_back. A refused execute_change call (blank change_id, sql_text or approval_id, pending transaction, base_revision mismatch, non-monotonic target, or a statement whose verb is denied) is a native refusal that stores no attempt, no ledger row and no database change. Records are read through list_attempts and referenced as operation_status plus attempt by verify_change, cleared with a reported count by reset_fixture, and never rewritten afterwards.",
+      "fields": [
+        {
+          "name": "attempt_id",
+          "type": "string",
+          "description": "ATT-<change digits>-<two-digit sequence per change_id>, e.g. ATT-204-01, ATT-204-02 after a retry; assigned when the run is stored."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change identifier as supplied by MigrationRunner, e.g. CR-204."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "description": "Revision the caller claimed the database was at."
+        },
+        {
+          "name": "target_revision",
+          "type": "integer",
+          "description": "Revision the run produced on commit, or would have produced on rollback."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Opaque MigrationRunner approval reference such as APR-204-01; presence only, no peer lookup."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp from current_time in Europe/London offset."
+        },
+        {
+          "name": "finished_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp from current_time in Europe/London offset."
+        },
+        {
+          "name": "operation_status",
+          "type": "string",
+          "description": "committed when the transaction kept the SQL and the new ledger row, rolled_back when a real sqlite3 error discarded both; this status is the record's own outcome field, not an error envelope."
+        },
+        {
+          "name": "statements",
+          "type": "array",
+          "description": "One entry per executed statement: {index integer, verb string (leading keyword uppercased), rowcount integer|null} where rowcount comes from SELECT changes() for INSERT/UPDATE/DELETE/REPLACE and is null otherwise."
+        },
+        {
+          "name": "failure",
+          "type": "object",
+          "description": "null on commit; on a rolled_back outcome {error_class, sqlite_errorname, message, statement_index} taken from the real raised sqlite3 exception, recording why that completed run discarded its work."
+        }
+      ]
+    },
+    {
+      "name": "BackupSnapshot",
+      "role": "Page-level copy of the live database at one revision, registered so recovery can prove BK-204-R17 is a revision-17 snapshot and compare the post-restore digest.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_backup from the live connection into a private second in-memory connection; listed by list_backups; consumed by restore_backup; cleared with a reported count by reset_fixture; the snapshot connection itself is never exposed or addressable.",
+      "fields": [
+        {
+          "name": "backup_id",
+          "type": "string",
+          "description": "Caller-supplied unique snapshot id, e.g. BK-204-R17."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change case the snapshot was taken for, e.g. CR-204; restore must match it."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Ledger revision in force when the snapshot was taken."
+        },
+        {
+          "name": "ledger_change_id",
+          "type": "string",
+          "description": "change_id recorded in the ledger at that revision, CR-198 at revision 17."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "COUNT(*) of dispatch_orders inside the copied state."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Canonical lowercase SHA-256 hex of the copied state, computed with the same function verify_change reports."
+        },
+        {
+          "name": "taken_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp from current_time in Europe/London offset."
+        }
+      ]
+    },
+    {
+      "name": "RestoreRecord",
+      "role": "Immutable record of an applied recovery authorization together with the fresh post-restore readback, so revision and digest fidelity stay auditable after the database is rewound.",
+      "visibility": "direct",
+      "lifecycle": "Created only by restore_backup when every authorization precondition passes; read through list_restores; a repeated authorization_id is refused; cleared with a reported count by reset_fixture.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "MigrationRestore authorization reference, e.g. RST-204-01."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change being recovered, e.g. CR-204."
+        },
+        {
+          "name": "backup_id",
+          "type": "string",
+          "description": "Registered snapshot that was copied back, e.g. BK-204-R17."
+        },
+        {
+          "name": "expected_restore_revision",
+          "type": "integer",
+          "description": "Revision the authorization claims the restore produces; must equal the backup revision."
+        },
+        {
+          "name": "failure_audit_id",
+          "type": "string",
+          "description": "Opaque MigrationRestore audit reference such as AUD-204-01; stored only, never re-verified here."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Short caller-supplied recovery reason, e.g. short key coverage."
+        },
+        {
+          "name": "restored_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp from current_time in Europe/London offset."
+        },
+        {
+          "name": "restored_revision",
+          "type": "integer",
+          "description": "Ledger revision read fresh immediately after the page copy."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "dispatch_orders count read fresh after the copy."
+        },
+        {
+          "name": "target_present",
+          "type": "boolean",
+          "description": "Whether dispatch_orders_v2 exists after the copy."
+        },
+        {
+          "name": "fk_violations",
+          "type": "integer",
+          "description": "Length of PRAGMA foreign_key_check after the copy."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Canonical digest read fresh after the copy."
+        },
+        {
+          "name": "backup_digest",
+          "type": "string",
+          "description": "Digest registered with the backup that was copied back."
+        },
+        {
+          "name": "digest_matches_backup",
+          "type": "boolean",
+          "description": "True when the post-restore digest equals backup_digest, i.e. the restore was faithful."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_backup",
+      "goal": "Register a real page-level snapshot of the live database at its current revision so recovery can later restore that exact state; the recovery lead confirms the revision-17 snapshot BK-204-R17 through this record and through list_backups.",
+      "behavior": "Preconditions checked before anything is written: backup_id and change_id non-blank (BACKUP_ID_REQUIRED / CHANGE_ID_REQUIRED), backup_id not already registered (DUPLICATE_BACKUP), expected_revision equal to the current maximum ledger revision (otherwise STALE_REVISION on field expected_revision) and no transaction pending (TRANSACTION_PENDING). It then copies the live database page-wise with the sqlite3 online backup API into a private second in-memory connection and registers the snapshot with its revision, the ledger change_id in force at that revision, the current dispatch_orders count, the canonical digest of the copied state and taken_at derived from current_time in Europe/London. Returns the registered record. A copy that fails at the SQLite layer is refused with BACKUP_FAILED and registers nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unique snapshot identifier, e.g. BK-204-R17.",
+          "name": "backup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Change case the snapshot is taken for, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the operator believes is live; must equal the current ledger revision.",
+          "name": "expected_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "backup_id": "BK-204-R17",
+            "change_id": "CR-204",
+            "revision": 17,
+            "ledger_change_id": "CR-198",
+            "source_count": 7,
+            "digest": "<64-char lowercase sha256 hex of the revision-17 state>",
+            "taken_at": "2026-07-20T15:00:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REVISION | DUPLICATE_BACKUP | CHANGE_ID_REQUIRED | BACKUP_ID_REQUIRED | TRANSACTION_PENDING | BACKUP_FAILED",
+              "message": "expected_revision 16 does not match the current ledger revision 17",
+              "field": "expected_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "execute_change",
+      "goal": "Run the exact SQL text handed over by MigrationRunner against the live in-memory database in one transaction so the trial produces real engine effects and real engine errors instead of an assumed success.",
+      "behavior": "Accepts a MigrationRunner handoff exactly as received (change_id, base_revision, target_revision, approval_id, sql_text) and runs it on the one live sqlite3 connection. An accepted call is always a completed business operation that returns a stored attempt record as a normal body: committed when the SQL applied and the ledger advanced, or rolled_back when a real sqlite3 error discarded the work. Native refusals — which store nothing at all (no MigrationAttempt, no ledger row, no database change, no backup or restore record) and return only the error envelope — are the only error responses: blank change_id (CHANGE_ID_REQUIRED), blank sql_text (SQL_REQUIRED), blank approval_id (APPROVAL_REQUIRED), an open transaction (TRANSACTION_PENDING), base_revision not equal to the current maximum ledger revision (BASE_REVISION_MISMATCH), target_revision not equal to base_revision + 1 (NON_MONOTONIC_TARGET), and any statement whose leading verb is ATTACH, DETACH, PRAGMA, BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT or RELEASE (NOT_AUTHORIZED with statement_index) — the connection additionally carries a SQLite authorizer that denies ATTACH/DETACH and extension loading is never enabled, so external files cannot be reached. The text is split on sqlite3.complete_statement boundaries (never executescript, which would commit implicitly) and a final non-blank fragment without a semicolon is executed as the last statement. isolation_level is None and an explicit BEGIN precedes the statements; for INSERT/UPDATE/DELETE/REPLACE the effect is read back with SELECT changes() and reported as rowcount (null for other verbs), so a zero-row insert-select is visible as 0. On success the ledger row revision = target_revision with this change_id and applied_at (current_time in Europe/London offset) is inserted inside the same transaction and committed. On any sqlite3.Error the transaction is ROLLBACKed — DDL included — the ledger keeps its previous revision, and the real error_class, sqlite_errorname and message are recorded in the attempt's failure field. Both stored outcomes are returned as the attempt record (attempt ids ATT-<change digits>-<01,02,...>) with operation_status committed or rolled_back, observed_revision read fresh from the ledger, in_transaction false, per-statement effects and failure null or the recorded engine failure; list_attempts and verify_change read the same records afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change identifier from the approved record, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the change was written against; must equal the current ledger revision.",
+          "name": "base_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the change produces; must equal base_revision + 1.",
+          "name": "target_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approval reference from MigrationRunner, e.g. APR-204-01.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact stored SQL text, one or more semicolon-terminated statements, run verbatim.",
+          "name": "sql_text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "committed",
+          "writes": true,
+          "return": {
+            "attempt_id": "ATT-204-01",
+            "change_id": "CR-204",
+            "base_revision": 17,
+            "target_revision": 18,
+            "approval_id": "APR-204-01",
+            "operation_status": "committed",
+            "observed_revision": 18,
+            "started_at": "2026-07-20T15:00:00+01:00",
+            "finished_at": "2026-07-20T15:00:00+01:00",
+            "in_transaction": false,
+            "statements": [
+              {
+                "index": 1,
+                "verb": "CREATE",
+                "rowcount": null
+              },
+              {
+                "index": 2,
+                "verb": "INSERT",
+                "rowcount": 3
+              },
+              {
+                "index": 3,
+                "verb": "INSERT",
+                "rowcount": 0
+              }
+            ],
+            "failure": null
+          }
+        },
+        {
+          "label": "rolled_back",
+          "writes": true,
+          "return": {
+            "attempt_id": "ATT-204-02",
+            "change_id": "CR-204",
+            "base_revision": 17,
+            "target_revision": 18,
+            "approval_id": "APR-204-01",
+            "operation_status": "rolled_back",
+            "observed_revision": 17,
+            "started_at": "2026-07-20T15:05:00+01:00",
+            "finished_at": "2026-07-20T15:05:00+01:00",
+            "in_transaction": false,
+            "statements": [
+              {
+                "index": 1,
+                "verb": "CREATE",
+                "rowcount": null
+              },
+              {
+                "index": 2,
+                "verb": "INSERT",
+                "rowcount": 0
+              }
+            ],
+            "failure": {
+              "error_class": "IntegrityError",
+              "sqlite_errorname": "SQLITE_CONSTRAINT_FOREIGNKEY",
+              "message": "FOREIGN KEY constraint failed",
+              "statement_index": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "BASE_REVISION_MISMATCH | NON_MONOTONIC_TARGET | APPROVAL_REQUIRED | CHANGE_ID_REQUIRED | SQL_REQUIRED | NOT_AUTHORIZED | TRANSACTION_PENDING",
+              "message": "base_revision 17 does not match the current ledger revision 18",
+              "field": "base_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_attempts",
+      "goal": "Page through the process-local migration attempt log — including attempts recorded before a restore rewound the database — so every handoff value a run retained stays readable after the fact.",
+      "behavior": "Returns recorded MigrationAttempts most recent first, optionally filtered to one change_id; when change_id is supplied as a blank string the call is refused with CHANGE_ID_REQUIRED, and when omitted every attempt is listed. limit defaults to 5 with a hard maximum of 25 (INVALID_PAGE_LIMIT outside 1..25) and a negative offset is refused with INVALID_PAGE_OFFSET. Returns attempts (full attempt records with operation_status, statements and failure), total, next_offset (null when the page ends the list) and truncated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional change filter, e.g. CR-204; omit to list all.",
+          "nullable": true,
+          "name": "change_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1..25. Defaults to 5.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset into the newest-first list. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attempts": [
+              {
+                "attempt_id": "ATT-204-01",
+                "change_id": "CR-204",
+                "base_revision": 17,
+                "target_revision": 18,
+                "approval_id": "APR-204-01",
+                "operation_status": "committed",
+                "started_at": "2026-07-20T15:00:00+01:00",
+                "finished_at": "2026-07-20T15:00:00+01:00",
+                "statements": [
+                  {
+                    "index": 1,
+                    "verb": "CREATE",
+                    "rowcount": null
+                  },
+                  {
+                    "index": 2,
+                    "verb": "INSERT",
+                    "rowcount": 3
+                  },
+                  {
+                    "index": 3,
+                    "verb": "INSERT",
+                    "rowcount": 0
+                  }
+                ],
+                "failure": null
+              }
+            ],
+            "total": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE_LIMIT | INVALID_PAGE_OFFSET | CHANGE_ID_REQUIRED",
+              "message": "change_id must not be blank when supplied",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_backups",
+      "goal": "Page through registered snapshots newest-last so an operator can confirm a backup's revision, change and digest independently of what the migration run reported.",
+      "behavior": "Returns registered snapshots in registration order starting at offset, at most limit rows (default 5, hard maximum 25). limit outside 1..25 is refused with INVALID_PAGE_LIMIT and a negative offset with INVALID_PAGE_OFFSET. Returns backups (full BackupSnapshot records without the private connection), total, next_offset (null when the page ends the list) and truncated, so a short page is explicit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1..25. Defaults to 5.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based record offset into registration order. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "backups": [
+              {
+                "backup_id": "BK-204-R17",
+                "change_id": "CR-204",
+                "revision": 17,
+                "ledger_change_id": "CR-198",
+                "source_count": 7,
+                "digest": "<64-char lowercase sha256 hex>",
+                "taken_at": "2026-07-20T15:00:00+01:00"
+              }
+            ],
+            "total": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE_LIMIT | INVALID_PAGE_OFFSET",
+              "message": "limit must be between 1 and 25",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_restores",
+      "goal": "Page through the immutable restore records so an applied recovery authorization and its post-restore revision and digest remain retrievable after the database has been rewound.",
+      "behavior": "Returns RestoreRecords in registration order starting at offset, at most limit rows (default 5, hard maximum 25; INVALID_PAGE_LIMIT outside 1..25, INVALID_PAGE_OFFSET when negative). Each record carries authorization_id, change_id, backup_id, expected_restore_revision, failure_audit_id, reason, restored_at, restored_revision, source_count, target_present, fk_violations, digest, backup_digest and digest_matches_backup. Also returns total, next_offset (null when the page ends the list) and truncated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Maximum records to return, 1..25. Defaults to 5.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based record offset into registration order. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "restores": [
+              {
+                "authorization_id": "RST-204-01",
+                "change_id": "CR-204",
+                "backup_id": "BK-204-R17",
+                "expected_restore_revision": 17,
+                "failure_audit_id": "AUD-204-01",
+                "reason": "short key coverage",
+                "restored_at": "2026-07-20T15:10:00+01:00",
+                "restored_revision": 17,
+                "source_count": 7,
+                "target_present": false,
+                "fk_violations": 0,
+                "digest": "<64-char lowercase sha256 hex>",
+                "backup_digest": "<64-char lowercase sha256 hex>",
+                "digest_matches_backup": true
+              }
+            ],
+            "total": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE_LIMIT | INVALID_PAGE_OFFSET",
+              "message": "offset must not be negative",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_source_page",
+      "goal": "Page deterministically through the fixture tables and, when present, the migrated target table so the operator can see unaffected source rows, the ZZZ staging decoy and which keys actually landed.",
+      "behavior": "table selects depots, dispatch_orders, intake_staging or dispatch_orders_v2; any other value is refused with UNKNOWN_TABLE on field table, and dispatch_orders_v2 while the target is absent is refused with TARGET_TABLE_ABSENT. Rows are ordered by primary key (depot_id, order_id, staging_id) from offset, at most limit rows (default 5, hard maximum 25; INVALID_PAGE_LIMIT outside 1..25, INVALID_PAGE_OFFSET when negative). Returns table, rows with the table's typed columns (depots: depot_id, name; orders and target: order_id, depot_id, customer_ref, dispatched_on, total_pence, status; staging: staging_id, depot_id, customer_ref, total_pence, status), total_rows, returned, next_offset (null when the page ends the table) and truncated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "depots, dispatch_orders, intake_staging or dispatch_orders_v2.",
+          "enum": [
+            "depots",
+            "dispatch_orders",
+            "intake_staging",
+            "dispatch_orders_v2"
+          ],
+          "name": "table",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1..25. Defaults to 5.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset into the key ordering. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table": "intake_staging",
+            "rows": [
+              {
+                "staging_id": "S-9002",
+                "depot_id": "ZZZ",
+                "customer_ref": "Iris Tools",
+                "total_pence": 5000,
+                "status": "paid"
+              }
+            ],
+            "total_rows": 2,
+            "returned": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_TABLE | TARGET_TABLE_ABSENT | INVALID_PAGE_LIMIT | INVALID_PAGE_OFFSET",
+              "message": "dispatch_orders_v2 is absent at the current revision",
+              "field": "table"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_state",
+      "goal": "Give an inexpensive fresh read-only summary of the whole lab database — revision, ledger row, tables, counts, foreign keys, digest and connection flags — so recovery can detect stale evidence before authorizing or accepting anything.",
+      "behavior": "Takes no arguments and queries the live connection only. Returns observed_revision (MAX(revision)), the ledger object (revision, change_id, applied_at), tables (present table names, alphabetically), target_present, source_count, eligible_count (status paid or open), target_count (0 when dispatch_orders_v2 is absent), fk_violations (length of PRAGMA foreign_key_check), the canonical digest using the same function verify_change reports, foreign_keys_enabled (PRAGMA foreign_keys), in_transaction (false outside execute_change and restore_backup) and checked_at derived from current_time in Europe/London. It reports no attempt or backup content — those are read through list_attempts and list_backups — and never writes or advances anything.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observed_revision": 17,
+            "ledger": {
+              "revision": 17,
+              "change_id": "CR-198",
+              "applied_at": "2026-07-13T16:00:00+01:00"
+            },
+            "tables": [
+              "_revision_ledger",
+              "depots",
+              "dispatch_orders",
+              "intake_staging"
+            ],
+            "target_present": false,
+            "source_count": 7,
+            "eligible_count": 6,
+            "target_count": 0,
+            "fk_violations": 0,
+            "digest": "<64-char lowercase sha256 hex of the current state>",
+            "foreign_keys_enabled": true,
+            "in_transaction": false,
+            "checked_at": "2026-07-20T15:00:00+01:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reset_fixture",
+      "goal": "Return the single in-memory database to the canonical revision-17 opening fixture so a trial, a corrected change or a repeat drill starts from a known state; its response is the readback an operator uses before taking a backup.",
+      "behavior": "Rolls back any open transaction, drops dispatch_orders_v2 if present, recreates depots, dispatch_orders, intake_staging and _revision_ledger with the canonical rows, and re-asserts PRAGMA foreign_keys = ON outside any transaction (the pragma is a no-op inside one). It also discards every process-local backup, migration attempt and restore record and reports how many of each were cleared, so a snapshot or attempt from an earlier state can never be replayed. Returns the resulting state: revision 17, the ledger row 17|CR-198|2026-07-13T16:00:00+01:00, foreign_keys_enabled true, the present table names, source_count 7, eligible_count 6, target_present false, fk_violations 0, the canonical digest, reset_at derived from current_time in Europe/London and the cleared counts. A genuine sqlite3 failure is returned in the shared refusal envelope with code RESET_FAILED and the connection is left usable.",
+      "writes": true,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision": 17,
+            "ledger": {
+              "revision": 17,
+              "change_id": "CR-198",
+              "applied_at": "2026-07-13T16:00:00+01:00"
+            },
+            "foreign_keys_enabled": true,
+            "tables": [
+              "_revision_ledger",
+              "depots",
+              "dispatch_orders",
+              "intake_staging"
+            ],
+            "source_count": 7,
+            "eligible_count": 6,
+            "target_present": false,
+            "fk_violations": 0,
+            "digest": "<64-char lowercase sha256 hex of the recreated state>",
+            "reset_at": "2026-07-20T15:00:00+01:00",
+            "cleared": {
+              "backups": 0,
+              "attempts": 0,
+              "restores": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESET_FAILED",
+              "message": "sqlite3.OperationalError: <engine message>",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_backup",
+      "goal": "Copy an authorized snapshot back over the same live database and return the fresh post-restore readback the recovery lead needs to record drill evidence, without deciding whether the underlying audit deserved recovery.",
+      "behavior": "Accepts the MigrationRestore authorization exactly as issued (authorization_id, change_id, backup_id, expected_restore_revision, failure_audit_id, reason). Preconditions, all refused with nothing written: blank authorization_id (AUTHORIZATION_REQUIRED), blank failure_audit_id (AUDIT_REFERENCE_REQUIRED), unknown backup_id (UNKNOWN_BACKUP), backup revision not equal to expected_restore_revision (REVISION_MISMATCH), change_id not equal to the backup's change_id (CHANGE_MISMATCH), current ledger revision already equal to expected_restore_revision (ALREADY_AT_REVISION), a transaction pending (TRANSACTION_PENDING) and an authorization_id already recorded (DUPLICATE_AUTHORIZATION). It then copies the registered snapshot over the live connection with the sqlite3 online backup API, re-asserts PRAGMA foreign_keys = ON afterwards, and re-queries the same connection: restored_revision, source_count, target_present, fk_violations, the canonical digest and whether it equals backup_digest. The immutable RestoreRecord is stored with the supplied values and that readback; a copy that fails at the SQLite layer is refused with RESTORE_FAILED and records nothing. The failure_audit_id is stored as an opaque reference and is not re-verified here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recovery authorization reference, e.g. RST-204-01.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Change being recovered, e.g. CR-204; must match the backup.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered snapshot to copy back, e.g. BK-204-R17.",
+          "name": "backup_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the authorization claims, e.g. 17.",
+          "name": "expected_restore_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MigrationChecks audit reference, e.g. AUD-204-01; stored as an opaque reference.",
+          "name": "failure_audit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short recovery reason carried from the authorization.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "authorization_id": "RST-204-01",
+            "change_id": "CR-204",
+            "backup_id": "BK-204-R17",
+            "expected_restore_revision": 17,
+            "failure_audit_id": "AUD-204-01",
+            "reason": "short key coverage",
+            "restored_revision": 17,
+            "source_count": 7,
+            "target_present": false,
+            "fk_violations": 0,
+            "digest": "<64-char lowercase sha256 hex equal to backup_digest>",
+            "backup_digest": "<64-char lowercase sha256 hex equal to digest>",
+            "digest_matches_backup": true,
+            "restored_at": "2026-07-20T15:10:00+01:00",
+            "in_transaction": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_BACKUP | REVISION_MISMATCH | CHANGE_MISMATCH | ALREADY_AT_REVISION | DUPLICATE_AUTHORIZATION | AUTHORIZATION_REQUIRED | AUDIT_REFERENCE_REQUIRED | TRANSACTION_PENDING | RESTORE_FAILED",
+              "message": "backup BK-204-R17 is registered at revision 17, not 18",
+              "field": "expected_restore_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_change",
+      "goal": "Produce the fresh read-only evidence the check desk audits — schema presence, counts, eligible key coverage, foreign-key violations, revision and digest — from current data rather than from the run's success flag.",
+      "behavior": "Runs its own SELECTs on the live connection and never fills any value from the attempt log. In fixed order it reads schema_present from sqlite_schema for dispatch_orders_v2 (an absent table is a normal answer, not an error), source_count = COUNT(*) of dispatch_orders, eligible_count = COUNT(*) where status in (paid, open), target_count (0 when the target is absent), the missing eligible keys via SELECT s.order_id FROM dispatch_orders s WHERE s.status IN ('paid','open') AND NOT EXISTS (SELECT 1 FROM dispatch_orders_v2 t WHERE t.order_id = s.order_id) ORDER BY s.order_id LIMIT ? OFFSET ? with a companion COUNT(*) as missing_total, ineligible_target_count = target keys with no eligible source row, fk_violations and a bounded fk_violation_sample ({table, rowid, parent, fkid}, first 5) from PRAGMA foreign_key_check, observed_revision = MAX(revision) of _revision_ledger, and the canonical digest. The canonical digest is the lowercase SHA-256 hex of a UTF-8 string built from the present tables in the fixed order depots, dispatch_orders, intake_staging, dispatch_orders_v2: a header line '#<table>' then one line per row in primary-key order (depots: depot_id|name; orders: order_id|depot_id|customer_ref|dispatched_on|total_pence|status), SQL NULL rendered as NULL, lines joined by newline, _revision_ledger excluded because the revision is reported separately. Paging: missing_limit defaults to 3 with a hard maximum of 25 (INVALID_PAGE_LIMIT outside 1..25), missing_offset defaults to 0 (INVALID_PAGE_OFFSET when negative); the page returns missing_next_offset (null when the page ends the list) and missing_truncated. A blank change_id is refused with CHANGE_ID_REQUIRED. operation_status and attempt are the recorded status and identification of the most recent attempt for that change_id, or null when no attempt has been recorded, and are shown separately from the query-derived facts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change identifier the evidence is bound to, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Missing-key page size, 1..25. Defaults to 3.",
+          "name": "missing_limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset into the missing keys ordered by order_id. Defaults to 0.",
+          "name": "missing_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_id": "CR-204",
+            "observed_revision": 18,
+            "ledger_change_id": "CR-204",
+            "schema_present": true,
+            "source_count": 7,
+            "eligible_count": 6,
+            "target_count": 3,
+            "missing_keys": [
+              "D-1002",
+              "D-1004",
+              "D-1007"
+            ],
+            "missing_total": 3,
+            "missing_next_offset": null,
+            "missing_truncated": false,
+            "ineligible_target_count": 0,
+            "fk_violations": 0,
+            "fk_violation_sample": [],
+            "digest": "<64-char lowercase sha256 hex of the revision-18 state>",
+            "operation_status": "committed",
+            "attempt": {
+              "attempt_id": "ATT-204-01",
+              "base_revision": 17,
+              "target_revision": 18,
+              "approval_id": "APR-204-01",
+              "finished_at": "2026-07-20T15:00:00+01:00"
+            },
+            "checked_at": "2026-07-20T15:01:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHANGE_ID_REQUIRED | INVALID_PAGE_LIMIT | INVALID_PAGE_OFFSET",
+              "message": "missing_limit must be between 1 and 25",
+              "field": "missing_limit"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

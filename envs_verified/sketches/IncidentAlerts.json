@@ -1,0 +1,740 @@
+{
+  "name": "IncidentAlerts",
+  "description": "IncidentAlerts is the pager-desk ticket book for Fernway Commerce's Dublin reliability desk: it holds the alert ticket that paged INC-4417 and the decoy tickets beside it, append-only firing and state history, rule and assignee references, and the published report revision attached before a ticket is resolved.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AlertTicket",
+      "role": "The pager-desk ticket book for Fernway Commerce reliability: one row per alert ticket. It carries the case identity (ticket_id, incident_id, service, region, rule, severity, fired_at) that the on-call investigator hands to IncidentGrep, and the declared report revision published by IncidentReport that the commander cites when closing the ticket.",
+      "visibility": "direct",
+      "lifecycle": "Three rows exist at opening only (T-8841, T-8834, T-8840) from pager ingestion; no tool creates or deletes a ticket. Read through list_tickets and get_ticket. State is changed by acknowledge_ticket (open -> acknowledged), resolve_ticket (acknowledged -> resolved) and reopen_ticket (resolved -> open); attach_report_revision sets the report reference on a non-suppressed ticket without changing state; add_ticket_note only appends history. suppressed is terminal. Every accepted ticket-record write (acknowledge, attach, resolve, reopen) increments state_revision by exactly one and appends one TicketTransition stamped from the member clock.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Immutable pager ticket id, format T-nnnn: T-8841 (INC-4417), T-8834 (INC-4402), T-8840 (suppressed duplicate). The identifier every tool takes and the identity handed to IncidentGrep."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Immutable shared case identity owned by IncidentReport (INC-4417, INC-4402). attach_report_revision refuses a report packet whose incident_id differs from this value."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Immutable monitored service, exact-match string (checkout-api on T-8841/T-8840, search-api on T-8834); becomes the svc field filter in the IncidentGrep search plan."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Immutable deployment region; prod-eu-west-1 on all three opening tickets."
+        },
+        {
+          "name": "rule",
+          "type": "string",
+          "description": "Immutable alert rule id referencing AlertRule: checkout-api-5xx-rate (T-8841, T-8840) or search-api-retry-budget (T-8834)."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Closed enum P1 | P2 | P3. P1 on T-8841 and T-8840, P3 on T-8834; carried into the IncidentGrep handoff, never a gate on transitions."
+        },
+        {
+          "name": "fired_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant with Z, second precision, immutable: T-8841 2026-07-20T12:41:12Z, T-8834 2026-07-20T11:14:03Z, T-8840 2026-07-20T12:41:15Z. Only T-8841's value may be cited as the INC-4417 start time."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed enum open | acknowledged | resolved | suppressed. Opening values: T-8841 acknowledged (since 12:44:03Z), T-8834 resolved (11:31:40Z), T-8840 suppressed (12:41:15Z)."
+        },
+        {
+          "name": "assignee",
+          "type": "string",
+          "description": "person_id from Assignee, or null. reliability-primary on T-8841, reliability-secondary on T-8834, null on suppressed T-8840; set by acknowledge_ticket."
+        },
+        {
+          "name": "dedup_key",
+          "type": "string",
+          "description": "Immutable pager dedup key: checkout-api-5xx-rate:prod-eu-west-1 shared by T-8841 and T-8840 (which is why the second delivery was suppressed, not opened), search-api-retry-budget:prod-eu-west-1 on T-8834."
+        },
+        {
+          "name": "duplicate_of_ticket_id",
+          "type": "string",
+          "description": "T-8841 on T-8840; null on every other ticket. One hop only, never resolved further."
+        },
+        {
+          "name": "report_revision",
+          "type": "string",
+          "description": "Declared published report reference supplied by IncidentReport (e.g. INC-4417-r1); null at opening on all three tickets. Set only by attach_report_revision, retained through reopen_ticket; its content and currency are never validated here."
+        },
+        {
+          "name": "report_published_at",
+          "type": "string",
+          "description": "The published_at instant declared by the report packet that supplied report_revision; null until a reference is attached. A packet whose published_at is later than the member clock is refused and stores nothing."
+        },
+        {
+          "name": "report_reference_attached_at",
+          "type": "string",
+          "description": "Member-clock instant of the most recent successful attach or replacement; null until then."
+        },
+        {
+          "name": "last_state_change_at",
+          "type": "string",
+          "description": "Member-clock instant of the most recent accepted state change; seeded 2026-07-20T12:44:03Z (T-8841 acknowledged), 11:31:40Z (T-8834 resolved), 12:41:15Z (T-8840 suppressed). Unchanged by attach and note."
+        },
+        {
+          "name": "state_revision",
+          "type": "integer",
+          "description": "Monotonic count of accepted ticket-record writes: 2 at opening on T-8841 (fired, acknowledged), 3 on T-8834, 1 on T-8840. +1 per acknowledge, attach/replace, resolve and reopen; unchanged by add_ticket_note."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Member-clock instant of the accepted resolution, or null; cleared when reopen_ticket returns the ticket to open (the instant remains readable on the resolved transition)."
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "Up to 500 characters supplied to resolve_ticket, or null; cleared on reopen and preserved as the content of the resolved transition."
+        }
+      ]
+    },
+    {
+      "name": "TicketTransition",
+      "role": "Append-only firing and state history per ticket, the local analogue of PagerDuty log entries: it proves what changed, when, by whom and which report revision was attached, replaced or withdrawn, and it is the only place a superseded reference or a reopen reason stays readable.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by the opening seed and by every accepted tool write; never updated or deleted. Read as the bounded history page of get_ticket, ordered by sequence ascending, with history_offset, history_limit (cap 50), history_total, next_history_offset and history_truncated.",
+      "fields": [
+        {
+          "name": "transition_id",
+          "type": "string",
+          "description": "ticket_id + '-' + sequence, e.g. T-8841-2; returned by every mutating tool and usable to locate the entry in a later history page."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Owning ticket."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "1-based position within the ticket's history; strictly increasing, unique per ticket."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Enum fired | acknowledged | report_reference_attached | report_reference_replaced | resolved | reopened | duplicate_suppressed | note."
+        },
+        {
+          "name": "from_state",
+          "type": "string",
+          "description": "State before the event (open | acknowledged | resolved | suppressed) or null for fired and duplicate_suppressed."
+        },
+        {
+          "name": "to_state",
+          "type": "string",
+          "description": "State after the event, or null for report_reference_attached, report_reference_replaced and note."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "person_id of the acting assignee, or 'pager' for seeded ingestion events."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Member-clock instant of the event; seeded entries legitimately predate the opening clock (11:14:03Z through 12:44:03Z)."
+        },
+        {
+          "name": "report_revision",
+          "type": "string",
+          "description": "For report_reference_attached/replaced the reference stored by that event (so a replaced value stays readable on the earlier attach entry); for resolved and reopened the reference in force at that moment; null otherwise."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Up to 500 characters: the acknowledge/resolve note, the required reopen reason, or a free note; null when none was supplied."
+        }
+      ]
+    },
+    {
+      "name": "AlertRule",
+      "role": "Static read-only reference giving each ticket's rule its wording and default routing, so a reader can label the page without resolving the rule against a peer system.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded once with two rows and never written; surfaced as the rule_detail object of get_ticket. There is no separate list tool because every ticket already carries its rule id, service, region and severity.",
+      "fields": [
+        {
+          "name": "rule_id",
+          "type": "string",
+          "description": "checkout-api-5xx-rate or search-api-retry-budget; matches AlertTicket.rule."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Service the rule evaluates: checkout-api or search-api."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Region the rule evaluates; prod-eu-west-1 on both rows."
+        },
+        {
+          "name": "default_severity",
+          "type": "string",
+          "description": "P1 for checkout-api-5xx-rate, P3 for search-api-retry-budget; the severity the fired ticket carries."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Human wording: 'elevated 5xx rate on checkout-api' / 'retry budget exhausted on search-api'."
+        }
+      ]
+    },
+    {
+      "name": "Assignee",
+      "role": "Static directory of the four desk people a ticket can be assigned to; it validates acknowledge_ticket and add_ticket_note actor values and gives get_ticket a display name and role for the person accountable for the page.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded once with four rows and never written; validated by acknowledge_ticket and add_ticket_note, surfaced as assignee_detail on get_ticket.",
+      "fields": [
+        {
+          "name": "person_id",
+          "type": "string",
+          "description": "reliability-primary | reliability-secondary | observability-analyst | incident-scribe; the value stored in AlertTicket.assignee and supplied as note actor."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Aoife Byrne (on-call), Marcus Lindqvist, Priya Raman, Tomas O Riain."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Desk role wording: on-call engineer, secondary on-call, observability analyst, incident scribe."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_ticket",
+      "goal": "Take ownership of a paged ticket that is still open (a ticket returned to open by reopen_ticket, or a newly fired one) by naming the accountable person, so downstream readers see who owned the case and the open -> acknowledged step is recorded.",
+      "behavior": "Preconditions: ticket_id exists (else ticket_not_found), assignee is one of reliability-primary, reliability-secondary, observability-analyst, incident-scribe (else assignee_not_found), note when supplied is 1-500 characters (else invalid_note), and current state is open. State resolved or suppressed refuses with invalid_transition. Effect: state becomes acknowledged, assignee is set, last_state_change_at = current_time, state_revision +1, one TicketTransition kind acknowledged (from_state open, to_state acknowledged, actor = assignee, content = note or null, occurred_at = current_time). Returns the full updated ticket record plus transition_id. No other ticket field changes and a refused call writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket to acknowledge, e.g. T-8841, from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "person_id taking ownership; must exist in the desk directory.",
+          "enum": [
+            "reliability-primary",
+            "reliability-secondary",
+            "observability-analyst",
+            "incident-scribe"
+          ],
+          "name": "assignee",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional comment up to 500 characters, stored as the transition content.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "state": "acknowledged",
+            "assignee": "reliability-secondary",
+            "last_state_change_at": "2026-07-20T14:00:00Z",
+            "state_revision": 3,
+            "transition_id": "T-8841-3",
+            "history_total": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_transition",
+              "message": "ticket T-8841 is acknowledged; acknowledge requires state open",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_ticket_note",
+      "goal": "Record operator commentary on a ticket's timeline without touching its state, for example that T-8834 belongs to INC-4402 and is unrelated, why T-8840 is a suppressed duplicate, or that INC-4417-r1 was published and attached.",
+      "behavior": "Preconditions: ticket_id exists (else ticket_not_found); content is 1-500 characters (else invalid_note); actor is one of reliability-primary, reliability-secondary, observability-analyst, incident-scribe (else assignee_not_found). Effect: appends one TicketTransition kind note with from_state and to_state null, occurred_at = current_time, actor and content as supplied, and report_revision null; state, assignee, report_revision, resolved_at, resolution_note, last_state_change_at and state_revision are all left unchanged, so history_total grows by one while get_ticket's state_revision does not move. Returns ticket_id, state, state_revision, transition_id and history_total. Notes are never authoritative evidence about logs or metrics.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket to annotate, e.g. T-8834, from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Note text, 1-500 characters, readable in the get_ticket history page.",
+          "name": "content",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "person_id of the author; must exist in the desk directory.",
+          "enum": [
+            "reliability-primary",
+            "reliability-secondary",
+            "observability-analyst",
+            "incident-scribe"
+          ],
+          "name": "actor",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8834",
+            "state": "resolved",
+            "state_revision": 3,
+            "transition_id": "T-8834-4",
+            "transition_kind": "note",
+            "occurred_at": "2026-07-20T14:05:12Z",
+            "history_total": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_note",
+              "message": "content must be 1 to 500 characters",
+              "field": "content"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "attach_report_revision",
+      "goal": "Record the report revision that IncidentReport published for this ticket's incident, which is the reference resolve_ticket requires and the pointer a later reader follows into the report; a newer revision supersedes an older one without changing ticket state.",
+      "behavior": "Preconditions: ticket_id exists (else ticket_not_found); ticket is not suppressed (else invalid_transition); packet incident_id equals the ticket's incident_id (else report_incident_mismatch); report_revision is non-blank and at most 64 characters (else invalid_report_revision); published_at parses as UTC ISO-8601 with Z (else invalid_published_at) and is not later than current_time (else published_at_in_future). Effect: report_revision, report_published_at and report_reference_attached_at = current_time are stored, state_revision +1, and one transition is appended: kind report_reference_attached when the ticket held no reference, kind report_reference_replaced when it held one (the superseded value stays readable on the earlier attach entry's report_revision). State, assignee, last_state_change_at and resolved_at are untouched, so a resolved ticket can take a newer revision without reopening. Returns the updated ticket record plus transition_id. No tool here checks that the revision exists or is current: that authority belongs to IncidentReport.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket to attach the reference to, e.g. T-8841, from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "incident_id from the published report packet; must equal the ticket's incident_id.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published revision from the packet, e.g. INC-4417-r1; non-blank, max 64 characters.",
+          "name": "report_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publication instant the producer declared (UTC ISO-8601); not later than the member clock.",
+          "format": "date-time",
+          "name": "published_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "state": "acknowledged",
+            "report_revision": "INC-4417-r1",
+            "report_published_at": "2026-07-20T14:32:10Z",
+            "report_reference_attached_at": "2026-07-20T14:33:05Z",
+            "last_state_change_at": "2026-07-20T12:44:03Z",
+            "state_revision": 3,
+            "transition_id": "T-8841-3",
+            "transition_kind": "report_reference_attached",
+            "history_total": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_incident_mismatch",
+              "message": "packet incident_id INC-4402 does not match ticket T-8841 incident INC-4417",
+              "field": "incident_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ticket",
+      "goal": "Read one ticket back after every write and quote the case identity: full ticket record plus rule and assignee detail and a bounded history page, so the commander can show that only the intended field changed and the investigator can copy service, region, rule, severity and fired_at for the IncidentGrep plan.",
+      "behavior": "Read-only and independent of every other member's state. Preconditions: ticket_id must exist, otherwise refused with ticket_not_found and nothing read. Returns all AlertTicket fields, assignee_detail {person_id, display_name, role} or null, rule_detail {rule_id, service, region, default_severity, summary}, and a history page ordered by sequence ascending with history_offset (default 0), history_limit (default 25, must be 1-50), history_total, next_history_offset and history_truncated. history_limit outside 1-50 is refused with invalid_parameter. Every value retained from a write (assignee, report_revision, report_published_at, resolution_note, transition content) is readable here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket to read, e.g. T-8841, discovered from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Transitions to skip, default 0.",
+          "name": "history_offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "History page size, 1-50, default 25.",
+          "name": "history_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "service": "checkout-api",
+            "region": "prod-eu-west-1",
+            "rule": "checkout-api-5xx-rate",
+            "severity": "P1",
+            "fired_at": "2026-07-20T12:41:12Z",
+            "state": "acknowledged",
+            "assignee": "reliability-primary",
+            "assignee_detail": {
+              "person_id": "reliability-primary",
+              "display_name": "Aoife Byrne",
+              "role": "on-call engineer"
+            },
+            "dedup_key": "checkout-api-5xx-rate:prod-eu-west-1",
+            "duplicate_of_ticket_id": null,
+            "report_revision": null,
+            "report_published_at": null,
+            "report_reference_attached_at": null,
+            "last_state_change_at": "2026-07-20T12:44:03Z",
+            "state_revision": 2,
+            "resolved_at": null,
+            "resolution_note": null,
+            "rule_detail": {
+              "rule_id": "checkout-api-5xx-rate",
+              "service": "checkout-api",
+              "region": "prod-eu-west-1",
+              "default_severity": "P1",
+              "summary": "elevated 5xx rate on checkout-api"
+            },
+            "history": [
+              {
+                "transition_id": "T-8841-1",
+                "ticket_id": "T-8841",
+                "sequence": 1,
+                "kind": "fired",
+                "from_state": null,
+                "to_state": "open",
+                "actor": "pager",
+                "occurred_at": "2026-07-20T12:41:12Z",
+                "report_revision": null,
+                "content": null
+              }
+            ],
+            "history_offset": 0,
+            "history_limit": 1,
+            "history_total": 2,
+            "next_history_offset": 1,
+            "history_truncated": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ticket_not_found",
+              "message": "no ticket T-9999",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tickets",
+      "goal": "Discover the page that opened the incident: enumerate Fernway's alert tickets newest-first so the commander can pick T-8841 and see that T-8834 is a different incident (INC-4402, search-api) and T-8840 a suppressed duplicate, then carry ticket_id/incident_id/service/region/rule/severity/fired_at into the IncidentGrep search plan.",
+      "behavior": "Read-only. Filters combine with AND: incident_id, service and region are exact string matches (a mistyped value such as service 'checkout_api' is not corrected and simply matches nothing); states accepts any of open, acknowledged, resolved, suppressed; fired_from is inclusive and fired_to exclusive over fired_at; include_suppressed (default true) removes every suppressed ticket when false even if states names suppressed. Results are ordered fired_at descending then ticket_id ascending. limit defaults 25 and must be 1-50, offset must be >= 0; otherwise the call is refused with invalid_parameter and nothing changes. Returns limit, offset, total (all matching tickets, ignoring paging), next_offset (offset + rows returned when more remain, else null) and truncated. A filter that matches nothing returns tickets [], total 0, next_offset null, truncated false with no error; that only asserts no ticket matched the filter as typed, never that no incident fired.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact incident id, e.g. INC-4417.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact service name as paged, e.g. checkout-api (not corrected when mistyped).",
+          "nullable": true,
+          "name": "service",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact region, e.g. prod-eu-west-1.",
+          "nullable": true,
+          "name": "region",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Any of open, acknowledged, resolved, suppressed.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved",
+              "suppressed"
+            ]
+          },
+          "nullable": true,
+          "name": "states",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on fired_at (UTC ISO-8601 instant).",
+          "format": "date-time",
+          "nullable": true,
+          "name": "fired_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exclusive upper bound on fired_at; must be later than fired_from.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "fired_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Default true; false drops suppressed tickets even if states names suppressed.",
+          "name": "include_suppressed",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-50, default 25; larger values are refused.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip within the ordered match set, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tickets": [
+              {
+                "ticket_id": "T-8840",
+                "incident_id": "INC-4417",
+                "service": "checkout-api",
+                "region": "prod-eu-west-1",
+                "rule": "checkout-api-5xx-rate",
+                "severity": "P1",
+                "fired_at": "2026-07-20T12:41:15Z",
+                "state": "suppressed",
+                "assignee": null,
+                "duplicate_of_ticket_id": "T-8841",
+                "report_revision": null,
+                "last_state_change_at": "2026-07-20T12:41:15Z",
+                "state_revision": 1
+              }
+            ],
+            "limit": 1,
+            "offset": 0,
+            "total": 3,
+            "next_offset": 1,
+            "truncated": true
+          }
+        },
+        {
+          "label": "success_empty",
+          "return": {
+            "tickets": [],
+            "limit": 25,
+            "offset": 0,
+            "total": 0,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "limit must be between 1 and 50",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_ticket",
+      "goal": "Undo a resolution that was wrong or premature: return a resolved ticket to open with a recorded reason so the desk can re-attach a current report revision and resolve again, while the withdrawn reference and the original resolution stay readable.",
+      "behavior": "Preconditions: ticket_id exists (else ticket_not_found); current state is resolved (open, acknowledged and suppressed refuse with invalid_transition); reason is 1-500 characters (else invalid_note). Effect: state becomes open, resolved_at and resolution_note are cleared, last_state_change_at = current_time, state_revision +1, one TicketTransition kind reopened whose content is the reason, whose report_revision is the reference being withdrawn, and whose from_state/to_state are resolved/open. report_revision, report_published_at and report_reference_attached_at remain on the ticket so the reader sees which revision was withdrawn, and the original resolved transition keeps the earlier reference and note. Returns the updated ticket record plus transition_id. Suppressed duplicates have no path through this tool; a wrongly suppressed duplicate can only be annotated with add_ticket_note and needs a fresh page from the pager.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Resolved ticket to reopen, e.g. T-8834, from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation, 1-500 characters, stored as the reopened transition content.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "state": "open",
+            "assignee": "reliability-primary",
+            "report_revision": "INC-4417-r1",
+            "report_published_at": "2026-07-20T14:32:10Z",
+            "report_reference_attached_at": "2026-07-20T14:33:05Z",
+            "resolved_at": null,
+            "resolution_note": null,
+            "last_state_change_at": "2026-07-20T16:05:00Z",
+            "state_revision": 5,
+            "transition_id": "T-8841-5",
+            "transition_kind": "reopened",
+            "history_total": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_transition",
+              "message": "ticket T-8841 is open; reopen requires state resolved",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_ticket",
+      "goal": "Close the acknowledged ticket after the desk has a published report reference, so the incident commander's ticket records that the case was closed against revision INC-4417-r1; the report reference is required so a reader can follow the ticket into the evidence.",
+      "behavior": "Preconditions: ticket_id exists (else ticket_not_found); current state is acknowledged (open, resolved and suppressed refuse with invalid_transition, so an open ticket must be acknowledged first); report_revision is non-null on the ticket (else report_reference_required, which is the blocker while IncidentReport has published nothing). note when supplied is 1-500 characters (else invalid_note). Effect: state becomes resolved, resolved_at = current_time, last_state_change_at = current_time, resolution_note = note or null, state_revision +1, one TicketTransition kind resolved carrying the ticket's current report_revision in its report_revision field and the note as content. Returns the updated ticket record plus transition_id. A refused call writes nothing; recovery from a mistake in an accepted resolution is reopen_ticket with a reason, then re-resolve.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket to close, e.g. T-8841, from list_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional resolution note up to 500 characters, kept as resolution_note and transition content.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "state": "resolved",
+            "report_revision": "INC-4417-r1",
+            "resolved_at": "2026-07-20T15:40:11Z",
+            "last_state_change_at": "2026-07-20T15:40:11Z",
+            "resolution_note": "pool exhaustion confirmed; conns restored to 60",
+            "state_revision": 4,
+            "transition_id": "T-8841-4",
+            "history_total": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_reference_required",
+              "message": "ticket T-8841 holds no report revision for INC-4417; attach the published report before resolving",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

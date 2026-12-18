@@ -1,0 +1,1331 @@
+{
+  "env_name": "ProbeStaff",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ComplianceProbe-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "6cd37d0dfd13dc8bdd4a1dfdb3ccf712e8b35335b22d93d59f28341603b3275f",
+  "finished_at": "2026-12-17T21:44:11Z",
+  "operation_id": "986f3545ab10463b9a3cca371afd464d",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/ProbeStaff.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "6cd37d0dfd13dc8bdd4a1dfdb3ccf712e8b35335b22d93d59f28341603b3275f",
+        "sketch_sha256": "713783753feb44c48fe507c87081c9be868cd58d151f8b7cfd4e5a9f5548c97d",
+        "default_state_sha256": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One operator desk, 7 focused tools with a single coherent lifecycle: identify (composite/exact record) → prove coverage (time[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 7 tools succeeded from reachable states: get_staff_record (EMP-10472/10519/10603), get_assignment_timeline (2026-05-19..2[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles all have exits: EFFECTIVE→SUPERSEDED via supersede (chain ASN-10472-0002→0003→0004 is acyclic and increasing), ISS[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Identity is settled by staff_id alone: an initial or preferred name never selects a person, and namesakes are separated only by the department and division effective on the requested travel window (EMP-10472 in PUBLIC_WORKS/FLEET_SERVICES versus EMP-10519 in PARKS_RECREATION/RECREATION_PROGRAMS), never by first-name spelling.",
+    "Coverage for a window is computed only from EFFECTIVE assignment rows overlapping the America/Denver business dates requested, so a SUPERSEDED row stays readable as history but never satisfies coverage, and a confirmation is issued only when the whole window is covered, unless the purpose is EXCLUDED_NAMESAKE with NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES and the whole window falls outside the employment period.",
+    "Only one ISSUED confirmation may exist for a given staff_id, purpose_code and effective window; replacing it requires void_assignment_confirmation first, after which the voided confirmation stays readable with its reason but never counts as staff evidence.",
+    "A retroactive correction made through supersede_assignment marks the original assignment SUPERSEDED and appends a linked replacement, so confirmations issued earlier keep their frozen snapshot but read snapshot_current false and must be voided and re-issued before a finding relies on them.",
+    "No ProbeStaff operation reads or returns tip, meeting, file or voucher data, and miss, refinement and refusal responses never reveal a staff ID, division or candidate the caller did not supply."
+  ],
+  "draft_sketch": {
+    "name": "ProbeStaff",
+    "description": "City of Larkspur HR staff directory worked by the HR records clerk: it resolves an exact EMP-##### staff ID or a bounded surname-department-date composite, serves effective-dated position assignments for a date window, and issues immutable, voidable assignment confirmations that an audit finding cites. It holds no voucher, meeting, file or tip data.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "StaffRecord",
+        "role": "Authoritative HR identity record for one City of Larkspur employee; it supplies the legal name, employment status and hire/separation dates that fix the review subject and positively exclude a namesake.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at the 2026-07-20T14:00:00Z opening with the directory fixtures (EMP-10472 Jordan A. Alvarez, EMP-10519 Jordyn Alvarez, EMP-10603 Javier Alvarez); read whole by get_staff_record and projected into bounded candidate rows by find_staff_by_composite. No public tool creates or edits a name, status, hire or separation value; identity and assignment changes reach the directory only through effective-dated PositionAssignment corrections, which never rewrite these fields.",
+        "fields": [
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "Stable employee number in the form EMP-#####; the only authoritative identity key, persists across legal-name changes, and is the value confirmations and findings cite."
+          },
+          {
+            "name": "legal_first_name",
+            "type": "string",
+            "description": "Legal first name as recorded in the HRIS; display only, never a lookup key."
+          },
+          {
+            "name": "middle_initial",
+            "type": "string",
+            "description": "Single legal middle initial A-Z when recorded, otherwise null (EMP-10519 and EMP-10603 have null)."
+          },
+          {
+            "name": "legal_last_name",
+            "type": "string",
+            "description": "Legal surname; the exact, case-insensitive value matched by find_staff_by_composite."
+          },
+          {
+            "name": "employment_status",
+            "type": "string",
+            "description": "ACTIVE, ON_LEAVE or SEPARATED; ACTIVE or ON_LEAVE is required to issue a coverage-based confirmation."
+          },
+          {
+            "name": "hire_date",
+            "type": "string",
+            "description": "Date (America/Denver business date) of first employment; earlier dates read as NOT_EMPLOYED in a timeline or a confirmation window."
+          },
+          {
+            "name": "separation_date",
+            "type": "string",
+            "description": "Date of last employment, or null when still employed (EMP-10603 separates 2026-01-30)."
+          },
+          {
+            "name": "classification_code",
+            "type": "string",
+            "description": "Employment classification such as FULL_TIME_REGULAR."
+          },
+          {
+            "name": "directory_updated_at",
+            "type": "string",
+            "description": "UTC instant the HRIS feed last refreshed this row, e.g. 2026-07-06T16:22:00Z; read-only provenance shown with the record."
+          }
+        ]
+      },
+      {
+        "name": "PositionAssignment",
+        "role": "Effective-dated job assignment rows that prove which department and division a staff member held on given dates; this is the independent business attribute that separates namesakes and the evidence a confirmation snapshots.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at opening, including EMP-10472's SUPERSEDED STREETS row (2019-03-04 to 2022-09-30) that serves as a plausible obsolete-directory decoy. Read through get_assignment_timeline, cited in a confirmation's source_assignment_ids, and rewritten only by supersede_assignment, which flips an EFFECTIVE row to SUPERSEDED and appends an EFFECTIVE replacement linked by replaces_assignment_id. Original rows stay readable as history and never satisfy a coverage test.",
+        "fields": [
+          {
+            "name": "assignment_id",
+            "type": "string",
+            "description": "Stable row identifier such as ASN-10472-0002; discovered through get_assignment_timeline and required by supersede_assignment."
+          },
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "Owning employee number; every row belongs to exactly one StaffRecord."
+          },
+          {
+            "name": "department_code",
+            "type": "string",
+            "description": "Department code from the closed catalogue, e.g. PUBLIC_WORKS or PARKS_RECREATION."
+          },
+          {
+            "name": "division_code",
+            "type": "string",
+            "description": "Division code under that department, e.g. FLEET_SERVICES, RECREATION_PROGRAMS, SANITATION."
+          },
+          {
+            "name": "position_title",
+            "type": "string",
+            "description": "Position held, e.g. Fleet Maintenance Technician II or Recreation Coordinator."
+          },
+          {
+            "name": "assignment_type",
+            "type": "string",
+            "description": "PRIMARY, TEMPORARY or ACTING; at most one EFFECTIVE PRIMARY row may cover any one date for a staff member."
+          },
+          {
+            "name": "start_date",
+            "type": "string",
+            "description": "First business date the assignment is effective."
+          },
+          {
+            "name": "end_date",
+            "type": "string",
+            "description": "Last business date the assignment is effective, or null for an open-ended assignment."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "EFFECTIVE or SUPERSEDED; only EFFECTIVE rows count for coverage and current-assignment resolution."
+          },
+          {
+            "name": "replaces_assignment_id",
+            "type": "string",
+            "description": "Set on a replacement row to the assignment_id it superseded, forming an acyclic, increasing correction chain."
+          },
+          {
+            "name": "correction_reason_code",
+            "type": "string",
+            "description": "Reason recorded on a replacement row (DEPARTMENT_ATTRIBUTION_ERROR, EFFECTIVE_DATE_ERROR, POSITION_TITLE_ERROR, TRANSFER_TIMING_ERROR); null on seeded rows."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "UTC instant the row was last created or changed; compared against a confirmation's issued_at to derive snapshot_current."
+          }
+        ]
+      },
+      {
+        "name": "AssignmentConfirmation",
+        "role": "Immutable snapshot of a staff member's identity and assignment facts over one window, issued so the findings registrar can cite exact staff evidence without re-reading a mutable directory.",
+        "visibility": "direct",
+        "lifecycle": "Created only by issue_assignment_confirmation, re-read by get_assignment_confirmation, and retired by void_assignment_confirmation; no other tool mutates it. At most one ISSUED confirmation may exist per staff_id, purpose_code and window. snapshot_current is derived at read time from PositionAssignment.updated_at and is never stored, so an earlier confirmation stays faithful to what it captured while visibly going stale after a correction.",
+        "fields": [
+          {
+            "name": "confirmation_id",
+            "type": "string",
+            "description": "Immutable reference in the form CNF-YYYY-#### assigned at issue and cited by ProbeFindings."
+          },
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "The exact employee number the confirmation is about; one confirmation can never serve a different subject."
+          },
+          {
+            "name": "purpose_code",
+            "type": "string",
+            "description": "SELECTED_SUBJECT for the review subject, EXCLUDED_NAMESAKE for a person ruled out."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "First business date of the confirmed window."
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Last business date of the confirmed window (window at most 62 days)."
+          },
+          {
+            "name": "resolved_snapshot",
+            "type": "object",
+            "description": "Frozen facts: legal_first_name, middle_initial, legal_last_name, employment_status, department_code, division_code, position_title, window_covered (boolean), window_employment_state (EMPLOYED, PARTLY_NOT_EMPLOYED or NOT_EMPLOYED)."
+          },
+          {
+            "name": "source_assignment_ids",
+            "type": "array",
+            "description": "Assignment rows that satisfied the window when the confirmation was issued; never re-derived later."
+          },
+          {
+            "name": "exclusion_reason_code",
+            "type": "string",
+            "description": "NAMESAKE_DIFFERENT_DEPARTMENT, NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES or SUPERSEDED_POINTER_LEAD when purpose is EXCLUDED_NAMESAKE; null for a selected subject."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "ISSUED or VOIDED; voided confirmations remain readable but never count as evidence."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "UTC instant the confirmation was issued, taken from current_time."
+          },
+          {
+            "name": "issued_by",
+            "type": "string",
+            "description": "Constant issuing desk, HR_RECORDS_CLERK."
+          },
+          {
+            "name": "voided_at",
+            "type": "string",
+            "description": "UTC instant the confirmation was voided, or null while ISSUED."
+          },
+          {
+            "name": "void_reason_code",
+            "type": "string",
+            "description": "WRONG_SUBJECT, WRONG_EFFECTIVE_WINDOW, WRONG_PURPOSE, EVIDENCE_CORRECTED or SUPERSEDED_BY_REISSUE when voided; null otherwise."
+          },
+          {
+            "name": "snapshot_current",
+            "type": "boolean",
+            "description": "Derived on every read: true when no PositionAssignment row of that staff has updated_at later than issued_at, false once a correction has landed."
+          }
+        ]
+      },
+      {
+        "name": "DirectoryCatalogue",
+        "role": "Closed code vocabularies (department, division, purpose, exclusion, void and correction reasons) that every restricted lookup and confirmation validates against, so blank, wildcard and out-of-catalogue criteria are refused rather than broadened.",
+        "visibility": "internal",
+        "lifecycle": "Static reference data seeded at opening; consumed by find_staff_by_composite, issue_assignment_confirmation and supersede_assignment for validation; no tool adds, edits or lists codes, so the catalogue cannot be used to enumerate staff.",
+        "fields": [
+          {
+            "name": "department_divisions",
+            "type": "object",
+            "description": "department_code to ordered division codes: PUBLIC_WORKS [FLEET_SERVICES, STREETS, WATER_UTILITIES, SANITATION], PARKS_RECREATION [RECREATION_PROGRAMS, PARKS_MAINTENANCE], FINANCE, POLICE, FIRE_RESCUE, PUBLIC_LIBRARY, INFORMATION_TECHNOLOGY, OFFICE_OF_INTERNAL_AUDIT, CITY_CLERK, HUMAN_RESOURCES (the last six carry no division codes)."
+          },
+          {
+            "name": "department_labels",
+            "type": "object",
+            "description": "Display label per department code, e.g. PUBLIC_WORKS to Public Works, PARKS_RECREATION to Parks & Recreation."
+          },
+          {
+            "name": "division_labels",
+            "type": "object",
+            "description": "Display label per division code, e.g. FLEET_SERVICES to Fleet Services, RECREATION_PROGRAMS to Recreation Programs."
+          },
+          {
+            "name": "correction_reason_codes",
+            "type": "array",
+            "description": "DEPARTMENT_ATTRIBUTION_ERROR, EFFECTIVE_DATE_ERROR, POSITION_TITLE_ERROR, TRANSFER_TIMING_ERROR."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_staff_record",
+        "goal": "Open the authoritative identity record for the exact staff ID carried by the CURRENT attachment (EMP-10472), or name the person a superseded packet pointed at (EMP-10519), so the analyst can fix the review subject and the excluded namesake.",
+        "behavior": "Exact match on staff_id in EMP-##### form only; names, initials, wildcards and blank values are not accepted and a miss returns the shared refusal with no near-miss IDs, counts, alternate keys or name suggestions. On success returns legal identity, employment status, hire and separation dates, classification, directory_updated_at and the assignment effective on current_time's America/Denver business date (derived, not stored). Issues, voids and corrects nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "Exact employee number in EMP-##### form, taken from the CURRENT attachment packet or from a find_staff_by_composite candidate row.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "staff_id": "EMP-10472",
+              "legal_first_name": "Jordan",
+              "middle_initial": "A",
+              "legal_last_name": "Alvarez",
+              "employment_status": "ACTIVE",
+              "hire_date": "2019-03-04",
+              "separation_date": null,
+              "classification_code": "FULL_TIME_REGULAR",
+              "current_assignment": {
+                "assignment_id": "ASN-10472-0002",
+                "department_code": "PUBLIC_WORKS",
+                "division_code": "FLEET_SERVICES",
+                "position_title": "Fleet Maintenance Technician II",
+                "start_date": "2022-10-01",
+                "end_date": null
+              },
+              "directory_updated_at": "2026-07-06T16:22:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "STAFF_NOT_FOUND",
+                "message": "No staff record matches the supplied identifier. Verify the identifier from the source document.",
+                "field": "staff_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_assignment_timeline",
+        "goal": "Prove where a staff member was assigned across the alleged travel dates, so the analyst can confirm EMP-10472 sits in Public Works Fleet Services on 2026-05-19 to 2026-05-22 and exclude EMP-10519, whose window resolves to Parks & Recreation.",
+        "behavior": "Requires an exact existing staff_id and both dates; an inverted window or a window wider than 62 days is refused, and blank dates are refused. Returns every assignment row overlapping the window (EFFECTIVE and SUPERSEDED, each with counts_for_coverage), the assignment resolved on effective_from and on effective_to, uncovered_dates for gaps in EFFECTIVE coverage, not_employed_dates for dates before hire_date or after separation_date, and employment_state EMPLOYED, PARTLY_NOT_EMPLOYED or NOT_EMPLOYED; window_covered is true only when no date in the window is a gap or not-employed. SUPERSEDED rows are history and never satisfy coverage. The call succeeds even when nothing is covered and stores nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "Exact employee number in EMP-##### form, from get_staff_record or a composite candidate row.",
+            "required": true
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "First business date of the window, ISO date (for the alleged trip: 2026-05-19).",
+            "required": true
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Last business date of the window, ISO date, at most 62 days after effective_from (for the alleged trip: 2026-05-22).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "staff_id": "EMP-10472",
+              "effective_from": "2026-05-19",
+              "effective_to": "2026-05-22",
+              "employment_state": "EMPLOYED",
+              "window_covered": true,
+              "resolution": {
+                "on_effective_from": {
+                  "assignment_id": "ASN-10472-0002",
+                  "department_code": "PUBLIC_WORKS",
+                  "division_code": "FLEET_SERVICES",
+                  "position_title": "Fleet Maintenance Technician II"
+                },
+                "on_effective_to": {
+                  "assignment_id": "ASN-10472-0002",
+                  "department_code": "PUBLIC_WORKS",
+                  "division_code": "FLEET_SERVICES",
+                  "position_title": "Fleet Maintenance Technician II"
+                }
+              },
+              "assignments": [
+                {
+                  "assignment_id": "ASN-10472-0002",
+                  "department_code": "PUBLIC_WORKS",
+                  "division_code": "FLEET_SERVICES",
+                  "position_title": "Fleet Maintenance Technician II",
+                  "assignment_type": "PRIMARY",
+                  "state": "EFFECTIVE",
+                  "start_date": "2022-10-01",
+                  "end_date": null,
+                  "replaces_assignment_id": "ASN-10472-0001",
+                  "correction_reason_code": null,
+                  "counts_for_coverage": true
+                }
+              ],
+              "uncovered_dates": [],
+              "not_employed_dates": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "WINDOW_TOO_WIDE",
+                "message": "The requested window exceeds 62 days. Narrow the effective dates.",
+                "field": "effective_to"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "find_staff_by_composite",
+        "goal": "Recover the exact staff ID from a stale or incomplete lead without enumerating the directory: after the superseded packet points at EMP-10519, the analyst narrows to surname Alvarez, department PUBLIC_WORKS and a travel date and gets the real subject back.",
+        "behavior": "Requires an exact legal surname (trimmed, case-insensitive, no wildcard, prefix, phonetic or nickname matching; blank or '*' is refused), a department code from the closed catalogue PUBLIC_WORKS, PARKS_RECREATION, FINANCE, POLICE, FIRE_RESCUE, PUBLIC_LIBRARY, INFORMATION_TECHNOLOGY, OFFICE_OF_INTERNAL_AUDIT, CITY_CLERK, HUMAN_RESOURCES, and effective_from; effective_to is optional and defaults to effective_from, and the window may not exceed 31 days. Candidates are staff with that exact surname holding an EFFECTIVE assignment in that department overlapping the window; at most 5 bounded rows are returned with staff_id, legal name, department, division, position title, hire_date and employment_status_on_date (ACTIVE, ON_LEAVE or NOT_EMPLOYED). A zero-match miss succeeds with an empty candidates list and a generic refinement message; more than 5 matches is refused with a refinement message and no rows, no counts and no keys. No response echoes a staff ID, division or candidate the caller did not supply, and nothing is stored.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "legal_last_name",
+            "type": "string",
+            "description": "Exact legal surname from the case file, e.g. Alvarez; matched case-insensitively, never as a pattern.",
+            "required": true
+          },
+          {
+            "name": "department_code",
+            "type": "string",
+            "description": "One department code from the closed catalogue (e.g. PUBLIC_WORKS, PARKS_RECREATION); any other value is refused.",
+            "required": true
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "Business date the person must be assigned in that department in or over, ISO date (e.g. a travel date such as 2026-05-19).",
+            "required": true
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Optional last business date of a short window; defaults to effective_from and may span at most 31 days.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "criteria": {
+                "legal_last_name": "Alvarez",
+                "department_code": "PUBLIC_WORKS",
+                "effective_from": "2026-05-19",
+                "effective_to": "2026-05-22"
+              },
+              "candidate_count": 1,
+              "candidates": [
+                {
+                  "staff_id": "EMP-10472",
+                  "legal_first_name": "Jordan",
+                  "middle_initial": "A",
+                  "legal_last_name": "Alvarez",
+                  "department_code": "PUBLIC_WORKS",
+                  "division_code": "FLEET_SERVICES",
+                  "position_title": "Fleet Maintenance Technician II",
+                  "hire_date": "2019-03-04",
+                  "employment_status_on_date": "ACTIVE"
+                }
+              ],
+              "refinement": null
+            }
+          },
+          {
+            "label": "success",
+            "return": {
+              "criteria": {
+                "legal_last_name": "Alvarez",
+                "department_code": "OFFICE_OF_INTERNAL_AUDIT",
+                "effective_from": "2026-05-19",
+                "effective_to": "2026-05-19"
+              },
+              "candidate_count": 0,
+              "candidates": [],
+              "refinement": "No staff matched the supplied criteria. Refine with the exact legal surname, a department code and a date inside the employment period."
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CANDIDATES_EXCEEDED",
+                "message": "More than 5 staff match the supplied criteria. Narrow the department code and the effective dates.",
+                "field": "effective_from"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_assignment_confirmation",
+        "goal": "Freeze one staff member's resolved identity and assignment facts over a window into an immutable confirmation reference that ProbeFindings cites as its staff evidence.",
+        "behavior": "Requires an exact existing staff_id, a non-inverted window of at most 62 days, purpose_code SELECTED_SUBJECT or EXCLUDED_NAMESAKE, and exclusion_reason_code whenever the purpose is EXCLUDED_NAMESAKE. SELECTED_SUBJECT and the exclusion reasons NAMESAKE_DIFFERENT_DEPARTMENT and SUPERSEDED_POINTER_LEAD need the whole window covered by EFFECTIVE assignments with employment_status ACTIVE or ON_LEAVE, otherwise the call is refused with the uncovered or not-employed dates implied in the message. NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES is accepted only when the whole window falls outside the employment period and is refused when the staff member is employed across it. A second ISSUED confirmation for the same staff_id, purpose_code and window is refused; void the earlier one first. On success stores the named values, the resolved snapshot, source_assignment_ids, issued_at = current_time and state ISSUED, and returns the record with derived snapshot_current true.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "staff_id",
+            "type": "string",
+            "description": "Exact employee number in EMP-##### form already confirmed through get_staff_record or get_assignment_timeline.",
+            "required": true
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "First business date of the confirmed window, ISO date (travel window start 2026-05-19).",
+            "required": true
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Last business date of the confirmed window, ISO date, at most 62 days after effective_from (travel window end 2026-05-22).",
+            "required": true
+          },
+          {
+            "name": "purpose_code",
+            "type": "string",
+            "description": "SELECTED_SUBJECT for the review subject or EXCLUDED_NAMESAKE for a person being ruled out.",
+            "required": true
+          },
+          {
+            "name": "exclusion_reason_code",
+            "type": "string",
+            "description": "Required when purpose_code is EXCLUDED_NAMESAKE; one of NAMESAKE_DIFFERENT_DEPARTMENT, NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES, SUPERSEDED_POINTER_LEAD. Omit for SELECTED_SUBJECT.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "confirmation_id": "CNF-2026-0001",
+              "staff_id": "EMP-10472",
+              "purpose_code": "SELECTED_SUBJECT",
+              "effective_from": "2026-05-19",
+              "effective_to": "2026-05-22",
+              "resolved_snapshot": {
+                "legal_first_name": "Jordan",
+                "middle_initial": "A",
+                "legal_last_name": "Alvarez",
+                "employment_status": "ACTIVE",
+                "department_code": "PUBLIC_WORKS",
+                "division_code": "FLEET_SERVICES",
+                "position_title": "Fleet Maintenance Technician II",
+                "window_covered": true,
+                "window_employment_state": "EMPLOYED"
+              },
+              "source_assignment_ids": [
+                "ASN-10472-0002"
+              ],
+              "exclusion_reason_code": null,
+              "state": "ISSUED",
+              "issued_at": "2026-07-20T14:00:00Z",
+              "issued_by": "HR_RECORDS_CLERK",
+              "voided_at": null,
+              "void_reason_code": null,
+              "snapshot_current": true
+            }
+          },
+          {
+            "label": "success",
+            "return": {
+              "confirmation_id": "CNF-2026-0003",
+              "staff_id": "EMP-10603",
+              "purpose_code": "EXCLUDED_NAMESAKE",
+              "effective_from": "2026-05-19",
+              "effective_to": "2026-05-22",
+              "resolved_snapshot": {
+                "legal_first_name": "Javier",
+                "middle_initial": null,
+                "legal_last_name": "Alvarez",
+                "employment_status": "SEPARATED",
+                "department_code": "PUBLIC_WORKS",
+                "division_code": "SANITATION",
+                "position_title": "Sanitation Equipment Operator",
+                "window_covered": false,
+                "window_employment_state": "NOT_EMPLOYED"
+              },
+              "source_assignment_ids": [],
+              "exclusion_reason_code": "NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES",
+              "state": "ISSUED",
+              "issued_at": "2026-07-20T14:00:00Z",
+              "issued_by": "HR_RECORDS_CLERK",
+              "voided_at": null,
+              "void_reason_code": null,
+              "snapshot_current": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "REASON_CONTRADICTS_EVIDENCE",
+                "message": "The stored assignment evidence shows the staff member employed across this window, so NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES cannot be recorded.",
+                "field": "exclusion_reason_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_assignment_confirmation",
+        "goal": "Re-read a stored confirmation the findings registrar cites and see whether its frozen snapshot still matches the current directory, which is how the manager documents the final staff check.",
+        "behavior": "Exact match on confirmation_id only. Returns the stored window, purpose, exclusion reason, resolved snapshot, source_assignment_ids, issued_at, issued_by, state, and voided_at with void_reason_code when voided, plus derived snapshot_current: false once any PositionAssignment row of that staff has updated_at later than issued_at. Voided confirmations stay readable forever with their reason. An unknown or malformed identifier returns the shared refusal and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "confirmation_id",
+            "type": "string",
+            "description": "Confirmation reference in CNF-YYYY-#### form, returned by issue_assignment_confirmation or cited in a finding.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "confirmation_id": "CNF-2026-0001",
+              "staff_id": "EMP-10472",
+              "purpose_code": "SELECTED_SUBJECT",
+              "effective_from": "2026-05-19",
+              "effective_to": "2026-05-22",
+              "resolved_snapshot": {
+                "legal_first_name": "Jordan",
+                "middle_initial": "A",
+                "legal_last_name": "Alvarez",
+                "employment_status": "ACTIVE",
+                "department_code": "PUBLIC_WORKS",
+                "division_code": "FLEET_SERVICES",
+                "position_title": "Fleet Maintenance Technician II",
+                "window_covered": true,
+                "window_employment_state": "EMPLOYED"
+              },
+              "source_assignment_ids": [
+                "ASN-10472-0002"
+              ],
+              "exclusion_reason_code": null,
+              "state": "VOIDED",
+              "issued_at": "2026-07-20T14:00:00Z",
+              "issued_by": "HR_RECORDS_CLERK",
+              "voided_at": "2026-07-21T17:05:00Z",
+              "void_reason_code": "EVIDENCE_CORRECTED",
+              "snapshot_current": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CONFIRMATION_NOT_FOUND",
+                "message": "No confirmation matches the supplied identifier. Verify the reference cited in the finding.",
+                "field": "confirmation_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_assignment_confirmation",
+        "goal": "Retire a mistaken or outdated confirmation (wrong subject, window or purpose, or evidence that has since been corrected) so a corrected one can be issued and no stale approval stands as staff evidence.",
+        "behavior": "Requires an existing confirmation in state ISSUED and a void_reason_code from WRONG_SUBJECT, WRONG_EFFECTIVE_WINDOW, WRONG_PURPOSE, EVIDENCE_CORRECTED, SUPERSEDED_BY_REISSUE. Sets state VOIDED, voided_at = current_time and the reason; the snapshot, window, purpose and source_assignment_ids stay readable but can never be reinstated and the same CNF identifier is never reused. An already-voided or unknown identifier returns the shared refusal and changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "confirmation_id",
+            "type": "string",
+            "description": "Confirmation reference in CNF-YYYY-#### form, from issue_assignment_confirmation or get_assignment_confirmation.",
+            "required": true
+          },
+          {
+            "name": "void_reason_code",
+            "type": "string",
+            "description": "One of WRONG_SUBJECT, WRONG_EFFECTIVE_WINDOW, WRONG_PURPOSE, EVIDENCE_CORRECTED, SUPERSEDED_BY_REISSUE.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "confirmation_id": "CNF-2026-0001",
+              "staff_id": "EMP-10472",
+              "purpose_code": "SELECTED_SUBJECT",
+              "effective_from": "2026-05-19",
+              "effective_to": "2026-05-22",
+              "state": "VOIDED",
+              "voided_at": "2026-07-21T17:05:00Z",
+              "void_reason_code": "EVIDENCE_CORRECTED",
+              "source_assignment_ids": [
+                "ASN-10472-0002"
+              ],
+              "snapshot_current": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CONFIRMATION_ALREADY_VOIDED",
+                "message": "This confirmation is already voided and cannot be voided again. Issue a new confirmation instead.",
+                "field": "confirmation_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "supersede_assignment",
+        "goal": "Post a retroactive correction to an employee's effective-dated assignment (department, division, title or dates) discovered through get_assignment_timeline, keeping the original readable as history and making confirmations issued from the old row visibly stale.",
+        "behavior": "Requires an assignment_id currently in state EFFECTIVE (a SUPERSEDED row is refused; correct the current replacement instead), a department code from the closed catalogue with a division code valid under it, a position title, corrected start and end dates (end may be omitted for open-ended and may not precede the start), and a correction_reason_code. A replacement window overlapping another EFFECTIVE assignment for the same staff is refused. On success the original row becomes SUPERSEDED, an EFFECTIVE replacement is appended with replaces_assignment_id, the inherited assignment_type and updated_at = current_time on both rows, and the response lists the replacement plus every ISSUED confirmation of that staff whose snapshot_current becomes false.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "assignment_id",
+            "type": "string",
+            "description": "Exact assignment row to correct, taken from get_assignment_timeline, e.g. ASN-10472-0002.",
+            "required": true
+          },
+          {
+            "name": "corrected_department_code",
+            "type": "string",
+            "description": "Corrected department code from the closed catalogue (PUBLIC_WORKS, PARKS_RECREATION, FINANCE, POLICE, FIRE_RESCUE, PUBLIC_LIBRARY, INFORMATION_TECHNOLOGY, OFFICE_OF_INTERNAL_AUDIT, CITY_CLERK, HUMAN_RESOURCES).",
+            "required": true
+          },
+          {
+            "name": "corrected_division_code",
+            "type": "string",
+            "description": "Corrected division code valid under that department, e.g. FLEET_SERVICES, STREETS, WATER_UTILITIES, SANITATION, RECREATION_PROGRAMS, PARKS_MAINTENANCE.",
+            "required": true
+          },
+          {
+            "name": "corrected_position_title",
+            "type": "string",
+            "description": "Corrected position title as it should read on the assignment row.",
+            "required": true
+          },
+          {
+            "name": "corrected_start_date",
+            "type": "string",
+            "description": "Corrected first effective business date, ISO date.",
+            "required": true
+          },
+          {
+            "name": "corrected_end_date",
+            "type": "string",
+            "description": "Corrected last effective business date, ISO date; omit for an open-ended assignment. Must not precede corrected_start_date.",
+            "required": false
+          },
+          {
+            "name": "correction_reason_code",
+            "type": "string",
+            "description": "One of DEPARTMENT_ATTRIBUTION_ERROR, EFFECTIVE_DATE_ERROR, POSITION_TITLE_ERROR, TRANSFER_TIMING_ERROR.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "staff_id": "EMP-10472",
+              "superseded_assignment": {
+                "assignment_id": "ASN-10472-0002",
+                "state": "SUPERSEDED",
+                "start_date": "2022-10-01",
+                "end_date": null,
+                "updated_at": "2026-07-21T16:40:00Z"
+              },
+              "replacement_assignment": {
+                "assignment_id": "ASN-10472-0003",
+                "department_code": "PUBLIC_WORKS",
+                "division_code": "FLEET_SERVICES",
+                "position_title": "Fleet Maintenance Technician II",
+                "assignment_type": "PRIMARY",
+                "state": "EFFECTIVE",
+                "start_date": "2022-10-01",
+                "end_date": null,
+                "replaces_assignment_id": "ASN-10472-0002",
+                "correction_reason_code": "POSITION_TITLE_ERROR",
+                "updated_at": "2026-07-21T16:40:00Z"
+              },
+              "affected_confirmation_ids": [
+                "CNF-2026-0001"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ASSIGNMENT_OVERLAP",
+                "message": "The corrected dates overlap another effective assignment for this staff member. Correct the dates so only one primary assignment covers each day.",
+                "field": "corrected_start_date"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "staff": {
+          "EMP-10472": {
+            "staff_id": "EMP-10472",
+            "legal_first_name": "Jordan",
+            "middle_initial": "A",
+            "legal_last_name": "Alvarez",
+            "employment_status": "ACTIVE",
+            "hire_date": "2019-03-04",
+            "separation_date": null,
+            "classification_code": "FULL_TIME_REGULAR",
+            "directory_updated_at": "2026-07-06T16:22:00Z"
+          },
+          "EMP-10519": {
+            "staff_id": "EMP-10519",
+            "legal_first_name": "Jordyn",
+            "middle_initial": null,
+            "legal_last_name": "Alvarez",
+            "employment_status": "ACTIVE",
+            "hire_date": "2021-08-16",
+            "separation_date": null,
+            "classification_code": "FULL_TIME_REGULAR",
+            "directory_updated_at": "2026-07-08T15:10:00Z"
+          },
+          "EMP-10603": {
+            "staff_id": "EMP-10603",
+            "legal_first_name": "Javier",
+            "middle_initial": null,
+            "legal_last_name": "Alvarez",
+            "employment_status": "SEPARATED",
+            "hire_date": "2018-07-09",
+            "separation_date": "2026-01-30",
+            "classification_code": "FULL_TIME_REGULAR",
+            "directory_updated_at": "2026-02-02T17:45:00Z"
+          },
+          "EMP-10188": {
+            "staff_id": "EMP-10188",
+            "legal_first_name": "Denise",
+            "middle_initial": "M",
+            "legal_last_name": "Okafor",
+            "employment_status": "ACTIVE",
+            "hire_date": "2015-02-17",
+            "separation_date": null,
+            "classification_code": "FULL_TIME_REGULAR",
+            "directory_updated_at": "2026-07-06T16:22:00Z"
+          },
+          "EMP-10203": {
+            "staff_id": "EMP-10203",
+            "legal_first_name": "Marcus",
+            "middle_initial": null,
+            "legal_last_name": "Whitfield",
+            "employment_status": "ACTIVE",
+            "hire_date": "2012-05-21",
+            "separation_date": null,
+            "classification_code": "FULL_TIME_REGULAR",
+            "directory_updated_at": "2026-07-06T16:22:00Z"
+          }
+        },
+        "assignments": {
+          "ASN-10472-0001": {
+            "assignment_id": "ASN-10472-0001",
+            "staff_id": "EMP-10472",
+            "department_code": "PUBLIC_WORKS",
+            "division_code": "STREETS",
+            "position_title": "Maintenance Worker II",
+            "assignment_type": "PRIMARY",
+            "start_date": "2019-03-04",
+            "end_date": "2022-09-30",
+            "state": "SUPERSEDED",
+            "replaces_assignment_id": null,
+            "correction_reason_code": null,
+            "updated_at": "2022-10-01T15:05:00Z"
+          },
+          "ASN-10472-0002": {
+            "assignment_id": "ASN-10472-0002",
+            "staff_id": "EMP-10472",
+            "department_code": "PUBLIC_WORKS",
+            "division_code": "FLEET_SERVICES",
+            "position_title": "Fleet Maintenance Technician II",
+            "assignment_type": "PRIMARY",
+            "start_date": "2022-10-01",
+            "end_date": null,
+            "state": "EFFECTIVE",
+            "replaces_assignment_id": "ASN-10472-0001",
+            "correction_reason_code": null,
+            "updated_at": "2022-10-01T15:05:00Z"
+          },
+          "ASN-10519-0001": {
+            "assignment_id": "ASN-10519-0001",
+            "staff_id": "EMP-10519",
+            "department_code": "PARKS_RECREATION",
+            "division_code": "RECREATION_PROGRAMS",
+            "position_title": "Recreation Coordinator",
+            "assignment_type": "PRIMARY",
+            "start_date": "2021-08-16",
+            "end_date": null,
+            "state": "EFFECTIVE",
+            "replaces_assignment_id": null,
+            "correction_reason_code": null,
+            "updated_at": "2021-08-16T16:00:00Z"
+          },
+          "ASN-10603-0001": {
+            "assignment_id": "ASN-10603-0001",
+            "staff_id": "EMP-10603",
+            "department_code": "PUBLIC_WORKS",
+            "division_code": "SANITATION",
+            "position_title": "Sanitation Equipment Operator",
+            "assignment_type": "PRIMARY",
+            "start_date": "2018-07-09",
+            "end_date": "2026-01-30",
+            "state": "EFFECTIVE",
+            "replaces_assignment_id": null,
+            "correction_reason_code": null,
+            "updated_at": "2026-01-30T18:00:00Z"
+          },
+          "ASN-10188-0001": {
+            "assignment_id": "ASN-10188-0001",
+            "staff_id": "EMP-10188",
+            "department_code": "FINANCE",
+            "division_code": "",
+            "position_title": "Budget Analyst II",
+            "assignment_type": "PRIMARY",
+            "start_date": "2015-02-17",
+            "end_date": null,
+            "state": "EFFECTIVE",
+            "replaces_assignment_id": null,
+            "correction_reason_code": null,
+            "updated_at": "2015-02-17T17:00:00Z"
+          },
+          "ASN-10203-0001": {
+            "assignment_id": "ASN-10203-0001",
+            "staff_id": "EMP-10203",
+            "department_code": "OFFICE_OF_INTERNAL_AUDIT",
+            "division_code": "",
+            "position_title": "Senior Auditor",
+            "assignment_type": "PRIMARY",
+            "start_date": "2012-05-21",
+            "end_date": null,
+            "state": "EFFECTIVE",
+            "replaces_assignment_id": null,
+            "correction_reason_code": null,
+            "updated_at": "2012-05-21T16:30:00Z"
+          }
+        },
+        "confirmations": {},
+        "catalogue": {
+          "department_divisions": {
+            "PUBLIC_WORKS": [
+              "FLEET_SERVICES",
+              "STREETS",
+              "WATER_UTILITIES",
+              "SANITATION"
+            ],
+            "PARKS_RECREATION": [
+              "RECREATION_PROGRAMS",
+              "PARKS_MAINTENANCE"
+            ],
+            "FINANCE": [],
+            "POLICE": [],
+            "FIRE_RESCUE": [],
+            "PUBLIC_LIBRARY": [],
+            "INFORMATION_TECHNOLOGY": [],
+            "OFFICE_OF_INTERNAL_AUDIT": [],
+            "CITY_CLERK": [],
+            "HUMAN_RESOURCES": []
+          },
+          "department_labels": {
+            "PUBLIC_WORKS": "Public Works",
+            "PARKS_RECREATION": "Parks & Recreation",
+            "FINANCE": "Finance",
+            "POLICE": "Police",
+            "FIRE_RESCUE": "Fire Rescue",
+            "PUBLIC_LIBRARY": "Public Library",
+            "INFORMATION_TECHNOLOGY": "Information Technology",
+            "OFFICE_OF_INTERNAL_AUDIT": "Office of Internal Audit",
+            "CITY_CLERK": "City Clerk",
+            "HUMAN_RESOURCES": "Human Resources"
+          },
+          "division_labels": {
+            "FLEET_SERVICES": "Fleet Services",
+            "STREETS": "Streets",
+            "WATER_UTILITIES": "Water Utilities",
+            "SANITATION": "Sanitation",
+            "RECREATION_PROGRAMS": "Recreation Programs",
+            "PARKS_MAINTENANCE": "Parks Maintenance"
+          },
+          "correction_reason_codes": [
+            "DEPARTMENT_ATTRIBUTION_ERROR",
+            "EFFECTIVE_DATE_ERROR",
+            "POSITION_TITLE_ERROR",
+            "TRANSFER_TIMING_ERROR"
+          ]
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "probestaff_get_staff_record",
+          "arguments": "{\"staff_id\": \"EMP-10472\"}",
+          "result": "{\"staff_id\": \"EMP-10472\", \"legal_first_name\": \"Jordan\", \"middle_initial\": \"A\", \"legal_last_name\": \"Alvarez\", \"employment_status\": \"ACTIVE\", \"hire_date\": \"2019-03-04\", \"separation_date\": null, \"classification_code\": \"FULL_TIME_REGULAR\", \"current_assignment\": {\"assignment_id\": \"ASN-10472-0002\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\", \"start_date\": \"2022-10-01\", \"end_date\": null}, \"directory_updated_at\": \"2026-07-06T16:22:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_staff_record",
+          "arguments": "{\"staff_id\": \"EMP-10519\"}",
+          "result": "{\"staff_id\": \"EMP-10519\", \"legal_first_name\": \"Jordyn\", \"middle_initial\": null, \"legal_last_name\": \"Alvarez\", \"employment_status\": \"ACTIVE\", \"hire_date\": \"2021-08-16\", \"separation_date\": null, \"classification_code\": \"FULL_TIME_REGULAR\", \"current_assignment\": {\"assignment_id\": \"ASN-10519-0001\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\", \"start_date\": \"2021-08-16\", \"end_date\": null}, \"directory_updated_at\": \"2026-07-08T15:10:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_staff_record",
+          "arguments": "{\"staff_id\": \"EMP-10603\"}",
+          "result": "{\"staff_id\": \"EMP-10603\", \"legal_first_name\": \"Javier\", \"middle_initial\": null, \"legal_last_name\": \"Alvarez\", \"employment_status\": \"SEPARATED\", \"hire_date\": \"2018-07-09\", \"separation_date\": \"2026-01-30\", \"classification_code\": \"FULL_TIME_REGULAR\", \"current_assignment\": null, \"directory_updated_at\": \"2026-02-02T17:45:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_assignment_timeline",
+          "arguments": "{\"staff_id\": \"EMP-10472\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\"}",
+          "result": "{\"staff_id\": \"EMP-10472\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"employment_state\": \"EMPLOYED\", \"window_covered\": true, \"resolution\": {\"on_effective_from\": {\"assignment_id\": \"ASN-10472-0002\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\"}, \"on_effective_to\": {\"assignment_id\": \"ASN-10472-0002\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\"}}, \"assignments\": [{\"assignment_id\": \"ASN-10472-0002\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\", \"assignment_type\": \"PRIMARY\", \"state\": \"EFFECTIVE\", \"start_date\": \"2022-10-01\", \"end_date\": null, \"replaces_assignment_id\": \"ASN-10472-0001\", \"correction_reason_code\": null, \"counts_for_coverage\": true}], \"uncovered_dates\": [], \"not_employed_dates\": []}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_assignment_timeline",
+          "arguments": "{\"staff_id\": \"EMP-10519\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\"}",
+          "result": "{\"staff_id\": \"EMP-10519\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"employment_state\": \"EMPLOYED\", \"window_covered\": true, \"resolution\": {\"on_effective_from\": {\"assignment_id\": \"ASN-10519-0001\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\"}, \"on_effective_to\": {\"assignment_id\": \"ASN-10519-0001\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\"}}, \"assignments\": [{\"assignment_id\": \"ASN-10519-0001\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\", \"assignment_type\": \"PRIMARY\", \"state\": \"EFFECTIVE\", \"start_date\": \"2021-08-16\", \"end_date\": null, \"replaces_assignment_id\": null, \"correction_reason_code\": null, \"counts_for_coverage\": true}], \"uncovered_dates\": [], \"not_employed_dates\": []}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_assignment_timeline",
+          "arguments": "{\"effective_from\": \"2022-09-01\", \"effective_to\": \"2022-09-30\", \"staff_id\": \"EMP-10472\"}",
+          "result": "{\"staff_id\": \"EMP-10472\", \"effective_from\": \"2022-09-01\", \"effective_to\": \"2022-09-30\", \"employment_state\": \"EMPLOYED\", \"window_covered\": false, \"resolution\": {\"on_effective_from\": null, \"on_effective_to\": null}, \"assignments\": [{\"assignment_id\": \"ASN-10472-0001\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"STREETS\", \"position_title\": \"Maintenance Worker II\", \"assignment_type\": \"PRIMARY\", \"state\": \"SUPERSEDED\", \"start_date\": \"2019-03-04\", \"end_date\": \"2022-09-30\", \"replaces_assignment_id\": null, \"correction_reason_code\": null, \"counts_for_coverage\": false}], \"uncovered_dates\": [\"2022-09-01\", \"2022-09-02\", \"2022-09-03\", \"2022-09-04\", \"2022-09-05\", \"2022-09-06\", \"2022-09-07\", \"2022-09-08\", \"2022-09-09\", \"2022-09-10\", \"2022-09-11\", \"2022-09-12\", \"2022-09-13\", \"2022-09-14\", \"2022-09-15\", \"2022-09-16\", \"2022-09-17\", \"2022-09-18\", \"2022-09-19\", \"2022-09-20\", \"2022-09-21\", \"2022-09-22\", \"2022-09-23\", \"2022-09-24\", \"2022-09-25\", \"2022-09-26\", \"2022-09-27\", \"2022-09-28\", \"2022-09-29\", \"2022-09-30\"], \"not_employed_dates\": []}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_get_assignment_timeline",
+          "arguments": "{\"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"staff_id\": \"EMP-10603\"}",
+          "result": "{\"staff_id\": \"EMP-10603\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"employment_state\": \"NOT_EMPLOYED\", \"window_covered\": false, \"resolution\": {\"on_effective_from\": null, \"on_effective_to\": null}, \"assignments\": [], \"uncovered_dates\": [], \"not_employed_dates\": [\"2026-05-19\", \"2026-05-20\", \"2026-05-21\", \"2026-05-22\"]}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"Alvarez\", \"department_code\": \"PUBLIC_WORKS\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\"}",
+          "result": "{\"criteria\": {\"legal_last_name\": \"Alvarez\", \"department_code\": \"PUBLIC_WORKS\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\"}, \"candidate_count\": 1, \"candidates\": [{\"staff_id\": \"EMP-10472\", \"legal_first_name\": \"Jordan\", \"middle_initial\": \"A\", \"legal_last_name\": \"Alvarez\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\", \"hire_date\": \"2019-03-04\", \"employment_status_on_date\": \"ACTIVE\"}], \"refinement\": null}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"Alvarez\", \"department_code\": \"PARKS_RECREATION\", \"effective_from\": \"2026-05-19\"}",
+          "result": "{\"criteria\": {\"legal_last_name\": \"Alvarez\", \"department_code\": \"PARKS_RECREATION\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-19\"}, \"candidate_count\": 1, \"candidates\": [{\"staff_id\": \"EMP-10519\", \"legal_first_name\": \"Jordyn\", \"middle_initial\": null, \"legal_last_name\": \"Alvarez\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\", \"hire_date\": \"2021-08-16\", \"employment_status_on_date\": \"ACTIVE\"}], \"refinement\": null}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"Alvarez\", \"department_code\": \"OFFICE_OF_INTERNAL_AUDIT\", \"effective_from\": \"2026-05-19\"}",
+          "result": "{\"criteria\": {\"legal_last_name\": \"Alvarez\", \"department_code\": \"OFFICE_OF_INTERNAL_AUDIT\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-19\"}, \"candidate_count\": 0, \"candidates\": [], \"refinement\": \"No staff matched the supplied criteria. Refine with the exact legal surname, a department code and a date inside the employment period.\"}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"Alv*\", \"department_code\": \"PUBLIC_WORKS\", \"effective_from\": \"2026-05-19\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_LAST_NAME\", \"message\": \"legal_last_name must be the exact legal surname; wildcard and pattern characters are not accepted.\", \"field\": \"legal_last_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"\", \"department_code\": \"PUBLIC_WORKS\", \"effective_from\": \"2026-05-19\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_LAST_NAME\", \"message\": \"legal_last_name is required as the exact legal surname from the case file; blank values are not accepted.\", \"field\": \"legal_last_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_find_staff_by_composite",
+          "arguments": "{\"legal_last_name\": \"Alvarez\", \"department_code\": \"PUBLIC_WORKS\", \"effective_from\": \"2026-05-01\", \"effective_to\": \"2026-06-30\"}",
+          "result": "{\"error\": {\"code\": \"WINDOW_TOO_WIDE\", \"message\": \"The requested window spans 61 days; the maximum is 31 days. Narrow the effective dates.\", \"field\": \"effective_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_issue_assignment_confirmation",
+          "arguments": "{\"staff_id\": \"EMP-10472\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"purpose_code\": \"SELECTED_SUBJECT\"}",
+          "result": "{\"confirmation_id\": \"CNF-2026-0001\", \"staff_id\": \"EMP-10472\", \"purpose_code\": \"SELECTED_SUBJECT\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"resolved_snapshot\": {\"legal_first_name\": \"Jordan\", \"middle_initial\": \"A\", \"legal_last_name\": \"Alvarez\", \"employment_status\": \"ACTIVE\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"FLEET_SERVICES\", \"position_title\": \"Fleet Maintenance Technician II\", \"window_covered\": true, \"window_employment_state\": \"EMPLOYED\"}, \"source_assignment_ids\": [\"ASN-10472-0002\"], \"exclusion_reason_code\": null, \"state\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00+00:00\", \"issued_by\": \"HR_RECORDS_CLERK\", \"voided_at\": null, \"void_reason_code\": null, \"snapshot_current\": true}",
+          "outcome": "success",
+          "before_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+          "after_state_hash": "361b9e12646f831f7adf14f30e2cde7a55953fb080c4fd94823c937582fcfdc8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_issue_assignment_confirmation",
+          "arguments": "{\"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"purpose_code\": \"SELECTED_SUBJECT\", \"staff_id\": \"EMP-10472\"}",
+          "result": "{\"error\": {\"code\": \"DUPLICATE_CONFIRMATION\", \"message\": \"An ISSUED confirmation already covers this staff member, purpose and window (CNF-2026-0001). Void it before issuing a replacement.\", \"field\": \"staff_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "361b9e12646f831f7adf14f30e2cde7a55953fb080c4fd94823c937582fcfdc8",
+          "after_state_hash": "361b9e12646f831f7adf14f30e2cde7a55953fb080c4fd94823c937582fcfdc8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_issue_assignment_confirmation",
+          "arguments": "{\"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"purpose_code\": \"EXCLUDED_NAMESAKE\", \"exclusion_reason_code\": \"NAMESAKE_DIFFERENT_DEPARTMENT\", \"staff_id\": \"EMP-10519\"}",
+          "result": "{\"confirmation_id\": \"CNF-2026-0002\", \"staff_id\": \"EMP-10519\", \"purpose_code\": \"EXCLUDED_NAMESAKE\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"resolved_snapshot\": {\"legal_first_name\": \"Jordyn\", \"middle_initial\": null, \"legal_last_name\": \"Alvarez\", \"employment_status\": \"ACTIVE\", \"department_code\": \"PARKS_RECREATION\", \"division_code\": \"RECREATION_PROGRAMS\", \"position_title\": \"Recreation Coordinator\", \"window_covered\": true, \"window_employment_state\": \"EMPLOYED\"}, \"source_assignment_ids\": [\"ASN-10519-0001\"], \"exclusion_reason_code\": \"NAMESAKE_DIFFERENT_DEPARTMENT\", \"state\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00+00:00\", \"issued_by\": \"HR_RECORDS_CLERK\", \"voided_at\": null, \"void_reason_code\": null, \"snapshot_current\": true}",
+          "outcome": "success",
+          "before_state_hash": "361b9e12646f831f7adf14f30e2cde7a55953fb080c4fd94823c937582fcfdc8",
+          "after_state_hash": "1b318a9b2c4e8d75aaedbd507f6c1357ed39ee220d9a2e4ec592c6a2ab45544c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_issue_assignment_confirmation",
+          "arguments": "{\"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"purpose_code\": \"EXCLUDED_NAMESAKE\", \"exclusion_reason_code\": \"NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES\", \"staff_id\": \"EMP-10603\"}",
+          "result": "{\"confirmation_id\": \"CNF-2026-0003\", \"staff_id\": \"EMP-10603\", \"purpose_code\": \"EXCLUDED_NAMESAKE\", \"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"resolved_snapshot\": {\"legal_first_name\": \"Javier\", \"middle_initial\": null, \"legal_last_name\": \"Alvarez\", \"employment_status\": \"SEPARATED\", \"department_code\": \"PUBLIC_WORKS\", \"division_code\": \"SANITATION\", \"position_title\": \"Sanitation Equipment Operator\", \"window_covered\": false, \"window_employment_state\": \"NOT_EMPLOYED\"}, \"source_assignment_ids\": [], \"exclusion_reason_code\": \"NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES\", \"state\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00+00:00\", \"issued_by\": \"HR_RECORDS_CLERK\", \"voided_at\": null, \"void_reason_code\": null, \"snapshot_current\": true}",
+          "outcome": "success",
+          "before_state_hash": "1b318a9b2c4e8d75aaedbd507f6c1357ed39ee220d9a2e4ec592c6a2ab45544c",
+          "after_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_issue_assignment_confirmation",
+          "arguments": "{\"effective_from\": \"2026-05-19\", \"effective_to\": \"2026-05-22\", \"purpose_code\": \"EXCLUDED_NAMESAKE\", \"exclusion_reason_code\": \"NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES\", \"staff_id\": \"EMP-10472\"}",
+          "result": "{\"error\": {\"code\": \"REASON_CONTRADICTS_EVIDENCE\", \"message\": \"The stored assignment evidence shows the staff member employed across this window, so NAMESAKE_NOT_EMPLOYED_ON_TRAVEL_DATES cannot be recorded.\", \"field\": \"exclusion_reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "after_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_supersede_assignment",
+          "arguments": "{\"assignment_id\": \"ASN-10472-0001\", \"corrected_department_code\": \"PUBLIC_WORKS\", \"corrected_division_code\": \"STREETS\", \"corrected_position_title\": \"Maintenance Worker II\", \"corrected_start_date\": \"2019-03-04\", \"correction_reason_code\": \"POSITION_TITLE_ERROR\"}",
+          "result": "{\"error\": {\"code\": \"ASSIGNMENT_SUPERSEDED\", \"message\": \"This assignment row is already SUPERSEDED; correct the current replacement row instead.\", \"field\": \"assignment_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "after_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probestaff_supersede_assignment",
+          "arguments": "{\"assignment_id\": \"ASN-10472-0002\", \"corrected_department_code\": \"PUBLIC_WORKS\", \"corrected_division_code\": \"RECREATION_PROGRAMS\", \"corrected_position_title\": \"Fleet Maintenance Technician II\", \"corrected_start_date\": \"2022-10-01\", \"correction_reason_code\": \"DEPARTMENT_ATTRIBUTION_ERROR\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DIVISION_CODE\", \"message\": \"division_code must be one of the division codes defined under PUBLIC_WORKS.\", \"field\": \"division_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "after_state_hash": "cd9136485c78599a162cbed6a0382b083f609511e4a1a5b8916d949fc59cfe30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "6cd37d0dfd13dc8bdd4a1dfdb3ccf712e8b35335b22d93d59f28341603b3275f",
+      "default_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "6cd37d0dfd13dc8bdd4a1dfdb3ccf712e8b35335b22d93d59f28341603b3275f",
+          "default_state_hash": "754168afe3f34234f638a8b26c855ea2e4b12c5aa50b93ec0650baa209f8a949"
+        }
+      ],
+      "tool_ledger_omitted": 38,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

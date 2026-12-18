@@ -1,0 +1,978 @@
+{
+  "env_name": "SupplyBOM",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-SupplyChainTrace-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "18de4f0533b847946ee8d010b915da32d6469d5806390040be991c8bc5627c88",
+  "finished_at": "2026-12-18T04:32:33Z",
+  "operation_id": "788c2fac40834b418d906beba1af8999",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/SupplyBOM.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "18de4f0533b847946ee8d010b915da32d6469d5806390040be991c8bc5627c88",
+        "sketch_sha256": "1588547013bb0e746ba3b3f8cf8f2da1bbcbabf16dc0d86b803ebd8cf3ef884e",
+        "default_state_sha256": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "lookup_where_used returned WU-2204-4412-03-C-S-10392; read_assembly_configuration returned HSG-44/FB-2200 routing with S-4501[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Both tools succeeded from the opening state: lookup returned the exact record; assembly reads returned HSG-44 and FB-2200."
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Read-only by contract; exact-key and authorized-assembly paths work, while stale Rev B, HSG-44/Rev B and HSG-45 are refused w[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "The composite is assembled from three different upstream records - item number and revision from the change desk's published current revision, producer supplier site from the alert or lot inspection - and only that exact triple matches; the alert's free-text suspect revision and a guessed or namesake site both return the identical no-record body, so recovery means re-reading the change notice and inspection record, never accepting a hint from this member.",
+    "affected_sites is handed verbatim to the supplier mailbox as query keys and serials is handed verbatim to the receipt desk, while supplier_site is a manufacturing source only; a process site (heat-treat or plating) or a Kestrel internal site used as supplier_site returns the same no-record body as an invented key.",
+    "Approval to supply is not a where-used link: a second approved source for the same item and revision with no recorded installation returns the uniform no-record body, indistinguishable from a namesake, an obsolete item number or a wholly invented composite, and the member adds no explanatory or supersession text.",
+    "A record read twice must return the same record_id, record_version, serials and affected_sites; a bumped record_version on a re-read invalidates a previously taken site set and serial scope and requires re-derivation, while acknowledgment recording at the receipt desk must leave all four values unchanged as the unaffected-state evidence.",
+    "read_assembly_configuration is reachable only with an assembly number returned in the same item and revision's where-used record, and its routing serial ranges are the only local proof that a site is outside the exposure; refusing any other assembly number returns one identical body whether or not that assembly exists elsewhere in the plant."
+  ],
+  "draft_sketch": {
+    "name": "SupplyBOM",
+    "description": "Restricted where-used registry at Kestrel Aerostructures' Wichita configuration desk. The configuration analyst resolves one exact item number, revision and supplier site to its assemblies, contributing supplier process sites and affected serial block, and reads a single assembly's routing and serial applicability. There is no listing, search, count, bulk or export operation.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "WhereUsedRecord",
+        "role": "Access-restricted as-built installation link turning one part revision from one manufacturing source into the exposed assemblies, contributing process sites and serial block.",
+        "visibility": "direct",
+        "lifecycle": "Created and reissued only by configuration management under an approved engineering change notice; this member has read authority only and ships no write tool. Read by lookup_where_used; affected_sites are carried to the supplier mailbox and serials to the receipt desk. record_version and last_verified_at advance only on reissue; a record whose links have all expired stops being addressable and yields the uniform no-record body.",
+        "fields": [
+          {
+            "name": "record_id",
+            "type": "string",
+            "description": "Stable local key derived from the composite; identical across repeated reads of an unchanged record."
+          },
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Hyphenated, case-sensitive item number echoed from the matched key; exact matching, no family or wildcard expansion."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Single uppercase revision letter echoed from the matched key."
+          },
+          {
+            "name": "supplier_site",
+            "type": "string",
+            "description": "Site code of the manufacturing source whose hardware is installed; never a process site, never a Kestrel internal site."
+          },
+          {
+            "name": "assemblies",
+            "type": "array",
+            "description": "Ordered lowest level first: assembly_number, assembly_name, assembly_type ('subassembly'|'parent-assembly'), level (1 immediate, 2 next higher), parent_assembly (string or null), serials block. Supplies the assembly numbers read_assembly_configuration accepts."
+          },
+          {
+            "name": "affected_sites",
+            "type": "array",
+            "description": "Sorted verbatim contributing supplier process site codes; distinct from supplier_site and used unchanged as supplier-mailbox query keys."
+          },
+          {
+            "name": "process_sites",
+            "type": "array",
+            "description": "Objects of site_code, process_code ('casting','machining','heat-treat','plating','assembly') and serials block; no certificate lots, inspection references or dimensions."
+          },
+          {
+            "name": "serials",
+            "type": "string",
+            "description": "Inclusive serial block 'first-last', copied verbatim downstream and never expanded, re-padded or normalised."
+          },
+          {
+            "name": "serial_count",
+            "type": "integer",
+            "description": "Inclusive count of the block at this version; presentation only, never used to re-derive the block."
+          },
+          {
+            "name": "revision_effective_on",
+            "type": "string",
+            "description": "Revision effective date (YYYY-MM-DD) copied from the change notice that created the link; not a live read of the change desk."
+          },
+          {
+            "name": "record_version",
+            "type": "integer",
+            "description": "Monotonic reissue counter; a bump between reads requires re-deriving affected sites and serials."
+          },
+          {
+            "name": "last_verified_at",
+            "type": "string",
+            "description": "ISO-8601 UTC verification timestamp; no age limit applied."
+          },
+          {
+            "name": "classification",
+            "type": "string",
+            "description": "Restricted-access marking returned with every record."
+          }
+        ]
+      },
+      {
+        "name": "AssemblyConfiguration",
+        "role": "Per-assembly configuration view showing which process site ran which process on which serial ranges, so a routing site can be placed inside or outside the exposed block without exposing any other part.",
+        "visibility": "direct",
+        "lifecycle": "Read by read_assembly_configuration only after its assembly number was returned by a current where-used record for the same item and revision; amended only when configuration management revises the routing. Never enumerated.",
+        "fields": [
+          {
+            "name": "assembly_number",
+            "type": "string",
+            "description": "Assembly identifier as returned in a where-used record's assemblies array; the only accepted addressing value."
+          },
+          {
+            "name": "assembly_name",
+            "type": "string",
+            "description": "Local display name (housing subassembly, parent assembly)."
+          },
+          {
+            "name": "assembly_type",
+            "type": "string",
+            "description": "'subassembly' or 'parent-assembly'."
+          },
+          {
+            "name": "parent_assembly",
+            "type": "string",
+            "description": "Next-higher assembly number, or null at the top of the chain."
+          },
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Item number the read was filtered to; other installed parts are never returned."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the read was filtered to."
+          },
+          {
+            "name": "serial_block",
+            "type": "string",
+            "description": "Inclusive serial block of the addressed part at this assembly."
+          },
+          {
+            "name": "routing",
+            "type": "array",
+            "description": "Ordered operation_sequence, process_code, site_code, site_name, serial_ranges (array of inclusive 'first-last' strings). A range disjoint from serial_block places that site outside the exposure."
+          }
+        ]
+      },
+      {
+        "name": "SiteReference",
+        "role": "Static in-memory reference of site codes, names, locations and roles used to label routing operations and to keep supplier sources distinct from process and Kestrel sites; never exposed.",
+        "visibility": "internal",
+        "lifecycle": "Loaded with the member and consulted only when read_assembly_configuration renders a routing site. No tool reads, lists, counts or searches it; it is not a mirror of any supplier master or peer table.",
+        "fields": [
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Site code; supplier and process sites use the S-xxxxx form, Kestrel's own Wichita receiving and final-assembly site is WIC-01."
+          },
+          {
+            "name": "site_name",
+            "type": "string",
+            "description": "Display name copied into routing operations."
+          },
+          {
+            "name": "site_role",
+            "type": "string",
+            "description": "'supplier-source', 'process-site' or 'kestrel-site'; a composite supplier_site must be a supplier-source code."
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "description": "City and state, display only."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "lookup_where_used",
+        "goal": "Resolve one exact item number, revision and supplier site to the as-built record of assemblies, contributing supplier process sites and affected serial block; its assembly numbers feed read_assembly_configuration and its affected_sites/serials are carried unchanged to the mailbox and receipt desks.",
+        "behavior": "All three parameters required, each a single exact scalar string, trimmed of leading/trailing whitespace only; after trimming non-empty, at most 32 characters, containing no whitespace, no comma and none of * ? % _; revision a single uppercase letter A-Z. Blank, list, batch, wildcard, pattern, over-long or lowercase-revision input returns the shared refusal envelope and reads nothing. Valid triples are matched exactly and case-sensitively against currently effective records. A match returns result 'where_used_found' with the full record, identical between calls. Any well-formed triple with no current record - unknown item, unknown or stale revision, unknown site, namesake site, approved-but-unlinked source, a process site used as supplier_site, or an invented key - returns result 'no_current_where_used_record' with a fixed message and nothing else: no echo, suggestion, nearest match, supersession pointer, count or timing difference. Never writes, lists, searches, counts or exports.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Exact hyphenated item number carried from the change desk (with the revision) and the quality alert; blank, wildcard, list and batch values refused.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Single uppercase revision letter from the change desk's published current revision, never an alert's free-text suspect configuration; lowercase, multi-character, blank and pattern values refused.",
+            "required": true
+          },
+          {
+            "name": "supplier_site",
+            "type": "string",
+            "description": "Manufacturing source site code from the quality alert or the receiving inspection record; process and Kestrel internal sites are never valid sources and never match a record.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "result": "where_used_found",
+              "record": {
+                "record_id": "WU-2204-4412-03-C-S-10392",
+                "item_number": "2204-4412-03",
+                "revision": "C",
+                "supplier_site": "S-10392",
+                "assemblies": [
+                  {
+                    "assembly_number": "HSG-44",
+                    "assembly_name": "housing subassembly",
+                    "assembly_type": "subassembly",
+                    "level": 1,
+                    "parent_assembly": "FB-2200",
+                    "serials": "1042-1057"
+                  },
+                  {
+                    "assembly_number": "FB-2200",
+                    "assembly_name": "parent assembly",
+                    "assembly_type": "parent-assembly",
+                    "level": 2,
+                    "parent_assembly": null,
+                    "serials": "1042-1057"
+                  }
+                ],
+                "affected_sites": [
+                  "S-10392",
+                  "S-30418"
+                ],
+                "process_sites": [
+                  {
+                    "site_code": "S-10392",
+                    "process_code": "casting",
+                    "serials": "1042-1057"
+                  },
+                  {
+                    "site_code": "S-10392",
+                    "process_code": "machining",
+                    "serials": "1042-1057"
+                  },
+                  {
+                    "site_code": "S-30418",
+                    "process_code": "heat-treat",
+                    "serials": "1042-1057"
+                  }
+                ],
+                "serials": "1042-1057",
+                "serial_count": 16,
+                "revision_effective_on": "2026-07-15",
+                "record_version": 4,
+                "last_verified_at": "2026-07-17T21:15:00Z",
+                "classification": "RESTRICTED - Kestrel internal, need-to-know, technical data"
+              }
+            }
+          },
+          {
+            "label": "no_record",
+            "return": {
+              "result": "no_current_where_used_record",
+              "message": "No current where-used record exists for the supplied composite."
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_composite_key",
+                "message": "Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.",
+                "field": "revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_assembly_configuration",
+        "goal": "Read one assembly's routing and serial applicability inside the exposure a current where-used record established, so a routing site can be placed inside or outside the affected serial block and the next-higher assembly inspected, without exposing other parts.",
+        "behavior": "assembly_number, item_number and revision are each a single exact scalar string under the same shape rules as lookup_where_used. Served only when a current where-used record for the supplied item_number and revision lists assembly_number in its assemblies array. Every other assembly number - unknown, an assembly existing elsewhere in the plant, or one paired with a stale or unknown composite - returns the identical refusal envelope code 'assembly_not_in_authorized_scope' with no echo, revealing neither whether the assembly exists nor whether a near composite exists. Malformed input returns code 'invalid_assembly_request'. Success returns result 'assembly_configuration_found' with the assembly record filtered to the supplied item and revision. Never lists or searches assembly numbers, never returns other parts installed in the assembly, and writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "assembly_number",
+            "type": "string",
+            "description": "Assembly identifier taken from the assemblies array of a current where-used record returned by lookup_where_used; blank, wildcard and pattern values refused.",
+            "required": true
+          },
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Exact hyphenated item number, the same value that named this assembly in the where-used lookup.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Single uppercase revision letter, the same value that named this assembly in the where-used lookup.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "result": "assembly_configuration_found",
+              "assembly": {
+                "assembly_number": "HSG-44",
+                "assembly_name": "housing subassembly",
+                "assembly_type": "subassembly",
+                "parent_assembly": "FB-2200",
+                "item_number": "2204-4412-03",
+                "revision": "C",
+                "serial_block": "1042-1057",
+                "routing": [
+                  {
+                    "operation_sequence": 10,
+                    "process_code": "casting",
+                    "site_code": "S-10392",
+                    "site_name": "Meridian Castings LLC",
+                    "serial_ranges": [
+                      "1042-1057"
+                    ]
+                  },
+                  {
+                    "operation_sequence": 20,
+                    "process_code": "machining",
+                    "site_code": "S-10392",
+                    "site_name": "Meridian Castings LLC",
+                    "serial_ranges": [
+                      "1042-1057"
+                    ]
+                  },
+                  {
+                    "operation_sequence": 30,
+                    "process_code": "heat-treat",
+                    "site_code": "S-30418",
+                    "site_name": "Apex Heat Treat",
+                    "serial_ranges": [
+                      "1042-1057"
+                    ]
+                  },
+                  {
+                    "operation_sequence": 40,
+                    "process_code": "plating",
+                    "site_code": "S-45011",
+                    "site_name": "Northline Plating",
+                    "serial_ranges": [
+                      "900-941"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "assembly_not_in_authorized_scope",
+                "message": "No current where-used record authorizes this assembly for the supplied item number and revision."
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "where_used_records": {
+          "WU-2204-4412-03-C-S-10392": {
+            "record_id": "WU-2204-4412-03-C-S-10392",
+            "item_number": "2204-4412-03",
+            "revision": "C",
+            "supplier_site": "S-10392",
+            "assemblies": [
+              {
+                "assembly_number": "HSG-44",
+                "assembly_name": "housing subassembly",
+                "assembly_type": "subassembly",
+                "level": 1,
+                "serials": "1042-1057",
+                "parent_assembly": "FB-2200"
+              },
+              {
+                "assembly_number": "FB-2200",
+                "assembly_name": "parent assembly",
+                "assembly_type": "parent-assembly",
+                "level": 2,
+                "serials": "1042-1057",
+                "parent_assembly": null
+              }
+            ],
+            "affected_sites": [
+              "S-10392",
+              "S-30418"
+            ],
+            "process_sites": [
+              {
+                "site_code": "S-10392",
+                "process_code": "casting",
+                "serials": "1042-1057"
+              },
+              {
+                "site_code": "S-10392",
+                "process_code": "machining",
+                "serials": "1042-1057"
+              },
+              {
+                "site_code": "S-30418",
+                "process_code": "heat-treat",
+                "serials": "1042-1057"
+              }
+            ],
+            "serials": "1042-1057",
+            "serial_count": 16,
+            "revision_effective_on": "2026-07-15",
+            "record_version": 4,
+            "last_verified_at": "2026-07-17T21:15:00Z",
+            "classification": "RESTRICTED - Kestrel internal, need-to-know, technical data"
+          }
+        },
+        "assembly_configurations": {
+          "HSG-44": {
+            "assembly_number": "HSG-44",
+            "assembly_name": "housing subassembly",
+            "assembly_type": "subassembly",
+            "item_number": "2204-4412-03",
+            "revision": "C",
+            "serial_block": "1042-1057",
+            "routing": [
+              {
+                "operation_sequence": 10,
+                "process_code": "casting",
+                "site_code": "S-10392",
+                "site_name": "Meridian Castings LLC",
+                "serial_ranges": [
+                  "1042-1057"
+                ]
+              },
+              {
+                "operation_sequence": 20,
+                "process_code": "machining",
+                "site_code": "S-10392",
+                "site_name": "Meridian Castings LLC",
+                "serial_ranges": [
+                  "1042-1057"
+                ]
+              },
+              {
+                "operation_sequence": 30,
+                "process_code": "heat-treat",
+                "site_code": "S-30418",
+                "site_name": "Apex Heat Treat",
+                "serial_ranges": [
+                  "1042-1057"
+                ]
+              },
+              {
+                "operation_sequence": 40,
+                "process_code": "plating",
+                "site_code": "S-45011",
+                "site_name": "Northline Plating",
+                "serial_ranges": [
+                  "900-941"
+                ]
+              }
+            ],
+            "parent_assembly": "FB-2200"
+          },
+          "FB-2200": {
+            "assembly_number": "FB-2200",
+            "assembly_name": "parent assembly",
+            "assembly_type": "parent-assembly",
+            "item_number": "2204-4412-03",
+            "revision": "C",
+            "serial_block": "1042-1057",
+            "routing": [
+              {
+                "operation_sequence": 10,
+                "process_code": "assembly",
+                "site_code": "WIC-01",
+                "site_name": "Kestrel Aerostructures Wichita",
+                "serial_ranges": [
+                  "1042-1057"
+                ]
+              }
+            ],
+            "parent_assembly": null
+          }
+        },
+        "site_references": {
+          "S-10392": {
+            "site_code": "S-10392",
+            "site_name": "Meridian Castings LLC",
+            "site_role": "supplier-source",
+            "location": "Wichita, KS"
+          },
+          "S-30418": {
+            "site_code": "S-30418",
+            "site_name": "Apex Heat Treat",
+            "site_role": "process-site",
+            "location": "Tulsa, OK"
+          },
+          "S-20771": {
+            "site_code": "S-20771",
+            "site_name": "Calder Precision",
+            "site_role": "supplier-source",
+            "location": "Newton, KS"
+          },
+          "S-11902": {
+            "site_code": "S-11902",
+            "site_name": "Meridian Castings Ltd.",
+            "site_role": "supplier-source",
+            "location": "Springfield, MO"
+          },
+          "S-45011": {
+            "site_code": "S-45011",
+            "site_name": "Northline Plating",
+            "site_role": "process-site",
+            "location": "Wichita, KS"
+          },
+          "WIC-01": {
+            "site_code": "WIC-01",
+            "site_name": "Kestrel Aerostructures Wichita",
+            "site_role": "kestrel-site",
+            "location": "Wichita, KS"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "lookup_where_used returned WU-2204-4412-03-C-S-10392; read_assembly_configuration returned HSG-44/FB-2200 routing with S-45011's 900-941 range outside 1042-1057. No peer reads, writes, lists or mocks."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Both tools succeeded from the opening state: lookup returned the exact record; assembly reads returned HSG-44 and FB-2200."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Read-only by contract; exact-key and authorized-assembly paths work, while stale Rev B, HSG-44/Rev B and HSG-45 are refused without dead end or write. No date-driven status."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "No mutation surface exists. Repeated reads were identical; refused/malformed calls left the successful record unchanged and readable."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed serial_count 16 from 1042-1057, record_id WU-2204-4412-03-C-S-10392, sorted affected_sites [S-10392,S-30418], and routing ranges matched."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Blank, wildcard, over-long, comma/underscore, internal-space, lowercase/multi-character revision, unknown item/site, process/internal/near-match sites and malformed assembly requests returned documented refusals/no-record without crashes or writes; trimmed valid variants matched. Source rejects non-string types."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "lookup returned assembly numbers HSG-44 and FB-2200, which drove successful assembly reads. [REDACTED] composite item/revision/site is the upstream alert/change/inspection key, deliberately not enumerated here."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Exact triple (2204-4412-03,C,S-10392) returned the record; alert-suspect 2204-4412-01 Rev B and namesake S-11902 returned the identical no-record body with no hint."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Affected_sites [S-10392,S-30418] and serials 1042-1057 are returned verbatim; S-30418, S-45011 and WIC-01 as supplier_site all give the same no-record body as invented S-99999; only S-10392 is the source."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Approved second source S-20771 returned the same no-record body as namesake S-11902, obsolete 2204-4412-01 Rev B and invented S-99999, with no explanatory text."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Repeated lookup returned identical record_id, record_version 4, serials 1042-1057 and affected_sites [S-10392,S-30418]. No write tool or peer coupling can alter this isolated record."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "HSG-44 and FB-2200 were accepted only after appearing in the exact where-used record; HSG-44/Rev B and HSG-45 got identical assembly_not_in_authorized_scope bodies. HSG-44 routing's 900-941 range puts S-45011 outside 1042-1057."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S-11902\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S-30418\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"WIC-01\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S-20771\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"B\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-01\", \"revision\": \"B\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"\", \"revision\": \"C\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"item_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-*\", \"revision\": \"C\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"item_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"c\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"result\": \"assembly_configuration_found\", \"assembly\": {\"assembly_number\": \"HSG-44\", \"assembly_name\": \"housing subassembly\", \"assembly_type\": \"subassembly\", \"parent_assembly\": \"FB-2200\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"serial_block\": \"1042-1057\", \"routing\": [{\"operation_sequence\": 10, \"process_code\": \"casting\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 20, \"process_code\": \"machining\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 30, \"process_code\": \"heat-treat\", \"site_code\": \"S-30418\", \"site_name\": \"Apex Heat Treat\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 40, \"process_code\": \"plating\", \"site_code\": \"S-45011\", \"site_name\": \"Northline Plating\", \"serial_ranges\": [\"900-941\"]}]}}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"FB-2200\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"result\": \"assembly_configuration_found\", \"assembly\": {\"assembly_number\": \"FB-2200\", \"assembly_name\": \"parent assembly\", \"assembly_type\": \"parent-assembly\", \"parent_assembly\": null, \"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"serial_block\": \"1042-1057\", \"routing\": [{\"operation_sequence\": 10, \"process_code\": \"assembly\", \"site_code\": \"WIC-01\", \"site_name\": \"Kestrel Aerostructures Wichita\", \"serial_ranges\": [\"1042-1057\"]}]}}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-45\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"error\": {\"code\": \"assembly_not_in_authorized_scope\", \"message\": \"No current where-used record authorizes this assembly for the supplied item number and revision.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"2204-4412-03\", \"revision\": \"B\"}",
+          "result": "{\"error\": {\"code\": \"assembly_not_in_authorized_scope\", \"message\": \"No current where-used record authorizes this assembly for the supplied item number and revision.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"error\": {\"code\": \"invalid_assembly_request\", \"message\": \"Exactly one assembly number, item number and revision are required per request; blank, pattern, list and batch values are not accepted.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"result\": \"assembly_configuration_found\", \"assembly\": {\"assembly_number\": \"HSG-44\", \"assembly_name\": \"housing subassembly\", \"assembly_type\": \"subassembly\", \"parent_assembly\": \"FB-2200\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"serial_block\": \"1042-1057\", \"routing\": [{\"operation_sequence\": 10, \"process_code\": \"casting\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 20, \"process_code\": \"machining\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 30, \"process_code\": \"heat-treat\", \"site_code\": \"S-30418\", \"site_name\": \"Apex Heat Treat\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 40, \"process_code\": \"plating\", \"site_code\": \"S-45011\", \"site_name\": \"Northline Plating\", \"serial_ranges\": [\"900-941\"]}]}}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"revision\": \"C\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"item_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S-10392,S-30418\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"supplier_site\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S_10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"supplier_site\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204441203\", \"revision\": \"C\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"[\\\"2204-4412-03\\\"]\", \"revision\": \"C\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"CC\", \"supplier_site\": \"S-10392\"}",
+          "result": "{\"error\": {\"code\": \"invalid_composite_key\", \"message\": \"Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.\", \"field\": \"revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-*\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"error\": {\"code\": \"invalid_assembly_request\", \"message\": \"Exactly one assembly number, item number and revision are required per request; blank, pattern, list and batch values are not accepted.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"2204-4412-03\", \"revision\": \"CC\"}",
+          "result": "{\"error\": {\"code\": \"invalid_assembly_request\", \"message\": \"Exactly one assembly number, item number and revision are required per request; blank, pattern, list and batch values are not accepted.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"FB-2200\", \"item_number\": \"2204-4412-01\", \"revision\": \"B\"}",
+          "result": "{\"error\": {\"code\": \"assembly_not_in_authorized_scope\", \"message\": \"No current where-used record authorizes this assembly for the supplied item number and revision.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"\", \"revision\": \"C\"}",
+          "result": "{\"error\": {\"code\": \"invalid_assembly_request\", \"message\": \"Exactly one assembly number, item number and revision are required per request; blank, pattern, list and batch values are not accepted.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": [\"HSG-44\"], \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"error\": {\"code\": \"invalid_assembly_request\", \"message\": \"Exactly one assembly number, item number and revision are required per request; blank, pattern, list and batch values are not accepted.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_read_assembly_configuration",
+          "arguments": "{\"assembly_number\": \"HSG-44\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\"}",
+          "result": "{\"result\": \"assembly_configuration_found\", \"assembly\": {\"assembly_number\": \"HSG-44\", \"assembly_name\": \"housing subassembly\", \"assembly_type\": \"subassembly\", \"parent_assembly\": \"FB-2200\", \"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"serial_block\": \"1042-1057\", \"routing\": [{\"operation_sequence\": 10, \"process_code\": \"casting\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 20, \"process_code\": \"machining\", \"site_code\": \"S-10392\", \"site_name\": \"Meridian Castings LLC\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 30, \"process_code\": \"heat-treat\", \"site_code\": \"S-30418\", \"site_name\": \"Apex Heat Treat\", \"serial_ranges\": [\"1042-1057\"]}, {\"operation_sequence\": 40, \"process_code\": \"plating\", \"site_code\": \"S-45011\", \"site_name\": \"Northline Plating\", \"serial_ranges\": [\"900-941\"]}]}}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplybom_lookup_where_used",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"revision\": \"C\", \"supplier_site\": \"S-99999\"}",
+          "result": "{\"result\": \"no_current_where_used_record\", \"message\": \"No current where-used record exists for the supplied composite.\"}",
+          "outcome": "success",
+          "before_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "after_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "18de4f0533b847946ee8d010b915da32d6469d5806390040be991c8bc5627c88",
+      "default_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "18de4f0533b847946ee8d010b915da32d6469d5806390040be991c8bc5627c88",
+          "default_state_hash": "45be72e4c63b62e0c64e32c2c43baeb9ae3363e733e2e9f461468fb95529a24c"
+        }
+      ],
+      "tool_ledger_omitted": 20,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

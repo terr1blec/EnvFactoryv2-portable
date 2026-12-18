@@ -1,0 +1,1365 @@
+{
+  "env_name": "SupplyAlerts",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-SupplyChainTrace-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4b811ae0214ece22395f34f2398ded25ea73ff967175003a41eb9a5a2b653eaa",
+  "finished_at": "2026-12-18T04:03:28Z",
+  "operation_id": "70377f8bf03445bb8127a8eb288e3fb9",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/SupplyAlerts.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4b811ae0214ece22395f34f2398ded25ea73ff967175003a41eb9a5a2b653eaa",
+        "sketch_sha256": "4e6ae6b80c0e1fd8c3fe2e94cf0ce55b4161b44ee4cc367e287b6df01a693dfa",
+        "default_state_sha256": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six tools cover one coherent role: bounded queue discovery (query_alert_queue), full record read (read_alert), stale-lead/exc[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools succeeded from reachable states: query_alert_queue (2026-07-13..17 → NCR-26-0118; 2025-09-01..12 → NCR-25-0442;[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle open→contained→closed executed on NCR-26-0118; open→closed and closed→contained were refused citing only the curren[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Recording a case or change reference on an alert never verifies it: read_alert returns the recorded string only, so the current revision, its effectivity and the approved source must come from the change desk, and the alert's suspect_configuration free text must never be treated as a revision or approved-source key.",
+    "Replacing a case or change reference appends a dated supersession entry and moves the alert's current reference, so every read shows exactly one current reference per type plus all prior entries with their recorded_on dates; re-recording the identical value is an idempotent success that appends nothing.",
+    "An alert moves open -> contained only with a current case reference and a note, then contained -> closed only with contained_on <= closed_on <= the current local date; closed is terminal here, re-submitting the current status is an idempotent success, and any other target is refused naming only the alert's current status.",
+    "Absence is proven by a successful empty list, not a refusal: query_alert_queue answers one known receiving site with a window of at most 14 calendar dates (optionally one exact supplier site) and read_alerts_for_item_lot answers one exact item plus lot, while every blank, partial, wildcard, unknown-code, reversed or oversized request returns one byte-identical validation message whether or not a near record exists.",
+    "Alerts hold DIM-07 measurements in millimetres only, with nominal and limits copied from the dimension reference at read time; micrometre readings belong to the inspection lab, so 1 mm = 1000 um conversion is the operator's step and no alert value is ever stored, returned or accepted in micrometres.",
+    "Retiring stale suspect_configuration text is a dated annotation, not an edit: the original string stays readable with status superseded and a retirement note, and a second retirement of the same text is refused citing the original retirement date."
+  ],
+  "draft_sketch": {
+    "name": "SupplyAlerts",
+    "description": "Supplier nonconformance alert desk at Kestrel Aerostructures' Wichita receiving quality office. The containment-desk engineer queries a bounded alert queue by receiving site and short date window, reads an alert's intake facts, measured value and recorded case and change references, records containment status, and corrects or retires references before the change, inspection, where-used, mail and receipt desks use them. Isolated memory: it reads no peer system.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "SupplierAlert",
+        "role": "The desk's only business record: one supplier nonconformance alert with its intake facts, measured out-of-tolerance value, containment status and the case/change references recorded against it. It is the authoritative source of the alert identifier and of the identifier set the change desk consumes.",
+        "visibility": "direct",
+        "lifecycle": "Opening state ships exactly two alerts, both at receiving site WIC-01, aligned to the opening clock of Monday 2026-07-20 09:00 CDT (local dates are America/Chicago, UTC-5). NCR-26-0118: received 2026-07-16, critical, open, item 2204-4412-03, lot MC-24-0618, supplier S-10392 Meridian Castings LLC, DIM-07 measured 12.482 mm, serials 1042-1057 (16 pieces), case CASE-26-0074 recorded 2026-07-16, change ECN-2418 recorded 2026-07-17, suspect_configuration free text \"2204-4412-01 Rev B\" status current. NCR-25-0442: received 2025-09-08, minor, contained 2025-09-12 under CASE-25-0041, closed 2025-09-19, item 2204-4412-01, lot MC-24-0577, supplier S-10392, DIM-07 measured 12.496 mm after re-measure, serials 1201-1216, no change reference, suspect_configuration \"2204-4412-01 Rev B\" status current. Created only by the shipped opening state (this member has no intake tool); read by query_alert_queue, read_alert and read_alerts_for_item_lot; changed only by set_containment_status, record_alert_reference and retire_suspect_configuration, each of which returns the complete record. No alert exists for the namesake S-11902, the second-source lot from S-20771 or the plating site S-45011 in the July 2026 window.",
+        "fields": [
+          {
+            "name": "alert_id",
+            "type": "string",
+            "description": "Exact-match alert identifier in the form NCR-YY-NNNN, unique across the desk; the key every downstream desk keys on."
+          },
+          {
+            "name": "receiving_site",
+            "type": "string",
+            "description": "Code of the receiving site that took the alert, from the receiving-site reference (seeded: WIC-01, the Kestrel Wichita dock). Required for every queue query."
+          },
+          {
+            "name": "received_on",
+            "type": "string",
+            "description": "Local America/Chicago calendar date of intake as YYYY-MM-DD; never later than the local date of current_time. This is the date the bounded queue window filters on."
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "Intake judgement enum: minor, major or critical (NCR-26-0118 is critical, NCR-25-0442 is minor)."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Containment enum: open at intake, contained once a case reference exists and containment is recorded, closed after containment. closed is terminal in this member."
+          },
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Exact part number as received (2204-4412-03, or the obsolete 2204-4412-01 on the 2025 alert). No revision is embedded and this desk holds no revision authority."
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact supplier lot code (MC-24-0618 on the current case, MC-24-0577 on the 2025 alert). The leading digits are the supplier's cell code, not a year."
+          },
+          {
+            "name": "supplier_site",
+            "type": "string",
+            "description": "Exact supplier site code recorded at intake from the supplier-site reference (S-10392 on both seeded alerts). Display only: this table carries no approved-source status."
+          },
+          {
+            "name": "supplier_name",
+            "type": "string",
+            "description": "Supplier name snapshot taken at intake (Meridian Castings LLC); not a lookup into any approval list and never updated."
+          },
+          {
+            "name": "defective_dimension",
+            "type": "string",
+            "description": "Dimension code from the dimension reference for dimensional alerts (DIM-07 on both seeded alerts); null only for non-dimensional alerts."
+          },
+          {
+            "name": "measured_value_mm",
+            "type": "number",
+            "description": "Measured value of the defective dimension in millimetres with three decimals (12.482). Millimetres only; micrometres are never stored here."
+          },
+          {
+            "name": "serial_from",
+            "type": "integer",
+            "description": "First affected serial of the lot, inclusive (1042)."
+          },
+          {
+            "name": "serial_to",
+            "type": "integer",
+            "description": "Last affected serial of the lot, inclusive (1057); never less than serial_from."
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "description": "Affected piece count, always serial_to - serial_from + 1 (16 on NCR-26-0118)."
+          },
+          {
+            "name": "suspect_configuration",
+            "type": "string",
+            "description": "Opaque free text captured at intake (\"2204-4412-01 Rev B\" on both seeded alerts); never parsed, never rewritten, never used as a join key and never presented as a revision field."
+          },
+          {
+            "name": "suspect_configuration_status",
+            "type": "string",
+            "description": "Enum current or superseded; becomes superseded only when retire_suspect_configuration records that the text no longer describes the case."
+          },
+          {
+            "name": "suspect_configuration_retired_on",
+            "type": "string",
+            "description": "Local date the suspect configuration text was retired; null while current."
+          },
+          {
+            "name": "suspect_configuration_note",
+            "type": "string",
+            "description": "Reason recorded when the suspect configuration text was retired; null while current."
+          },
+          {
+            "name": "defect_description",
+            "type": "string",
+            "description": "Free-text description of the nonconformity as recorded at intake."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Current non-superseded containment case reference (CASE-26-0074 on NCR-26-0118) or null; recorded as a string, never verified against the case system by this member."
+          },
+          {
+            "name": "change_ref",
+            "type": "string",
+            "description": "Current non-superseded engineering change reference (ECN-2418 on NCR-26-0118) or null; recorded as a string, never verified against the change desk by this member."
+          },
+          {
+            "name": "contained_on",
+            "type": "string",
+            "description": "Local date containment was recorded; null while open."
+          },
+          {
+            "name": "closed_on",
+            "type": "string",
+            "description": "Local date the alert was closed; null until closure."
+          }
+        ]
+      },
+      {
+        "name": "AlertReferenceEntry",
+        "role": "Append-only child of an alert holding each case or change reference ever recorded against it, so a mistaken or superseded reference is retired rather than deleted and exactly one current reference per type is well defined.",
+        "visibility": "indirect",
+        "lifecycle": "Created only by record_alert_reference; read nested in read_alert's references array in recording order; never updated or deleted. The latest non-superseded entry of each ref_type supplies the alert's case_ref or change_ref. Opening entries: NCR-26-0118 has sequence 1 case CASE-26-0074 recorded 2026-07-16 and sequence 2 change ECN-2418 recorded 2026-07-17; NCR-25-0442 has sequence 1 case CASE-25-0041 recorded 2025-09-12.",
+        "fields": [
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "1-based position of the entry within its alert, assigned at creation and stable for the life of the record."
+          },
+          {
+            "name": "ref_type",
+            "type": "string",
+            "description": "Enum case or change; only one current entry exists per type."
+          },
+          {
+            "name": "ref",
+            "type": "string",
+            "description": "The recorded reference string; case references match CASE-YY-NNNN, change references match ECN-NNNN."
+          },
+          {
+            "name": "recorded_on",
+            "type": "string",
+            "description": "Local America/Chicago date the reference was recorded; never before the alert's received_on, never after the current local date, never earlier than the entry it replaces."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Reason for the recording when it replaces a different reference; null on the original opening entries."
+          },
+          {
+            "name": "supersedes_ref",
+            "type": "string",
+            "description": "The reference string this entry replaces, or null when it is the first entry of its type."
+          }
+        ]
+      },
+      {
+        "name": "AlertStatusEvent",
+        "role": "Append-only containment evidence for an alert: the intake event plus every containment and closure event, which is what makes the containment status auditable.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded with the intake event (status open, changed_on = received_on, note \"intake from receiving inspection\"); appended only by set_containment_status, which adds contained and closed events; read nested in read_alert's status_history; never edited or removed. NCR-25-0442 carries open 2025-09-08, contained 2025-09-12 and closed 2025-09-19.",
+        "fields": [
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "1-based position of the event within its alert."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Enum open, contained or closed; the status the alert entered at this event."
+          },
+          {
+            "name": "changed_on",
+            "type": "string",
+            "description": "Local America/Chicago date the status took effect; never before received_on, never after the current local date, and not before the previous event's date."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Cause of the transition; the intake note on the first event and the operator's containment or closure note afterwards."
+          }
+        ]
+      },
+      {
+        "name": "ReceivingSite",
+        "role": "Fixed table of receiving sites that binds the mandatory receiving_site argument of the queue query, so every alert lookup stays scoped to one dock and one short window instead of enumerating the desk.",
+        "visibility": "internal",
+        "lifecycle": "Static reference data shipped with the environment and never changed by any tool; read only to validate query_alert_queue's receiving_site argument. Ships with the single Wichita dock WIC-01, the receiving site of both seeded alerts.",
+        "fields": [
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Receiving site code accepted verbatim by query_alert_queue (WIC-01)."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Human-readable dock name (Kestrel Wichita receiving dock)."
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "description": "Site location text (Wichita, KS)."
+          }
+        ]
+      },
+      {
+        "name": "SupplierSite",
+        "role": "Display-name directory of the manufacturer and process site codes seen at intake. It validates the optional supplier_site filter of the queue query, lets an alert snapshot its supplier_name, and keeps the namesake, second-source and plating codes distinct so their absence from a case window can be tested. It is explicitly not an approved-source register and holds no approval, suspension or where-used status.",
+        "visibility": "internal",
+        "lifecycle": "Static reference data shipped with the environment and never changed by any tool; read only to validate a supplier_site filter and to snapshot supplier_name at intake. Ships S-10392 Meridian Castings LLC (Wichita KS), S-30418 Apex Heat Treat (Tulsa OK), S-20771 Calder Precision (Newton KS), S-11902 Meridian Castings Ltd. (Springfield MO, separate legal entity) and S-45011 Northline Plating (Wichita KS).",
+        "fields": [
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Supplier site code accepted verbatim as a filter (S-10392, S-30418, S-20771, S-11902, S-45011)."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Registered trading name used as the intake display snapshot; Meridian Castings LLC and Meridian Castings Ltd. are deliberately different entries."
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "description": "City and state text, the only disambiguator the desk stores (Wichita KS, Tulsa OK, Newton KS, Springfield MO)."
+          }
+        ]
+      },
+      {
+        "name": "DimensionReference",
+        "role": "Dimension limits in millimetres so an alert read can show the recorded measurement against nominal, lower and upper limits without this desk adjudicating conformance.",
+        "visibility": "internal",
+        "lifecycle": "Static reference data shipped with the environment and never changed by any tool; read when read_alert projects measured_value for a dimensional alert, where nominal, lower_limit and upper_limit are copied from here at read time. Holds no inspection readings and no micrometre values.",
+        "fields": [
+          {
+            "name": "dimension_code",
+            "type": "string",
+            "description": "Dimension code carried on an alert (DIM-07)."
+          },
+          {
+            "name": "description",
+            "type": "string",
+            "description": "Engineering description of the dimension (pin shank diameter)."
+          },
+          {
+            "name": "nominal_mm",
+            "type": "number",
+            "description": "Nominal size in millimetres (12.500)."
+          },
+          {
+            "name": "lower_limit_mm",
+            "type": "number",
+            "description": "Lower specification limit in millimetres (12.490); the inspection lab stores the same limit as 12490 micrometres."
+          },
+          {
+            "name": "upper_limit_mm",
+            "type": "number",
+            "description": "Upper specification limit in millimetres (12.510); the inspection lab stores the same limit as 12510 micrometres."
+          },
+          {
+            "name": "unit",
+            "type": "string",
+            "description": "Always mm for this desk; alerts quote millimetres with three decimals and never micrometres."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "query_alert_queue",
+        "goal": "Bounded triage of the alert desk: find the alerts taken at one receiving site inside a short date window, optionally narrowed to one exact supplier site, so the engineer can pick the open critical alert and prove which site codes have nothing at that dock. Every later read starts from an alert_id found here.",
+        "behavior": "Validates the arguments, then returns summary rows for alerts whose local received_on lies between received_from and received_to inclusive at receiving_site, narrowed to supplier_site when supplied, sorted received_on descending then alert_id ascending. There is no unfiltered, unbounded, bulk or paged form. Rejections, all using the single generic validation message with field naming the offending parameter: missing or blank receiving_site; a receiving_site not in the receiving-site reference; a supplier_site not in the supplier-site reference; a non-ISO date, received_to before received_from, or a window spanning more than 14 calendar dates (received_to may be at most 13 days after received_from); any blank, partial or wildcard value (*, ?, %) in a string argument. An empty list with count 0 is a successful answer and is how the absence of a namesake, second-source or plating site in the window is established.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receiving_site",
+            "type": "string",
+            "description": "Receiving site code from the receiving-site reference (the Kestrel Wichita dock code). Exact match only; blank or unrecognised codes are refused.",
+            "required": true
+          },
+          {
+            "name": "received_from",
+            "type": "string",
+            "format": "date",
+            "description": "First local America/Chicago intake date of the window, YYYY-MM-DD.",
+            "required": true
+          },
+          {
+            "name": "received_to",
+            "type": "string",
+            "format": "date",
+            "description": "Last local America/Chicago intake date of the window, YYYY-MM-DD; must not precede received_from and must be at most 13 days later, covering at most 14 calendar dates.",
+            "required": true
+          },
+          {
+            "name": "supplier_site",
+            "type": "string",
+            "description": "Exact supplier site code from the supplier-site reference to filter the queue to; omit to return every alert at the receiving site in the window. Blank or unrecognised codes are refused.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "count": 1,
+              "alerts": [
+                {
+                  "alert_id": "NCR-26-0118",
+                  "received_on": "2026-07-16",
+                  "severity": "critical",
+                  "status": "open",
+                  "item_number": "2204-4412-03",
+                  "lot_code": "MC-24-0618",
+                  "supplier_site": "S-10392",
+                  "case_ref": "CASE-26-0074"
+                }
+              ]
+            }
+          },
+          {
+            "label": "empty",
+            "return": {
+              "count": 0,
+              "alerts": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_query",
+                "message": "The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.",
+                "field": "received_to"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_alert",
+        "goal": "Open one alert in full to lift the identifier set the change desk consumes (alert, item, lot, dimension, supplier site, case reference, change reference) and to see the measured value against its limits, the reference history and the containment trail.",
+        "behavior": "Exact match on alert_id. Returns the complete alert record: identity and intake facts, the measured value projected as an object with unit mm and limits copied from the dimension reference, the inclusive serial range and quantity, the opaque suspect_configuration text with its retirement state, the current case_ref and change_ref, contained_on and closed_on (null until they occur), every reference entry in sequence with its supersession link, every status event, and a change_desk_handoff object carrying the seven plain strings alert_id, item_number, lot_code, defective_dimension, supplier_site, case_ref and change_ref (null when a reference is not yet recorded). The read never returns a revision or approved-source field and never resolves or corrects the suspect_configuration text. A blank, partial or wildcard identifier, or one in the wrong form, is refused; an exact identifier with no record returns the not-found refusal.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "alert_id",
+            "type": "string",
+            "description": "Exact alert identifier in NCR-YY-NNNN form, taken from a query_alert_queue row or a read_alerts_for_item_lot row.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "alert_id": "NCR-26-0118",
+              "receiving_site": "WIC-01",
+              "received_on": "2026-07-16",
+              "severity": "critical",
+              "status": "open",
+              "item_number": "2204-4412-03",
+              "lot_code": "MC-24-0618",
+              "supplier_site": "S-10392",
+              "supplier_name": "Meridian Castings LLC",
+              "defective_dimension": "DIM-07",
+              "measured_value": {
+                "value": 12.482,
+                "unit": "mm",
+                "nominal": 12.5,
+                "lower_limit": 12.49,
+                "upper_limit": 12.51
+              },
+              "serial_from": 1042,
+              "serial_to": 1057,
+              "quantity": 16,
+              "suspect_configuration": "2204-4412-01 Rev B",
+              "suspect_configuration_status": "current",
+              "suspect_configuration_retired_on": null,
+              "suspect_configuration_note": null,
+              "defect_description": "Pin shank diameter below lower limit on all sampled parts.",
+              "case_ref": "CASE-26-0074",
+              "change_ref": "ECN-2418",
+              "contained_on": null,
+              "closed_on": null,
+              "references": [
+                {
+                  "sequence": 1,
+                  "ref_type": "case",
+                  "ref": "CASE-26-0074",
+                  "recorded_on": "2026-07-16",
+                  "note": null,
+                  "supersedes_ref": null
+                },
+                {
+                  "sequence": 2,
+                  "ref_type": "change",
+                  "ref": "ECN-2418",
+                  "recorded_on": "2026-07-17",
+                  "note": null,
+                  "supersedes_ref": null
+                }
+              ],
+              "status_history": [
+                {
+                  "sequence": 1,
+                  "status": "open",
+                  "changed_on": "2026-07-16",
+                  "note": "intake from receiving inspection"
+                }
+              ],
+              "change_desk_handoff": {
+                "alert_id": "NCR-26-0118",
+                "item_number": "2204-4412-03",
+                "lot_code": "MC-24-0618",
+                "defective_dimension": "DIM-07",
+                "supplier_site": "S-10392",
+                "case_ref": "CASE-26-0074",
+                "change_ref": "ECN-2418"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_query",
+                "message": "The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.",
+                "field": "alert_id"
+              }
+            }
+          },
+          {
+            "label": "not_found",
+            "return": {
+              "error": {
+                "code": "alert_not_found",
+                "message": "No alert matches the supplied alert identifier.",
+                "field": "alert_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_alerts_for_item_lot",
+        "goal": "Stale-lead and exclusion check: list every alert ever taken for one exact item and lot pair, including closed records, so the engineer can retire an obsolete revision lead or confirm that a near-match lot from another source never produced an alert.",
+        "behavior": "Both item_number and lot_code are required and matched exactly; there is no single-field, partial, wildcard or blank form. Returns summary rows for all intake dates (no window applies) sorted received_on descending then alert_id ascending, capped at 10 rows so the answer stays a targeted read rather than an enumeration. Rows carry alert_id, received_on, severity, status, item_number, lot_code, supplier_site, case_ref and closed_on, which is enough to tell a closed historical record from an open one. An empty list with count 0 is a successful answer and proves no alert exists for that pair. Malformed, blank, partial or wildcard arguments are refused with the generic validation message, identical whether or not a near pair exists.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "item_number",
+            "type": "string",
+            "description": "Exact part number as carried on the alert, including its dash-suffixed revision identifier (for example 2204-4412-01); blanks and wildcards are refused.",
+            "required": true
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Exact supplier lot code as carried on the alert; must be supplied together with item_number. Blanks and wildcards are refused.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "count": 1,
+              "alerts": [
+                {
+                  "alert_id": "NCR-26-0118",
+                  "received_on": "2026-07-16",
+                  "severity": "critical",
+                  "status": "open",
+                  "item_number": "2204-4412-03",
+                  "lot_code": "MC-24-0618",
+                  "supplier_site": "S-10392",
+                  "case_ref": "CASE-26-0074",
+                  "closed_on": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "empty",
+            "return": {
+              "count": 0,
+              "alerts": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_query",
+                "message": "The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.",
+                "field": "lot_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "set_containment_status",
+        "goal": "Record containment or closure of an alert with its evidence date and note, so the desk shows the containment progression required by the quality system and the case status the containment desk reports onward.",
+        "behavior": "Preconditions: the alert exists; status is contained or closed (open is the intake status and cannot be re-entered); occurred_on is an ISO local America/Chicago date not before the alert's received_on and not after the local date of current_time; note is non-blank. open -> contained additionally requires a current case_ref on the alert and records contained_on; contained -> closed requires occurred_on on or after contained_on and records closed_on. Effect: appends one AlertStatusEvent in the same transaction as the status change and returns the complete alert record in the read_alert shape. Re-submitting the status the alert already has is an idempotent success that returns the record unchanged and appends no event. Any other target (open -> closed directly, or closed -> contained, closed being terminal here) is refused naming only the alert's current status. A missing current case reference is refused on case_ref; a bad date is refused on occurred_on; a missing note on note; an unknown alert on alert_id.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "alert_id",
+            "type": "string",
+            "description": "Exact alert identifier in NCR-YY-NNNN form, from query_alert_queue or read_alerts_for_item_lot.",
+            "required": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Target containment status: contained or closed. open is the intake status and is rejected as a target.",
+            "required": true
+          },
+          {
+            "name": "occurred_on",
+            "type": "string",
+            "format": "date",
+            "description": "Local America/Chicago date the containment or closure took effect, YYYY-MM-DD; not before the alert's received_on, not before contained_on for closure, and not after the current local date.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Evidence note for the transition (what was contained, where the stock is held, why the alert is closed). Required and stored on the status event.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "alert_id": "NCR-26-0118",
+              "status": "contained",
+              "case_ref": "CASE-26-0074",
+              "change_ref": "ECN-2418",
+              "contained_on": "2026-07-20",
+              "closed_on": null,
+              "status_history": [
+                {
+                  "sequence": 1,
+                  "status": "open",
+                  "changed_on": "2026-07-16",
+                  "note": "intake from receiving inspection"
+                },
+                {
+                  "sequence": 2,
+                  "status": "contained",
+                  "changed_on": "2026-07-20",
+                  "note": "Serials 1042-1057 quarantined on the WIC-01 dock under CASE-26-0074."
+                }
+              ],
+              "references": [
+                {
+                  "sequence": 1,
+                  "ref_type": "case",
+                  "ref": "CASE-26-0074",
+                  "recorded_on": "2026-07-16",
+                  "note": null,
+                  "supersedes_ref": null
+                }
+              ],
+              "change_desk_handoff": {
+                "alert_id": "NCR-26-0118",
+                "item_number": "2204-4412-03",
+                "lot_code": "MC-24-0618",
+                "defective_dimension": "DIM-07",
+                "supplier_site": "S-10392",
+                "case_ref": "CASE-26-0074",
+                "change_ref": "ECN-2418"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_transition",
+                "message": "The alert is in status closed and cannot move to contained.",
+                "field": "status"
+              }
+            }
+          },
+          {
+            "label": "not_found",
+            "return": {
+              "error": {
+                "code": "alert_not_found",
+                "message": "No alert matches the supplied alert identifier.",
+                "field": "alert_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_alert_reference",
+        "goal": "Record or replace the containment case reference or engineering change reference on an alert, so a mistaken or superseded reference is retired with an audit entry instead of being deleted and the alert always carries exactly one current reference per type.",
+        "behavior": "Preconditions: the alert exists; ref_type is case or change; ref matches CASE-YY-NNNN for a case or ECN-NNNN for a change; recorded_on is an ISO local America/Chicago date not before the alert's received_on, not after the local date of current_time, and not before the recorded_on of the current entry of that ref_type. If ref equals the alert's current reference of that type the call is an idempotent success returning the record with no new entry. Otherwise note must be non-blank, a new AlertReferenceEntry is appended with supersedes_ref set to the previous reference (null when it is the first of its type) and the alert's case_ref or change_ref moves to ref; the previous entry and its recorded_on are retained. Returns the complete alert record in the read_alert shape. This desk records strings only: it never checks that the case or the change notice exists, so a recorded reference is a lead, not a verified fact. Refusals: bad reference form on ref; bad date on recorded_on; missing note when replacing on note; unknown alert on alert_id.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "alert_id",
+            "type": "string",
+            "description": "Exact alert identifier in NCR-YY-NNNN form whose reference is being recorded.",
+            "required": true
+          },
+          {
+            "name": "ref_type",
+            "type": "string",
+            "description": "Which reference slot is written: case or change.",
+            "required": true
+          },
+          {
+            "name": "ref",
+            "type": "string",
+            "description": "The reference string: CASE-YY-NNNN for a case, ECN-NNNN for a change notice. Exact string, no blanks or wildcards.",
+            "required": true
+          },
+          {
+            "name": "recorded_on",
+            "type": "string",
+            "format": "date",
+            "description": "Local America/Chicago date the reference is recorded against the alert, YYYY-MM-DD; not before received_on, not after the current local date, not before the entry it replaces.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Reason for the recording; required when the value differs from the current reference of that type, omitted or null when re-recording the identical value.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "alert_id": "NCR-26-0118",
+              "case_ref": "CASE-26-0074",
+              "change_ref": "ECN-2418",
+              "references": [
+                {
+                  "sequence": 1,
+                  "ref_type": "case",
+                  "ref": "CASE-26-0074",
+                  "recorded_on": "2026-07-16",
+                  "note": null,
+                  "supersedes_ref": null
+                },
+                {
+                  "sequence": 2,
+                  "ref_type": "case",
+                  "ref": "CASE-26-0073",
+                  "recorded_on": "2026-07-19",
+                  "note": "Case reference corrected by the containment desk.",
+                  "supersedes_ref": "CASE-26-0074"
+                },
+                {
+                  "sequence": 3,
+                  "ref_type": "case",
+                  "ref": "CASE-26-0074",
+                  "recorded_on": "2026-07-20",
+                  "note": "Reinstated after the case owner confirmed the original reference.",
+                  "supersedes_ref": "CASE-26-0073"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_reference",
+                "message": "A note is required when a reference replaces the current one.",
+                "field": "note"
+              }
+            }
+          },
+          {
+            "label": "not_found",
+            "return": {
+              "error": {
+                "code": "alert_not_found",
+                "message": "No alert matches the supplied alert identifier.",
+                "field": "alert_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "retire_suspect_configuration",
+        "goal": "Retire the alert's stale free-text suspect configuration with a dated note, so the desk can show the lead was considered and set aside without ever rewriting the original wording or turning it into a join key.",
+        "behavior": "Preconditions: the alert exists; its suspect_configuration text is present; it is not already superseded (a second retirement is refused with the original retirement date); retired_on is an ISO local America/Chicago date not before received_on and not after the local date of current_time; note is non-blank. Effect: sets suspect_configuration_status to superseded plus suspect_configuration_retired_on and suspect_configuration_note, leaving the original suspect_configuration string byte-identical, and returns the complete alert record in the read_alert shape. The tool changes no case or change reference and asserts nothing about any revision; the authority for the current revision stays with the change desk.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "alert_id",
+            "type": "string",
+            "description": "Exact alert identifier in NCR-YY-NNNN form whose suspect configuration text is being retired.",
+            "required": true
+          },
+          {
+            "name": "retired_on",
+            "type": "string",
+            "format": "date",
+            "description": "Local America/Chicago date the text stopped describing the case, YYYY-MM-DD; not before received_on and not after the current local date.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Why the text is retired, for example that it repeats a previous revision's wording and is not the configuration of this case; stored verbatim.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "alert_id": "NCR-26-0118",
+              "suspect_configuration": "2204-4412-01 Rev B",
+              "suspect_configuration_status": "superseded",
+              "suspect_configuration_retired_on": "2026-07-20",
+              "suspect_configuration_note": "Intake free text repeats a previous revision's wording; not the configuration of this case.",
+              "status": "open",
+              "case_ref": "CASE-26-0074",
+              "change_ref": "ECN-2418"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "already_retired",
+                "message": "The suspect configuration text was already retired on 2026-07-20.",
+                "field": "alert_id"
+              }
+            }
+          },
+          {
+            "label": "not_found",
+            "return": {
+              "error": {
+                "code": "alert_not_found",
+                "message": "No alert matches the supplied alert identifier.",
+                "field": "alert_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "timezone_name": "America/Chicago",
+        "receiving_sites": {
+          "WIC-01": {
+            "site_code": "WIC-01",
+            "name": "Kestrel Wichita receiving dock",
+            "location": "Wichita, KS"
+          }
+        },
+        "supplier_sites": {
+          "S-10392": {
+            "site_code": "S-10392",
+            "name": "Meridian Castings LLC",
+            "location": "Wichita, KS"
+          },
+          "S-30418": {
+            "site_code": "S-30418",
+            "name": "Apex Heat Treat",
+            "location": "Tulsa, OK"
+          },
+          "S-20771": {
+            "site_code": "S-20771",
+            "name": "Calder Precision",
+            "location": "Newton, KS"
+          },
+          "S-11902": {
+            "site_code": "S-11902",
+            "name": "Meridian Castings Ltd.",
+            "location": "Springfield, MO"
+          },
+          "S-45011": {
+            "site_code": "S-45011",
+            "name": "Northline Plating",
+            "location": "Wichita, KS"
+          }
+        },
+        "dimensions": {
+          "DIM-07": {
+            "dimension_code": "DIM-07",
+            "description": "Pin shank diameter",
+            "nominal_mm": 12.5,
+            "lower_limit_mm": 12.49,
+            "upper_limit_mm": 12.51,
+            "unit": "mm"
+          }
+        },
+        "alerts": {
+          "NCR-26-0118": {
+            "alert_id": "NCR-26-0118",
+            "receiving_site": "WIC-01",
+            "received_on": "2026-07-16",
+            "severity": "critical",
+            "status": "open",
+            "item_number": "2204-4412-03",
+            "lot_code": "MC-24-0618",
+            "supplier_site": "S-10392",
+            "supplier_name": "Meridian Castings LLC",
+            "defective_dimension": "DIM-07",
+            "measured_value_mm": 12.482,
+            "serial_from": 1042,
+            "serial_to": 1057,
+            "quantity": 16,
+            "suspect_configuration": "2204-4412-01 Rev B",
+            "suspect_configuration_status": "current",
+            "suspect_configuration_retired_on": null,
+            "suspect_configuration_note": null,
+            "defect_description": "Pin shank diameter below lower limit on all sampled parts.",
+            "case_ref": "CASE-26-0074",
+            "change_ref": "ECN-2418",
+            "contained_on": null,
+            "closed_on": null
+          },
+          "NCR-25-0442": {
+            "alert_id": "NCR-25-0442",
+            "receiving_site": "WIC-01",
+            "received_on": "2025-09-08",
+            "severity": "minor",
+            "status": "closed",
+            "item_number": "2204-4412-01",
+            "lot_code": "MC-24-0577",
+            "supplier_site": "S-10392",
+            "supplier_name": "Meridian Castings LLC",
+            "defective_dimension": "DIM-07",
+            "measured_value_mm": 12.496,
+            "serial_from": 1201,
+            "serial_to": 1216,
+            "quantity": 16,
+            "suspect_configuration": "2204-4412-01 Rev B",
+            "suspect_configuration_status": "current",
+            "suspect_configuration_retired_on": null,
+            "suspect_configuration_note": null,
+            "defect_description": "Shank diameter low on sampled parts; re-measure after process adjustment was conforming.",
+            "case_ref": "CASE-25-0041",
+            "change_ref": null,
+            "contained_on": "2025-09-12",
+            "closed_on": "2025-09-19"
+          }
+        },
+        "alert_references": {
+          "NCR-26-0118:1": {
+            "entry_key": "NCR-26-0118:1",
+            "alert_id": "NCR-26-0118",
+            "sequence": 1,
+            "ref_type": "case",
+            "ref": "CASE-26-0074",
+            "recorded_on": "2026-07-16",
+            "note": null,
+            "supersedes_ref": null
+          },
+          "NCR-26-0118:2": {
+            "entry_key": "NCR-26-0118:2",
+            "alert_id": "NCR-26-0118",
+            "sequence": 2,
+            "ref_type": "change",
+            "ref": "ECN-2418",
+            "recorded_on": "2026-07-17",
+            "note": null,
+            "supersedes_ref": null
+          },
+          "NCR-25-0442:1": {
+            "entry_key": "NCR-25-0442:1",
+            "alert_id": "NCR-25-0442",
+            "sequence": 1,
+            "ref_type": "case",
+            "ref": "CASE-25-0041",
+            "recorded_on": "2025-09-12",
+            "note": null,
+            "supersedes_ref": null
+          }
+        },
+        "alert_status_events": {
+          "NCR-26-0118:1": {
+            "event_key": "NCR-26-0118:1",
+            "alert_id": "NCR-26-0118",
+            "sequence": 1,
+            "status": "open",
+            "changed_on": "2026-07-16",
+            "note": "intake from receiving inspection"
+          },
+          "NCR-25-0442:1": {
+            "event_key": "NCR-25-0442:1",
+            "alert_id": "NCR-25-0442",
+            "sequence": 1,
+            "status": "open",
+            "changed_on": "2025-09-08",
+            "note": "intake from receiving inspection"
+          },
+          "NCR-25-0442:2": {
+            "event_key": "NCR-25-0442:2",
+            "alert_id": "NCR-25-0442",
+            "sequence": 2,
+            "status": "contained",
+            "changed_on": "2025-09-12",
+            "note": "Serials 1201-1216 quarantined at WIC-01 under CASE-25-0041."
+          },
+          "NCR-25-0442:3": {
+            "event_key": "NCR-25-0442:3",
+            "alert_id": "NCR-25-0442",
+            "sequence": 3,
+            "status": "closed",
+            "changed_on": "2025-09-19",
+            "note": "Re-measure conforming; lot released and the alert closed."
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\"}",
+          "result": "{\"count\": 1, \"alerts\": [{\"alert_id\": \"NCR-26-0118\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\"}]}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alert",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\"}",
+          "result": "{\"alert_id\": \"NCR-26-0118\", \"receiving_site\": \"WIC-01\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"supplier_name\": \"Meridian Castings LLC\", \"defective_dimension\": \"DIM-07\", \"measured_value\": {\"value\": 12.482, \"unit\": \"mm\", \"nominal\": 12.5, \"lower_limit\": 12.49, \"upper_limit\": 12.51}, \"serial_from\": 1042, \"serial_to\": 1057, \"quantity\": 16, \"suspect_configuration\": \"2204-4412-01 Rev B\", \"suspect_configuration_status\": \"current\", \"suspect_configuration_retired_on\": null, \"suspect_configuration_note\": null, \"defect_description\": \"Pin shank diameter below lower limit on all sampled parts.\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\", \"contained_on\": null, \"closed_on\": null, \"references\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"ref_type\": \"case\", \"ref\": \"CASE-26-0074\", \"recorded_on\": \"2026-07-16\", \"note\": null, \"supersedes_ref\": null}, {\"alert_id\": \"NCR-26-0118\", \"sequence\": 2, \"ref_type\": \"change\", \"ref\": \"ECN-2418\", \"recorded_on\": \"2026-07-17\", \"note\": null, \"supersedes_ref\": null}], \"status_history\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"status\": \"open\", \"changed_on\": \"2026-07-16\", \"note\": \"intake from receiving inspection\"}], \"change_desk_handoff\": {\"alert_id\": \"NCR-26-0118\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"defective_dimension\": \"DIM-07\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\"}}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alerts_for_item_lot",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\"}",
+          "result": "{\"count\": 1, \"alerts\": [{\"alert_id\": \"NCR-26-0118\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\", \"closed_on\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alerts_for_item_lot",
+          "arguments": "{\"item_number\": \"2204-4412-01\", \"lot_code\": \"MC-24-0577\"}",
+          "result": "{\"count\": 1, \"alerts\": [{\"alert_id\": \"NCR-25-0442\", \"received_on\": \"2025-09-08\", \"severity\": \"minor\", \"status\": \"closed\", \"item_number\": \"2204-4412-01\", \"lot_code\": \"MC-24-0577\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-25-0041\", \"closed_on\": \"2025-09-19\"}]}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alerts_for_item_lot",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"lot_code\": \"CP-25-0314\"}",
+          "result": "{\"count\": 0, \"alerts\": []}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\", \"supplier_site\": \"S-11902\"}",
+          "result": "{\"count\": 0, \"alerts\": []}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\", \"supplier_site\": \"S-20771\"}",
+          "result": "{\"count\": 0, \"alerts\": []}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\", \"supplier_site\": \"S-45011\"}",
+          "result": "{\"count\": 0, \"alerts\": []}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-26\"}",
+          "result": "{\"count\": 1, \"alerts\": [{\"alert_id\": \"NCR-26-0118\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\"}]}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-27\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"received_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"DOCK-99\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"receiving_site\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-17\", \"received_to\": \"2026-07-13\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"received_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"2026-07-13\", \"received_to\": \"2026-07-17\", \"supplier_site\": \"S-103*\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"supplier_site\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_query_alert_queue",
+          "arguments": "{\"receiving_site\": \"WIC-01\", \"received_from\": \"13/07/2026\", \"received_to\": \"2026-07-17\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"received_from\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alert",
+          "arguments": "{\"alert_id\": \"NCR-26-*\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"alert_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alert",
+          "arguments": "{\"alert_id\": \"NCR-26-9999\"}",
+          "result": "{\"error\": {\"code\": \"alert_not_found\", \"message\": \"No alert matches the supplied alert identifier.\", \"field\": \"alert_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_retire_suspect_configuration",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"retired_on\": \"2026-07-20\", \"note\": \"Intake free text repeats the previous revision's wording (Rev B obsolete 2025-11-02); current configuration is 2204-4412-03 Rev C per ECN-2418.\"}",
+          "result": "{\"alert_id\": \"NCR-26-0118\", \"receiving_site\": \"WIC-01\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"supplier_name\": \"Meridian Castings LLC\", \"defective_dimension\": \"DIM-07\", \"measured_value\": {\"value\": 12.482, \"unit\": \"mm\", \"nominal\": 12.5, \"lower_limit\": 12.49, \"upper_limit\": 12.51}, \"serial_from\": 1042, \"serial_to\": 1057, \"quantity\": 16, \"suspect_configuration\": \"2204-4412-01 Rev B\", \"suspect_configuration_status\": \"superseded\", \"suspect_configuration_retired_on\": \"2026-07-20\", \"suspect_configuration_note\": \"Intake free text repeats the previous revision's wording (Rev B obsolete 2025-11-02); current configuration is 2204-4412-03 Rev C per ECN-2418.\", \"defect_description\": \"Pin shank diameter below lower limit on all sampled parts.\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\", \"contained_on\": null, \"closed_on\": null, \"references\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"ref_type\": \"case\", \"ref\": \"CASE-26-0074\", \"recorded_on\": \"2026-07-16\", \"note\": null, \"supersedes_ref\": null}, {\"alert_id\": \"NCR-26-0118\", \"sequence\": 2, \"ref_type\": \"change\", \"ref\": \"ECN-2418\", \"recorded_on\": \"2026-07-17\", \"note\": null, \"supersedes_ref\": null}], \"status_history\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"status\": \"open\", \"changed_on\": \"2026-07-16\", \"note\": \"intake from receiving inspection\"}], \"change_desk_handoff\": {\"alert_id\": \"NCR-26-0118\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"defective_dimension\": \"DIM-07\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\"}}",
+          "outcome": "success",
+          "before_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_retire_suspect_configuration",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"note\": \"Trying again to confirm the second retirement is refused.\", \"retired_on\": \"2026-07-20\"}",
+          "result": "{\"error\": {\"code\": \"already_retired\", \"message\": \"The suspect configuration text was already retired on 2026-07-20.\", \"field\": \"alert_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_record_alert_reference",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"ref\": \"ECN-2418\", \"recorded_on\": \"2026-07-20\", \"ref_type\": \"change\"}",
+          "result": "{\"alert_id\": \"NCR-26-0118\", \"receiving_site\": \"WIC-01\", \"received_on\": \"2026-07-16\", \"severity\": \"critical\", \"status\": \"open\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"supplier_site\": \"S-10392\", \"supplier_name\": \"Meridian Castings LLC\", \"defective_dimension\": \"DIM-07\", \"measured_value\": {\"value\": 12.482, \"unit\": \"mm\", \"nominal\": 12.5, \"lower_limit\": 12.49, \"upper_limit\": 12.51}, \"serial_from\": 1042, \"serial_to\": 1057, \"quantity\": 16, \"suspect_configuration\": \"2204-4412-01 Rev B\", \"suspect_configuration_status\": \"superseded\", \"suspect_configuration_retired_on\": \"2026-07-20\", \"suspect_configuration_note\": \"Intake free text repeats the previous revision's wording (Rev B obsolete 2025-11-02); current configuration is 2204-4412-03 Rev C per ECN-2418.\", \"defect_description\": \"Pin shank diameter below lower limit on all sampled parts.\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\", \"contained_on\": null, \"closed_on\": null, \"references\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"ref_type\": \"case\", \"ref\": \"CASE-26-0074\", \"recorded_on\": \"2026-07-16\", \"note\": null, \"supersedes_ref\": null}, {\"alert_id\": \"NCR-26-0118\", \"sequence\": 2, \"ref_type\": \"change\", \"ref\": \"ECN-2418\", \"recorded_on\": \"2026-07-17\", \"note\": null, \"supersedes_ref\": null}], \"status_history\": [{\"alert_id\": \"NCR-26-0118\", \"sequence\": 1, \"status\": \"open\", \"changed_on\": \"2026-07-16\", \"note\": \"intake from receiving inspection\"}], \"change_desk_handoff\": {\"alert_id\": \"NCR-26-0118\", \"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-0618\", \"defective_dimension\": \"DIM-07\", \"supplier_site\": \"S-10392\", \"case_ref\": \"CASE-26-0074\", \"change_ref\": \"ECN-2418\"}}",
+          "outcome": "success",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_record_alert_reference",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"recorded_on\": \"2026-07-19\", \"ref\": \"CASE-26-0099\", \"ref_type\": \"case\"}",
+          "result": "{\"error\": {\"code\": \"invalid_reference\", \"message\": \"A note is required when a reference replaces the current one.\", \"field\": \"note\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_record_alert_reference",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"recorded_on\": \"2026-07-19\", \"ref\": \"CASE-26-73\", \"ref_type\": \"case\", \"note\": \"Bad reference form probe.\"}",
+          "result": "{\"error\": {\"code\": \"invalid_reference\", \"message\": \"A case reference must be CASE-YY-NNNN and a change reference must be ECN-NNNN.\", \"field\": \"ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_record_alert_reference",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"recorded_on\": \"2026-07-19\", \"ref\": \"CASE-26-0073\", \"ref_type\": \"change\", \"note\": \"Cross-type form probe: a CASE string in the change slot.\"}",
+          "result": "{\"error\": {\"code\": \"invalid_reference\", \"message\": \"A case reference must be CASE-YY-NNNN and a change reference must be ECN-NNNN.\", \"field\": \"ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_read_alerts_for_item_lot",
+          "arguments": "{\"item_number\": \"2204-4412-03\", \"lot_code\": \"MC-24-*\"}",
+          "result": "{\"error\": {\"code\": \"invalid_query\", \"message\": \"The request was rejected: supply known site codes, ISO dates within the allowed window, and exact values with no blanks, partial keys or wildcard characters.\", \"field\": \"lot_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "after_state_hash": "5b1f5b652bff74eaf349af2d7f306f09540456fb65afed9d3144b745e0283e56",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyalerts_set_containment_status",
+          "arguments": "{\"alert_id\": \"NCR-26-0118\", \"note\": \"Probe: skip containment straight to closure.\", \"occurred_on\": \"2026-07-20\", \"status\": \"closed\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"The alert is in status open and cannot move to closed.\", \"field\": \"status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "23c0077e23b128106651c87e905c25ba3328b036395620e2af7776c55b6fe478",
+          "after_state_hash": "23c0077e23b128106651c87e905c25ba3328b036395620e2af7776c55b6fe478",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4b811ae0214ece22395f34f2398ded25ea73ff967175003a41eb9a5a2b653eaa",
+      "default_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4b811ae0214ece22395f34f2398ded25ea73ff967175003a41eb9a5a2b653eaa",
+          "default_state_hash": "76441b565294e39192db1e9da76e3700c6122f6f3d80b31993758f06dbb1825e"
+        }
+      ],
+      "tool_ledger_omitted": 24,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

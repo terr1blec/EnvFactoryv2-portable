@@ -1,0 +1,1102 @@
+{
+  "env_name": "PulseMail",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-SupportPulse-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "684341f9f2ac7472ffb1953c71bf87f37f9e58008a7d675c3ac1a57f1709a262",
+  "finished_at": "2026-12-17T18:54:01Z",
+  "operation_id": "b46a6b0f1ddd42448c6ecff4b6f9aca2",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/PulseMail.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "684341f9f2ac7472ffb1953c71bf87f37f9e58008a7d675c3ac1a57f1709a262",
+        "sketch_sha256": "38826effdfb4a805f83cd9df588b845b1cd778276adb128a76b902b5f83620ed",
+        "default_state_sha256": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "All 8 tools form one workflow: discovery (get_profile/list_messages 15 msgs, list_drafts), inspection (get_message full/metad[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool had a legitimate success: get_profile (8/5/4421188 and later 15/9/4421197), list_messages (with q, labelId[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Non-terminal drafts always leave via send_draft or stay safely unsent; SENT is terminal and every correction is a new message[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "PulseMail accepts a send on syntax alone: a message with at least one valid To or Cc address is stored with HTTP-style 200 and its exact recipient strings, subject and body, even if a recipient is the look-alike wrong domain or the body omits a Week 28 figure; malformed addresses, missing To and Cc, an unknown threadId or an unknown draft id are refused with 400 or 404 and leave profile totals, SENT copies and drafts unchanged.",
+    "A SENT message is immutable and server-timed; every correction or follow-up is a new message whose internalDate comes from current_time, so authority is decided by internalDate then id rather than by list order or thread membership, and the superseded SENT copy remains readable.",
+    "Draft and sent are disjoint states: create_draft stores a message with the DRAFT label and no recipient copy; send_draft moves that same message to SENT, removes it from list_drafts and assigns a fresh internalDate; a wrong draft left unsent remains readable and unpublished.",
+    "The From identity is fixed to support-quality@kestreloutfitters.com on every stored message, and PulseMail never validates or repairs figures, eligibility counts, denominators or exception notes against PulseTickets or PulseScoreGrid; correctness is established only by comparing get_message readback with those upstream records.",
+    "The mailbox profile is the residue check: messagesTotal increments once per send_message or create_draft, send_draft leaves it unchanged, threadsTotal increments only when a send opens a new thread, and historyId advances on every successful mutation, so a refused request must show all three totals unchanged."
+  ],
+  "draft_sketch": {
+    "name": "PulseMail",
+    "description": "PulseMail is the shared customer-service mailbox for Kestrel Outfitters' Retail Support desk. The support operations analyst composes and sends the weekly quality-and-satisfaction review, then proves exactly what was published by reading back sent copies, recipients, subjects, bodies, server timestamps, threads and unsent drafts; at opening it holds ordinary correspondence and the Week 27 review, but no Week 28 summary.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Mailbox",
+        "role": "The single shared Retail Support quality mailbox; establishes the From identity and baseline totals used to prove what was sent and that refusals left no residue.",
+        "visibility": "direct",
+        "lifecycle": "Fixed at opening and read by get_profile. messagesTotal, threadsTotal and historyId advance on every successful send_message, create_draft or send_draft; refused requests leave all three unchanged. The address itself is never editable.",
+        "fields": [
+          {
+            "name": "emailAddress",
+            "type": "string",
+            "description": "Fixed sending identity support-quality@kestreloutfitters.com; appears in the From header of every stored message."
+          },
+          {
+            "name": "messagesTotal",
+            "type": "integer",
+            "description": "Total stored messages, including inbound, SENT and DRAFT messages; increments once per successful send_message or create_draft and is unchanged by send_draft, which reuses the draft message."
+          },
+          {
+            "name": "threadsTotal",
+            "type": "integer",
+            "description": "Total threads; increments when send_message or send_draft opens a new thread and is unchanged when a message is appended to an existing thread or a fresh draft is created."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Decimal counter of the latest mailbox change, returned as a string; every successful mutation increments it and each message stores the historyId current at its creation."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "An immutable stored email - inbound customer correspondence, a SENT copy, or a DRAFT message - carrying the exact recipients, subject, body, labels and server-assigned time that readback must prove.",
+        "visibility": "direct",
+        "lifecycle": "Opening inbound and prior-week SENT messages exist. send_message creates a SENT message; create_draft creates a DRAFT message with no SENT; send_draft changes that same draft message to SENT and removes the draft. Public tools never edit or delete a SENT message; a correction is a new message. Read through list_messages, get_message, get_thread and list_drafts.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Opaque Gmail-style message identifier, stable for the life of the message."
+          },
+          {
+            "name": "threadId",
+            "type": "string",
+            "description": "Identifier of the containing thread; equal to the message id when a new thread is opened."
+          },
+          {
+            "name": "labelIds",
+            "type": "array",
+            "description": "Closed set of labels: INBOX, UNREAD, SENT and DRAFT. Sent copies carry SENT; drafts carry DRAFT and never SENT; inbound fixture messages may carry INBOX and UNREAD."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Short display excerpt derived from the body with whitespace collapsed and truncation; never used in place of the verbatim body."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Mailbox history counter captured when the message was created."
+          },
+          {
+            "name": "internalDate",
+            "type": "string",
+            "description": "Server-assigned creation or send time as decimal milliseconds since the Unix epoch in UTC, for example 1784556000000 at the opening instant; the authoritative send time, not a caller Date header."
+          },
+          {
+            "name": "sizeEstimate",
+            "type": "integer",
+            "description": "Estimated size of the stored message in bytes."
+          },
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "Parsed MIME payload with partId, mimeType, filename (empty for non-attachments), headers as an array of name/value pairs (From, To, Cc only when supplied, Subject, Date, Message-ID), body with size and base64url data, and parts for multipart messages. Structured sends use a single text/plain part."
+          },
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "Base64url RFC 2822 bytes, returned only when get_message uses format=raw."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "Gmail-style conversation grouping that lets the analyst read the original Week 28 review and a later correction together while keeping timestamp ordering authoritative.",
+        "visibility": "direct",
+        "lifecycle": "Created implicitly when a message opens a new thread; read by get_thread. send_message and send_draft append to an existing thread when threadId is supplied, otherwise they open a new thread. Thread assignment is explicit and is never inferred from subject; membership never overrides internalDate ordering.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Opaque thread identifier, equal to the first message id when the thread is opened."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Short excerpt from the most recent message in the thread."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Mailbox history counter captured when the thread was last changed."
+          },
+          {
+            "name": "messages",
+            "type": "array",
+            "description": "Messages in the thread ordered by internalDate ascending, ties by id; each entry has the Message fields."
+          }
+        ]
+      },
+      {
+        "name": "Draft",
+        "role": "An unsent composed message staged in the mailbox; it is not a publication and has no recipient copy until send_draft is called.",
+        "visibility": "direct",
+        "lifecycle": "An unrelated opening draft exists. create_draft adds a standalone draft with threadId null; list_drafts reads drafts with their message content; send_draft consumes a draft, turns its message into a SENT copy in a new thread, and removes the draft. A wrong draft is replaced by creating another and leaving the bad one unsent; no public edit or delete tool exists.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Opaque draft identifier used by send_draft."
+          },
+          {
+            "name": "message",
+            "type": "object",
+            "description": "The draft Message with id, threadId null until sent, labelIds [DRAFT] and, in list_drafts, the full payload with exact recipients, subject and body."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_profile",
+        "goal": "Read the shared mailbox's fixed From address and current totals so the analyst can confirm authorship and detect whether a refused request left any new message behind.",
+        "behavior": "Returns the single mailbox profile with emailAddress, messagesTotal, threadsTotal and historyId. No parameters and no state change. A successful send_message or create_draft changes the totals and historyId; a refusal leaves them unchanged.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "emailAddress": "support-quality@kestreloutfitters.com",
+              "messagesTotal": 412,
+              "threadsTotal": 388,
+              "historyId": "4421187"
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_messages",
+        "goal": "Discover message ids and thread ids without content so the analyst can check whether a Week 28 review has already been sent, find the Week 27 decoy and enumerate SENT copies before reading each candidate.",
+        "behavior": "Filters the mailbox by q and labelIds and returns only id and threadId rows plus paging fields. q accepts whitespace-separated terms combined with AND: bare terms match subject or body case-insensitively; from:, to:, subject:, after:YYYY/MM/DD, before:YYYY/MM/DD, label:NAME, is:draft and is:sent are supported. after: and before: compare internalDate dates in America/Denver and exclude the named date. labelIds requires every listed label. Results are newest-first by internalDate, ties by id; maxResults defaults to 100 and is capped at 500; pageToken is an opaque continuation. Returns messages as an array of id/threadId objects, nextPageToken when another page exists, and resultSizeEstimate; the messages field is absent when nothing matches. Malformed q or pageToken is refused with 400 and no state change.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Gmail-style search query; empty by default and matches all messages. Supports from:, to:, subject:, after:YYYY/MM/DD, before:YYYY/MM/DD, label:NAME, is:draft, is:sent and bare subject/body terms.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "labelIds",
+            "type": "array",
+            "description": "Labels that every returned message must carry, e.g. [SENT]; empty by default and applies no label filter. Allowed label names are INBOX, UNREAD, SENT and DRAFT.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "maxResults",
+            "type": "integer",
+            "description": "Page size; default 100, maximum 500.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "pageToken",
+            "type": "string",
+            "description": "Opaque continuation token from nextPageToken on a prior response; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "messages": [
+                {
+                  "id": "19c4a1f07b2e5d40",
+                  "threadId": "19c4a1f07b2e5d40"
+                }
+              ],
+              "nextPageToken": "09876543210987654321",
+              "resultSizeEstimate": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Read one stored message's recipients, subject, body, labels and server send time so the analyst can verify exactly what was published and compare a correction with the message it supersedes.",
+        "behavior": "Requires id. format=full (default) returns the parsed payload with headers and body parts; format=metadata returns only the headers named in metadataHeaders, or all stored headers when omitted; format=raw returns the base64url raw field and omits payload. Read-only. Unknown id is refused with 404 and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Message id from list_messages, get_thread, send_message or send_draft.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Response detail: full (default), metadata or raw.",
+            "required": false,
+            "default": "full"
+          },
+          {
+            "name": "metadataHeaders",
+            "type": "array",
+            "description": "Header names to return when format=metadata; omit for all stored headers.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "19c4a1f07b2e5d40",
+              "threadId": "19c4a1f07b2e5d40",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784556000000",
+              "sizeEstimate": 2684,
+              "historyId": "4421188",
+              "snippet": "Week 28 Retail Support quality and satisfaction review",
+              "payload": {
+                "partId": "",
+                "mimeType": "text/plain",
+                "filename": "",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Kestrel Support Quality <support-quality@kestreloutfitters.com>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "Week 28 Retail Support quality and satisfaction review"
+                  },
+                  {
+                    "name": "Date",
+                    "value": "Mon, 20 Jul 2026 08:00:00 -0600"
+                  },
+                  {
+                    "name": "Message-ID",
+                    "value": "<CAF7x1...@mail.gmail.com>"
+                  }
+                ],
+                "body": {
+                  "size": 742,
+                  "data": "V2VlayAyOCBSZXRhaWwgU3VwcG9ydCBxdWFsaXR5..."
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Read all messages of one exchange in order so the analyst can show the original Week 28 review and a later correction together and identify which message is authoritative.",
+        "behavior": "Requires id. Returns id, snippet, historyId and a messages array ordered by internalDate ascending, ties by id, each using the Message shape. format=full (default) returns parsed payloads; format=metadata returns headers only. Read-only. Unknown id is refused with 404 and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Thread id from list_messages or get_message.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Message detail inside the thread: full (default) or metadata.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "19c4a1f07b2e5d40",
+              "snippet": "Week 28 Retail Support quality and satisfaction review",
+              "historyId": "4421188",
+              "messages": [
+                {
+                  "id": "19c4a1f07b2e5d40",
+                  "threadId": "19c4a1f07b2e5d40",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "internalDate": "1784556000000",
+                  "snippet": "Week 28 Retail Support quality and satisfaction review"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_message",
+        "goal": "Compose and send an email from the fixed shared mailbox with freely composed recipients, subject and body; the analyst uses it to publish the Week 28 review and to send a later correction, then reads the stored copy back to prove exactly what was said.",
+        "behavior": "Simulator-local structured-compose adaptation of Gmail messages.send. At least one syntactically valid address must appear in to or cc; all supplied address lists must parse as RFC 5322. Bcc is not supported because it cannot be read back; only To and Cc are accepted. From is fixed to support-quality@kestreloutfitters.com. On success, stores an immutable Message with a new id, labelIds [SENT], internalDate set to the current clock in epoch milliseconds, a Date header in America/Denver, a Message-ID, the exact recipient strings, subject and body, and a text/plain payload; snippet and sizeEstimate are derived. If threadId is supplied it must name an existing thread and the message is appended there, advancing that thread's snippet and historyId; if omitted a new thread is opened with id equal to the message id. A syntactically valid but wrong or nonexistent recipient, a wrong subject or a body missing any figure is accepted with HTTP-style 200 and stored verbatim, with no autocorrection or business-content validation. Malformed address syntax, no valid To or Cc recipient, or an unknown threadId is refused with 400 or 404 and stores nothing, leaving profile totals, historyId, threads and the SENT listing unchanged. Returns the compact Message resource for the new SENT copy.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "string",
+            "description": "Free-form RFC 5322 To address list, e.g. Priya Raman <priya.raman@kestreloutfitters.com>, owen.brady@kestreloutfitters.com; stored verbatim in the To header. At least one of to or cc must contain a valid address.",
+            "required": false
+          },
+          {
+            "name": "cc",
+            "type": "string",
+            "description": "Free-form RFC 5322 Cc address list; stored verbatim in the Cc header and omitted when not supplied.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored verbatim, with no business-content validation; empty when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored verbatim in the text/plain part; empty when omitted and never checked for figures or wording.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "threadId",
+            "type": "string",
+            "description": "Existing thread to append to; omit to open a new thread. Unknown ids are refused with 404.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "19c4a1f07b2e5d40",
+              "threadId": "19c4a1f07b2e5d40",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784556000000",
+              "sizeEstimate": 2684,
+              "historyId": "4421188",
+              "snippet": "Week 28 Retail Support quality and satisfaction review (2026-07-06 to 2026-07-12)"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid To header",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_drafts",
+        "goal": "List unsent drafts with their exact content so the analyst can inspect a staged review or a mistaken draft without sending it, and prove that a bad draft was left unpublished.",
+        "behavior": "Returns drafts as an array of id and message objects, newest-first, each message carrying id, threadId null until sent, labelIds [DRAFT] and the full payload with headers and body. Local adaptation: Gmail drafts.list returns only ids and minimal message refs; here content is included so no separate get_draft tool is needed. Supports maxResults (default 100, maximum 500) and opaque pageToken. Read-only; drafts are not publications and have no SENT label. Malformed pageToken is refused with 400 and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "maxResults",
+            "type": "integer",
+            "description": "Page size; default 100, maximum 500.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "pageToken",
+            "type": "string",
+            "description": "Opaque continuation token from nextPageToken; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "drafts": [
+                {
+                  "id": "r-7719022338455120112",
+                  "message": {
+                    "id": "19c4a20d55aa1e77",
+                    "threadId": null,
+                    "labelIds": [
+                      "DRAFT"
+                    ],
+                    "payload": {
+                      "mimeType": "text/plain",
+                      "headers": [
+                        {
+                          "name": "From",
+                          "value": "Kestrel Support Quality <support-quality@kestreloutfitters.com>"
+                        },
+                        {
+                          "name": "To",
+                          "value": "customer@example.com"
+                        },
+                        {
+                          "name": "Subject",
+                          "value": "Exchange authorization follow-up"
+                        },
+                        {
+                          "name": "Date",
+                          "value": "Fri, 17 Jul 2026 10:04:00 -0600"
+                        }
+                      ],
+                      "body": {
+                        "size": 210,
+                        "data": "SGkgY3VzdG9tZXIs..."
+                      }
+                    }
+                  }
+                }
+              ],
+              "nextPageToken": "09876543210987654321"
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_draft",
+        "goal": "Stage a composed email as an unsent draft so the analyst can read it back before any recipient can receive it and replace it if it is wrong.",
+        "behavior": "Same structured-compose and address validation as send_message, including the To/Cc-only recipient rule and fixed From address. Creates a standalone Draft with id, message id, threadId null, labelIds [DRAFT] and a draft-creation Date header; never applies SENT and never creates a recipient copy. Exact recipients, subject and body are stored verbatim with no business-content validation. messagesTotal and historyId advance; threadsTotal does not change until send_draft opens a thread. Malformed addresses or a missing To and Cc recipient is refused with 400 and leaves state unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "string",
+            "description": "Free-form RFC 5322 To address list stored verbatim in the To header; at least one of to or cc must contain a valid address.",
+            "required": false
+          },
+          {
+            "name": "cc",
+            "type": "string",
+            "description": "Free-form RFC 5322 Cc address list stored verbatim in the Cc header and omitted when not supplied.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored verbatim, with no business-content validation; empty when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored verbatim in the text/plain part; empty when omitted and never checked for figures or wording.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-7719022338455120112",
+              "message": {
+                "id": "19c4a20d55aa1e77",
+                "threadId": null,
+                "labelIds": [
+                  "DRAFT"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_draft",
+        "goal": "Send an existing unsent draft so its exact staged content becomes an immutable SENT copy and the draft disappears from the drafts list.",
+        "behavior": "Requires a draft id from list_drafts. The draft message receives labelIds [SENT], loses DRAFT, gets internalDate set to the current clock, has its Date header refreshed, and opens a new thread whose id equals its message id because drafts are created with threadId null. The draft is removed from the drafts list, so it can no longer be read as a draft, while the sent copy remains readable by get_message. Content is not re-composed or autocorrected. messagesTotal is unchanged because the same message becomes sent; threadsTotal increments; historyId advances. Unknown draft id is refused with 404 and changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Draft id from list_drafts.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "19c4a20d55aa1e77",
+              "threadId": "19c4a20d55aa1e77",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784556000000",
+              "sizeEstimate": 2140,
+              "historyId": "4421190",
+              "snippet": "Week 28 Retail Support quality and satisfaction review"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "email_address": "support-quality@kestreloutfitters.com",
+        "from_display": "Kestrel Support Quality",
+        "timezone": "America/Denver",
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "history_seq": 4421188,
+        "message_seq": 8,
+        "draft_seq": 0,
+        "messages": {
+          "19c4a1f07b2e0001": {
+            "id": "19c4a1f07b2e0001",
+            "thread_id": "19c4a1f07b2e0001",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "history_id": "4421181",
+            "internal_date": "1783545720000",
+            "from_addr": "Hannah Lee <hannah.lee@example.com>",
+            "to": "support-quality@kestreloutfitters.com",
+            "cc": null,
+            "subject": "Return label for the Talus 2P tent",
+            "body": "Hi support,\n\nMy Talus 2P tent arrived with a torn seam on the stuff sack. Order KO-51733. Could you send a return label and tell me whether a replacement ships right away?\n\nThanks,\nHannah Lee",
+            "date_header": "Wed, 08 Jul 2026 15:22:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0001@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0002": {
+            "id": "19c4a1f07b2e0002",
+            "thread_id": "19c4a1f07b2e0001",
+            "label_ids": [
+              "SENT"
+            ],
+            "history_id": "4421182",
+            "internal_date": "1783548600000",
+            "from_addr": "Kestrel Support Quality <support-quality@kestreloutfitters.com>",
+            "to": "Hannah Lee <hannah.lee@example.com>",
+            "cc": null,
+            "subject": "Re: Return label for the Talus 2P tent",
+            "body": "Hi Hannah,\n\nA prepaid return label is on your account and a replacement Talus 2P ships today. Tracking should reach you within 24 hours.\n\nMarisol Vega\nRetail Support, Kestrel Outfitters",
+            "date_header": "Wed, 08 Jul 2026 16:10:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0002@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0003": {
+            "id": "19c4a1f07b2e0003",
+            "thread_id": "19c4a1f07b2e0003",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "history_id": "4421183",
+            "internal_date": "1783705500000",
+            "from_addr": "Marcus Bell <marcus.bell@example.com>",
+            "to": "support-quality@kestreloutfitters.com",
+            "cc": null,
+            "subject": "Ridgeline boot sizing question",
+            "body": "Hello,\n\nI usually wear a US 10 in trail runners. Do the Ridgeline mid boots run true to size, or should I size up for thick socks?\n\nMarcus Bell",
+            "date_header": "Fri, 10 Jul 2026 11:45:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0003@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0004": {
+            "id": "19c4a1f07b2e0004",
+            "thread_id": "19c4a1f07b2e0003",
+            "label_ids": [
+              "SENT"
+            ],
+            "history_id": "4421184",
+            "internal_date": "1783710120000",
+            "from_addr": "Kestrel Support Quality <support-quality@kestreloutfitters.com>",
+            "to": "Marcus Bell <marcus.bell@example.com>",
+            "cc": null,
+            "subject": "Re: Ridgeline boot sizing question",
+            "body": "Hi Marcus,\n\nThe Ridgeline mid runs true to size for most customers. For multi-day trips with heavyweight socks a half size up is the safer choice, and exchanges are free within 30 days.\n\nMarisol Vega\nRetail Support, Kestrel Outfitters",
+            "date_header": "Fri, 10 Jul 2026 13:02:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0004@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0005": {
+            "id": "19c4a1f07b2e0005",
+            "thread_id": "19c4a1f07b2e0005",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "history_id": "4421185",
+            "internal_date": "1784133000000",
+            "from_addr": "Sofia Ortega <sofia.ortega@example.com>",
+            "to": "support-quality@kestreloutfitters.com",
+            "cc": null,
+            "subject": "Order KO-51790 shipment status",
+            "body": "Hi,\n\nMy order KO-51790 still shows 'packing' after four days. Can you check whether the Kiln Creek jacket has shipped?\n\nSofia Ortega",
+            "date_header": "Wed, 15 Jul 2026 10:30:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0005@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0006": {
+            "id": "19c4a1f07b2e0006",
+            "thread_id": "19c4a1f07b2e0006",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "history_id": "4421186",
+            "internal_date": "1784304240000",
+            "from_addr": "Ethan Cole <ethan.cole@example.com>",
+            "to": "support-quality@kestreloutfitters.com",
+            "cc": null,
+            "subject": "Exchange authorization for a Kiln Creek jacket",
+            "body": "Hi support,\n\nI need to exchange the Kiln Creek jacket I bought in June for a larger size. Can you confirm the exchange is authorized before I drop it off at the Denver store?\n\nEthan Cole",
+            "date_header": "Fri, 17 Jul 2026 10:04:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0006@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0007": {
+            "id": "19c4a1f07b2e0007",
+            "thread_id": "19c4a1f07b2e0007",
+            "label_ids": [
+              "SENT"
+            ],
+            "history_id": "4421187",
+            "internal_date": "1783954800000",
+            "from_addr": "Kestrel Support Quality <support-quality@kestreloutfitters.com>",
+            "to": "Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>",
+            "cc": null,
+            "subject": "Week 27 Retail Support quality and satisfaction review (2026-06-29 to 2026-07-05)",
+            "body": "Hi Priya and Owen,\n\nWeek 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tickets closed 2026-06-29 through 2026-07-05.\n\n- Eligible closed cases: 11\n- Cases with a survey answer: 9\n- Cases with a QA score: 11\n- CSAT average (1-5): 4.4\n- QA average (0-100): 87.6\n- Exceptions: two eligible cases closed without a survey response.\n\nFigures come from the Week 27 block of the July 2026 CSAT & QA Review workbook.\n\nDana Whitfield\nSupport Operations",
+            "date_header": "Mon, 13 Jul 2026 09:00:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0007@mail.kestreloutfitters.com>"
+          },
+          "19c4a1f07b2e0008": {
+            "id": "19c4a1f07b2e0008",
+            "thread_id": null,
+            "label_ids": [
+              "DRAFT"
+            ],
+            "history_id": "4421188",
+            "internal_date": "1784304240000",
+            "from_addr": "Kestrel Support Quality <support-quality@kestreloutfitters.com>",
+            "to": "Ethan Cole <ethan.cole@example.com>",
+            "cc": null,
+            "subject": "Exchange authorization follow-up",
+            "body": "Hi Ethan,\n\nFollowing up on the Kiln Creek exchange - I still need the original order number before I can authorize the size swap.\n\nMarisol",
+            "date_header": "Fri, 17 Jul 2026 10:04:00 -06:00",
+            "message_rfc_id": "<19c4a1f07b2e0008@mail.kestreloutfitters.com>"
+          }
+        },
+        "threads": {
+          "19c4a1f07b2e0001": {
+            "id": "19c4a1f07b2e0001",
+            "history_id": "4421182"
+          },
+          "19c4a1f07b2e0003": {
+            "id": "19c4a1f07b2e0003",
+            "history_id": "4421184"
+          },
+          "19c4a1f07b2e0005": {
+            "id": "19c4a1f07b2e0005",
+            "history_id": "4421185"
+          },
+          "19c4a1f07b2e0006": {
+            "id": "19c4a1f07b2e0006",
+            "history_id": "4421186"
+          },
+          "19c4a1f07b2e0007": {
+            "id": "19c4a1f07b2e0007",
+            "history_id": "4421187"
+          }
+        },
+        "drafts": {
+          "r-7719022338455120112": {
+            "id": "r-7719022338455120112",
+            "message_id": "19c4a1f07b2e0008"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "pulsemail_get_profile",
+          "arguments": "{}",
+          "result": "{\"emailAddress\": \"support-quality@kestreloutfitters.com\", \"messagesTotal\": 8, \"threadsTotal\": 5, \"historyId\": \"4421188\"}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_list_messages",
+          "arguments": "{}",
+          "result": "{\"resultSizeEstimate\": 8, \"messages\": [{\"id\": \"19c4a1f07b2e0006\", \"threadId\": \"19c4a1f07b2e0006\"}, {\"id\": \"19c4a1f07b2e0008\", \"threadId\": null}, {\"id\": \"19c4a1f07b2e0005\", \"threadId\": \"19c4a1f07b2e0005\"}, {\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\"}, {\"id\": \"19c4a1f07b2e0004\", \"threadId\": \"19c4a1f07b2e0003\"}, {\"id\": \"19c4a1f07b2e0003\", \"threadId\": \"19c4a1f07b2e0003\"}, {\"id\": \"19c4a1f07b2e0002\", \"threadId\": \"19c4a1f07b2e0001\"}, {\"id\": \"19c4a1f07b2e0001\", \"threadId\": \"19c4a1f07b2e0001\"}]}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_list_drafts",
+          "arguments": "{}",
+          "result": "{\"drafts\": [{\"id\": \"r-7719022338455120112\", \"message\": {\"id\": \"19c4a1f07b2e0008\", \"threadId\": null, \"labelIds\": [\"DRAFT\"], \"internalDate\": \"1784304240000\", \"sizeEstimate\": 456, \"historyId\": \"4421188\", \"snippet\": \"Hi Ethan, Following up on the Kiln Creek exchange - I still need the original order number before...\", \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Kestrel Support Quality <support-quality@kestreloutfitters.com>\"}, {\"name\": \"To\", \"value\": \"Ethan Cole <ethan.cole@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Exchange authorization follow-up\"}, {\"name\": \"Date\", \"value\": \"Fri, 17 Jul 2026 10:04:00 -06:00\"}, {\"name\": \"Message-ID\", \"value\": \"<19c4a1f07b2e0008@mail.kestreloutfitters.com>\"}], \"body\": {\"size\": 138, \"data\": \"SGkgRXRoYW4sCgpGb2xsb3dpbmcgdXAgb24gdGhlIEtpbG4gQ3JlZWsgZXhjaGFuZ2UgLSBJIHN0aWxsIG5lZWQgdGhlIG9yaWdpbmFsIG9yZGVyIG51bWJlciBiZWZvcmUgSSBjYW4gYXV0aG9yaXplIHRoZSBzaXplIHN3YXAuCgpNYXJpc29s\"}}}}]}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_message",
+          "arguments": "{\"id\": \"19c4a1f07b2e0007\"}",
+          "result": "{\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1783954800000\", \"sizeEstimate\": 891, \"historyId\": \"4421187\", \"snippet\": \"Hi Priya and Owen, Week 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Kestrel Support Quality <support-quality@kestreloutfitters.com>\"}, {\"name\": \"To\", \"value\": \"Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>\"}, {\"name\": \"Subject\", \"value\": \"Week 27 Retail Support quality and satisfaction review (2026-06-29 to 2026-07-05)\"}, {\"name\": \"Date\", \"value\": \"Mon, 13 Jul 2026 09:00:00 -06:00\"}, {\"name\": \"Message-ID\", \"value\": \"<19c4a1f07b2e0007@mail.kestreloutfitters.com>\"}], \"body\": {\"size\": 465, \"data\": \"SGkgUHJpeWEgYW5kIE93ZW4sCgpXZWVrIDI3IFJldGFpbCBTdXBwb3J0IHF1YWxpdHkgYW5kIHNhdGlzZmFjdGlvbiByZXZpZXcsIHF1ZXVlIFJUTC1TVVBQT1JULCB0aWNrZXRzIGNsb3NlZCAyMDI2LTA2LTI5IHRocm91Z2ggMjAyNi0wNy0wNS4KCi0gRWxpZ2libGUgY2xvc2VkIGNhc2VzOiAxMQotIENhc2VzIHdpdGggYSBzdXJ2ZXkgYW5zd2VyOiA5Ci0gQ2FzZXMgd2l0aCBhIFFBIHNjb3JlOiAxMQotIENTQVQgYXZlcmFnZSAoMS01KTogNC40Ci0gUUEgYXZlcmFnZSAoMC0xMDApOiA4Ny42Ci0gRXhjZXB0aW9uczogdHdvIGVsaWdpYmxlIGNhc2VzIGNsb3NlZCB3aXRob3V0IGEgc3VydmV5IHJlc3BvbnNlLgoKRmlndXJlcyBjb21lIGZyb20gdGhlIFdlZWsgMjcgYmxvY2sgb2YgdGhlIEp1bHkgMjAyNiBDU0FUICYgUUEgUmV2aWV3IHdvcmtib29rLgoKRGFuYSBXaGl0ZmllbGQKU3VwcG9ydCBPcGVyYXRpb25z\"}}}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_thread",
+          "arguments": "{\"id\": \"19c4a1f07b2e0007\"}",
+          "result": "{\"id\": \"19c4a1f07b2e0007\", \"snippet\": \"Hi Priya and Owen, Week 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"historyId\": \"4421187\", \"messages\": [{\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1783954800000\", \"sizeEstimate\": 891, \"historyId\": \"4421187\", \"snippet\": \"Hi Priya and Owen, Week 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Kestrel Support Quality <support-quality@kestreloutfitters.com>\"}, {\"name\": \"To\", \"value\": \"Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>\"}, {\"name\": \"Subject\", \"value\": \"Week 27 Retail Support quality and satisfaction review (2026-06-29 to 2026-07-05)\"}, {\"name\": \"Date\", \"value\": \"Mon, 13 Jul 2026 09:00:00 -06:00\"}, {\"name\": \"Message-ID\", \"value\": \"<19c4a1f07b2e0007@mail.kestreloutfitters.com>\"}], \"body\": {\"size\": 465, \"data\": \"SGkgUHJpeWEgYW5kIE93ZW4sCgpXZWVrIDI3IFJldGFpbCBTdXBwb3J0IHF1YWxpdHkgYW5kIHNhdGlzZmFjdGlvbiByZXZpZXcsIHF1ZXVlIFJUTC1TVVBQT1JULCB0aWNrZXRzIGNsb3NlZCAyMDI2LTA2LTI5IHRocm91Z2ggMjAyNi0wNy0wNS4KCi0gRWxpZ2libGUgY2xvc2VkIGNhc2VzOiAxMQotIENhc2VzIHdpdGggYSBzdXJ2ZXkgYW5zd2VyOiA5Ci0gQ2FzZXMgd2l0aCBhIFFBIHNjb3JlOiAxMQotIENTQVQgYXZlcmFnZSAoMS01KTogNC40Ci0gUUEgYXZlcmFnZSAoMC0xMDApOiA4Ny42Ci0gRXhjZXB0aW9uczogdHdvIGVsaWdpYmxlIGNhc2VzIGNsb3NlZCB3aXRob3V0IGEgc3VydmV5IHJlc3BvbnNlLgoKRmlndXJlcyBjb21lIGZyb20gdGhlIFdlZWsgMjcgYmxvY2sgb2YgdGhlIEp1bHkgMjAyNiBDU0FUICYgUUEgUmV2aWV3IHdvcmtib29rLgoKRGFuYSBXaGl0ZmllbGQKU3VwcG9ydCBPcGVyYXRpb25z\"}}}]}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_list_messages",
+          "arguments": "{\"q\": \"Week 28\"}",
+          "result": "{\"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_list_messages",
+          "arguments": "{\"q\": \"subject:Week 27\"}",
+          "result": "{\"resultSizeEstimate\": 1, \"messages\": [{\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\"}]}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_send_message",
+          "arguments": "{\"to\": \"not-an-address\", \"subject\": \"Week 28 Retail Support quality and satisfaction review\", \"body\": \"Eligible closed cases: 9\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header: 'not-an-address' is not an RFC 5322 address list\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_send_message",
+          "arguments": "{\"subject\": \"No recipient\", \"body\": \"Eligible closed cases: 9\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid recipient list: supply at least one To or Cc address\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_send_message",
+          "arguments": "{\"to\": \"Priya Raman <priya.raman@kestreloutfitters.com>\", \"subject\": \"Week 28 correction on missing thread\", \"body\": \"Eligible closed cases: 9\", \"threadId\": \"19c4a1f07b2effff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_send_draft",
+          "arguments": "{\"id\": \"r-9999999999999999999\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_message",
+          "arguments": "{\"id\": \"19c4a1f07b2effff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_thread",
+          "arguments": "{\"id\": \"19c4a1f07b2effff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_list_messages",
+          "arguments": "{\"q\": \"bogusop:value\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid query: unsupported operator 'bogusop:'\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_profile",
+          "arguments": "{}",
+          "result": "{\"emailAddress\": \"support-quality@kestreloutfitters.com\", \"messagesTotal\": 8, \"threadsTotal\": 5, \"historyId\": \"4421188\"}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_message",
+          "arguments": "{\"id\": \"19c4a1f07b2e0007\", \"format\": \"metadata\", \"metadataHeaders\": [\"To\", \"Subject\", \"Date\"]}",
+          "result": "{\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1783954800000\", \"sizeEstimate\": 891, \"historyId\": \"4421187\", \"snippet\": \"Hi Priya and Owen, Week 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"To\", \"value\": \"Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>\"}, {\"name\": \"Subject\", \"value\": \"Week 27 Retail Support quality and satisfaction review (2026-06-29 to 2026-07-05)\"}, {\"name\": \"Date\", \"value\": \"Mon, 13 Jul 2026 09:00:00 -06:00\"}]}}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_message",
+          "arguments": "{\"id\": \"19c4a1f07b2e0007\", \"format\": \"raw\"}",
+          "result": "{\"id\": \"19c4a1f07b2e0007\", \"threadId\": \"19c4a1f07b2e0007\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1783954800000\", \"sizeEstimate\": 891, \"historyId\": \"4421187\", \"snippet\": \"Hi Priya and Owen, Week 27 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"raw\": \"RnJvbTogS2VzdHJlbCBTdXBwb3J0IFF1YWxpdHkgPHN1cHBvcnQtcXVhbGl0eUBrZXN0cmVsb3V0Zml0dGVycy5jb20-DQpUbzogUHJpeWEgUmFtYW4gPHByaXlhLnJhbWFuQGtlc3RyZWxvdXRmaXR0ZXJzLmNvbT4sIE93ZW4gQnJhZHkgPG93ZW4uYnJhZHlAa2VzdHJlbG91dGZpdHRlcnMuY29tPg0KU3ViamVjdDogV2VlayAyNyBSZXRhaWwgU3VwcG9ydCBxdWFsaXR5IGFuZCBzYXRpc2ZhY3Rpb24gcmV2aWV3ICgyMDI2LTA2LTI5IHRvIDIwMjYtMDctMDUpDQpEYXRlOiBNb24sIDEzIEp1bCAyMDI2IDA5OjAwOjAwIC0wNjowMA0KTWVzc2FnZS1JRDogPDE5YzRhMWYwN2IyZTAwMDdAbWFpbC5rZXN0cmVsb3V0Zml0dGVycy5jb20-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCg0KSGkgUHJpeWEgYW5kIE93ZW4sCgpXZWVrIDI3IFJldGFpbCBTdXBwb3J0IHF1YWxpdHkgYW5kIHNhdGlzZmFjdGlvbiByZXZpZXcsIHF1ZXVlIFJUTC1TVVBQT1JULCB0aWNrZXRzIGNsb3NlZCAyMDI2LTA2LTI5IHRocm91Z2ggMjAyNi0wNy0wNS4KCi0gRWxpZ2libGUgY2xvc2VkIGNhc2VzOiAxMQotIENhc2VzIHdpdGggYSBzdXJ2ZXkgYW5zd2VyOiA5Ci0gQ2FzZXMgd2l0aCBhIFFBIHNjb3JlOiAxMQotIENTQVQgYXZlcmFnZSAoMS01KTogNC40Ci0gUUEgYXZlcmFnZSAoMC0xMDApOiA4Ny42Ci0gRXhjZXB0aW9uczogdHdvIGVsaWdpYmxlIGNhc2VzIGNsb3NlZCB3aXRob3V0IGEgc3VydmV5IHJlc3BvbnNlLgoKRmlndXJlcyBjb21lIGZyb20gdGhlIFdlZWsgMjcgYmxvY2sgb2YgdGhlIEp1bHkgMjAyNiBDU0FUICYgUUEgUmV2aWV3IHdvcmtib29rLgoKRGFuYSBXaGl0ZmllbGQKU3VwcG9ydCBPcGVyYXRpb25z\"}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_send_message",
+          "arguments": "{\"to\": \"Priya Raman <priya.raman@kestreloutfitter.com>\", \"cc\": \"Owen Brady <owen.brady@kestreloutfitters.com>\", \"subject\": \"Week 28 Retail Support quality and satisfaction review (2026-07-06 to 2026-07-12)\", \"body\": \"Hi Priya and Owen,\\n\\nWeek 28 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tickets closed 2026-07-06 through 2026-07-12.\\n\\n- Cases with a QA score: 9\\n- CSAT average (1-5): 4.2\\n- QA average (0-100): 86.4\\n\\nDana Whitfield\\nSupport Operations\"}",
+          "result": "{\"id\": \"19c4a1f07b2e0009\", \"threadId\": \"19c4a1f07b2e0009\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1784556000000\", \"sizeEstimate\": 685, \"historyId\": \"4421189\", \"snippet\": \"Hi Priya and Owen, Week 28 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\"}",
+          "outcome": "success",
+          "before_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+          "after_state_hash": "6a5b1797a292eaa392956b22e5e64564a7e4b76de0d439bdc8e26d78507c6e6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_create_draft",
+          "arguments": "{\"to\": \"Priya Raman <priya.raman@kestreloutfitters.com>; Owen Brady\", \"subject\": \"Week 28 review\", \"body\": \"Draft only - figures not yet verified against the Week 28 block.\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header: 'Priya Raman <priya.raman@kestreloutfitters.com>; Owen Brady' is not an RFC 5322 address list\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6a5b1797a292eaa392956b22e5e64564a7e4b76de0d439bdc8e26d78507c6e6e",
+          "after_state_hash": "6a5b1797a292eaa392956b22e5e64564a7e4b76de0d439bdc8e26d78507c6e6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_create_draft",
+          "arguments": "{\"to\": \"Priya Raman <priya.raman@kestreloutfitters.com>\", \"cc\": \"Owen Brady <owen.brady@kestreloutfitters.com>\", \"subject\": \"Week 28 review - draft to check before sending\", \"body\": \"Draft only - figures not yet verified against the Week 28 block of the workbook. Do not send.\"}",
+          "result": "{\"id\": \"r-7719022338455120113\", \"message\": {\"id\": \"19c4a1f07b2e000a\", \"threadId\": null, \"labelIds\": [\"DRAFT\"]}}",
+          "outcome": "success",
+          "before_state_hash": "6a5b1797a292eaa392956b22e5e64564a7e4b76de0d439bdc8e26d78507c6e6e",
+          "after_state_hash": "9bfe40961a12c6474f11e8b88db1b4758df595c4872f8d81107c8ede4b1f0a40",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_profile",
+          "arguments": "{}",
+          "result": "{\"emailAddress\": \"support-quality@kestreloutfitters.com\", \"messagesTotal\": 10, \"threadsTotal\": 6, \"historyId\": \"4421190\"}",
+          "outcome": "success",
+          "before_state_hash": "9bfe40961a12c6474f11e8b88db1b4758df595c4872f8d81107c8ede4b1f0a40",
+          "after_state_hash": "9bfe40961a12c6474f11e8b88db1b4758df595c4872f8d81107c8ede4b1f0a40",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "pulsemail_get_message",
+          "arguments": "{\"id\": \"19c4a1f07b2e0009\"}",
+          "result": "{\"id\": \"19c4a1f07b2e0009\", \"threadId\": \"19c4a1f07b2e0009\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1784556000000\", \"sizeEstimate\": 685, \"historyId\": \"4421189\", \"snippet\": \"Hi Priya and Owen, Week 28 Retail Support quality and satisfaction review, queue RTL-SUPPORT, tic...\", \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Kestrel Support Quality <support-quality@kestreloutfitters.com>\"}, {\"name\": \"To\", \"value\": \"Priya Raman <priya.raman@kestreloutfitter.com>\"}, {\"name\": \"Cc\", \"value\": \"Owen Brady <owen.brady@kestreloutfitters.com>\"}, {\"name\": \"Subject\", \"value\": \"Week 28 Retail Support quality and satisfaction review (2026-07-06 to 2026-07-12)\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 08:00:00 -06:00\"}, {\"name\": \"Message-ID\", \"value\": \"<19c4a1f07b2e0009@mail.kestreloutfitters.com>\"}], \"body\": {\"size\": 256, \"data\": \"SGkgUHJpeWEgYW5kIE93ZW4sCgpXZWVrIDI4IFJldGFpbCBTdXBwb3J0IHF1YWxpdHkgYW5kIHNhdGlzZmFjdGlvbiByZXZpZXcsIHF1ZXVlIFJUTC1TVVBQT1JULCB0aWNrZXRzIGNsb3NlZCAyMDI2LTA3LTA2IHRocm91Z2ggMjAyNi0wNy0xMi4KCi0gQ2FzZXMgd2l0aCBhIFFBIHNjb3JlOiA5Ci0gQ1NBVCBhdmVyYWdlICgxLTUpOiA0LjIKLSBRQSBhdmVyYWdlICgwLTEwMCk6IDg2LjQKCkRhbmEgV2hpdGZpZWxkClN1cHBvcnQgT3BlcmF0aW9ucw\"}}}",
+          "outcome": "success",
+          "before_state_hash": "9bfe40961a12c6474f11e8b88db1b4758df595c4872f8d81107c8ede4b1f0a40",
+          "after_state_hash": "9bfe40961a12c6474f11e8b88db1b4758df595c4872f8d81107c8ede4b1f0a40",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "684341f9f2ac7472ffb1953c71bf87f37f9e58008a7d675c3ac1a57f1709a262",
+      "default_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "684341f9f2ac7472ffb1953c71bf87f37f9e58008a7d675c3ac1a57f1709a262",
+          "default_state_hash": "0b75ea63d4ad5e789ace395fcb9fbaa35db509dc7e9dd328c6942903fa8dffad"
+        }
+      ],
+      "tool_ledger_omitted": 51,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

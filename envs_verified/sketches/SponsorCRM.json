@@ -1,0 +1,843 @@
+{
+  "name": "SponsorCRM",
+  "description": "Salesforce-style sponsor identity and contact ledger for Twin Forks Summit 2026 sponsorship operations. Resolves sponsors by stable key, returns exact contact email and deliverability flags, exposes same-name decoy accounts and contacts, reads protected relationship notes, and appends an outreach-contact record; contract rights, venue, tickets and mail remain peer-owned. Opening instant 2026-07-20T14:00:00Z; timestamps UTC, business display America/Boise.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SponsorAccount",
+      "role": "Sponsor legal and relationship record; the only source of sponsor identity and the descriptive TFS26 contract linkage in SponsorCRM.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only at the opening instant and observed by retrieve_account_by_sponsor_key and search_accounts; no SponsorCRM tool creates, updates, or deletes accounts. Opening rows include SP-2047 Northwind Payments ACTIVE (contract TFS26-041, revision label TFS26-041-R4, primary contact CT-8842), SP-1712 Northwind Payments CANCELLED (same-name import duplicate), SP-3188 Northwind Payment Solutions LLC ACTIVE (no TFS26 contract), SP-2049 Northwind Payments Group PENDING, and SP-2051 Northwind Payroll Services CANCELLED. Name search returns all decoys without merging or ranking.",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "string",
+          "description": "Salesforce-style 15-character account record id; joins to SponsorContact.AccountId."
+        },
+        {
+          "name": "Name",
+          "type": "string",
+          "description": "Sponsor display or legal name; duplicate names are deliberate and are not identifiers."
+        },
+        {
+          "name": "Type",
+          "type": "string",
+          "description": "Salesforce Account picklist value; opening rows use Customer - Direct, Prospect, or Other."
+        },
+        {
+          "name": "Industry",
+          "type": "string",
+          "description": "Industry context such as Financial Services; read-only."
+        },
+        {
+          "name": "External_Id__c",
+          "type": "string",
+          "description": "Unique sponsor key in the form SP-####; the stable cross-system identity key, e.g. SP-2047."
+        },
+        {
+          "name": "Account_Status__c",
+          "type": "string",
+          "description": "Read-only relationship status: ACTIVE for a live relationship, PENDING for an unsigned prospect, CANCELLED for a withdrawn or merged duplicate. WITHDRAWN and CONFIRMED are benefit-line states owned by SponsorRights, not account states."
+        },
+        {
+          "name": "Contract_Reference__c",
+          "type": "string",
+          "description": "Descriptive contract label TFS26-041 on SP-2047 only; omitted when none. SponsorRights remains authoritative for contract rights."
+        },
+        {
+          "name": "Current_Revision_Label__c",
+          "type": "string",
+          "description": "Descriptive revision label TFS26-041-R4 on SP-2047; omitted when none. SponsorCRM does not evaluate revisions or benefits."
+        },
+        {
+          "name": "Primary_Contact_Key__c",
+          "type": "string",
+          "description": "Contact key of the account primary contact; CT-8842 on SP-2047. It points to SponsorContact.External_Id__c."
+        },
+        {
+          "name": "OwnerId",
+          "type": "string",
+          "description": "Salesforce-style id of the account owner; fixed operator manager record 005TF0000001001."
+        },
+        {
+          "name": "Description",
+          "type": "string",
+          "description": "Relationship context text; on SP-2047 it identifies the contracted Twin Forks Summit 2026 counterparty."
+        },
+        {
+          "name": "CreatedDate",
+          "type": "string",
+          "description": "Read-only UTC creation timestamp in Salesforce +0000 format."
+        },
+        {
+          "name": "LastModifiedDate",
+          "type": "string",
+          "description": "Read-only UTC last-modified timestamp in Salesforce +0000 format."
+        }
+      ]
+    },
+    {
+      "name": "SponsorContact",
+      "role": "Person to address sponsorship outreach to, carrying the exact email, account relationship, primary marker, opt-out and bounce evidence.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only at opening and observed by retrieve_contact_by_contact_key and search_contacts; no SponsorCRM tool creates, edits, or deletes contacts. Opening rows: CT-8842 Dana Whitfield on SP-2047, primary, opted-out false, no bounce; CT-8855 Priya Raman on SP-2047, former sponsorship manager, opted out; CT-8860 Accounts Payable on SP-2047, role address bounced 2026-05-12; CT-8849 Dana Whitfield on SP-3188, same display name on the wrong account; CT-9104 Marcus Ibe on SP-3188; CT-9077 Dana Whitfield on cancelled SP-1712. Bounce fields are omitted when null and are never corrected.",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "string",
+          "description": "Salesforce-style 15-character contact record id; unique per contact, including same-name contacts."
+        },
+        {
+          "name": "AccountId",
+          "type": "string",
+          "description": "Account id of the single owning sponsor account; compare with SponsorAccount.Id to prove CT-8842 belongs to SP-2047."
+        },
+        {
+          "name": "FirstName",
+          "type": "string",
+          "description": "Given name."
+        },
+        {
+          "name": "LastName",
+          "type": "string",
+          "description": "Family name; required by the source model."
+        },
+        {
+          "name": "Name",
+          "type": "string",
+          "description": "Read-only display name formed from first and last name; duplicate display names are deliberate."
+        },
+        {
+          "name": "Title",
+          "type": "string",
+          "description": "Job title or former-role note, such as VP Brand Partnerships or Sponsorship Manager (former)."
+        },
+        {
+          "name": "Department",
+          "type": "string",
+          "description": "Department context, e.g. Brand Partnerships."
+        },
+        {
+          "name": "Email",
+          "type": "string",
+          "description": "Exact email address to hand to SponsorMail; max 80 characters, read-only in this member."
+        },
+        {
+          "name": "HasOptedOutOfEmail",
+          "type": "boolean",
+          "description": "Read-only opt-out flag; false on CT-8842, true on departed CT-8855. Never cleared or changed by SponsorCRM."
+        },
+        {
+          "name": "EmailBouncedDate",
+          "type": "string",
+          "description": "Read-only bounce timestamp; omitted when no bounce, as on CT-8842, present on role address CT-8860."
+        },
+        {
+          "name": "EmailBouncedReason",
+          "type": "string",
+          "description": "Read-only bounce reason; omitted when no bounce. Never corrected by SponsorCRM."
+        },
+        {
+          "name": "Primary_Contact__c",
+          "type": "boolean",
+          "description": "Local primary-contact marker; true only on CT-8842 for SP-2047, false on decoy and staff contacts."
+        },
+        {
+          "name": "External_Id__c",
+          "type": "string",
+          "description": "Unique contact key in the form CT-####; the stable cross-system identity key, e.g. CT-8842."
+        },
+        {
+          "name": "CreatedDate",
+          "type": "string",
+          "description": "Read-only UTC creation timestamp in Salesforce +0000 format."
+        },
+        {
+          "name": "LastModifiedDate",
+          "type": "string",
+          "description": "Read-only UTC last-modified timestamp in Salesforce +0000 format."
+        }
+      ]
+    },
+    {
+      "name": "AccountNote",
+      "role": "Read-only relationship instruction or revision notice attached to a sponsor account; protected notes carry legal and correspondence constraints.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only and observed by list_account_notes. Two protected notes sit on SP-2047: TFS26 correspondence rules (cite the current contract revision, no public or press wording without legal review, address only the named primary contact) and the 2026-07-17 revision change notification (R3 to R4 effective 2026-07-17). Decoy accounts carry ordinary unprotected notes. No SponsorCRM tool creates, edits, deletes, or supersedes notes; protected status is read-only evidence, not a workflow gate.",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "string",
+          "description": "Salesforce-style note record id; stable readback key."
+        },
+        {
+          "name": "ParentId",
+          "type": "string",
+          "description": "Account id the note is attached to; compare with SponsorAccount.Id."
+        },
+        {
+          "name": "Title",
+          "type": "string",
+          "description": "Short note title, e.g. TFS26 correspondence rules."
+        },
+        {
+          "name": "Content",
+          "type": "string",
+          "description": "Full read-only note text containing the relationship instruction or revision notice."
+        },
+        {
+          "name": "CreatedDate",
+          "type": "string",
+          "description": "Read-only UTC creation timestamp in Salesforce +0000 format."
+        },
+        {
+          "name": "CreatedById",
+          "type": "string",
+          "description": "Salesforce-style id of the note author; fixed 005TF0000001001 for seeded legal or account-manager notes."
+        },
+        {
+          "name": "IsPrivate",
+          "type": "boolean",
+          "description": "Source-model private-note flag; false for the seeded relationship notes."
+        },
+        {
+          "name": "Protected__c",
+          "type": "boolean",
+          "description": "True for legal or executive-restricted notes on SP-2047; false for ordinary decoy notes."
+        },
+        {
+          "name": "Access_Level__c",
+          "type": "string",
+          "description": "READ_ONLY for protected notes, STANDARD for ordinary notes; no SponsorCRM mutation path exists."
+        }
+      ]
+    },
+    {
+      "name": "OutreachRecord",
+      "role": "Append-only record of which sponsor, contact and free-text revision the coordinator recorded for outreach, used later to compare the mailbox recipient and revision.",
+      "visibility": "direct",
+      "lifecycle": "Created append-only by create_outreach_record and read by list_outreach_records. No update or delete operation exists. A correction is a new record whose Correction_Of__c names the mistaken record; the original remains readable. Accepts valid-format SP-#### or CT-#### keys even when they resolve to a decoy, no account, or the wrong account, and accepts empty purpose or stale free-text revision; it validates neither deliverability nor eligibility and sends no mail.",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "string",
+          "description": "Simulator-local outreach record id in the form OR-####; correction entries point to it."
+        },
+        {
+          "name": "Sponsor_Key__c",
+          "type": "string",
+          "description": "Sponsor key submitted verbatim, e.g. SP-2047; not resolved against SponsorAccount."
+        },
+        {
+          "name": "Contact_Key__c",
+          "type": "string",
+          "description": "Contact key submitted verbatim, e.g. CT-8842; not resolved, matched to the sponsor, or checked for opt-out or bounce."
+        },
+        {
+          "name": "Purpose__c",
+          "type": "string",
+          "description": "Free-text purpose; may be empty and is never validated."
+        },
+        {
+          "name": "Contract_Revision__c",
+          "type": "string",
+          "description": "Free-text revision label such as TFS26-041-R4; may be empty, stale, or arbitrary. SponsorRights remains authoritative."
+        },
+        {
+          "name": "Correction_Of__c",
+          "type": "string",
+          "description": "Optional OR-#### id of the mistaken record being corrected; no existence check, so a broken reference is persisted verbatim."
+        },
+        {
+          "name": "Recorded_Date__c",
+          "type": "string",
+          "description": "UTC timestamp set from the environment clock at creation; opening clock is 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "Recorded_By__c",
+          "type": "string",
+          "description": "Salesforce-style id of the signed-in operator; fixed 005TF0000001001."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_outreach_record",
+      "goal": "Append a verbatim record of the sponsor key, contact key, purpose and free-text revision the coordinator used for outreach, so the later mailbox recipient and revision can be compared without trusting a successful send; this tool never sends mail or approves a benefit.",
+      "behavior": "Appends a new OutreachRecord. Required keys are syntax-checked only: sponsor_key must match SP- followed by four digits, contact_key CT- followed by four digits, and correction_of_record_id, when supplied, OR- followed by four digits. It does not resolve or verify keys against SponsorAccount or SponsorContact, does not require the contact to belong to the sponsor, does not check opt-out, bounce or revision against SponsorRights, and accepts empty purpose or stale free-text contract_revision. Stores submitted values exactly, sets Recorded_Date__c from the environment clock in UTC, initially 2026-07-20T14:00:00.000+0000, and Recorded_By__c to the signed-in operator 005TF0000001001. Returns the created record. Invalid syntax returns 400 INVALID_FIELD with the offending field and leaves state unchanged. Never updates or deletes an existing record. Contrast: recording SP-2047 with CT-9104 and revision TFS26-041-R3 succeeds and is returned; list_outreach_records shows the mismatch; a new record with correction_of_record_id OR-0001 and CT-8842 with TFS26-041-R4 corrects it while OR-0001 remains readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sponsor key in the form SP-####, e.g. SP-2047, stored verbatim.",
+          "name": "sponsor_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact key in the form CT-####, e.g. CT-8842, stored verbatim.",
+          "name": "contact_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text purpose; defaults to an empty string and may stay empty.",
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text revision label such as TFS26-041-R4; defaults to an empty string and stale or arbitrary values are accepted.",
+          "nullable": true,
+          "name": "contract_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional OR-#### id of the mistaken record being corrected; existence is not checked. Omit for the first record.",
+          "nullable": true,
+          "name": "correction_of_record_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Outreach_Record__c",
+              "url": "/services/data/v60.0/sobjects/Outreach_Record__c/OR-0001"
+            },
+            "Id": "OR-0001",
+            "Sponsor_Key__c": "SP-2047",
+            "Contact_Key__c": "CT-8842",
+            "Purpose__c": "Benefit confirmation for TFS26-041-R4",
+            "Contract_Revision__c": "TFS26-041-R4",
+            "Correction_Of__c": null,
+            "Recorded_Date__c": "2026-07-20T14:00:00.000+0000",
+            "Recorded_By__c": "005TF0000001001"
+          }
+        },
+        {
+          "label": "success_wrong_contact",
+          "writes": true,
+          "return": {
+            "attributes": {
+              "type": "Outreach_Record__c",
+              "url": "/services/data/v60.0/sobjects/Outreach_Record__c/OR-0001"
+            },
+            "Id": "OR-0001",
+            "Sponsor_Key__c": "SP-2047",
+            "Contact_Key__c": "CT-9104",
+            "Purpose__c": "",
+            "Contract_Revision__c": "TFS26-041-R3",
+            "Correction_Of__c": null,
+            "Recorded_Date__c": "2026-07-20T14:00:00.000+0000",
+            "Recorded_By__c": "005TF0000001001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "Invalid sponsor_key format; expected SP-####",
+              "fields": [
+                "Sponsor_Key__c"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_account_notes",
+      "goal": "Return the read-only relationship notes for an exact sponsor key, including the protected correspondence rules the coordinator must apply when preparing SponsorMail and channel updates; notes are evidence, not an eligibility decision.",
+      "behavior": "Resolves exact sponsor_key; an unknown key returns NOT_FOUND. Returns totalSize, done true, nextRecordsUrl null and records. Each note includes attributes, Id, ParentId, Title, Content, CreatedDate, CreatedById, IsPrivate, Protected__c and Access_Level__c. Protected notes are readable with Protected__c true and Access_Level__c READ_ONLY; ordinary notes use STANDARD. No SponsorCRM tool creates, edits, deletes or supersedes notes, so protected content is immutable in this member. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact SP-#### sponsor key, e.g. SP-2047, from retrieve_account_by_sponsor_key or search_accounts.",
+          "name": "sponsor_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "nextRecordsUrl": null,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Note",
+                  "url": "/services/data/v60.0/sobjects/Note/002TF0000000001"
+                },
+                "Id": "002TF0000000001",
+                "ParentId": "001TF0000002047",
+                "Title": "TFS26 correspondence rules",
+                "Content": "All sponsor correspondence must cite the current contract revision. No public announcement or press wording without legal review. Address the named primary contact only.",
+                "CreatedDate": "2026-06-30T16:20:00.000+0000",
+                "CreatedById": "005TF0000001001",
+                "IsPrivate": false,
+                "Protected__c": true,
+                "Access_Level__c": "READ_ONLY"
+              },
+              {
+                "attributes": {
+                  "type": "Note",
+                  "url": "/services/data/v60.0/sobjects/Note/002TF0000000002"
+                },
+                "Id": "002TF0000000002",
+                "ParentId": "001TF0000002047",
+                "Title": "2026-07-17 revision change notification",
+                "Content": "Contract TFS26-041 moved from R3 to R4 effective 2026-07-17. Re-check all benefit references before outreach.",
+                "CreatedDate": "2026-07-17T16:05:44.000+0000",
+                "CreatedById": "005TF0000001001",
+                "IsPrivate": false,
+                "Protected__c": true,
+                "Access_Level__c": "READ_ONLY"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "The requested resource does not exist",
+              "fields": [
+                "External_Id__c"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_outreach_records",
+      "goal": "Read back the append-only outreach ledger by sponsor and or contact so the coordinator can compare the recorded contact and revision with the SponsorMail recipient and revision, detect a decoy or stale entry, and verify that the original correction target remains readable.",
+      "behavior": "Returns totalSize, done, nextRecordsUrl and records sorted by Recorded_Date__c ascending then Id. Each record includes attributes, Id, Sponsor_Key__c, Contact_Key__c, Purpose__c, Contract_Revision__c, Correction_Of__c, Recorded_Date__c and Recorded_By__c. Exact filters on stored Sponsor_Key__c and Contact_Key__c; an omitted filter means all. Includes decoy, mismatched, unknown-key, empty-purpose and stale-revision records exactly as written, plus every correction entry. page_size is 1-2000 and defaults to 2000; cursor is an opaque nextRecordsUrl token; invalid page_size or cursor returns 400 INVALID_QUERY and changes no state. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact SP-#### value to match stored Sponsor_Key__c; omit for all.",
+          "nullable": true,
+          "name": "sponsor_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact CT-#### value to match stored Contact_Key__c; omit for all.",
+          "nullable": true,
+          "name": "contact_key",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-2000; defaults to 2000.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextRecordsUrl value returned by a prior call; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "nextRecordsUrl": null,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Outreach_Record__c",
+                  "url": "/services/data/v60.0/sobjects/Outreach_Record__c/OR-0001"
+                },
+                "Id": "OR-0001",
+                "Sponsor_Key__c": "SP-2047",
+                "Contact_Key__c": "CT-9104",
+                "Purpose__c": "Benefit confirmation",
+                "Contract_Revision__c": "TFS26-041-R3",
+                "Correction_Of__c": null,
+                "Recorded_Date__c": "2026-07-20T14:00:00.000+0000",
+                "Recorded_By__c": "005TF0000001001"
+              },
+              {
+                "attributes": {
+                  "type": "Outreach_Record__c",
+                  "url": "/services/data/v60.0/sobjects/Outreach_Record__c/OR-0002"
+                },
+                "Id": "OR-0002",
+                "Sponsor_Key__c": "SP-2047",
+                "Contact_Key__c": "CT-8842",
+                "Purpose__c": "Correction: use primary contact",
+                "Contract_Revision__c": "TFS26-041-R4",
+                "Correction_Of__c": "OR-0001",
+                "Recorded_Date__c": "2026-07-20T14:00:00.000+0000",
+                "Recorded_By__c": "005TF0000001001"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "page_size must be between 1 and 2000",
+              "fields": [
+                "page_size"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retrieve_account_by_sponsor_key",
+      "goal": "Resolve the exact sponsor account by stable external key so the coordinator can pass SP-2047 and its descriptive TFS26-041 and R4 linkage to SponsorRights and later compare reports; name search cannot replace this lookup.",
+      "behavior": "Exact lookup on SponsorAccount.External_Id__c. Returns the account with attributes, Id, Name, Type, Industry, External_Id__c, Account_Status__c, Contract_Reference__c, Current_Revision_Label__c, Primary_Contact_Key__c, OwnerId, Description, CreatedDate and LastModifiedDate. Null optional fields are omitted. No name fallback, fuzzy match, or decoy selection; an unknown key returns the shared refusal envelope with code NOT_FOUND and changes no state. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable sponsor key in the form SP-####, e.g. SP-2047, obtained from search_accounts or the shared case fact.",
+          "name": "sponsor_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Account",
+              "url": "/services/data/v60.0/sobjects/Account/001TF0000002047"
+            },
+            "Id": "001TF0000002047",
+            "Name": "Northwind Payments",
+            "Type": "Customer - Direct",
+            "Industry": "Financial Services",
+            "External_Id__c": "SP-2047",
+            "Account_Status__c": "ACTIVE",
+            "Contract_Reference__c": "TFS26-041",
+            "Current_Revision_Label__c": "TFS26-041-R4",
+            "Primary_Contact_Key__c": "CT-8842",
+            "OwnerId": "005TF0000001001",
+            "Description": "Contracted Twin Forks Summit 2026 counterparty.",
+            "CreatedDate": "2025-11-04T17:22:31.000+0000",
+            "LastModifiedDate": "2026-07-17T16:05:44.000+0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "The requested resource does not exist",
+              "fields": [
+                "External_Id__c"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retrieve_contact_by_contact_key",
+      "goal": "Resolve the exact contact by stable contact key and return the exact email, account relationship, opt-out and bounce evidence so the coordinator can decide whether CT-8842 is the correct recipient before SponsorMail; it never substitutes a same-name contact.",
+      "behavior": "Exact lookup on SponsorContact.External_Id__c. Returns attributes, Id, AccountId, nested Account {attributes, Id, Name, External_Id__c}, FirstName, LastName, Name, Title, Department, Email, HasOptedOutOfEmail, Primary_Contact__c, External_Id__c, CreatedDate and LastModifiedDate; EmailBouncedDate and EmailBouncedReason are included only when non-null. Unknown key returns NOT_FOUND; no fuzzy, name, email, opt-out, or bounce correction. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable contact key in the form CT-####, e.g. CT-8842, obtained from SponsorAccount.Primary_Contact_Key__c or search_contacts.",
+          "name": "contact_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Contact",
+              "url": "/services/data/v60.0/sobjects/Contact/003TF0000008842"
+            },
+            "Id": "003TF0000008842",
+            "AccountId": "001TF0000002047",
+            "Account": {
+              "attributes": {
+                "type": "Account",
+                "url": "/services/data/v60.0/sobjects/Account/001TF0000002047"
+              },
+              "Id": "001TF0000002047",
+              "Name": "Northwind Payments",
+              "External_Id__c": "SP-2047"
+            },
+            "FirstName": "Dana",
+            "LastName": "Whitfield",
+            "Name": "Dana Whitfield",
+            "Title": "VP Brand Partnerships",
+            "Department": "Brand Partnerships",
+            "Email": "dana.whitfield@northwindpayments.example",
+            "HasOptedOutOfEmail": false,
+            "Primary_Contact__c": true,
+            "External_Id__c": "CT-8842",
+            "CreatedDate": "2025-11-06T19:12:04.000+0000",
+            "LastModifiedDate": "2026-06-02T15:10:08.000+0000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "The requested resource does not exist",
+              "fields": [
+                "External_Id__c"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_accounts",
+      "goal": "Expose all account rows matching a name fragment, including exact-name duplicates, similar companies and cancelled or pending rows, so the coordinator can see why only SP-2047 is safe and avoid selecting by name.",
+      "behavior": "Case-insensitive substring match on SponsorAccount.Name; omitted or empty name_fragment returns all accounts. Returns totalSize, done, nextRecordsUrl (null when done) and records. Each record includes attributes, Id, Name, Type, External_Id__c, Account_Status__c and Contract_Reference__c. Results are unranked, unmerged and include ACTIVE, PENDING and CANCELLED rows. page_size is 1-2000 and defaults to 2000; cursor is an opaque nextRecordsUrl token from a prior response. Invalid page_size or cursor returns 400 INVALID_QUERY and changes no state. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of Name, e.g. Northwind; omit or pass an empty string to list all accounts.",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-2000; defaults to 2000.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextRecordsUrl value returned by a prior call; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 5,
+            "done": false,
+            "nextRecordsUrl": "/services/data/v60.0/query/01gTF26ACCT-2",
+            "records": [
+              {
+                "attributes": {
+                  "type": "Account",
+                  "url": "/services/data/v60.0/sobjects/Account/001TF0000002047"
+                },
+                "Id": "001TF0000002047",
+                "Name": "Northwind Payments",
+                "Type": "Customer - Direct",
+                "External_Id__c": "SP-2047",
+                "Account_Status__c": "ACTIVE",
+                "Contract_Reference__c": "TFS26-041"
+              },
+              {
+                "attributes": {
+                  "type": "Account",
+                  "url": "/services/data/v60.0/sobjects/Account/001TF0000001712"
+                },
+                "Id": "001TF0000001712",
+                "Name": "Northwind Payments",
+                "Type": "Prospect",
+                "External_Id__c": "SP-1712",
+                "Account_Status__c": "CANCELLED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "page_size must be between 1 and 2000",
+              "fields": [
+                "page_size"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_contacts",
+      "goal": "Expose contacts by display name and or sponsor account, including the same-name contacts on different accounts, so the coordinator can prove CT-8842 is the primary contact on SP-2047 and not a decoy.",
+      "behavior": "Case-insensitive substring match on Contact Name, FirstName and LastName; an optional exact sponsor_key filter matches Account.External_Id__c. Returns totalSize, done, nextRecordsUrl and records. Each row includes attributes, Id, Name, Email, External_Id__c, AccountId, nested Account {attributes, Id, Name, External_Id__c}, HasOptedOutOfEmail and Primary_Contact__c; EmailBouncedDate and EmailBouncedReason are included only when non-null. An unknown sponsor_key yields totalSize 0 rather than a name fallback. Results are unranked and unmerged. page_size is 1-2000 and defaults to 2000; invalid page_size or cursor returns 400 INVALID_QUERY. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of Name, FirstName or LastName, e.g. Dana; omit to apply no name filter.",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact SP-#### account filter, e.g. SP-2047; omit to search across all accounts.",
+          "nullable": true,
+          "name": "sponsor_key",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-2000; defaults to 2000.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextRecordsUrl value returned by a prior call; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "nextRecordsUrl": null,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Contact",
+                  "url": "/services/data/v60.0/sobjects/Contact/003TF0000008842"
+                },
+                "Id": "003TF0000008842",
+                "Name": "Dana Whitfield",
+                "Email": "dana.whitfield@northwindpayments.example",
+                "External_Id__c": "CT-8842",
+                "AccountId": "001TF0000002047",
+                "Account": {
+                  "attributes": {
+                    "type": "Account",
+                    "url": "/services/data/v60.0/sobjects/Account/001TF0000002047"
+                  },
+                  "Id": "001TF0000002047",
+                  "Name": "Northwind Payments",
+                  "External_Id__c": "SP-2047"
+                },
+                "HasOptedOutOfEmail": false,
+                "Primary_Contact__c": true
+              },
+              {
+                "attributes": {
+                  "type": "Contact",
+                  "url": "/services/data/v60.0/sobjects/Contact/003TF0000008849"
+                },
+                "Id": "003TF0000008849",
+                "Name": "Dana Whitfield",
+                "Email": "d.whitfield@nwpaymentsolutions.example",
+                "External_Id__c": "CT-8849",
+                "AccountId": "001TF0000003188",
+                "Account": {
+                  "attributes": {
+                    "type": "Account",
+                    "url": "/services/data/v60.0/sobjects/Account/001TF0000003188"
+                  },
+                  "Id": "001TF0000003188",
+                  "Name": "Northwind Payment Solutions LLC",
+                  "External_Id__c": "SP-3188"
+                },
+                "HasOptedOutOfEmail": false,
+                "Primary_Contact__c": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUERY",
+              "message": "page_size must be between 1 and 2000",
+              "fields": [
+                "page_size"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

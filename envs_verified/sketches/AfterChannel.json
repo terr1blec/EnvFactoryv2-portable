@@ -1,0 +1,524 @@
+{
+  "name": "AfterChannel",
+  "description": "Staff-only Slack-style workspace for Pine & Parcel's post-sale resolutions desk lead: discover and inspect internal service channels, post free-text case handoffs verbatim, and read them back with exact text, author and timestamp.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workspace",
+      "role": "The single Slack-style tenant that owns every channel and staff user in AfterChannel; it supplies the team identity stamped on user records and the host used in message permalinks.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed fixture. Never created, renamed or changed by any tool; observed through the team_id on a users.info result and the domain embedded in a chat.getPermalink URL.",
+      "fields": [
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Tenant id 'T0PINEPARCEL', returned on every user record."
+        },
+        {
+          "name": "domain",
+          "type": "string",
+          "description": "Workspace host prefix 'pineandparcel', used as pineandparcel.slack.com in chat.getPermalink URLs."
+        }
+      ]
+    },
+    {
+      "name": "Channel",
+      "role": "A staff-only or public workspace channel. #after-sales-resolutions (C0AFTRSLS) is the target that receives the free-text closure handoff; #payout-run, #cs-desk and the archived #returns-legacy are untouched distractors.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with four channels: C0AFTRSLS after-sales-resolutions (private, member, purpose 'Post-sale case handoffs to the payout team'), C0PAYOUT1 payout-run (private, member), C0CSDESK01 cs-desk (public, member) and C0LEGACY01 returns-legacy (public, archived, desk lead not a member). Read through list_channels and get_channel_info; post_message appends a message and advances latest. No tool creates, archives, joins or leaves a channel, so is_archived and is_member only ever hold their seeded values.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "'C'-prefixed channel id such as C0AFTRSLS; the channel argument of every other tool."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Channel name without '#', e.g. after-sales-resolutions, payout-run, cs-desk, returns-legacy."
+        },
+        {
+          "name": "name_normalized",
+          "type": "string",
+          "description": "Normalized name used for matching; identical to name in this workspace."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "True for every channel in this workspace."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "True for the two staff-only channels (after-sales-resolutions, payout-run); staff-only is expressed as private."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "True only for the seeded returns-legacy channel; posting or reading its history is refused."
+        },
+        {
+          "name": "is_member",
+          "type": "boolean",
+          "description": "Whether the signed-in desk lead belongs to the channel; true for all except returns-legacy, where false drives not_in_channel."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix seconds the channel was created; fixture 1783000000 for the three staff channels."
+        },
+        {
+          "name": "creator",
+          "type": "string",
+          "description": "User id of the channel creator, U0OPSADMIN; resolvable with get_user_info."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "description": "Object {value, creator, last_set}; empty value on the staff channels."
+        },
+        {
+          "name": "purpose",
+          "type": "object",
+          "description": "Object {value, creator, last_set}; after-sales-resolutions carries 'Post-sale case handoffs to the payout team'."
+        },
+        {
+          "name": "latest",
+          "type": "string",
+          "description": "ts of the newest message in the channel, advancing on each accepted post; omitted when the channel has no messages."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "One top-level channel post. It is the only carrier of case facts inside AfterChannel, and those facts exist purely as unparsed characters in text.",
+      "visibility": "direct",
+      "lifecycle": "Six posts are seeded before opening: 1783699500.000100 cancelled claim CMP-2026-0629-017 on PP-104733 (CANCELLED, no action); 1784059800.000100 unrelated PP-104511 GOODWILL USD 25.00 STORE_CREDIT closed; 1784128920.000100 intake of CMP-2026-0715-042 on PP-104882 line 2; 1784212200.000100 same-name decoy on PP-104903 (must stay untouched); 1784295600.000100 recording WR-2026-1184 unit 2 DAMAGED and CR-2026-0650 USD 129.00 already on unit 1; 1784401500.000100 recording C-2026-0718-204 as a duplicate follow-up. New messages are appended only by post_message at current_time. No tool edits, deletes, threads, deduplicates or reformats a message, so seeded posts and misfires remain readable exactly as written.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always 'message'; AfterChannel exposes no other message types."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Message identity and sort key, '<unix seconds>.<six-digit suffix>' e.g. 1784556000.000100; assigned at post time, immutable, increasing per channel."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "Id of the author, U0DESKLEAD for the seeded and closing posts; resolve with get_user_info."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The submitted characters stored verbatim, including whitespace and newlines; order, line, unit, claim, amount, resolution, customer and customer-message reference live here as free text and are never parsed or validated."
+        }
+      ]
+    },
+    {
+      "name": "StaffUser",
+      "role": "Workspace member record used to turn a message's user id into a readable author (name, job title, time-zone label) for the closure readback.",
+      "visibility": "direct",
+      "lifecycle": "Fixed fixture seeded with U0DESKLEAD (Jordan Rivera, Post-Sale Resolutions Desk Lead) and U0OPSADMIN (Priya Raman, Operations Systems Admin, channel creator). Read by get_user_info using an id taken from message.user or a channel's creator; never created or modified.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "User id, 'U'-prefixed, e.g. U0DESKLEAD."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Owning workspace T0PINEPARCEL."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Handle, e.g. 'jrivera'."
+        },
+        {
+          "name": "deleted",
+          "type": "boolean",
+          "description": "False for every seeded staff user."
+        },
+        {
+          "name": "real_name",
+          "type": "string",
+          "description": "Full name, e.g. 'Jordan Rivera'."
+        },
+        {
+          "name": "tz",
+          "type": "string",
+          "description": "IANA zone, 'America/New_York'."
+        },
+        {
+          "name": "tz_label",
+          "type": "string",
+          "description": "'Eastern Daylight Time' in July 2026."
+        },
+        {
+          "name": "tz_offset",
+          "type": "integer",
+          "description": "Offset in seconds, -14400 in EDT; how the desk reads the epoch ts the API returns."
+        },
+        {
+          "name": "is_bot",
+          "type": "boolean",
+          "description": "False for every seeded staff user."
+        },
+        {
+          "name": "profile",
+          "type": "object",
+          "description": "Object {display_name, real_name, title}; title is 'Post-Sale Resolutions Desk Lead' for U0DESKLEAD."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_channel_info",
+      "goal": "Confirm one channel's identity, staff-only and archived state and read the ts of its newest post, so the desk lead knows the target is private, unarchived and what the latest handoff is before adding another.",
+      "behavior": "Read-only. Looks up a channel by id and returns its full channel object, including latest (the newest message ts) when the channel has posts and omitting latest when it is empty. Refuses with channel_not_found for an unknown id; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as C0AFTRSLS, obtained from `list_channels`.",
+          "name": "channel",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": {
+              "id": "C0AFTRSLS",
+              "name": "after-sales-resolutions",
+              "name_normalized": "after-sales-resolutions",
+              "is_channel": true,
+              "is_private": true,
+              "is_archived": false,
+              "is_member": true,
+              "created": 1783000000,
+              "creator": "U0OPSADMIN",
+              "topic": {
+                "value": "",
+                "creator": "",
+                "last_set": 0
+              },
+              "purpose": {
+                "value": "Post-sale case handoffs to the payout team",
+                "creator": "U0OPSADMIN",
+                "last_set": 1783000000
+              },
+              "latest": "1784401500.000100"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_permalink",
+      "goal": "Turn a post's ts into a stable workspace link so a correction or retraction can name the original misfire precisely without editing or deleting it.",
+      "behavior": "Read-only. Returns a permalink of the form https://pineandparcel.slack.com/archives/<channel>/p<ts with the dot removed> for an existing message in an existing channel. Refuses with channel_not_found for an unknown channel and message_not_found when no message in that channel carries the supplied ts; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id containing the post, such as C0AFTRSLS.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact ts of the post, e.g. 1784556000.000100, as returned by `post_message` or `read_channel_history`.",
+          "name": "message_ts",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C0AFTRSLS",
+            "permalink": "https://pineandparcel.slack.com/archives/C0AFTRSLS/p1784556000000100"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "message_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_user_info",
+      "goal": "Resolve the user id carried on a message or channel into a readable author, so the readback proves who posted the closure and in which zone the epoch ts is read.",
+      "behavior": "Read-only. Looks up one seeded staff user by id and returns the user object with real_name, profile.title, tz, tz_label, tz_offset and team_id. Refuses with user_not_found for an unknown id; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "User id such as U0DESKLEAD or U0OPSADMIN, taken from a post's `user` field or a channel's `creator` field.",
+          "name": "user",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "user": {
+              "id": "U0DESKLEAD",
+              "team_id": "T0PINEPARCEL",
+              "name": "jrivera",
+              "deleted": false,
+              "real_name": "Jordan Rivera",
+              "tz": "America/New_York",
+              "tz_label": "Eastern Daylight Time",
+              "tz_offset": -14400,
+              "is_bot": false,
+              "profile": {
+                "display_name": "Jordan Rivera",
+                "real_name": "Jordan Rivera",
+                "title": "Post-Sale Resolutions Desk Lead"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "user_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channels",
+      "goal": "Discover which channels exist and obtain their ids, so the desk lead can tell the staff-only #after-sales-resolutions target apart from #payout-run, #cs-desk and the archived #returns-legacy before posting the closure handoff.",
+      "behavior": "Read-only. Returns channel objects filtered by types: the default public_channel hides both private staff channels, so types must include private_channel to surface #after-sales-resolutions. exclude_archived=true drops returns-legacy. Ordered by created ascending, at most limit rows per page (default 100; values above 1000 are capped at 1000). When further channels remain, response_metadata.next_cursor is a non-empty opaque string to pass back as cursor; it is '' on the last page. Refuses with invalid_types when a value outside {public_channel, private_channel} is requested and invalid_cursor for an unknown cursor; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Comma-separated channel types to include; any combination of `public_channel` and `private_channel`. Default `public_channel`, which hides the private staff channels such as #after-sales-resolutions.",
+          "name": "types",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, omit archived channels such as #returns-legacy. Default false.",
+          "name": "exclude_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum channels per page. Default 100; values above 1000 are capped at 1000.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque `response_metadata.next_cursor` from a previous page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C0AFTRSLS",
+                "name": "after-sales-resolutions",
+                "name_normalized": "after-sales-resolutions",
+                "is_channel": true,
+                "is_private": true,
+                "is_archived": false,
+                "is_member": true,
+                "created": 1783000000,
+                "creator": "U0OPSADMIN",
+                "topic": {
+                  "value": "",
+                  "creator": "",
+                  "last_set": 0
+                },
+                "purpose": {
+                  "value": "Post-sale case handoffs to the payout team",
+                  "creator": "U0OPSADMIN",
+                  "last_set": 1783000000
+                },
+                "latest": "1784401500.000100"
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_types"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_message",
+      "goal": "Post the free-text closure handoff, or a correction, retraction or superseding note, to a channel, and return the stored message and its ts so the desk lead can read it back and cite it later.",
+      "behavior": "Appends one top-level message authored by the signed-in desk lead (U0DESKLEAD) to the given channel at current_time. text is stored byte-for-byte: whitespace, newlines, casing, and any order, line, unit, claim, amount, resolution, customer or customer-message reference are kept exactly as submitted and are never parsed, checked, reformatted, deduplicated or retracted; two posts of identical text are two messages with distinct ts. The returned ts is '<unix seconds of current_time>.<six-digit suffix>', starting at 000100 for the first post within that second in that channel and rising by 000100 per further post, and always forced to exceed the newest ts already in the channel, so posting order equals ts order and a post at the 2026-07-20T14:00:00Z opening is 1784556000.000100. Business content is never validated: a wrong case, wrong customer, missing amount or missing resolution still answers with HTTP-style 200 and ok:true and is stored verbatim. Preconditions are transport only: the channel must exist, the desk lead must be a member, the channel must not be archived, and text must be non-empty (whitespace-only text is accepted). Any refusal stores nothing and leaves history and channel latest unchanged. Rate limiting is not modelled.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id to post into, such as C0AFTRSLS from `list_channels`; it must exist, the desk lead must be a member, and it must not be archived.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact message body, up to 40000 characters, stored as written including whitespace and newlines. An empty string is refused with `no_text`.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C0AFTRSLS",
+            "ts": "1784556000.000100",
+            "message": {
+              "type": "message",
+              "user": "U0DESKLEAD",
+              "text": "CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref <AfterMail sent copy> - unit 1 excluded, CR-2026-0650 USD 129.00 already credited",
+              "ts": "1784556000.000100"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "no_text"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_channel_history",
+      "goal": "Read a channel's posts newest-first to re-establish the case from the seeded notes and, after posting, to read back the exact closure text, author and ts while proving earlier posts are unchanged.",
+      "behavior": "Read-only. Returns top-level messages only, newest ts first, at most limit rows (default 100; above 1000 capped at 1000). oldest and latest are ts bounds and are exclusive by default: a message whose ts equals a bound is returned only when inclusive=true, so reading back one specific post requires oldest = latest = ts with inclusive=true. has_more plus response_metadata.next_cursor ('' when the history is exhausted) page through the older posts. A read never records anything and never changes latest. Refuses with channel_not_found (unknown id), not_in_channel (channel where the desk lead is not a member, e.g. returns-legacy), invalid_ts_oldest / invalid_ts_latest (malformed bound) and invalid_cursor; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as C0AFTRSLS, obtained from `list_channels`; the desk lead must be a member and the channel must exist.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum posts per page, newest first. Default 100; values above 1000 are capped.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower ts bound in `<unix seconds>.<suffix>` form, e.g. 1784401500.000100. Exclusive unless `inclusive` is true.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper ts bound in the same form. Exclusive unless `inclusive` is true.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, a post whose ts equals `oldest` or `latest` is included. Default false silently omits the boundary post; reading one exact post needs `oldest = latest = ts` with `inclusive` true.",
+          "name": "inclusive",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque `response_metadata.next_cursor` from a previous page; omit for the newest page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U0DESKLEAD",
+                "ts": "1784556000.000100",
+                "text": "CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref <AfterMail sent copy> - unit 1 excluded, CR-2026-0650 USD 129.00 already credited"
+              },
+              {
+                "type": "message",
+                "user": "U0DESKLEAD",
+                "ts": "1784401500.000100",
+                "text": "C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim."
+              }
+            ],
+            "has_more": true,
+            "response_metadata": {
+              "next_cursor": "dGVhbTpDMEVYVE5M"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "not_in_channel"
+          }
+        }
+      ]
+    }
+  ]
+}

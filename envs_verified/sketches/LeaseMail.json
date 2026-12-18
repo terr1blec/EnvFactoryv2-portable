@@ -1,0 +1,725 @@
+{
+  "name": "LeaseMail",
+  "description": "LeaseMail is the tenant-correspondence mailbox for Cedar Fair Property Management at Alder Court Apartments. The coordinator composes, drafts and sends free-form renewal and collection email, stores each submission verbatim, and independently reads back recipients, subject, body, notice class, threads and server timestamps.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "Fixes the single sender identity for Alder Court Apartments' tenant-correspondence mailbox so every stored message has an unambiguous From.",
+      "visibility": "internal",
+      "lifecycle": "Seeded once at the opening instant and never changed. create_draft, send_message and send_draft copy its address and display_name into MailMessage.from; list_messages, get_message and get_thread expose that From. No tool accepts a caller-supplied sender.",
+      "fields": [
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Fixed From addr-spec, aldercourt@cedarfair.example, used on every stored message."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Fixed From display name, Alder Court Apartments."
+        }
+      ]
+    },
+    {
+      "name": "MailMessage",
+      "role": "One composed correspondence record, either an unsent draft or an immutable sent message, read back by the coordinator as the evidence of what was addressed, written and sent.",
+      "visibility": "direct",
+      "lifecycle": "create_draft inserts a draft with sent_at null; send_message inserts a sent record; send_draft moves one draft to sent; list_messages, get_message and get_thread observe records. No edit, delete, retract or unsend path exists, so a correction is always a new message that leaves the original visible. Opening seed: six messages predate 2026-07-20T14:00:00Z - a water-shutoff notice to tenant2a@example.com (2026-06-02), a package notice to same-name decoy marisol.vega5c@example.com (2026-06-15), an inspection notice to jordan.kim4d@example.com (2026-07-06), an un-sent draft to the decoy 5C address (2026-07-10), and a two-message May 2026 thread with providence.water@example.org. None is addressed to marisol.vega@example.com or classified RENEWAL or COLLECTION.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Server-assigned opaque identifier, immutable for the life of the message; obtained from create_draft, send_message, list_messages or get_thread."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Server-assigned or explicitly selected group key; immutable after creation and used by send_draft, get_message and get_thread."
+        },
+        {
+          "name": "from",
+          "type": "object",
+          "description": "Sender copied from Mailbox, shaped {address: string, display_name: string}; never caller-supplied."
+        },
+        {
+          "name": "to_recipients",
+          "type": "array",
+          "description": "Ordered To entries as submitted; each object has address (string) and, only when supplied, display_name (string). Address case and display-name presence are preserved."
+        },
+        {
+          "name": "cc_recipients",
+          "type": "array",
+          "description": "Ordered Cc entries in the same {address, display_name?} shape; empty when omitted."
+        },
+        {
+          "name": "bcc_recipients",
+          "type": "array",
+          "description": "Ordered Bcc entries in the same {address, display_name?} shape; empty when omitted; visible to the coordinator on readback."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject stored byte-for-byte with no prefix or trimming; omitted or empty content is stored as an empty string."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Plain-text body stored verbatim, including whitespace, blank lines and any figures typed by the coordinator; omitted content is stored as an empty string."
+        },
+        {
+          "name": "notice_class",
+          "type": "string",
+          "description": "Optional metadata, RENEWAL or COLLECTION; null when omitted and never inferred from subject or body."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft before sending, sent after send_message or send_draft; the only lifecycle statuses."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Server-assigned ISO-8601 UTC creation instant; never changes when a draft is sent."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Server-assigned ISO-8601 UTC send instant for sent records; null for drafts."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Groups related messages under an explicit thread_id so renewal notices, collection notices and corrections can be read separately or together in stable order.",
+      "visibility": "indirect",
+      "lifecycle": "Created implicitly with the first message that supplies no thread_id; a supplied existing thread_id joins that thread; get_thread reads its ordered messages. Threads cannot be renamed, merged or deleted.",
+      "fields": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Immutable group key assigned at thread creation or supplied by the caller when joining an existing thread."
+        },
+        {
+          "name": "message_ids",
+          "type": "array",
+          "description": "Ordered message identifiers in the thread, oldest first, with equal created_at instants ordered by server insertion sequence."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the first message in the thread."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Persists a freely composed but unsent renewal or collection notice so the coordinator can review the exact recipient, subject, body and class before sending.",
+      "behavior": "Accepts any syntactically valid composition and persists an unsent draft verbatim. Requires at least one To object; every address must parse as an RFC 5322-style addr-spec (non-empty local part, exactly one @, non-empty dotted domain, no whitespace or control characters). Cc and Bcc may be empty; an unknown notice_class or unknown thread_id is refused. Omitted subject or body is stored as an empty string; omitted notice_class is stored as null; omitted thread_id creates a new thread. Address case, display-name presence, whitespace and line breaks are stored exactly as submitted. No tenant, lease, balance, eligibility or delivery check occurs, so a wrong existing recipient or wrong existing thread is accepted. Returns 200 with the stored record and sent_at null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Required non-empty ordered array of {address, display_name?} objects.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "to_recipients",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional ordered array of the same objects; omitted means empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "cc_recipients",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional ordered array of the same objects; omitted means empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "bcc_recipients",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional subject stored byte-for-byte; omitted or empty means empty string.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional plain-text body stored verbatim; omitted means empty string.",
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RENEWAL or COLLECTION metadata; omitted is stored null.",
+          "enum": [
+            "RENEWAL",
+            "COLLECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional existing thread to join; omitted starts a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "message": {
+              "message_id": "msg_18f4a6c2d901",
+              "thread_id": "thr_18f4a6c2d900",
+              "from": {
+                "address": "aldercourt@cedarfair.example",
+                "display_name": "Alder Court Apartments"
+              },
+              "to_recipients": [
+                {
+                  "address": "marisol.vega@example.com",
+                  "display_name": "Marisol Vega"
+                }
+              ],
+              "cc_recipients": [],
+              "bcc_recipients": [],
+              "subject": "Renewal offer - Lease AC-3B-2025 (Unit 3B)",
+              "body": "Dear Marisol Vega,\n\nLease AC-3B-2025 for Unit 3B ends on 2026-08-31. Please respond by 2026-07-24.\n\nAlder Court Apartments",
+              "notice_class": "RENEWAL",
+              "status": "draft",
+              "created_at": "2026-07-20T14:05:00Z",
+              "sent_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 400,
+            "success": false,
+            "error": {
+              "code": "invalid_recipient",
+              "message": "to_recipients[0].address is not a syntactically valid email address.",
+              "field": "to_recipients[0].address"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Gives the coordinator a full, independent readback of one stored message so exact recipients, subject, body, class, thread, status and timestamps can be checked against what was submitted.",
+      "behavior": "Pure read. Returns the full stored message for message_id, including from, every To/Cc/Bcc entry in submitted order, exact subject and body, notice_class or null, thread_id, status, created_at and sent_at. An unknown message_id is refused with 404 and changes nothing. The full body is the evidence; no list preview is substituted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Identifier from create_draft, send_message, list_messages or get_thread.",
+          "nullable": true,
+          "name": "message_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "message": {
+              "message_id": "msg_18f4a6c2d901",
+              "thread_id": "thr_18f4a6c2d900",
+              "from": {
+                "address": "aldercourt@cedarfair.example",
+                "display_name": "Alder Court Apartments"
+              },
+              "to_recipients": [
+                {
+                  "address": "marisol.vega@example.com",
+                  "display_name": "Marisol Vega"
+                }
+              ],
+              "cc_recipients": [],
+              "bcc_recipients": [],
+              "subject": "Renewal offer - Lease AC-3B-2025 (Unit 3B)",
+              "body": "Dear Marisol Vega,\n\nLease AC-3B-2025 for Unit 3B ends on 2026-08-31. Please respond by 2026-07-24.\n\nAlder Court Apartments",
+              "notice_class": "RENEWAL",
+              "status": "sent",
+              "created_at": "2026-07-20T14:05:00Z",
+              "sent_at": "2026-07-20T14:07:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 404,
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No message exists with that message_id.",
+              "field": "message_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Lets the coordinator read a complete thread in order, proving that renewal and collection correspondence stayed separate and that any correction follows the original it corrects.",
+      "behavior": "Pure read. Returns thread_id, message_ids and messages for the thread, each message as a full record, ordered oldest first by created_at with equal instants ordered by server insertion sequence. An unknown thread_id is refused with 404 and changes nothing. Every message's recipients, subject, body, notice_class, status and timestamps are included.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Thread identifier from create_draft, send_message, list_messages or get_message.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "thread_id": "thr_18f4a6c2da00",
+            "message_ids": [
+              "msg_18f4a6c2da01",
+              "msg_18f4a6c2da02"
+            ],
+            "created_at": "2026-07-20T14:12:00Z",
+            "messages": [
+              {
+                "message_id": "msg_18f4a6c2da01",
+                "thread_id": "thr_18f4a6c2da00",
+                "from": {
+                  "address": "aldercourt@cedarfair.example",
+                  "display_name": "Alder Court Apartments"
+                },
+                "to_recipients": [
+                  {
+                    "address": "marisol.vega5c@example.com",
+                    "display_name": "Marisol Vega"
+                  }
+                ],
+                "cc_recipients": [],
+                "bcc_recipients": [],
+                "subject": "Collection notice - Lease AC-3B-2025",
+                "body": "Original message sent to the wrong Marisol Vega.",
+                "notice_class": "COLLECTION",
+                "status": "sent",
+                "created_at": "2026-07-20T14:12:00Z",
+                "sent_at": "2026-07-20T14:12:00Z"
+              },
+              {
+                "message_id": "msg_18f4a6c2da02",
+                "thread_id": "thr_18f4a6c2da00",
+                "from": {
+                  "address": "aldercourt@cedarfair.example",
+                  "display_name": "Alder Court Apartments"
+                },
+                "to_recipients": [
+                  {
+                    "address": "marisol.vega@example.com",
+                    "display_name": "Marisol Vega"
+                  }
+                ],
+                "cc_recipients": [],
+                "bcc_recipients": [],
+                "subject": "Correction: Collection notice - Lease AC-3B-2025",
+                "body": "The prior message in this thread was addressed to the wrong Marisol Vega. This correction is for Unit 3B.",
+                "notice_class": "COLLECTION",
+                "status": "sent",
+                "created_at": "2026-07-20T14:18:00Z",
+                "sent_at": "2026-07-20T14:18:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 404,
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No thread exists with that thread_id.",
+              "field": "thread_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Lets the coordinator discover and independently verify correspondence by recipient, lease reference, notice class and status, including proving that no COLLECTION or unclassified message exists for a tenant.",
+      "behavior": "Pure read over the single mailbox; filters combine with AND. recipient matches any To, Cc or Bcc address case-insensitively; query is a case-insensitive substring of subject or body; notice_class RENEWAL or COLLECTION matches the stored class and UNCLASSIFIED matches null; status filters draft or sent; sent_from and sent_to are inclusive ISO-8601 instant bounds on sent_at and cause drafts (sent_at null) to be excluded. Returns summaries newest-first by created_at, ties by descending insertion order. limit is 1-100 with default 20; page_token comes from next_page_token. Success body gives message_id, thread_id, status, To/Cc/Bcc recipient objects, subject, notice_class, created_at, sent_at and a derived preview. An empty match is 200 with an empty messages array. Invalid limit, invalid page token or a reversed sent range is refused and leaves state unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact address compared case-insensitively against every To, Cc and Bcc entry.",
+          "nullable": true,
+          "name": "recipient",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring searched in subject and body; use AC-3B-2025 for lease mail.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RENEWAL or COLLECTION matches the stored class; UNCLASSIFIED matches null.",
+          "enum": [
+            "RENEWAL",
+            "COLLECTION",
+            "UNCLASSIFIED",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft (never sent, sent_at null) or sent (immutable correspondence).",
+          "enum": [
+            "draft",
+            "sent",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO-8601 instant lower bound on sent_at; drafts are excluded.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "sent_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO-8601 instant upper bound on sent_at; drafts are excluded.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "sent_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size from 1 through 100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_page_token from a previous call with the same filters.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "messages": [
+              {
+                "message_id": "msg_seed_02",
+                "thread_id": "thr_seed_02",
+                "status": "sent",
+                "to_recipients": [
+                  {
+                    "address": "marisol.vega5c@example.com",
+                    "display_name": "Marisol Vega"
+                  }
+                ],
+                "cc_recipients": [],
+                "bcc_recipients": [],
+                "subject": "Package available at the front desk",
+                "notice_class": null,
+                "created_at": "2026-06-15T15:22:00Z",
+                "sent_at": "2026-06-15T15:22:00Z",
+                "preview": "A package addressed to Marisol Vega is ready for pickup at the front desk."
+              }
+            ],
+            "next_page_token": null,
+            "result_size_estimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 400,
+            "success": false,
+            "error": {
+              "code": "invalid_page_token",
+              "message": "page_token is not a cursor issued by this mailbox.",
+              "field": "page_token"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Sends an already composed draft unchanged, turning it into immutable sent correspondence while preserving its original message identity, recipients, subject, body, class and thread.",
+      "behavior": "Requires message_id of an existing message whose status is draft. Content, recipients, notice_class and thread_id are not revalidated or changed; status becomes sent and sent_at is assigned from current_time, while created_at and message_id stay the same. Returns 200 with the resulting record. An unknown message_id is refused with 404; a message already sent is refused with 409. A bad unsent draft is abandoned by creating a replacement draft and is never sent; this tool is not used to repair its content. No delivery or address-existence check occurs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Draft identifier from create_draft or from list_messages or get_message.",
+          "nullable": true,
+          "name": "message_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "message": {
+              "message_id": "msg_18f4a6c2d901",
+              "thread_id": "thr_18f4a6c2d900",
+              "from": {
+                "address": "aldercourt@cedarfair.example",
+                "display_name": "Alder Court Apartments"
+              },
+              "to_recipients": [
+                {
+                  "address": "marisol.vega@example.com",
+                  "display_name": "Marisol Vega"
+                }
+              ],
+              "cc_recipients": [],
+              "bcc_recipients": [],
+              "subject": "Renewal offer - Lease AC-3B-2025 (Unit 3B)",
+              "body": "Dear Marisol Vega,\n\nLease AC-3B-2025 for Unit 3B ends on 2026-08-31. Please respond by 2026-07-24.\n\nAlder Court Apartments",
+              "notice_class": "RENEWAL",
+              "status": "sent",
+              "created_at": "2026-07-20T14:05:00Z",
+              "sent_at": "2026-07-20T14:07:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 409,
+            "success": false,
+            "error": {
+              "code": "invalid_state",
+              "message": "Only a draft can be sent; this message is already sent.",
+              "field": "message_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Composes and immediately sends a renewal or collection notice, preserving the submitted content exactly so the coordinator can read back who was actually addressed and what was sent.",
+      "behavior": "Accepts the same freely composed inputs as create_draft and persists a sent record without correcting it. Requires at least one To object; every To, Cc and Bcc address must parse as an RFC 5322-style addr-spec. An unknown notice_class or unknown thread_id is refused. Omitted subject or body is stored as an empty string; omitted notice_class is stored as null; omitted thread_id creates a new thread. Recipient case, display-name presence, subject and body are stored exactly as submitted. No tenant, lease, balance, eligibility, address-existence or delivery check occurs; 200 establishes storage only, not delivery. Returns the stored record with status sent and sent_at assigned from current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Required non-empty ordered array of {address, display_name?} objects.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "to_recipients",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional ordered array of the same objects; omitted means empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "cc_recipients",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Optional ordered array of the same objects; omitted means empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "bcc_recipients",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional subject stored byte-for-byte; omitted or empty means empty string.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional plain-text body stored verbatim; omitted means empty string.",
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RENEWAL or COLLECTION metadata; omitted is stored null.",
+          "enum": [
+            "RENEWAL",
+            "COLLECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional existing thread to join; omitted starts a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "message": {
+              "message_id": "msg_18f4a6c2da01",
+              "thread_id": "thr_18f4a6c2da00",
+              "from": {
+                "address": "aldercourt@cedarfair.example",
+                "display_name": "Alder Court Apartments"
+              },
+              "to_recipients": [
+                {
+                  "address": "marisol.vega@example.com",
+                  "display_name": "Marisol Vega"
+                }
+              ],
+              "cc_recipients": [],
+              "bcc_recipients": [],
+              "subject": "Collection notice - Lease AC-3B-2025 (Unit 3B)",
+              "body": "Dear Marisol Vega,\n\nPlease contact the rent accountant about the outstanding balance on lease AC-3B-2025.\n\nAlder Court Apartments",
+              "notice_class": "COLLECTION",
+              "status": "sent",
+              "created_at": "2026-07-20T14:12:00Z",
+              "sent_at": "2026-07-20T14:12:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "http_status": 400,
+            "success": false,
+            "error": {
+              "code": "invalid_notice_class",
+              "message": "notice_class must be RENEWAL or COLLECTION when supplied.",
+              "field": "notice_class"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1469 @@
+{
+  "name": "AdvisorChecks",
+  "description": "Compliance analysis desk at Fernwell Partners where Ines Halloran evaluates a dated household valuation snapshot against keyed restriction rules copied from the register, producing per-account verdicts, headroom and exception-window evidence that review sessions and client summaries can cite.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Household",
+      "role": "Read-only reference record for the Okonkwo household; anchors every account, snapshot, run and result to one client.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read by find_household and get_household; no tool creates or edits households.",
+      "fields": [
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Stable household handle shared with the other desks, seed value hh_okonkwo."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client name, Nadia Okonkwo."
+        },
+        {
+          "name": "practice_name",
+          "type": "string",
+          "description": "Advisory practice, Fernwell Partners."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Los_Angeles, used for current local date defaults."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD for every account and amount in this member."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "role": "Read-only reference record for one household account; carries the account type and supplies the account_id used by scoped exception rules and key results.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read by get_household and get_valuation_snapshot; account values live on AccountValuation, not here.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Local account key, acct_okonkwo_taxable or acct_okonkwo_ira."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Owning household, hh_okonkwo."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "One of taxable_brokerage or traditional_ira."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable account label, e.g. Okonkwo Taxable Brokerage."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        }
+      ]
+    },
+    {
+      "name": "ValuationSnapshot",
+      "role": "Immutable dated valuation evidence; every check run is evaluated against exactly one snapshot and never against live prices.",
+      "visibility": "direct",
+      "lifecycle": "Seeded current snapshot snap_2026_07_17 with valuation_date 2026-07-17. record_valuation_snapshot creates a replacement and marks the prior current snapshot superseded; get_valuation_snapshot reads current and superseded snapshots. A superseded snapshot keeps its runs readable but flags their evidence do_not_use.",
+      "fields": [
+        {
+          "name": "snapshot_ref",
+          "type": "string",
+          "description": "Snapshot identifier, seed snap_2026_07_17; replacements receive a fresh ref."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Owning household, hh_okonkwo."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "ISO date of the market close the snapshot represents, seed 2026-07-17."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Description of the received valuation source, e.g. custodian valuation, 2026-07-17 close."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Instant the snapshot was stored; set from current_time on replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of current or superseded; only one current snapshot per household."
+        },
+        {
+          "name": "supersedes_snapshot_ref",
+          "type": "string",
+          "description": "Prior snapshot retired by this replacement, or null."
+        },
+        {
+          "name": "superseded_by_snapshot_ref",
+          "type": "string",
+          "description": "Replacement snapshot that retired this one, or null."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason stored when this snapshot is retired, or null."
+        }
+      ]
+    },
+    {
+      "name": "AccountValuation",
+      "role": "Per-snapshot account totals; supplies the market-value denominator for every percentage test and the borrowing balance used by the leverage test.",
+      "visibility": "indirect",
+      "lifecycle": "Created with each snapshot by record_valuation_snapshot and read through get_valuation_snapshot; its stated market_value_usd is the denominator even when itemised positions do not sum to it.",
+      "fields": [
+        {
+          "name": "snapshot_ref",
+          "type": "string",
+          "description": "Owning snapshot."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account being valued."
+        },
+        {
+          "name": "market_value_usd",
+          "type": "number",
+          "description": "Stated account market value in USD, greater than zero; denominator for all percentage rules."
+        },
+        {
+          "name": "borrowing_balance_usd",
+          "type": "number",
+          "description": "Account borrowing balance in USD; null is accepted on receipt so evaluation can refuse a governed leverage test rather than default to zero."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Must equal the snapshot valuation_date."
+        }
+      ]
+    },
+    {
+      "name": "Position",
+      "role": "One itemised holding line in one account on one snapshot; the only evidence tested by issuer, sector, liquidity and exclusion rules.",
+      "visibility": "indirect",
+      "lifecycle": "Created with each snapshot from the received custodian lines and read through get_valuation_snapshot. Positions are immutable with their snapshot. The unallocated remainder of an account is computed at read and is not a stored position.",
+      "fields": [
+        {
+          "name": "snapshot_ref",
+          "type": "string",
+          "description": "Owning snapshot."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account holding the position."
+        },
+        {
+          "name": "security_ref",
+          "type": "string",
+          "description": "Security master key, e.g. ALDRDG or OTHER-AGG."
+        },
+        {
+          "name": "market_value_usd",
+          "type": "number",
+          "description": "Position market value in USD, greater than or equal to zero."
+        }
+      ]
+    },
+    {
+      "name": "SecurityMaster",
+      "role": "Static security reference data that decides issuer grouping, GICS sector membership, cash/fund treatment and exclusion-class matching.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference data resolved whenever a snapshot is recorded or read; no tool edits it. Unknown security_ref values are refused on receipt.",
+      "fields": [
+        {
+          "name": "security_ref",
+          "type": "string",
+          "description": "Local security key, e.g. ALDRDG, KSTTMK, CASH-USD or OTHER-AGG."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable security name used in tested_items and basis text."
+        },
+        {
+          "name": "ticker_symbol",
+          "type": "string",
+          "description": "Fictional ticker symbol, e.g. ALDRDG."
+        },
+        {
+          "name": "issuer_name",
+          "type": "string",
+          "description": "Issuer used for single-issuer grouping and exclusion matching; null for cash, aggregate and other non-issuer lines."
+        },
+        {
+          "name": "security_type",
+          "type": "string",
+          "description": "One of common_stock, mutual_fund, cash_equivalent, aggregate_other."
+        },
+        {
+          "name": "gics_sector",
+          "type": "string",
+          "description": "GICS sector name, Utilities for Alder Ridge and Cascade Grid; null for funds, cash and aggregate lines."
+        },
+        {
+          "name": "gics_industry",
+          "type": "string",
+          "description": "GICS industry name, e.g. Multi-Utilities, Electric Utilities, Banks, Aerospace & Defense; nullable."
+        },
+        {
+          "name": "is_cash_equivalent",
+          "type": "boolean",
+          "description": "True for cash and money market lines counted by the liquidity floor."
+        },
+        {
+          "name": "is_diversified_fund",
+          "type": "boolean",
+          "description": "True for Kestrel Total Market Fund; such a fund counts in the account denominator but is never an issuer, sector member or exclusion match."
+        },
+        {
+          "name": "exclusion_classes",
+          "type": "array",
+          "description": "Exclusion classes carried by the security, e.g. tobacco; empty for every stated holding."
+        }
+      ]
+    },
+    {
+      "name": "RuleBasis",
+      "role": "The analyst's copied evidence of what the AdvisorLimits register said at a stated read date; it is the only rule input a run evaluates and is never authority or written back.",
+      "visibility": "indirect",
+      "lifecycle": "Supplied with create_check_run, validated, stored on the draft and never edited. Applicability is decided from status, scope and dates at evaluation; revoked rows are retained as evidence but never govern. A completed run's basis is immutable with the run.",
+      "fields": [
+        {
+          "name": "run_ref",
+          "type": "string",
+          "description": "Owning check run."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of single_issuer_cap, sector_cap_utilities, liquidity_floor, leveraged_borrowing, excluded_issuers."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Decimal string for percentage keys (e.g. 8 or 20), prohibited for leveraged_borrowing, or the issuer/class subject for excluded_issuers (e.g. tobacco or Northvale Defense Systems)."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "One of percent_of_account_market_value, prohibition, issuer_or_class_exclusion; must be valid for the key."
+        },
+        {
+          "name": "scope_account_id",
+          "type": "string",
+          "description": "Account id when the row applies to one account; null when household-wide."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of durable, exception or revoked. Exception rows must be account-scoped and carry expiry_date; durable and revoked rows must not carry expiry_date; revoked rows require revoked_on."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date the rule took effect, or for a revoked row the date the register recorded it; never applied when after as_of_date."
+        },
+        {
+          "name": "expiry_date",
+          "type": "string",
+          "description": "ISO date through which an exception applies, inclusive; null for durable and revoked rows."
+        },
+        {
+          "name": "revoked_on",
+          "type": "string",
+          "description": "ISO revocation date for revoked rows; null otherwise."
+        },
+        {
+          "name": "register_citation",
+          "type": "string",
+          "description": "Opaque register entry id plus key/effective-date citation returned by AdvisorLimits, cited but not interpreted by this member."
+        },
+        {
+          "name": "register_read_as_of",
+          "type": "string",
+          "description": "ISO date on which the restricting register was read; may not be after the current local date."
+        }
+      ]
+    },
+    {
+      "name": "CheckRun",
+      "role": "One dated compliance evaluation of one household snapshot; carries the basis evidence, amendment declaration, baseline link and completion state.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by create_check_run, completed atomically by evaluate_check_run, and superseded only by a later correcting run that cites it in supersedes_run_ref. Drafts are never citable; completed results are immutable; superseded runs remain readable with their stored results and a do_not_use evidence flag.",
+      "fields": [
+        {
+          "name": "run_ref",
+          "type": "string",
+          "description": "Run identifier generated on creation, e.g. run_2026_07_20_baseline."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Household being evaluated, hh_okonkwo."
+        },
+        {
+          "name": "snapshot_ref",
+          "type": "string",
+          "description": "Snapshot the run was struck against."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Copied from the snapshot."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "ISO date at which rule applicability is judged; defaults to the current local date at creation and may not precede the snapshot or follow the current local date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of draft, completed or superseded."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was created."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant evaluation completed, or null while draft."
+        },
+        {
+          "name": "analyst",
+          "type": "string",
+          "description": "Fixed operator Ines Halloran; no caller-selectable persona."
+        },
+        {
+          "name": "amendment_under_review",
+          "type": "object",
+          "description": "Nullable declaration {key, prior_value, new_value, effective_date, session_reference} identifying the session amendment the run is testing and driving touched/untouched classification."
+        },
+        {
+          "name": "baseline_run_ref",
+          "type": "string",
+          "description": "Earlier completed run used to classify untouched keys and flag unexpected movement, or null."
+        },
+        {
+          "name": "supersedes_run_ref",
+          "type": "string",
+          "description": "Completed run this run corrects, or null."
+        },
+        {
+          "name": "superseded_by_run_ref",
+          "type": "string",
+          "description": "Correcting run that retired this run, or null."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Reason this run is superseded, or null."
+        },
+        {
+          "name": "result_counts",
+          "type": "object",
+          "description": "Completed tally {pass, fail, not_governed}; null while draft."
+        }
+      ]
+    },
+    {
+      "name": "KeyResult",
+      "role": "One key-by-account verdict with its governing rule rows, limit, observed value, headroom, exception window and tested items; the evidence the session record and summary cite.",
+      "visibility": "indirect",
+      "lifecycle": "Created by evaluate_check_run, one row per key and account, and read by get_check_run, compare_check_runs and get_evidence_cite. Stored results are immutable after completion.",
+      "fields": [
+        {
+          "name": "run_ref",
+          "type": "string",
+          "description": "Owning check run."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of the five shared restriction keys."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account to which this verdict applies."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "One of pass, fail or not_governed. Zero headroom at a cap or floor is a pass."
+        },
+        {
+          "name": "governing_basis",
+          "type": "array",
+          "description": "RuleBasis rows applied, each with value, unit, status, scope, effective_date, expiry_date, revoked_on and register_citation; an applicable exception and the durable value it overrides both appear. Revoked rows are not governing: they remain visible in the run's basis array and are reported through flags, tested_items and basis_text when their subject is held."
+        },
+        {
+          "name": "limit_value",
+          "type": "string",
+          "description": "Applied numeric percentage, prohibited, or the active exclusion subject; null for not_governed."
+        },
+        {
+          "name": "limit_unit",
+          "type": "string",
+          "description": "Unit of the applied limit; null for not_governed."
+        },
+        {
+          "name": "observed_value_pct",
+          "type": "number",
+          "description": "Tested share of stated account market value, displayed to one decimal; null for exclusion or prohibition tests where not meaningful."
+        },
+        {
+          "name": "observed_value_usd",
+          "type": "number",
+          "description": "Tested USD amount: worst issuer, sector total, cash total, borrowing balance or matched excluded value."
+        },
+        {
+          "name": "ceiling_usd",
+          "type": "number",
+          "description": "Cap ceiling in USD, or null for non-cap keys."
+        },
+        {
+          "name": "floor_usd",
+          "type": "number",
+          "description": "Liquidity floor in USD, or null for non-floor keys."
+        },
+        {
+          "name": "headroom_usd",
+          "type": "number",
+          "description": "Signed USD headroom; negative when over a cap or under a floor; null where no numeric headroom applies."
+        },
+        {
+          "name": "headroom_pp",
+          "type": "number",
+          "description": "Signed percentage-point headroom; negative when over a cap or under a floor; null where no numeric headroom applies."
+        },
+        {
+          "name": "exception_applied",
+          "type": "object",
+          "description": "Nullable {value, effective_date, expiry_date, days_remaining} for an exception whose window covers as_of_date."
+        },
+        {
+          "name": "flags",
+          "type": "array",
+          "description": "Zero or more of at_limit_zero_headroom, exception_expires, revoked_exclusion_matched, excluded_issuer_held, no_rule_recorded_for_account."
+        },
+        {
+          "name": "tested_items",
+          "type": "array",
+          "description": "Ordered observations behind the result: {label, value_usd, pct_of_account, treated_as, included_in_test, note}. Includes non-issuer fund/cash/aggregate lines and any revoked-exclusion match with the revocation date in note."
+        },
+        {
+          "name": "basis_text",
+          "type": "string",
+          "description": "One English sentence stating numerator, denominator, ratio, rule value and rule date, including a permitted-because-revoked observation where it applies."
+        },
+        {
+          "name": "amendment_classification",
+          "type": "string",
+          "description": "One of touched_by_amendment, untouched_unchanged, unexpected_change, changed_outside_amendment or not_applicable when no baseline was supplied."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceCite",
+      "role": "Compact, self-contained handoff block derived from a completed run; the review coordinator attaches it to the session follow-up and the summary steward quotes its tested facts.",
+      "visibility": "direct",
+      "lifecycle": "Derived on demand by get_evidence_cite from a completed run; never stored or edited. do_not_use is true when the run is superseded or its snapshot is retired, with the reason stated.",
+      "fields": [
+        {
+          "name": "run_ref",
+          "type": "string",
+          "description": "Completed run being cited."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Household, hh_okonkwo."
+        },
+        {
+          "name": "snapshot_ref",
+          "type": "string",
+          "description": "Snapshot the run used."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Snapshot valuation date."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Rule applicability date of the run."
+        },
+        {
+          "name": "accounts",
+          "type": "array",
+          "description": "Per account: account_id, label, market_value_usd, borrowing_balance_usd."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One per key x account: key, account_id, verdict, observed display string, limit display string, headroom display string, basis_citation."
+        },
+        {
+          "name": "exception_expiries",
+          "type": "array",
+          "description": "Applied exceptions: key, account_id, expiry_date, days_remaining as of the run's as_of_date."
+        },
+        {
+          "name": "touched_keys",
+          "type": "array",
+          "description": "Keys declared in amendment_under_review or whose governing value changed from the baseline."
+        },
+        {
+          "name": "untouched_keys",
+          "type": "array",
+          "description": "Keys whose governing basis, verdict and headroom are identical to the baseline and which the amendment did not declare."
+        },
+        {
+          "name": "result_counts",
+          "type": "object",
+          "description": "{pass, fail, not_governed} from the completed run."
+        },
+        {
+          "name": "do_not_use",
+          "type": "boolean",
+          "description": "True when the run is superseded or its snapshot is superseded."
+        },
+        {
+          "name": "do_not_use_reason",
+          "type": "string",
+          "description": "Reason for the do_not_use flag, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compare_check_runs",
+      "goal": "Compares a baseline and a candidate run to prove which keys the session amendment touched and that every other key kept the same verdict and headroom.",
+      "behavior": "Both runs must exist, be completed, and belong to the same household. For each key and account present in either run it reports the baseline and candidate governing value, verdict and headroom, whether each changed, and a classification: touched_by_amendment when the key is the candidate's declared amendment key or its governing value changed; untouched_unchanged when the key is not the amendment key and governing basis, verdict and headroom are identical; unexpected_change when an untouched row's verdict or headroom moved while its basis stayed identical; changed_outside_amendment when a non-amended row's governing basis changed. Lists key-by-account rows present in only one run. Refuses a draft or missing run or runs from different households. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Earlier completed run, e.g. run_0001.",
+          "name": "baseline_run_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Later completed run to compare against it.",
+          "name": "candidate_run_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison": {
+              "household_id": "hh_okonkwo",
+              "baseline_run_ref": "run_2026_07_20_baseline",
+              "candidate_run_ref": "run_2026_07_21_post",
+              "touched_keys": [
+                "sector_cap_utilities"
+              ],
+              "untouched_keys": [
+                "single_issuer_cap",
+                "liquidity_floor",
+                "leveraged_borrowing",
+                "excluded_issuers"
+              ],
+              "rows": [
+                {
+                  "key": "sector_cap_utilities",
+                  "account_id": "acct_okonkwo_taxable",
+                  "baseline_governing_value": "25",
+                  "candidate_governing_value": "20",
+                  "governing_value_changed": true,
+                  "baseline_verdict": "pass",
+                  "candidate_verdict": "pass",
+                  "verdict_changed": false,
+                  "baseline_headroom_usd": 155400.0,
+                  "candidate_headroom_usd": 81400.0,
+                  "headroom_changed": true,
+                  "classification": "touched_by_amendment",
+                  "unexpected_change": false
+                },
+                {
+                  "key": "single_issuer_cap",
+                  "account_id": "acct_okonkwo_taxable",
+                  "baseline_governing_value": "8",
+                  "candidate_governing_value": "8",
+                  "governing_value_changed": false,
+                  "baseline_verdict": "pass",
+                  "candidate_verdict": "pass",
+                  "verdict_changed": false,
+                  "baseline_headroom_usd": 0.0,
+                  "candidate_headroom_usd": 0.0,
+                  "headroom_changed": false,
+                  "classification": "untouched_unchanged",
+                  "unexpected_change": false
+                }
+              ],
+              "missing_in_baseline": [],
+              "missing_in_candidate": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_comparison",
+              "message": "Both runs must be completed and belong to the same household",
+              "errors": [
+                {
+                  "field": "candidate_run_ref",
+                  "message": "run is still draft"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_check_run",
+      "goal": "Creates the draft check run that records the analyst's copied register basis, as-of date, amendment declaration and baseline link before evaluation.",
+      "behavior": "Validates and stores a draft run with no KeyResults. as_of_date defaults to the current local date and must lie between the snapshot valuation_date and the current local date. Each basis row must use one of the five keys and a unit valid for that key, a valid value, an account scope in the household or null, a non-empty register_citation, and register_read_as_of no later than the current local date. Exception rows require an account scope and expiry_date; durable and revoked rows forbid expiry_date; revoked rows require revoked_on; an effective_date after as_of_date is refused. For single_issuer_cap, sector_cap_utilities, liquidity_floor and leveraged_borrowing, duplicate rows with the same key, scope, status and value are refused; multiple excluded_issuers rows with different values are allowed, and only exact duplicate exclusion values are refused. amendment_under_review must name a matching non-revoked basis row for its key and effective_date. baseline_run_ref and supersedes_run_ref must be completed runs of the same household, and supersedes_run_ref requires supersede_reason. Refusals store nothing. Returns the draft with its basis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household being checked, e.g. hh_okonkwo.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Snapshot to evaluate, from get_household.",
+          "name": "snapshot_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Copied register rows, each {key, value, unit, scope_account_id (or null), status, effective_date, expiry_date (or null), revoked_on (or null), register_citation, register_read_as_of}. Include every key that governs the household plus any revoked exclusion whose subject is held.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date at which rule applicability is judged; defaults to the current local date and must lie between the snapshot valuation_date and that date, both inclusive.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional {key, prior_value, new_value, effective_date, session_reference} identifying the session amendment this run tests.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "amendment_under_review",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier completed run used to classify untouched keys.",
+          "nullable": true,
+          "name": "baseline_run_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Completed run this run corrects.",
+          "nullable": true,
+          "name": "supersedes_run_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the prior run is corrected; required with supersedes_run_ref and refused without it.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_ref": "run_20260720T150500Z_002",
+              "household_id": "hh_okonkwo",
+              "snapshot_ref": "snap_2026_07_17",
+              "valuation_date": "2026-07-17",
+              "as_of_date": "2026-07-20",
+              "status": "draft",
+              "created_at": "2026-07-20T15:05:00+00:00",
+              "completed_at": null,
+              "analyst": "Ines Halloran",
+              "amendment_under_review": null,
+              "baseline_run_ref": null,
+              "supersedes_run_ref": null,
+              "superseded_by_run_ref": null,
+              "supersede_reason": null,
+              "result_counts": null,
+              "basis": [
+                {
+                  "key": "single_issuer_cap",
+                  "value": "8",
+                  "unit": "percent_of_account_market_value",
+                  "scope_account_id": null,
+                  "status": "durable",
+                  "effective_date": "2026-04-14",
+                  "expiry_date": null,
+                  "revoked_on": null,
+                  "register_citation": "lim_ssc_2026_04_14",
+                  "register_read_as_of": "2026-07-20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "basis_not_yet_effective",
+              "message": "A basis row cannot apply to an as-of date earlier than its effective date",
+              "errors": [
+                {
+                  "field": "basis[2].effective_date",
+                  "message": "2026-07-21 is after as_of_date 2026-07-20"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_check_run",
+      "goal": "Executes a draft atomically against its snapshot and stores the per-key, per-account verdicts, headroom, exception windows and baseline classification that later reads and handoffs consume.",
+      "behavior": "Accepts only a draft. For each account it selects the household-wide durable row and any account-scoped exception whose inclusive window contains as_of_date; an exception overrides the durable value only inside that account and window, while revoked rows never govern but are reported when their subject is held. Single-issuer tests group common-stock positions by issuer_name, excluding cash_equivalent, aggregate_other and is_diversified_fund lines from the numerator but not from the market-value denominator. Sector tests sum only positions whose gics_sector is Utilities. Liquidity sums is_cash_equivalent positions. Leverage compares borrowing_balance_usd with a prohibition, yielding not_governed when no rule is recorded for that account. Exclusions match active exclusion values against issuer_name or exclusion_classes. Every percentage uses the stated account market_value_usd, never the itemised sum. Evaluation is refused with no stored results when the run is not draft; a market value is missing or not positive; a governed leverage test lacks borrowing_balance_usd; a percentage key lacks an applicable rule for an account; or a non-cash, non-fund, non-aggregate position has no GICS sector while the sector key is tested. On success it stores one KeyResult per key and account, sets status completed and completed_at=current_time, fills result_counts and amendment_classification from baseline_run_ref, and if supersedes_run_ref was supplied marks that predecessor superseded with this run as superseded_by_run_ref and the same reason. Completed results are immutable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft run from create_check_run.",
+          "name": "run_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_ref": "run_2026_07_21_post",
+              "status": "completed",
+              "completed_at": "2026-07-21T09:02:00+00:00",
+              "result_counts": {
+                "pass": 9,
+                "fail": 0,
+                "not_governed": 1
+              },
+              "supersedes_run_ref": null,
+              "superseded_by_run_ref": null,
+              "supersede_reason": null
+            },
+            "results": [
+              {
+                "key": "sector_cap_utilities",
+                "account_id": "acct_okonkwo_taxable",
+                "verdict": "pass",
+                "governing_basis": [
+                  {
+                    "value": "20",
+                    "unit": "percent_of_account_market_value",
+                    "status": "durable",
+                    "scope_account_id": null,
+                    "effective_date": "2026-07-21",
+                    "expiry_date": null,
+                    "revoked_on": null,
+                    "register_citation": "lim_sector_2026_07_21"
+                  }
+                ],
+                "limit_value": "20",
+                "limit_unit": "percent_of_account_market_value",
+                "observed_value_pct": 14.5,
+                "observed_value_usd": 214600.0,
+                "ceiling_usd": 296000.0,
+                "floor_usd": null,
+                "headroom_usd": 81400.0,
+                "headroom_pp": 5.5,
+                "exception_applied": null,
+                "flags": [],
+                "tested_items": [
+                  {
+                    "label": "Alder Ridge Utilities",
+                    "value_usd": 118400.0,
+                    "pct_of_account": 8.0,
+                    "treated_as": "issuer",
+                    "included_in_test": true
+                  },
+                  {
+                    "label": "Other positions, not itemised",
+                    "value_usd": 1013800.0,
+                    "pct_of_account": 68.5,
+                    "treated_as": "aggregate_remainder_not_an_issuer",
+                    "included_in_test": false
+                  }
+                ],
+                "basis_text": "Utilities 214,600.00 USD / account market value 1,480,000.00 USD = 14.50% against durable 20% effective 2026-07-21.",
+                "amendment_classification": "touched_by_amendment"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_borrowing_balance",
+              "message": "A governed leverage test cannot run without a borrowing balance",
+              "errors": [
+                {
+                  "field": "accounts[1].borrowing_balance_usd",
+                  "message": "null on snapshot snap_2026_07_17_r1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_household",
+      "goal": "Cold discovery of the household without prior dialogue: resolves a client-name or household-id query to the stable household_id and latest completed check run needed by every later read.",
+      "behavior": "Performs a case-insensitive substring match of query against client_name or household_id. Returns a households array with household_id, client_name, account_count, latest_valuation_date and latest_completed_run_ref; an unmatched query returns an empty array, not an error. A blank query is refused. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client name, household id or distinctive fragment, e.g. Okonkwo or hh_okonkwo. A blank query is refused.",
+          "name": "query",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "households": [
+              {
+                "household_id": "hh_okonkwo",
+                "client_name": "Nadia Okonkwo",
+                "account_count": 2,
+                "latest_valuation_date": "2026-07-17",
+                "latest_completed_run_ref": "run_2026_07_20_baseline"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "query must be a non-empty string",
+              "errors": [
+                {
+                  "field": "query",
+                  "message": "required"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_check_run",
+      "goal": "Reads a full check run, including every key-by-account result and any staleness warnings, so an operator can verify the evidence cold or attach it to a session follow-up.",
+      "behavior": "Returns a draft, completed or superseded run with its stored basis rows, amendment declaration, baseline and supersede links, and all KeyResults. Each KeyResult carries verdict, governing_basis, limit, observed values, ceiling or floor, headroom, exception_applied, flags, tested_items, basis_text and amendment_classification. Adds warnings computed from current_time, never caller-supplied time: an applied exception whose expiry is now past, a snapshot that has since been superseded, or this run being superseded. An unknown run_ref is refused with unknown_run. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run to read, from create_check_run, find_household or a prior read.",
+          "name": "run_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_ref": "run_2026_07_21_post",
+              "household_id": "hh_okonkwo",
+              "snapshot_ref": "snap_2026_07_17",
+              "valuation_date": "2026-07-17",
+              "as_of_date": "2026-07-21",
+              "status": "completed",
+              "created_at": "2026-07-21T08:58:00+00:00",
+              "completed_at": "2026-07-21T09:02:00+00:00",
+              "analyst": "Ines Halloran",
+              "amendment_under_review": {
+                "key": "sector_cap_utilities",
+                "prior_value": "25",
+                "new_value": "20",
+                "effective_date": "2026-07-21",
+                "session_reference": "sess_2026_07_21_okonkwo"
+              },
+              "baseline_run_ref": "run_2026_07_20_baseline",
+              "supersedes_run_ref": null,
+              "superseded_by_run_ref": null,
+              "supersede_reason": null,
+              "result_counts": {
+                "pass": 9,
+                "fail": 0,
+                "not_governed": 1
+              },
+              "basis": [
+                {
+                  "key": "single_issuer_cap",
+                  "value": "11",
+                  "unit": "percent_of_account_market_value",
+                  "scope_account_id": "acct_okonkwo_ira",
+                  "status": "exception",
+                  "effective_date": "2026-06-18",
+                  "expiry_date": "2026-09-30",
+                  "revoked_on": null,
+                  "register_citation": "lim_ssc_exc_2026_06_18",
+                  "register_read_as_of": "2026-07-21"
+                }
+              ]
+            },
+            "results": [
+              {
+                "key": "single_issuer_cap",
+                "account_id": "acct_okonkwo_ira",
+                "verdict": "pass",
+                "governing_basis": [
+                  {
+                    "value": "11",
+                    "unit": "percent_of_account_market_value",
+                    "status": "exception",
+                    "scope_account_id": "acct_okonkwo_ira",
+                    "effective_date": "2026-06-18",
+                    "expiry_date": "2026-09-30",
+                    "revoked_on": null,
+                    "register_citation": "lim_ssc_exc_2026_06_18"
+                  },
+                  {
+                    "value": "8",
+                    "unit": "percent_of_account_market_value",
+                    "status": "durable",
+                    "scope_account_id": null,
+                    "effective_date": "2026-04-14",
+                    "expiry_date": null,
+                    "revoked_on": null,
+                    "register_citation": "lim_ssc_2026_04_14"
+                  }
+                ],
+                "limit_value": "11",
+                "limit_unit": "percent_of_account_market_value",
+                "observed_value_pct": 11.0,
+                "observed_value_usd": 103620.0,
+                "ceiling_usd": 103620.0,
+                "floor_usd": null,
+                "headroom_usd": 0.0,
+                "headroom_pp": 0.0,
+                "exception_applied": {
+                  "value": "11",
+                  "effective_date": "2026-06-18",
+                  "expiry_date": "2026-09-30",
+                  "days_remaining": 71
+                },
+                "flags": [
+                  "exception_expires"
+                ],
+                "tested_items": [
+                  {
+                    "label": "Alder Ridge Utilities",
+                    "value_usd": 103620.0,
+                    "pct_of_account": 11.0,
+                    "treated_as": "issuer",
+                    "included_in_test": true
+                  },
+                  {
+                    "label": "Kestrel Total Market Fund",
+                    "value_usd": 603000.0,
+                    "pct_of_account": 64.0,
+                    "treated_as": "diversified_fund_not_an_issuer",
+                    "included_in_test": false
+                  }
+                ],
+                "basis_text": "Alder Ridge Utilities 103,620.00 USD / account market value 942,000.00 USD = 11.00% against exception 11% effective 2026-06-18 and expiring 2026-09-30, overriding durable 8% effective 2026-04-14.",
+                "amendment_classification": "untouched_unchanged"
+              }
+            ],
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_run",
+              "message": "No check run matches run_ref",
+              "errors": [
+                {
+                  "field": "run_ref",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_evidence_cite",
+      "goal": "Produces the compact, self-contained evidence block that AdvisorSessions attaches to the session follow-up and AdvisorDigest quotes as tested fact, with an explicit do-not-use flag for retired evidence.",
+      "behavior": "Accepts only a completed run. Returns run, snapshot, valuation and as-of identity; account market values and borrowing; one line per key and account with verdict, observed and limit display strings, headroom and register citation; applied exception expiries with days_remaining measured from the run's as_of_date; touched and untouched key lists; result counts; and do_not_use with a reason when the run is superseded or its snapshot is superseded. A draft run is refused with run_not_completed. Read-only; stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed run to cite, e.g. run_0001.",
+          "name": "run_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": {
+              "run_ref": "run_2026_07_21_post",
+              "household_id": "hh_okonkwo",
+              "snapshot_ref": "snap_2026_07_17",
+              "valuation_date": "2026-07-17",
+              "as_of_date": "2026-07-21",
+              "accounts": [
+                {
+                  "account_id": "acct_okonkwo_taxable",
+                  "label": "Okonkwo Taxable Brokerage",
+                  "market_value_usd": 1480000.0,
+                  "borrowing_balance_usd": 0.0
+                },
+                {
+                  "account_id": "acct_okonkwo_ira",
+                  "label": "Okonkwo Traditional IRA",
+                  "market_value_usd": 942000.0,
+                  "borrowing_balance_usd": 0.0
+                }
+              ],
+              "lines": [
+                {
+                  "key": "single_issuer_cap",
+                  "account_id": "acct_okonkwo_ira",
+                  "verdict": "pass",
+                  "observed": "11.0%",
+                  "limit": "11% exception",
+                  "headroom": "0.00 USD (0.0 pp)",
+                  "basis_citation": "lim_ssc_exc_2026_06_18"
+                },
+                {
+                  "key": "sector_cap_utilities",
+                  "account_id": "acct_okonkwo_taxable",
+                  "verdict": "pass",
+                  "observed": "14.5%",
+                  "limit": "20%",
+                  "headroom": "81,400.00 USD (5.5 pp)",
+                  "basis_citation": "lim_sector_2026_07_21"
+                }
+              ],
+              "exception_expiries": [
+                {
+                  "key": "single_issuer_cap",
+                  "account_id": "acct_okonkwo_ira",
+                  "expiry_date": "2026-09-30",
+                  "days_remaining": 71
+                }
+              ],
+              "touched_keys": [
+                "sector_cap_utilities"
+              ],
+              "untouched_keys": [
+                "single_issuer_cap",
+                "liquidity_floor",
+                "leveraged_borrowing",
+                "excluded_issuers"
+              ],
+              "result_counts": {
+                "pass": 9,
+                "fail": 0,
+                "not_governed": 1
+              },
+              "do_not_use": false,
+              "do_not_use_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "run_not_completed",
+              "message": "Evidence can only be cited from a completed run",
+              "errors": [
+                {
+                  "field": "run_ref",
+                  "message": "status is draft"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_household",
+      "goal": "Returns the household reference block and the current per-account market values and borrowing balances that a caller needs before creating a check run.",
+      "behavior": "Looks up household_id and returns the household block, each account's account_id, account_type, label, currency, market_value_usd, borrowing_balance_usd and valuation_date from the household's current snapshot, plus current_snapshot_ref, latest_completed_run_ref and run_count. An unknown household_id is refused with unknown_household. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable handle from find_household, e.g. hh_okonkwo.",
+          "name": "household_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household": {
+              "household_id": "hh_okonkwo",
+              "client_name": "Nadia Okonkwo",
+              "practice_name": "Fernwell Partners",
+              "timezone": "America/Los_Angeles",
+              "currency": "USD"
+            },
+            "accounts": [
+              {
+                "account_id": "acct_okonkwo_taxable",
+                "account_type": "taxable_brokerage",
+                "label": "Okonkwo Taxable Brokerage",
+                "currency": "USD",
+                "market_value_usd": 1480000.0,
+                "borrowing_balance_usd": 0.0,
+                "valuation_date": "2026-07-17"
+              },
+              {
+                "account_id": "acct_okonkwo_ira",
+                "account_type": "traditional_ira",
+                "label": "Okonkwo Traditional IRA",
+                "currency": "USD",
+                "market_value_usd": 942000.0,
+                "borrowing_balance_usd": 0.0,
+                "valuation_date": "2026-07-17"
+              }
+            ],
+            "current_snapshot_ref": "snap_2026_07_17",
+            "latest_completed_run_ref": "run_2026_07_20_baseline",
+            "run_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_household",
+              "message": "No household matches household_id",
+              "errors": [
+                {
+                  "field": "household_id",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_valuation_snapshot",
+      "goal": "Reads the dated holdings evidence a run will be evaluated against, including itemised positions resolved against the security master and the reconciliation of itemised lines to the stated account market value.",
+      "behavior": "Returns the snapshot header with status and supersede links, then one entry per account holding market_value_usd, borrowing_balance_usd, positions, itemised_total_usd, unallocated_remainder_usd (market value minus itemised lines) and reconciles. Each position includes its security master attributes and pct_of_account computed against market_value_usd, never against the itemised total. Superseded snapshots remain readable with status superseded. An unknown snapshot_ref is refused with unknown_snapshot. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Snapshot identifier from get_household, e.g. snap_0001.",
+          "name": "snapshot_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot": {
+              "snapshot_ref": "snap_2026_07_17",
+              "household_id": "hh_okonkwo",
+              "valuation_date": "2026-07-17",
+              "source": "custodian valuation, 2026-07-17 close",
+              "captured_at": "2026-07-20T14:40:00+00:00",
+              "status": "current",
+              "supersedes_snapshot_ref": null,
+              "superseded_by_snapshot_ref": null,
+              "supersede_reason": null
+            },
+            "accounts": [
+              {
+                "account_id": "acct_okonkwo_taxable",
+                "market_value_usd": 1480000.0,
+                "borrowing_balance_usd": 0.0,
+                "valuation_date": "2026-07-17",
+                "itemised_total_usd": 1480000.0,
+                "unallocated_remainder_usd": 0.0,
+                "reconciles": true,
+                "positions": [
+                  {
+                    "security_ref": "ALDRDG",
+                    "display_name": "Alder Ridge Utilities",
+                    "security_type": "common_stock",
+                    "issuer_name": "Alder Ridge Utilities",
+                    "gics_sector": "Utilities",
+                    "is_cash_equivalent": false,
+                    "is_diversified_fund": false,
+                    "market_value_usd": 118400.0,
+                    "pct_of_account": 8.0
+                  },
+                  {
+                    "security_ref": "OTHER-AGG",
+                    "display_name": "Other positions, not itemised",
+                    "security_type": "aggregate_other",
+                    "issuer_name": null,
+                    "gics_sector": null,
+                    "is_cash_equivalent": false,
+                    "is_diversified_fund": false,
+                    "market_value_usd": 1013800.0,
+                    "pct_of_account": 68.5
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_snapshot",
+              "message": "No valuation snapshot matches snapshot_ref",
+              "errors": [
+                {
+                  "field": "snapshot_ref",
+                  "message": "not found"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_valuation_snapshot",
+      "goal": "Receives a custodian valuation as a new immutable snapshot or as a replacement for a mis-stated current snapshot, so wrong evidence can be retired without editing stored results.",
+      "behavior": "Stores captured_at=current_time and valuation_date when it is on or before the current local date. Each accounts item supplies account_id, market_value_usd greater than zero, borrowing_balance_usd (number or null), and positions with security_ref and market_value_usd greater than or equal to zero; account ids must belong to household_id, security_refs must exist in SecurityMaster, and itemised position values may not exceed market_value_usd. With supersedes_snapshot_ref, that snapshot must be the household's current snapshot and is marked superseded with supersede_reason stored and superseded_by_snapshot_ref set; without it the household must have no current snapshot. supersede_reason without supersedes_snapshot_ref is refused. Atomic: a refused request stores nothing. Returns the new snapshot header, superseded_snapshot_ref, and per-account position counts and unallocated remainder.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household the valuation belongs to, e.g. hh_okonkwo.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO close date, e.g. 2026-07-17; not after the current local date in America/Los_Angeles.",
+          "name": "valuation_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provenance text, e.g. custodian valuation, 2026-07-17 close.",
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One item per account: {account_id, market_value_usd (greater than 0), borrowing_balance_usd (number or null), positions: [{security_ref, market_value_usd (0 or more)}]}. Itemised lines may not exceed the stated market value and need not sum to it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "integer",
+                        "number",
+                        "string"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "accounts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current snapshot being corrected; omit only when the household has no current snapshot.",
+          "nullable": true,
+          "name": "supersedes_snapshot_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the prior snapshot is retired; required with supersedes_snapshot_ref and refused without it.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot": {
+              "snapshot_ref": "snap_2026_07_17_r1",
+              "household_id": "hh_okonkwo",
+              "valuation_date": "2026-07-17",
+              "source": "custodian valuation, 2026-07-17 close, corrected cash line",
+              "captured_at": "2026-07-20T15:00:00+00:00",
+              "status": "current",
+              "supersedes_snapshot_ref": "snap_2026_07_17",
+              "superseded_by_snapshot_ref": null,
+              "supersede_reason": "corrected IRA cash line"
+            },
+            "superseded_snapshot_ref": "snap_2026_07_17",
+            "accounts": [
+              {
+                "account_id": "acct_okonkwo_taxable",
+                "market_value_usd": 1480000.0,
+                "borrowing_balance_usd": 0.0,
+                "position_count": 6,
+                "itemised_total_usd": 1480000.0,
+                "unallocated_remainder_usd": 0.0
+              },
+              {
+                "account_id": "acct_okonkwo_ira",
+                "market_value_usd": 942000.0,
+                "borrowing_balance_usd": 0.0,
+                "position_count": 4,
+                "itemised_total_usd": 942000.0,
+                "unallocated_remainder_usd": 0.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "current_snapshot_exists",
+              "message": "A current snapshot already exists; supply supersedes_snapshot_ref to replace it",
+              "errors": [
+                {
+                  "field": "supersedes_snapshot_ref",
+                  "message": "required because snap_2026_07_17 is current"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

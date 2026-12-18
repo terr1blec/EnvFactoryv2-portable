@@ -1,0 +1,1248 @@
+{
+  "name": "LeaseRepairs",
+  "description": "LeaseRepairs is the maintenance desk for Alder Court Apartments in Providence, Rhode Island. The maintenance coordinator reads plumbing and other tickets with their work records and tenant repair-offset claims, appends dated repair-offset decisions that the rent accountant applies by lease and date, and maintains public building work windows the property administrator may publish.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "MaintenanceTicket",
+      "role": "The reported condition at a unit; the anchor the coordinator quotes so LeaseGrid and LeaseNotices work the same 2026-06-18 Unit 3B plumbing case. Decoy tickets (an earlier closed Unit 3B plumbing ticket, a similar-named tenant's other-unit plumbing ticket, a cancelled HVAC ticket) sit beside it and are never auto-selected.",
+      "visibility": "direct",
+      "lifecycle": "Created and advanced by field operations outside this member; the coordinator discovers them with list_tickets and reads one with get_ticket. Statuses are read and filtered only - no tool in this member changes them. A CANCELLED ticket keeps its claims and decisions readable but makes them non-operative for any offset; RESOLVED and CLOSED tickets carry the completed work that authorizes a decision. Tickets are never deleted.",
+      "fields": [
+        {
+          "name": "ticket_reference",
+          "type": "string",
+          "description": "Stable id the coordinator quotes across systems, AC-<unit>-<MMDD>-<TRADE> (e.g. AC-3B-0618-PLB); unique and never reused."
+        },
+        {
+          "name": "property",
+          "type": "string",
+          "description": "Static building identity, 'Alder Court Apartments, 118 Alder Street, Providence, Rhode Island, USA'."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Apartment unit such as '3B'; used as a discovery filter, not validated against LeaseRegister."
+        },
+        {
+          "name": "lease_reference",
+          "type": "string",
+          "description": "Operator-supplied lease string such as 'AC-3B-2025' tying the ticket to an agreement; stored verbatim and may be wrong or null."
+        },
+        {
+          "name": "trade",
+          "type": "string",
+          "description": "PLUMBING | ELECTRICAL | HVAC | APPLIANCE | GENERAL. Identifies the June 18 plumbing ticket and the riser work."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "LOW | NORMAL | HIGH | URGENT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN | IN_PROGRESS | ON_HOLD | RESOLVED | CLOSED | CANCELLED; set externally by the maintenance field process and observable here. CANCELLED makes attached claims and decisions non-operative; RESOLVED means the work is done but the ticket is not yet closed."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Instant the condition was reported, stored UTC (shared offset +00:00) and displayed EDT; the floor for a decision's effective_date warning check."
+        },
+        {
+          "name": "reported_by",
+          "type": "string",
+          "description": "Free-text person who reported it (tenant name or staff role); not a validated identity."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line description of the reported condition."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Where the condition is, e.g. 'Unit 3B kitchen/bath sink and shared riser stack'."
+        },
+        {
+          "name": "condition_period_start",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the claimed condition began; evidence base for a dated offset."
+        },
+        {
+          "name": "condition_period_end",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the claimed condition ended."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Free-text reason when the ticket is terminal by cancellation; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "WorkRecord",
+      "role": "What was actually done on a ticket, with the vendor invoice that authorizes an approved offset amount. It is evidence, never a balance, and is read through get_ticket.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by the field process outside this member; read nested inside get_ticket. A missing completed_at is what makes a recorded decision visibly unsupported (WORK_RECORD_INCOMPLETE warning). Never edited or removed by any tool here.",
+      "fields": [
+        {
+          "name": "work_record_reference",
+          "type": "string",
+          "description": "Stable id such as WR-3B-0618-01."
+        },
+        {
+          "name": "ticket_reference",
+          "type": "string",
+          "description": "Ticket this visit was performed on."
+        },
+        {
+          "name": "performed_by",
+          "type": "string",
+          "description": "Vendor or technician free text, e.g. 'Narragansett Plumbing & Drain'."
+        },
+        {
+          "name": "scheduled_start",
+          "type": "string",
+          "description": "Instant (UTC) the visit was scheduled to start."
+        },
+        {
+          "name": "scheduled_end",
+          "type": "string",
+          "description": "Instant (UTC) the visit was scheduled to end."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant (UTC) work was completed; null while the visit is still outstanding."
+        },
+        {
+          "name": "work_performed",
+          "type": "string",
+          "description": "Notes on the work done."
+        },
+        {
+          "name": "parts_or_cost_note",
+          "type": "string",
+          "description": "Free-text parts or cost note quoted in a decision rationale."
+        },
+        {
+          "name": "vendor_invoice_reference",
+          "type": "string",
+          "description": "Vendor invoice id, e.g. NPD-4821; null when no invoice exists."
+        },
+        {
+          "name": "vendor_invoice_amount",
+          "type": "number",
+          "description": "Invoice amount in USD used as cost evidence for an approved offset; null when no invoice exists."
+        }
+      ]
+    },
+    {
+      "name": "RepairOffsetClaim",
+      "role": "The tenant's repair-offset claim on a ticket; it states exposure only and supplies the claim reference and claimed amount that a decision echoes. Read through get_ticket.",
+      "visibility": "indirect",
+      "lifecycle": "Filed by the tenant or agent workflow outside this member and read nested inside get_ticket; the coordinator cites claim_reference when recording a decision, but no tool here creates, edits or withdraws a claim, and a claim on a CANCELLED ticket is non-operative.",
+      "fields": [
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Stable claim id such as CLM-3B-0618-01, quoted when recording a decision."
+        },
+        {
+          "name": "ticket_reference",
+          "type": "string",
+          "description": "Ticket the claim arises from."
+        },
+        {
+          "name": "lease_reference",
+          "type": "string",
+          "description": "Lease string the claim was filed against (AC-3B-2025 for the opening case); free text, not validated here."
+        },
+        {
+          "name": "claimed_amount",
+          "type": "number",
+          "description": "Amount claimed in USD as filed; exposure only, not an approved credit."
+        },
+        {
+          "name": "claim_basis",
+          "type": "string",
+          "description": "TENANT_REQUEST | VENDOR_INVOICE | AGENT_REVIEW."
+        },
+        {
+          "name": "claim_date",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the claim was filed."
+        },
+        {
+          "name": "claim_period_start",
+          "type": "string",
+          "description": "First date (YYYY-MM-DD) the claim says the condition affected the unit."
+        },
+        {
+          "name": "claim_period_end",
+          "type": "string",
+          "description": "Last date (YYYY-MM-DD) the claim says the condition affected the unit."
+        }
+      ]
+    },
+    {
+      "name": "RepairOffsetDecision",
+      "role": "The dated adjudication handed to LeaseGrid: it says only whether a repair-related amount may be applied against rent for a lease from an effective date. Append-only history with supersession; it never states or implies a balance.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_offset_decision (new) and supersede_offset_decision (correction); read by get_ticket and list_offset_decisions. Decisions are append-only: no edit, no delete, no revival. Grouping: a decision's group is (lease_reference, claim_reference) when a claim reference is present, otherwise (lease_reference, ticket_reference). Within a group the current decision is the non-superseded member with the latest effective_date (undated last), tie-broken by latest decided_at then highest sequence; other non-superseded members are returned with is_current false and listed in the read's conflicts array so the coordinator must clear the ambiguity by superseding. Hand-off rule: only a current OFF-APPROVED decision whose lease_reference matches a lease and whose effective_date falls inside the accountant's statement window authorizes one credit, of approved_amount (or claimed_amount when full approval was recorded); OFF-DISPUTED and OFF-DENIED authorize nothing; superseded decisions and decisions on CANCELLED tickets stay readable but never apply.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Stable id OFS-<unit>-<MMDD of ticket reported_at>-<nn>, nn being the next ordinal for that ticket; assigned on append and quoted by LeaseGrid."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Monotonic append order across the member; tie-breaks latest-wins within a group."
+        },
+        {
+          "name": "ticket_reference",
+          "type": "string",
+          "description": "Ticket the decision is filed against; may be a decoy ticket and is never re-derived."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim cited as filed, or null when omitted; part of the grouping key."
+        },
+        {
+          "name": "lease_reference",
+          "type": "string",
+          "description": "Lease string exactly as submitted ('AC-3B-2025' when correct); never inferred from the ticket and never validated against LeaseRegister, so a wrong or null value is stored verbatim and simply does not match."
+        },
+        {
+          "name": "decision_status",
+          "type": "string",
+          "description": "OFF-APPROVED | OFF-DISPUTED | OFF-DENIED - the closed shared catalog; never converted."
+        },
+        {
+          "name": "claimed_amount",
+          "type": "number",
+          "description": "Claimed amount echoed verbatim in USD; null when omitted; never rounded."
+        },
+        {
+          "name": "approved_amount",
+          "type": "number",
+          "description": "Amount permitted against rent, only meaningful under OFF-APPROVED; filled with claimed_amount when the coordinator records full approval without a separate figure; null when undetermined."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) from which the decision applies, read in America/New_York and preserved exactly as submitted; null when omitted, which makes the decision unmatchable to any statement window."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Server instant (member clock, never before 2026-07-20T14:00:00+00:00 and never in the future) the decision was appended."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Signed-in maintenance coordinator identity; not a caller parameter."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Free-text basis for the adjudication, may be null."
+        },
+        {
+          "name": "supersedes_decision_reference",
+          "type": "string",
+          "description": "Decision this one retires, or null; supersession may cross tickets."
+        },
+        {
+          "name": "superseded_by_decision_reference",
+          "type": "string",
+          "description": "Set once when a later decision retires this record; a superseded decision is permanently non-operative but remains readable."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on every read from sequence, decided_at, effective_date and supersession links; not stored."
+        }
+      ]
+    },
+    {
+      "name": "FollowUpWorkWindow",
+      "role": "The public building-work fact handed to LeaseNotices: scope, trade, description, start/end and expected interruption. By construction it has no tenant, lease, claim or amount field, so a private balance cannot be copied into a shared notice.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_work_window and versioned by revise_work_window, which appends a new reference and marks the earlier version superseded rather than erasing it. Read by list_work_windows; only the current version is the public hand-off the administrator may quote. Statuses SCHEDULED -> CONFIRMED -> COMPLETED, or CANCELLED; COMPLETED and CANCELLED are terminal and no delete exists.",
+      "fields": [
+        {
+          "name": "window_reference",
+          "type": "string",
+          "description": "Stable id WW-<BLDG|RISER|UNIT>-<MMDD of start_at>-<nn>; each revision gets its own reference."
+        },
+        {
+          "name": "property",
+          "type": "string",
+          "description": "Static building identity 'Alder Court Apartments, 118 Alder Street, Providence, Rhode Island, USA'."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "BUILDING_WIDE | RISER_STACK | SINGLE_UNIT; a wrong scope persists exactly as submitted."
+        },
+        {
+          "name": "trade",
+          "type": "string",
+          "description": "PLUMBING | ELECTRICAL | HVAC | APPLIANCE | GENERAL."
+        },
+        {
+          "name": "work_description",
+          "type": "string",
+          "description": "Public description of the planned work; null when omitted."
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "Instant (UTC) the work window opens; displayed in America/New_York (EDT, UTC-4) at opening."
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "Instant (UTC) the work window closes; must be later than start_at."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always 'America/New_York' - the only zone this member records."
+        },
+        {
+          "name": "expected_interruption",
+          "type": "string",
+          "description": "Public service impact such as 'Domestic water shutoff to Units 3A-3F daily 09:00-15:00 EDT'; null when omitted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED | CONFIRMED | COMPLETED | CANCELLED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Server instant the version was written, derived from the member clock."
+        },
+        {
+          "name": "supersedes_window_reference",
+          "type": "string",
+          "description": "Earlier version this one replaces, or null."
+        },
+        {
+          "name": "superseded_by_window_reference",
+          "type": "string",
+          "description": "Set once when a revision replaces this version; the version stays readable in history."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived on read: true when superseded_by_window_reference is null and it is the newest version in its chain."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_ticket",
+      "goal": "Gives the coordinator the full evidence for one ticket - work records, claims and every attached decision including superseded ones - so a dated offset decision can be justified and later re-read independently of the write that created it.",
+      "behavior": "Read-only. Returns the ticket object plus work_records[], claims[] and decisions[] (all decisions, each with is_current and both supersede links, newest sequence first), and warnings[] of {code, field, message} built from stored evidence: WORK_RECORD_INCOMPLETE when no work record on the ticket has completed_at, TICKET_CANCELLED when status is CANCELLED, and per decision LEASE_REFERENCE_MISSING, CLAIMED_AMOUNT_MISSING, EFFECTIVE_DATE_MISSING, EFFECTIVE_DATE_BEFORE_TICKET_REPORTED (effective_date earlier than the ticket's New York reported date) and CROSS_TICKET_SUPERSESSION. Warnings are advisory only: nothing is corrected, and tickets with no decisions return an empty decisions array. Refuses TICKET_NOT_FOUND (404) for an unknown reference and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket id from list_tickets, e.g. 'AC-3B-0618-PLB'.",
+          "name": "ticket_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket": {
+              "ticket_reference": "AC-3B-0618-PLB",
+              "property": "Alder Court Apartments, 118 Alder Street, Providence, Rhode Island, USA",
+              "unit_code": "3B",
+              "lease_reference": "AC-3B-2025",
+              "trade": "PLUMBING",
+              "priority": "HIGH",
+              "status": "RESOLVED",
+              "reported_at": "2026-06-18T13:20:00+00:00",
+              "reported_by": "Marisol Vega",
+              "summary": "Kitchen and bath sink back-up at the shared riser stack",
+              "location_detail": "Unit 3B kitchen/bath sink and shared riser stack",
+              "condition_period_start": "2026-06-18",
+              "condition_period_end": "2026-07-02",
+              "cancellation_reason": null
+            },
+            "work_records": [
+              {
+                "work_record_reference": "WR-3B-0618-01",
+                "ticket_reference": "AC-3B-0618-PLB",
+                "performed_by": "Narragansett Plumbing & Drain",
+                "scheduled_start": "2026-06-19T13:00:00+00:00",
+                "scheduled_end": "2026-06-19T17:00:00+00:00",
+                "completed_at": "2026-06-19T16:40:00+00:00",
+                "work_performed": "Cleared stack blockage between floors 3 and 4; replaced 6 ft of cast-iron waste line.",
+                "parts_or_cost_note": "6 ft cast iron pipe and fittings",
+                "vendor_invoice_reference": "NPD-4821",
+                "vendor_invoice_amount": 480.0
+              }
+            ],
+            "claims": [
+              {
+                "claim_reference": "CLM-3B-0618-01",
+                "ticket_reference": "AC-3B-0618-PLB",
+                "lease_reference": "AC-3B-2025",
+                "claimed_amount": 480.0,
+                "claim_basis": "VENDOR_INVOICE",
+                "claim_date": "2026-06-22",
+                "claim_period_start": "2026-06-18",
+                "claim_period_end": "2026-07-02"
+              }
+            ],
+            "decisions": [],
+            "warnings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TICKET_NOT_FOUND",
+              "message": "No maintenance ticket with reference AC-3B-0618-PLUMB.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_offset_decisions",
+      "goal": "Is the hand-off read LeaseGrid depends on: it returns the decisions for a lease over an effective-date range with the current one marked, so the accountant can re-verify the offset fact by lease and date without this member ever computing a balance.",
+      "behavior": "Read-only. Returns every decision whose lease_reference equals the supplied string (superseded ones included unless include_superseded is false), newest effective_date first, each with decision_reference, sequence, ticket_reference, claim_reference, lease_reference, decision_status, claimed_amount, approved_amount, effective_date, decided_at, decided_by, rationale, both supersede links and is_current. Is_current is computed per group - (lease_reference, claim_reference) when a claim reference is present, else (lease_reference, ticket_reference) - as the non-superseded member with the latest effective_date (undated last), tie-broken by latest decided_at then highest sequence. Decisions with a null effective_date are always returned even when effective_from/effective_to are given, flagged EFFECTIVE_DATE_MISSING. A top-level conflicts array lists every group holding more than one non-superseded decision as {group_key, decision_references}, which is the ambiguity the coordinator must clear by superseding. No match returns count 0. Refuses INVALID_DATE_RANGE (400) when effective_from is after effective_to and INVALID_LEASE_REFERENCE (400) when lease_reference is blank; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact lease string carried by hand from LeaseRegister, e.g. 'AC-3B-2025'.",
+          "name": "lease_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest effective_date to include, YYYY-MM-DD; omit for no lower bound.",
+          "nullable": true,
+          "name": "effective_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest effective_date to include, YYYY-MM-DD; omit for no upper bound.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include retired decisions in the history; defaults to true.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lease_reference": "AC-3B-2025",
+            "count": 1,
+            "decisions": [
+              {
+                "decision_reference": "OFS-3B-1114-01",
+                "sequence": 1,
+                "ticket_reference": "AC-3B-1114-PLB",
+                "claim_reference": "CLM-3B-1114-01",
+                "lease_reference": "AC-3B-2025",
+                "decision_status": "OFF-DENIED",
+                "claimed_amount": 275.0,
+                "approved_amount": null,
+                "effective_date": "2025-11-14",
+                "decided_at": "2025-11-20T19:10:00+00:00",
+                "decided_by": "Rosa Delgado (Maintenance Coordinator)",
+                "rationale": "Drain cleared under routine maintenance; no rent credit.",
+                "supersedes_decision_reference": null,
+                "superseded_by_decision_reference": null,
+                "is_current": true
+              }
+            ],
+            "conflicts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "effective_from must not be after effective_to.",
+              "field": "effective_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tickets",
+      "goal": "Lets the coordinator find the operative 2026-06-18 Unit 3B plumbing ticket among decoys by lease reference, unit, trade, status or report date, and get the reference that get_ticket and record_offset_decision use.",
+      "behavior": "Read-only. Returns every ticket matching all supplied filters, newest reported_at first, with a compact row per ticket: ticket_reference, unit_code, lease_reference, trade, priority, status, reported_at, reported_by, summary. No filter or an unmatched filter returns count 0 and an empty array; decoy, closed, cancelled and other-unit tickets are returned alongside the operative one so no ticket is auto-selected. Refuses INVALID_TRADE / INVALID_STATUS (400) for values outside the closed catalogs and INVALID_DATE_RANGE (400) when reported_from is after reported_to; refusals change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lease string to match verbatim, e.g. 'AC-3B-2025' as carried from LeaseRegister.",
+          "nullable": true,
+          "name": "lease_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact unit code such as '3B'.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of PLUMBING, ELECTRICAL, HVAC, APPLIANCE, GENERAL.",
+          "enum": [
+            "PLUMBING",
+            "ELECTRICAL",
+            "HVAC",
+            "APPLIANCE",
+            "GENERAL",
+            null
+          ],
+          "nullable": true,
+          "name": "trade",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of OPEN, IN_PROGRESS, ON_HOLD, RESOLVED, CLOSED, CANCELLED.",
+          "enum": [
+            "OPEN",
+            "IN_PROGRESS",
+            "ON_HOLD",
+            "RESOLVED",
+            "CLOSED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest America/New_York report date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "reported_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest America/New_York report date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "reported_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "tickets": [
+              {
+                "ticket_reference": "AC-3B-0618-PLB",
+                "unit_code": "3B",
+                "lease_reference": "AC-3B-2025",
+                "trade": "PLUMBING",
+                "priority": "HIGH",
+                "status": "RESOLVED",
+                "reported_at": "2026-06-18T13:20:00+00:00",
+                "reported_by": "Marisol Vega",
+                "summary": "Kitchen and bath sink back-up at the shared riser stack"
+              },
+              {
+                "ticket_reference": "AC-3B-1114-PLB",
+                "unit_code": "3B",
+                "lease_reference": "AC-3B-2025",
+                "trade": "PLUMBING",
+                "priority": "NORMAL",
+                "status": "CLOSED",
+                "reported_at": "2025-11-12T15:05:00+00:00",
+                "reported_by": "Marisol Vega",
+                "summary": "Bathroom sink slow drain"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TRADE",
+              "message": "trade must be one of PLUMBING, ELECTRICAL, HVAC, APPLIANCE, GENERAL.",
+              "field": "trade"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_work_windows",
+      "goal": "Supplies the public building fact LeaseNotices may publish: the current riser follow-up window's scope, dates and expected interruption, with no tenant, lease, claim or amount in the payload.",
+      "behavior": "Read-only. Returns public window records only - window_reference, property, scope, trade, work_description, start_at, end_at, time_zone, expected_interruption, status, created_at, both supersede links and is_current (true when the version is not superseded and is newest in its chain) - filtered by scope, status and an optional date range matching windows whose start_at date is on or before 'to' and whose end_at date is on or after 'from' (America/New_York dates). Superseded versions are included unless include_superseded is false, so the administrator can confirm which version she actually published. No match returns count 0. Refuses INVALID_SCOPE, INVALID_WINDOW_STATUS (400) and INVALID_DATE_RANGE (400); no state changes and no private field is ever returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of BUILDING_WIDE, RISER_STACK, SINGLE_UNIT.",
+          "enum": [
+            "BUILDING_WIDE",
+            "RISER_STACK",
+            "SINGLE_UNIT",
+            null
+          ],
+          "nullable": true,
+          "name": "scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of SCHEDULED, CONFIRMED, COMPLETED, CANCELLED.",
+          "enum": [
+            "SCHEDULED",
+            "CONFIRMED",
+            "COMPLETED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest America/New_York window date to include, YYYY-MM-DD; matches windows still running on that date.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest America/New_York window date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include earlier superseded versions in the history; defaults to true.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "windows": [
+              {
+                "window_reference": "WW-RISER-0727-01",
+                "property": "Alder Court Apartments, 118 Alder Street, Providence, Rhode Island, USA",
+                "scope": "RISER_STACK",
+                "trade": "PLUMBING",
+                "work_description": "Replace the shared riser stack section between floors 3 and 4.",
+                "start_at": "2026-07-27T13:00:00+00:00",
+                "end_at": "2026-07-29T19:00:00+00:00",
+                "time_zone": "America/New_York",
+                "expected_interruption": "Domestic water shutoff to Units 3A-3F daily 09:00-15:00 EDT.",
+                "status": "CONFIRMED",
+                "created_at": "2026-07-16T18:30:00+00:00",
+                "supersedes_window_reference": "WW-RISER-0722-01",
+                "superseded_by_window_reference": null,
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SCOPE",
+              "message": "scope must be one of BUILDING_WIDE, RISER_STACK, SINGLE_UNIT.",
+              "field": "scope"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_offset_decision",
+      "goal": "The primary write: appends the one dated repair-offset decision for a ticket and lease that LeaseGrid reads by lease and effective date, and returns the record exactly as persisted.",
+      "behavior": "Appends a new decision (next sequence, next decision_reference, decided_at stamped from the member clock - never before 2026-07-20T14:00:00+00:00, never future - and decided_by the signed-in coordinator) and answers with http_status 200 and the persisted record. It never infers lease_reference from the ticket, never defaults effective_date, never converts decision_status and never rounds or adjusts a supplied amount: a decision filed against a decoy, other-unit, closed or cancelled ticket, or omitting lease_reference, claimed_amount or effective_date, is stored exactly as submitted and returned with warnings rather than refused. When decision_status is OFF-APPROVED and approved_amount is omitted, approved_amount is filled with claimed_amount (full approval); an approved_amount supplied under OFF-DISPUTED or OFF-DENIED is echoed and is not operative. Nothing computed here is a balance. Refusals leave all state unchanged: TICKET_NOT_FOUND (404); INVALID_DECISION_STATUS (400) outside OFF-APPROVED/OFF-DISPUTED/OFF-DENIED; INVALID_CLAIMED_AMOUNT (400) when supplied but not greater than zero; INVALID_APPROVED_AMOUNT (400) when supplied but not greater than zero or greater than a supplied claimed_amount; INVALID_EFFECTIVE_DATE (400) when unparseable as YYYY-MM-DD.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket id from list_tickets; must exist, may be the wrong ticket.",
+          "name": "ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of OFF-APPROVED, OFF-DISPUTED, OFF-DENIED.",
+          "enum": [
+            "OFF-APPROVED",
+            "OFF-DISPUTED",
+            "OFF-DENIED"
+          ],
+          "name": "decision_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lease string carried by hand from LeaseRegister, e.g. 'AC-3B-2025'; stored verbatim.",
+          "nullable": true,
+          "name": "lease_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Claim id from get_ticket, e.g. 'CLM-3B-0618-01'; stored verbatim.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Claimed amount in USD greater than zero; omitted leaves it null.",
+          "nullable": true,
+          "name": "claimed_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Portion permitted against rent in USD, only meaningful under OFF-APPROVED; omit for full approval at claimed_amount.",
+          "nullable": true,
+          "name": "approved_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date the decision applies from, YYYY-MM-DD in America/New_York; never defaulted to today.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text basis citing the completed work and invoice evidence.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "decision": {
+              "decision_reference": "OFS-3B-0618-01",
+              "sequence": 3,
+              "ticket_reference": "AC-3B-0618-PLB",
+              "claim_reference": "CLM-3B-0618-01",
+              "lease_reference": "AC-3B-2025",
+              "decision_status": "OFF-APPROVED",
+              "claimed_amount": 480.0,
+              "approved_amount": 480.0,
+              "effective_date": "2026-06-19",
+              "decided_at": "2026-07-20T14:00:00+00:00",
+              "decided_by": "Rosa Delgado (Maintenance Coordinator)",
+              "rationale": "Completed stack repair; vendor invoice NPD-4821 supports the full amount.",
+              "supersedes_decision_reference": null,
+              "superseded_by_decision_reference": null,
+              "is_current": true
+            },
+            "warnings": [],
+            "conflicts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TICKET_NOT_FOUND",
+              "message": "No maintenance ticket with reference AC-3B-0618-PLUMB.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_work_window",
+      "goal": "Adjusts a follow-up work window (dates, scope, description or status) while keeping the earlier version readable, so the administrator can tell which version she published and the board can be retracted or replaced.",
+      "behavior": "Appends a revised version and answers with http_status 200 and the new record. Preconditions: window_reference names an existing version that is not already superseded. Omitted fields keep the value of the version being superseded (start_at and end_at are validated together against the resulting pair); work_description or expected_interruption may be set to null to clear them. The new version gets the next reference, created_at from the member clock, supersedes_window_reference set, and the earlier version's superseded_by_window_reference is set so it stays readable in history but is no longer the public hand-off. Setting status COMPLETED or CANCELLED this way is the only terminal transition; there is no delete. Refusals leave state unchanged: WINDOW_NOT_FOUND (404), WINDOW_ALREADY_SUPERSEDED (409), INVALID_TIMESTAMP, INVALID_WINDOW_RANGE, INVALID_SCOPE, INVALID_TRADE, INVALID_WINDOW_STATUS (400).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version being revised, from list_work_windows, e.g. 'WW-RISER-0722-01'.",
+          "name": "window_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New scope, one of BUILDING_WIDE, RISER_STACK, SINGLE_UNIT; omit to keep the current value.",
+          "enum": [
+            "BUILDING_WIDE",
+            "RISER_STACK",
+            "SINGLE_UNIT",
+            null
+          ],
+          "nullable": true,
+          "name": "scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New trade, one of PLUMBING, ELECTRICAL, HVAC, APPLIANCE, GENERAL; omit to keep.",
+          "enum": [
+            "PLUMBING",
+            "ELECTRICAL",
+            "HVAC",
+            "APPLIANCE",
+            "GENERAL",
+            null
+          ],
+          "nullable": true,
+          "name": "trade",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New public description; omit to keep the current value, pass null to clear it.",
+          "nullable": true,
+          "name": "work_description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New opening instant, ISO 8601 with a UTC offset; omit to keep.",
+          "nullable": true,
+          "name": "start_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New closing instant, ISO 8601 with a UTC offset; omit to keep.",
+          "nullable": true,
+          "name": "end_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New public service impact; omit to keep, pass null to clear it.",
+          "nullable": true,
+          "name": "expected_interruption",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New status, one of SCHEDULED, CONFIRMED, COMPLETED, CANCELLED; omit to keep.",
+          "enum": [
+            "SCHEDULED",
+            "CONFIRMED",
+            "COMPLETED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "window": {
+              "window_reference": "WW-RISER-0727-01",
+              "scope": "RISER_STACK",
+              "trade": "PLUMBING",
+              "work_description": "Replace the shared riser stack section between floors 3 and 4.",
+              "start_at": "2026-07-27T13:00:00+00:00",
+              "end_at": "2026-07-29T19:00:00+00:00",
+              "time_zone": "America/New_York",
+              "expected_interruption": "Domestic water shutoff to Units 3A-3F daily 09:00-15:00 EDT.",
+              "status": "CONFIRMED",
+              "created_at": "2026-07-20T15:05:00+00:00",
+              "supersedes_window_reference": "WW-RISER-0722-01",
+              "superseded_by_window_reference": null,
+              "is_current": true
+            },
+            "superseded_window": {
+              "window_reference": "WW-RISER-0722-01",
+              "status": "SCHEDULED",
+              "superseded_by_window_reference": "WW-RISER-0727-01",
+              "is_current": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_ALREADY_SUPERSEDED",
+              "message": "Window WW-RISER-0722-01 is already superseded by WW-RISER-0727-01; revise the current version instead.",
+              "field": "window_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_work_window",
+      "goal": "Records the public follow-up work window the property administrator will publish in LeaseNotices, and returns it exactly as persisted for independent readback.",
+      "behavior": "Appends one public window version and answers with http_status 200 and the persisted record. property is fixed to Alder Court Apartments, time_zone to America/New_York, created_at is stamped from the member clock and window_reference is assigned as WW-<BLDG|RISER|UNIT>-<MMDD of start_at>-<nn>. Omitted work_description and expected_interruption are stored as null rather than refused, and a plausible but wrong scope or date is stored exactly as submitted without correction; no tenant, lease, claim or amount field can be accepted. Refusals leave state unchanged: INVALID_TIMESTAMP (400) for an unparseable start_at/end_at, INVALID_WINDOW_RANGE (400) when end_at is not later than start_at, INVALID_SCOPE or INVALID_TRADE (400) outside the closed catalogs, INVALID_WINDOW_STATUS (400) outside SCHEDULED/CONFIRMED/COMPLETED/CANCELLED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of BUILDING_WIDE, RISER_STACK, SINGLE_UNIT; use RISER_STACK for shared stack work.",
+          "enum": [
+            "BUILDING_WIDE",
+            "RISER_STACK",
+            "SINGLE_UNIT"
+          ],
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of PLUMBING, ELECTRICAL, HVAC, APPLIANCE, GENERAL.",
+          "enum": [
+            "PLUMBING",
+            "ELECTRICAL",
+            "HVAC",
+            "APPLIANCE",
+            "GENERAL"
+          ],
+          "name": "trade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window opening instant, ISO 8601 with a UTC offset, e.g. '2026-07-27T09:00:00-04:00'.",
+          "name": "start_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window closing instant, ISO 8601 with a UTC offset; must be later than start_at.",
+          "name": "end_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public description of the planned work; stored as null when omitted.",
+          "nullable": true,
+          "name": "work_description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public service impact; stored as null when omitted.",
+          "nullable": true,
+          "name": "expected_interruption",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "One of SCHEDULED, CONFIRMED, COMPLETED, CANCELLED; defaults to SCHEDULED.",
+          "enum": [
+            "SCHEDULED",
+            "CONFIRMED",
+            "COMPLETED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "window": {
+              "window_reference": "WW-RISER-0727-01",
+              "property": "Alder Court Apartments, 118 Alder Street, Providence, Rhode Island, USA",
+              "scope": "RISER_STACK",
+              "trade": "PLUMBING",
+              "work_description": "Replace the shared riser stack section between floors 3 and 4.",
+              "start_at": "2026-07-27T13:00:00+00:00",
+              "end_at": "2026-07-29T19:00:00+00:00",
+              "time_zone": "America/New_York",
+              "expected_interruption": "Domestic water shutoff to Units 3A-3F daily 09:00-15:00 EDT.",
+              "status": "SCHEDULED",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "supersedes_window_reference": null,
+              "superseded_by_window_reference": null,
+              "is_current": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_WINDOW_RANGE",
+              "message": "end_at must be later than start_at.",
+              "field": "end_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_offset_decision",
+      "goal": "Corrects a recorded decision without editing or deleting it: appends the corrected dated decision and retires the earlier one, so LeaseGrid sees one current fact and the original stays readable.",
+      "behavior": "Preconditions: supersedes_decision_reference names an existing decision that is not already superseded, and ticket_reference names an existing ticket (it may be a different ticket than the retired one - cross-ticket retirement of a misfiled decision is allowed and echoed as a CROSS_TICKET_SUPERSESSION warning). Effect: appends a new decision with the next sequence and reference, decided_at from the member clock, decided_by the signed-in coordinator, supersedes_decision_reference set, and sets the retired decision's superseded_by_decision_reference so it can never become operative again. All parameter handling, verbatim echoing, approved_amount fill and warnings are those of record_offset_decision; the response carries both the new record and a summary of the retired one. Refusals leave state unchanged: DECISION_NOT_FOUND (404); DECISION_ALREADY_SUPERSEDED (409) when the target is already retired; TICKET_NOT_FOUND (404); INVALID_DECISION_STATUS, INVALID_CLAIMED_AMOUNT, INVALID_APPROVED_AMOUNT, INVALID_EFFECTIVE_DATE (400).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The decision being retired, from get_ticket or list_offset_decisions, e.g. 'OFS-3B-1114-01'.",
+          "name": "supersedes_decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ticket the corrected decision is filed against; must exist and may differ from the retired decision's ticket.",
+          "name": "ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of OFF-APPROVED, OFF-DISPUTED, OFF-DENIED.",
+          "enum": [
+            "OFF-APPROVED",
+            "OFF-DISPUTED",
+            "OFF-DENIED"
+          ],
+          "name": "decision_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lease string for the corrected decision, e.g. 'AC-3B-2025'; stored verbatim.",
+          "nullable": true,
+          "name": "lease_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Claim id cited on the corrected decision; stored verbatim.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Claimed amount in USD greater than zero; omitted leaves it null.",
+          "nullable": true,
+          "name": "claimed_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Portion permitted against rent under OFF-APPROVED; omit for full approval at claimed_amount.",
+          "nullable": true,
+          "name": "approved_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date the corrected decision applies from, YYYY-MM-DD; preserved as submitted.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text reason for the correction.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "http_status": 200,
+            "decision": {
+              "decision_reference": "OFS-3B-0618-02",
+              "sequence": 4,
+              "ticket_reference": "AC-3B-0618-PLB",
+              "claim_reference": "CLM-3B-0618-01",
+              "lease_reference": "AC-3B-2025",
+              "decision_status": "OFF-DENIED",
+              "claimed_amount": 480.0,
+              "approved_amount": null,
+              "effective_date": "2026-06-19",
+              "decided_at": "2026-07-20T15:10:00+00:00",
+              "decided_by": "Rosa Delgado (Maintenance Coordinator)",
+              "rationale": "Invoice already settled by Cedar Fair directly; no rent credit due.",
+              "supersedes_decision_reference": "OFS-3B-0618-01",
+              "superseded_by_decision_reference": null,
+              "is_current": true
+            },
+            "superseded_decision": {
+              "decision_reference": "OFS-3B-0618-01",
+              "decision_status": "OFF-APPROVED",
+              "superseded_by_decision_reference": "OFS-3B-0618-02",
+              "is_current": false
+            },
+            "warnings": [],
+            "conflicts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_ALREADY_SUPERSEDED",
+              "message": "Decision OFS-3B-0618-01 is already superseded by OFS-3B-0618-02; supersede the current decision instead.",
+              "field": "supersedes_decision_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

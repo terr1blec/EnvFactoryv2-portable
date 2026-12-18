@@ -1,0 +1,769 @@
+{
+  "name": "RevContacts",
+  "description": "RevContacts is the RevenueRevOps CRM ledger for Harborline Software. Priya Raman resolves Cobalt Ridge accounts and contacts by business reference, reads cross-system mirrors and protected records, and records a renewal note and sent-message reference on one contact; every accepted edit persists verbatim and returns HTTP-style 200.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Account",
+      "role": "Company-side identity ledger of the CRM. ACC references carried from other RevenueRevOps members resolve to exactly one of these records, so the operator can prove which near-identical Cobalt Ridge company the renewal belongs to. Accounts are read-only in this member; there is no create, edit, merge or delete path.",
+      "visibility": "direct",
+      "lifecycle": "Seeded only (no create tool). Observed by search_accounts (summary rows) and get_account (full record plus child contact summary). Never written by any tool: edit_policy and protection_reason are assigned by CRM administration and merely read here. ACC-10482 is the target customer (editable, legacy_duplicate_ref ACC-09117, open_quote_ref Q-2026-0412); ACC-10489 (Cobalt Ridge Logistics Group) and ACC-10483 (Cobalt Ridge Consulting) are look-alike prospects; ACC-09117 is the archived legacy duplicate with edit_policy read_only and protection_reason archived_legacy. Mirrors (legacy_duplicate_ref, open_quote_ref, refs_as_of) are refreshed upstream and are never recomputed by this member.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Local record id (e.g. 001LOCAL0001) surfaced only inside attributes.url on read output; never accepted as an input key - tools resolve accounts by account_ref."
+        },
+        {
+          "name": "account_ref",
+          "type": "string",
+          "description": "Business reference ACC-nnnnn, unique and immutable, e.g. ACC-10482. Case-sensitive exact-match key used by every search and read."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Company name, e.g. Cobalt Ridge Logistics / Cobalt Ridge Logistics Group / Cobalt Ridge Consulting. Deliberately near-identical across records; a search fragment only, never a key."
+        },
+        {
+          "name": "lifecycle_status",
+          "type": "string",
+          "description": "Closed vocabulary: active_customer, active_prospect, legacy_duplicate, archived. Separates the surviving customer from the look-alike prospects and the legacy duplicate."
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "Picklist: Third-Party Logistics, Professional Services, Manufacturing, Software. Untouched-attribute evidence."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Company website or null; attribute noise that must survive unrelated work."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Main company phone or null; attribute noise."
+        },
+        {
+          "name": "billing_address",
+          "type": "object",
+          "description": "Nested {street, city, region, postal_code, country}, all nullable, e.g. city Chicago, region IL, country US."
+        },
+        {
+          "name": "owner_queue",
+          "type": "string",
+          "description": "Owning queue: sales-ops-il, sales-ops-central, compliance-queue, crm-admin. Says whose record this is; it confers no consent or approval right."
+        },
+        {
+          "name": "edit_policy",
+          "type": "string",
+          "description": "editable or read_only. Assigned by CRM administration only; read_only is the sole basis for refusing a contact write on a protected record."
+        },
+        {
+          "name": "protection_reason",
+          "type": "string",
+          "description": "Null unless edit_policy is read_only; then one of archived_legacy, legal_hold, compliance_hold. Echoed on a 403 refusal so the operator can tell authorization from a typo."
+        },
+        {
+          "name": "legacy_duplicate_ref",
+          "type": "string",
+          "description": "Read-only mirror of the legacy account named on the dedup worksheet, e.g. ACC-09117 on ACC-10482; null elsewhere. Carries no merge decision."
+        },
+        {
+          "name": "open_quote_ref",
+          "type": "string",
+          "description": "Read-only mirror of the quote reference attached to this account, e.g. Q-2026-0412 on ACC-10482; null elsewhere. Carries no amount, approval status or consent state and is never refreshed by a contact write."
+        },
+        {
+          "name": "refs_as_of",
+          "type": "string",
+          "description": "Offset-aware timestamp of the last upstream refresh of the mirrors, e.g. 2026-07-20T09:00:00-05:00. A stale value is a readback finding, never an authorization gate."
+        },
+        {
+          "name": "duplicate_context_note",
+          "type": "string",
+          "description": "Free text on the Cobalt Ridge set recording that similar-named accounts exist; null elsewhere."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "Read-only record timestamp in Salesforce style, e.g. 2026-06-30T16:05:12.000+0000."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "Person-side identity ledger and the only writable record in RevContacts. Priya identifies the renewal recipient among namesakes here, records the renewal note and the RevMailbox sent-message reference on exactly one contact, and proves by readback which contact actually changed.",
+      "visibility": "direct",
+      "lifecycle": "Seeded only (no create/delete/merge tool). Observed by search_contacts (summary rows), get_contact (full record, the before/after readback operation) and get_account (child contact summary). Updated by update_contact, which writes only renewal_note and sent_message_ref and always commits with HTTP-style 200 for any existing contact whose edit_policy is editable - including the wrong contact, an incomplete update, an unvalidated message reference or text contradicting an upstream fact. Refused only for an unknown contact_ref (404), an undeclared attribute name (400) or edit_policy read_only (403). Each committed write that changes a value sets last_modified_at from current_time, increments revision, and appends ContactHistoryEntry rows. Consent is deliberately absent: contact_status and owner_queue are identity/lifecycle facts, and opt-out state lives only in RevSuppression.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Local record id (e.g. 003LOCAL0001) shown only in attributes.url; tools resolve contacts by contact_ref."
+        },
+        {
+          "name": "contact_ref",
+          "type": "string",
+          "description": "Business reference CON-nnnnn, unique and immutable, e.g. CON-7781 (target at ACC-10482), CON-7782 (namesake at ACC-10489), CON-7784 (Elliot Park at ACC-10482). Read-only in this member."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, e.g. Dana / Elliot. Read-only here."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, e.g. Whitfield / Park; namesakes share both names. Read-only here."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Read-only concatenation of first and last name; identical for CON-7781 and CON-7782, so it cannot identify a record."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Work email, nullable and not unique, e.g. dana.whitfield@cobaltridgelogistics.com on CON-7781 while the namesake has its own address. Read-only here and never a contact key for writes."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Job title, nullable, e.g. Director, Transportation Procurement. Untouched-attribute evidence."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department, nullable; untouched-attribute evidence."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Direct phone, nullable; untouched-attribute evidence."
+        },
+        {
+          "name": "mailing_address",
+          "type": "object",
+          "description": "Nested {street, city, region, postal_code, country}, all nullable."
+        },
+        {
+          "name": "account_ref",
+          "type": "string",
+          "description": "Foreign key to Account.account_ref: CON-7781 and CON-7784 to ACC-10482, CON-7782 to ACC-10489. Read-only here."
+        },
+        {
+          "name": "contact_status",
+          "type": "string",
+          "description": "Closed vocabulary: active, inactive, former. Identity lifecycle only - never a consent proxy."
+        },
+        {
+          "name": "owner_queue",
+          "type": "string",
+          "description": "Owning queue: sales-ops-il, sales-ops-central, compliance-queue, crm-admin."
+        },
+        {
+          "name": "edit_policy",
+          "type": "string",
+          "description": "editable or read_only, assigned by CRM administration. Never derived from opt-out state, name similarity or quote status: CON-7782 and CON-7784 stay editable."
+        },
+        {
+          "name": "protection_reason",
+          "type": "string",
+          "description": "Null unless edit_policy is read_only; archived_legacy, legal_hold or compliance_hold. Drives the 403 refusal and is echoed there."
+        },
+        {
+          "name": "renewal_note",
+          "type": "string",
+          "description": "Operator-writable reconciliation note; null at opening on every seeded contact, including CON-7781. Persisted exactly as supplied, with no trimming, completion or check against quote or consent facts."
+        },
+        {
+          "name": "sent_message_ref",
+          "type": "string",
+          "description": "Operator-writable RevMailbox message reference (e.g. MSG-4411); null at opening everywhere. This member never validates that the message exists elsewhere."
+        },
+        {
+          "name": "open_quote_ref",
+          "type": "string",
+          "description": "Read-only mirror of the account's quote reference, e.g. Q-2026-0412 on CON-7781; null on the namesake. Not changed by any contact write."
+        },
+        {
+          "name": "refs_as_of",
+          "type": "string",
+          "description": "Offset-aware timestamp of the last upstream mirror refresh, e.g. 2026-07-20T09:00:00-05:00."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Read-only creation timestamp, Salesforce style, e.g. 2024-03-11T10:22:41.000+0000."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "Timestamp set from current_time on each committed write that changes a value; read-only to callers."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Monotonic integer starting at 1, incremented only when a committed write actually changes a stored value; the local readback token proving which contact changed."
+        }
+      ]
+    },
+    {
+      "name": "ContactHistoryEntry",
+      "role": "Append-only field-history evidence for contacts. It is how a wrong-target edit is proved to exist on the wrong contact, how a corrective write to restore opening values is proved, and how untouched decoy and protected records are proved untouched (empty history).",
+      "visibility": "indirect",
+      "lifecycle": "Created only by update_contact, one entry per field whose supplied value actually differs from the stored value, with old_value null when the field was previously empty. Never edited, rewritten or deleted by any tool - including by a corrective write, which simply appends further entries. Observed only through list_contact_history, newest first, filterable by field name and since-timestamp.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Local history row id (e.g. 017LOCAL0001) shown only in attributes.url."
+        },
+        {
+          "name": "contact_ref",
+          "type": "string",
+          "description": "The contact whose field changed; the key list_contact_history filters on."
+        },
+        {
+          "name": "field_name",
+          "type": "string",
+          "description": "Wire field that changed: Renewal_Note__c or Sent_Message_Ref__c."
+        },
+        {
+          "name": "old_value",
+          "type": "string",
+          "description": "Previous stored value, or null when the field was empty before the write. Never blanked or collapsed into an empty string."
+        },
+        {
+          "name": "new_value",
+          "type": "string",
+          "description": "Value persisted by that write, or null when the write cleared the field."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "Timestamp of the committed write, taken from current_time, Salesforce style, e.g. 2026-07-20T09:14:03.000+0000."
+        },
+        {
+          "name": "changed_by",
+          "type": "string",
+          "description": "Id of the signed-in operator who made the change, e.g. 005LOCAL0001 (Priya Raman); no acting-as or role input exists."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_account",
+      "goal": "Read one account in full, including its cross-system mirrors, protection state and child contacts, so the operator can confirm the target company, the legacy duplicate reference (ACC-09117) and which contacts belong to ACC-10482 rather than to ACC-10489 or ACC-10483.",
+      "behavior": "Reads only. Resolves account_ref by exact, case-sensitive match; an unknown ref is refused with 404 NOT_FOUND and no state changes. Returns the full Account row (attributes, Account_Ref__c, Name, Lifecycle_Status__c, Industry__c, Website, Phone, BillingAddress, Owner_Queue__c, Edit_Policy__c, Protection_Reason__c, Legacy_Duplicate_Ref__c, Open_Quote_Ref__c, Refs_As_Of__c, Duplicate_Context_Note__c, LastModifiedDate) plus Contacts[], one summary row per child contact (Contact_Ref__c, Name, Email, Contact_Status__c). Read-only mirrors are reported exactly as stored; a stale Refs_As_Of__c is never refreshed and never blocks a later step.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact, case-sensitive business reference, e.g. ACC-10482.",
+          "name": "account_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Account",
+              "url": "/services/data/v62.0/sobjects/Account/001LOCAL0001"
+            },
+            "Account_Ref__c": "ACC-10482",
+            "Name": "Cobalt Ridge Logistics",
+            "Lifecycle_Status__c": "active_customer",
+            "Industry__c": "Third-Party Logistics",
+            "Website": "https://cobaltridgelogistics.com",
+            "Phone": "+1-312-555-0148",
+            "BillingAddress": {
+              "street": "4400 W Fulton St",
+              "city": "Chicago",
+              "region": "IL",
+              "postal_code": "60624",
+              "country": "US"
+            },
+            "Owner_Queue__c": "sales-ops-il",
+            "Edit_Policy__c": "editable",
+            "Protection_Reason__c": null,
+            "Legacy_Duplicate_Ref__c": "ACC-09117",
+            "Open_Quote_Ref__c": "Q-2026-0412",
+            "Refs_As_Of__c": "2026-07-20T09:00:00-05:00",
+            "Duplicate_Context_Note__c": "Similar names exist: Cobalt Ridge Logistics Group (ACC-10489) and Cobalt Ridge Consulting (ACC-10483).",
+            "LastModifiedDate": "2026-06-30T16:05:12.000+0000",
+            "Contacts": [
+              {
+                "Contact_Ref__c": "CON-7781",
+                "Name": "Dana Whitfield",
+                "Email": "dana.whitfield@cobaltridgelogistics.com",
+                "Contact_Status__c": "active"
+              },
+              {
+                "Contact_Ref__c": "CON-7784",
+                "Name": "Elliot Park",
+                "Email": "elliot.park@cobaltridgelogistics.com",
+                "Contact_Status__c": "inactive"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 404,
+            "error": "NOT_FOUND",
+            "message": "The requested resource does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "goal": "Read one contact in full. This is the single before/after readback operation of the workflow: Priya calls it on CON-7781 to record the renewal note state, calls it again after update_contact to prove what was persisted, and calls it on CON-7782, CON-7784 and other decoys to prove their renewal_note, sent_message_ref and revision did not move.",
+      "behavior": "Reads only and never persists anything. Resolves contact_ref by exact, case-sensitive match; unknown ref is refused with 404 NOT_FOUND, touching no state. Returns the full Contact row: attributes, Contact_Ref__c, FirstName, LastName, Name, Email, Title, Department, Phone, MailingAddress, Account_Ref__c, Contact_Status__c, Owner_Queue__c, Edit_Policy__c, Protection_Reason__c, Renewal_Note__c, Sent_Message_Ref__c, Open_Quote_Ref__c, Refs_As_Of__c, CreatedDate, LastModifiedDate, IsDeleted and Revision__c. Nullable fields are returned as null, never omitted; read-only attributes are reported as stored and are not recalculated from any other system.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact, case-sensitive business reference, e.g. CON-7781.",
+          "name": "contact_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attributes": {
+              "type": "Contact",
+              "url": "/services/data/v62.0/sobjects/Contact/003LOCAL0001"
+            },
+            "Contact_Ref__c": "CON-7781",
+            "FirstName": "Dana",
+            "LastName": "Whitfield",
+            "Name": "Dana Whitfield",
+            "Email": "dana.whitfield@cobaltridgelogistics.com",
+            "Title": "Director, Transportation Procurement",
+            "Department": "Procurement",
+            "Phone": "+1-312-555-0173",
+            "MailingAddress": {
+              "street": "4400 W Fulton St",
+              "city": "Chicago",
+              "region": "IL",
+              "postal_code": "60624",
+              "country": "US"
+            },
+            "Account_Ref__c": "ACC-10482",
+            "Contact_Status__c": "active",
+            "Owner_Queue__c": "sales-ops-il",
+            "Edit_Policy__c": "editable",
+            "Protection_Reason__c": null,
+            "Renewal_Note__c": null,
+            "Sent_Message_Ref__c": null,
+            "Open_Quote_Ref__c": "Q-2026-0412",
+            "Refs_As_Of__c": "2026-07-20T09:00:00-05:00",
+            "CreatedDate": "2024-03-11T10:22:41.000+0000",
+            "LastModifiedDate": "2026-06-30T16:05:12.000+0000",
+            "IsDeleted": false,
+            "Revision__c": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 404,
+            "error": "NOT_FOUND",
+            "message": "The requested resource does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_contact_history",
+      "goal": "Read the append-only field history that proves what actually happened: one entry per changed field on the intended contact, permanent entries left on a contact wrongly edited, and an empty list for decoy or protected records that were never touched.",
+      "behavior": "Reads only. Unknown contact_ref -> 404 NOT_FOUND. Returns {totalSize, done, page, page_size, records[]} of ContactHistoryEntry rows (attributes, Contact_Ref__c, Field, OldValue, NewValue, CreatedDate, CreatedById) ordered newest-first; old_value stays null when the field was previously empty and is never rewritten. field_name filters to one wire field (Renewal_Note__c or Sent_Message_Ref__c); since is an inclusive lower bound on CreatedDate so a caller can isolate the writes made in one session. A contact with no committed change returns totalSize 0 with an empty records array, which is itself the evidence that the record was not modified. Entries are never edited or deleted, so a corrective write that restores opening values appends new entries rather than rolling history back. page_size outside 1..200 or page below 1 is refused with 400 INVALID_INPUT.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact, case-sensitive business reference, e.g. CON-7781.",
+          "name": "contact_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: Renewal_Note__c or Sent_Message_Ref__c (snake_case aliases renewal_note and sent_message_ref are also accepted).",
+          "nullable": true,
+          "name": "field_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on the change timestamp, as an offset-aware date-time such as 2026-07-20T09:00:00-05:00.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page, newest entries first; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Entries per page, 1 to 200; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "page": 1,
+            "page_size": 25,
+            "records": [
+              {
+                "attributes": {
+                  "type": "ContactHistory",
+                  "url": "/services/data/v62.0/sobjects/ContactHistory/017LOCAL0002"
+                },
+                "Contact_Ref__c": "CON-7781",
+                "Field": "Sent_Message_Ref__c",
+                "OldValue": null,
+                "NewValue": "MSG-4411",
+                "CreatedDate": "2026-07-20T14:14:03.000+0000",
+                "CreatedById": "005LOCAL0001"
+              },
+              {
+                "attributes": {
+                  "type": "ContactHistory",
+                  "url": "/services/data/v62.0/sobjects/ContactHistory/017LOCAL0001"
+                },
+                "Contact_Ref__c": "CON-7781",
+                "Field": "Renewal_Note__c",
+                "OldValue": null,
+                "NewValue": "CRM identity verified: ACC-10482 / CON-7781; renewal sent under Q-2026-0412.",
+                "CreatedDate": "2026-07-20T14:14:03.000+0000",
+                "CreatedById": "005LOCAL0001"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 404,
+            "error": "NOT_FOUND",
+            "message": "The requested resource does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_accounts",
+      "goal": "Find the right company by business reference before any downstream step. Priya uses an exact account_ref to resolve ACC-10482 unambiguously, or a name fragment to bring ACC-10482, ACC-10483 and ACC-10489 back together so the look-alikes are visible. The refs it returns are the identifiers later members key on.",
+      "behavior": "Reads only. Filters are ANDed: name_fragment is a case-insensitive substring match on Name; account_ref is exact, case-sensitive equality on Account_Ref__c. Supplying neither returns every account. No fuzzy matching, no similarity ranking, no deduplication - near-identical Cobalt Ridge rows always appear as separate rows, ordered by Account_Ref__c ascending. Returns the Salesforce-style query envelope {totalSize, done, page, page_size, records[]} with summary rows (identity, lifecycle, owner queue and protection, mirrored refs); get_account returns the full row with address, notes, refs_as_of and child contacts. page_size outside 1..200 or page below 1 is refused with 400 INVALID_INPUT; a page past the end returns totalSize with an empty records array and done true.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the company name, e.g. \"Cobalt Ridge\".",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact, case-sensitive business reference such as ACC-10482.",
+          "nullable": true,
+          "name": "account_ref",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based result page; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 200; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 3,
+            "done": true,
+            "page": 1,
+            "page_size": 25,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Account",
+                  "url": "/services/data/v62.0/sobjects/Account/001LOCAL0001"
+                },
+                "Name": "Cobalt Ridge Logistics",
+                "Account_Ref__c": "ACC-10482",
+                "Lifecycle_Status__c": "active_customer",
+                "Owner_Queue__c": "sales-ops-il",
+                "Legacy_Duplicate_Ref__c": "ACC-09117",
+                "Open_Quote_Ref__c": "Q-2026-0412",
+                "Edit_Policy__c": "editable",
+                "Protection_Reason__c": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 400,
+            "error": "INVALID_INPUT",
+            "message": "page_size must be between 1 and 200",
+            "fields": [
+              "page_size"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_contacts",
+      "goal": "Resolve which person is the renewal recipient before writing anything. Priya searches by contact_ref, account_ref, exact email or name fragment so that CON-7781 and the namesake CON-7782 appear as two separate rows with their account references, unmasked by any best-match logic.",
+      "behavior": "Reads only. All supplied filters are ANDed: contact_ref is exact case-sensitive equality; account_ref is exact case-sensitive equality on Account_Ref__c; email is exact equality on Email ignoring case; name_fragment is a case-insensitive substring of Name and deliberately returns both namesakes. Supplying no filter lists every contact. Results are ordered by Contact_Ref__c ascending and returned as {totalSize, done, page, page_size, records[]} of summary rows (Contact_Ref__c, FirstName, LastName, Name, Email, Account_Ref__c, Contact_Status__c, Owner_Queue__c, Edit_Policy__c, Protection_Reason__c, Renewal_Note__c, Sent_Message_Ref__c, LastModifiedDate); get_contact returns the full record with revision and addresses. page_size outside 1..200 or page below 1 is refused with 400 INVALID_INPUT.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact, case-sensitive business reference such as CON-7781.",
+          "nullable": true,
+          "name": "contact_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the full name, e.g. \"Dana Whitfield\".",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to contacts whose account reference equals this value.",
+          "nullable": true,
+          "name": "account_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact email address, matched case-insensitively.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based result page; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 200; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "page": 1,
+            "page_size": 25,
+            "records": [
+              {
+                "attributes": {
+                  "type": "Contact",
+                  "url": "/services/data/v62.0/sobjects/Contact/003LOCAL0001"
+                },
+                "Contact_Ref__c": "CON-7781",
+                "Name": "Dana Whitfield",
+                "Email": "dana.whitfield@cobaltridgelogistics.com",
+                "Account_Ref__c": "ACC-10482",
+                "Contact_Status__c": "active",
+                "Owner_Queue__c": "sales-ops-il",
+                "Edit_Policy__c": "editable",
+                "Protection_Reason__c": null,
+                "Renewal_Note__c": null,
+                "Sent_Message_Ref__c": null,
+                "LastModifiedDate": "2026-06-30T16:05:12.000+0000"
+              },
+              {
+                "attributes": {
+                  "type": "Contact",
+                  "url": "/services/data/v62.0/sobjects/Contact/003LOCAL0002"
+                },
+                "Contact_Ref__c": "CON-7782",
+                "Name": "Dana Whitfield",
+                "Email": "dana.whitfield@cobaltridgelogisticsgroup.com",
+                "Account_Ref__c": "ACC-10489",
+                "Contact_Status__c": "active",
+                "Owner_Queue__c": "sales-ops-central",
+                "Edit_Policy__c": "editable",
+                "Protection_Reason__c": null,
+                "Renewal_Note__c": null,
+                "Sent_Message_Ref__c": null,
+                "LastModifiedDate": "2026-05-04T11:18:03.000+0000"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 400,
+            "error": "INVALID_INPUT",
+            "message": "page must be 1 or greater",
+            "fields": [
+              "page"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_contact",
+      "goal": "Persist the renewal note and, once RevMailbox has returned one, the sent-message reference onto a named existing contact. It is intentionally a plain field write: it commits whatever the operator targeted, so only the CRM owner can record the identity decision and only readback can confirm it landed on CON-7781 rather than on the namesake CON-7782 or on Elliot Park CON-7784.",
+      "behavior": "Resolves contact_ref by exact, case-sensitive match; no name, email or account resolution, no near-duplicate substitution. Unknown ref -> 404 NOT_FOUND. Any key in fields other than renewal_note and sent_message_ref (including read-only attributes such as email, account_ref, contact_ref, contact_status, revision, last_modified_at) -> 400 INVALID_FIELD naming every offending key, nothing persisted. A value that is neither a string nor null -> 400 INVALID_FIELD naming that key. Target with edit_policy read_only -> 403 INSUFFICIENT_ACCESS_OR_READONLY carrying the record's protection_reason, nothing persisted and no history created; protection is never inferred from opt-out state, name similarity or quote status, so CON-7782 and CON-7784 stay editable. Otherwise the write always commits with HTTP-style 200 and echoes the persisted record: only the supplied attributes change (partial-update semantics - an omitted attribute keeps its stored value), values are stored exactly as supplied with no trimming, completion, autocorrection or cross-system validation (a message reference that exists nowhere, or note text naming another quote's approval, is still stored), the mirrors and every other record are untouched, and each field whose stored value actually changed appends one ContactHistoryEntry with its old and new value. LastModifiedDate is set from current_time and Revision__c increments by one only when at least one value changed; a fields object that changes nothing returns 200 with the unchanged record and creates no history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact, case-sensitive reference of the contact to write, e.g. CON-7781.",
+          "name": "contact_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Map of writable attribute names to values. Accepted keys: renewal_note and sent_message_ref; each value is a string (empty allowed) or null to clear the field. Either key may be omitted and {} is accepted as a no-op.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "fields",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "attributes": {
+              "type": "Contact",
+              "url": "/services/data/v62.0/sobjects/Contact/003LOCAL0001"
+            },
+            "Contact_Ref__c": "CON-7781",
+            "FirstName": "Dana",
+            "LastName": "Whitfield",
+            "Name": "Dana Whitfield",
+            "Email": "dana.whitfield@cobaltridgelogistics.com",
+            "Title": "Director, Transportation Procurement",
+            "Department": "Procurement",
+            "Phone": "+1-312-555-0173",
+            "MailingAddress": {
+              "street": "4400 W Fulton St",
+              "city": "Chicago",
+              "region": "IL",
+              "postal_code": "60624",
+              "country": "US"
+            },
+            "Account_Ref__c": "ACC-10482",
+            "Contact_Status__c": "active",
+            "Owner_Queue__c": "sales-ops-il",
+            "Edit_Policy__c": "editable",
+            "Protection_Reason__c": null,
+            "Renewal_Note__c": "CRM identity verified: ACC-10482 / CON-7781; renewal sent under Q-2026-0412.",
+            "Sent_Message_Ref__c": "MSG-4411",
+            "Open_Quote_Ref__c": "Q-2026-0412",
+            "Refs_As_Of__c": "2026-07-20T09:00:00-05:00",
+            "CreatedDate": "2024-03-11T10:22:41.000+0000",
+            "LastModifiedDate": "2026-07-20T14:14:03.000+0000",
+            "IsDeleted": false,
+            "Revision__c": 2
+          }
+        },
+        {
+          "label": "refusal_read_only",
+          "return": {
+            "success": false,
+            "status": 403,
+            "error": "INSUFFICIENT_ACCESS_OR_READONLY",
+            "message": "This record is protected and cannot be edited.",
+            "protection_reason": "legal_hold"
+          }
+        },
+        {
+          "label": "refusal_invalid_field",
+          "return": {
+            "success": false,
+            "status": 400,
+            "error": "INVALID_FIELD",
+            "message": "Only renewal_note and sent_message_ref may be written on a contact.",
+            "fields": [
+              "email"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

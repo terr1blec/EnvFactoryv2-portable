@@ -1,0 +1,950 @@
+{
+  "name": "VesselState",
+  "description": "VesselState is the dimensionless model console for vessel RX-2 on the offline Sable Point control-room training bench. Bench operator Ilse Brandt steps a deterministic band model from an accepted inlet event and a presented cooling revision, reads the pressure flag and relief path, resets relief before any freeze, and publishes revisions plus an append-only history for the feed, cooling, interlock and telemetry desks.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "VesselStateRecord",
+      "role": "The single per-scope model record for vessel RX-2: owns the four coupled dimensionless values (temperature band, pressure band, pressure flag, relief path), the current revision and history counters, the peer references the last accepted step pinned, and the internal registries used to order and conflict-check presented peer references.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at 2026-07-20T14:00:00Z for session CRB-2026-0720-RX2 / vessel RX-2 with temperature TEMPERATE (fixture choice), pressure NOMINAL, flag LOW, relief CLOSED, revision RX2-ST-0000 and history_sequence 1 from the SEED entry. Changed only by step_model (bands, flag, relief open, revision, pins, registries) and reset_relief (relief close, or history-only no-op). Read by read_vessel_state. Superseded values are never edited in place; they stay readable through RevisionSnapshot, StepRecord and HistoryEntry.",
+      "fields": [
+        {
+          "name": "session",
+          "type": "string",
+          "description": "Bench session scope key; must equal CRB-2026-0720-RX2, otherwise every tool refuses SESSION_OR_VESSEL_MISMATCH. Immutable."
+        },
+        {
+          "name": "vessel",
+          "type": "string",
+          "description": "Vessel scope key; must equal RX-2. Immutable."
+        },
+        {
+          "name": "model_version",
+          "type": "string",
+          "description": "Transition-table identifier RX2-FSM-1 that governs every step; returned by read_vessel_state and describe_model so determinism can be checked against a version."
+        },
+        {
+          "name": "temperature_band",
+          "type": "string",
+          "description": "One of COOL, TEMPERATE, WARM (ordered low to high). Opens TEMPERATE; moves at most one band per accepted step and is never caller-set."
+        },
+        {
+          "name": "pressure_band",
+          "type": "string",
+          "description": "One of NOMINAL, ELEVATED, HIGH (ordered low to high). Opens NOMINAL; moves at most one band per accepted step."
+        },
+        {
+          "name": "pressure_flag",
+          "type": "string",
+          "description": "LOW or HIGH, derived inside each accepted step as HIGH if and only if pressure_band is HIGH; therefore flips in both directions and is never caller-set. This is the fact VesselFeed re-checks on each inlet request."
+        },
+        {
+          "name": "relief_path",
+          "type": "string",
+          "description": "CLOSED or OPEN. Set OPEN by any accepted step whose resulting pressure band is HIGH; never closes as a step effect; closed only by reset_relief."
+        },
+        {
+          "name": "state_revision",
+          "type": "string",
+          "description": "Opaque current snapshot identifier of the form RX2-ST-nnnn. Incremented by each accepted step and each accepted relief close; unchanged by an idempotent relief no-op and by any refusal."
+        },
+        {
+          "name": "history_sequence",
+          "type": "integer",
+          "description": "Monotonic counter of appended history entries (the SEED entry is 1). Advanced by every accepted step, every accepted relief close and every relief no-op; never advanced by a refusal. Peers compare it to a frozen value to prove that a later or reversed action occurred."
+        },
+        {
+          "name": "step_count",
+          "type": "integer",
+          "description": "Number of accepted steps in this session; opens at 0."
+        },
+        {
+          "name": "latest_inlet_sequence",
+          "type": "integer",
+          "description": "Highest VesselFeed event sequence recorded so far, or null before the first step; used to refuse an inlet event older than one already recorded."
+        },
+        {
+          "name": "latest_cooling_sequence",
+          "type": "integer",
+          "description": "Highest VesselCooling revision sequence recorded so far, or null before the first step; used to refuse a cooling revision older than one already recorded."
+        },
+        {
+          "name": "last_step",
+          "type": "object",
+          "description": "Pins from the most recent accepted step: step_number, inlet_event_ref, inlet_event_sequence, inlet_position, cooling_revision_ref, cooling_sequence, cooling_state, flow_health. Null before the first step."
+        },
+        {
+          "name": "last_recorded_at",
+          "type": "string",
+          "description": "UTC instant of the most recent accepted step or relief action, stamped from current_time; opens 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "recorded_inlet_events",
+          "type": "array",
+          "description": "Internal registry of received inlet events as objects with ref, sequence and position; used by step_model to refuse a re-presented event that contradicts its first record and an event superseded by a later one. Not returned by read_vessel_state; the last pins are."
+        },
+        {
+          "name": "recorded_cooling_revisions",
+          "type": "array",
+          "description": "Internal registry of received cooling revisions as objects with ref, sequence, state and flow_health; used by step_model to refuse a re-presented revision that contradicts its first record and a revision superseded by a later one."
+        }
+      ]
+    },
+    {
+      "name": "StepRecord",
+      "role": "Immutable evidence of one accepted model step: which accepted inlet event and which cooling revision drove it, the four coupled values before and after, and the resulting revision. This is what a sealed telemetry sample and a target verdict cite when they check that the echoed flags match the revision they pinned.",
+      "visibility": "indirect",
+      "lifecycle": "Created by step_model on every accepted step and never modified or removed. Read by read_revision_snapshot when the cited state_revision was produced by a step, and quoted by read_history STEP entries through its step_number. A refused step creates no StepRecord.",
+      "fields": [
+        {
+          "name": "step_number",
+          "type": "integer",
+          "description": "One-based position of this step among the session's accepted steps; also the step_count value it produced."
+        },
+        {
+          "name": "prior_revision",
+          "type": "string",
+          "description": "state_revision in force before this step, equal to the expected_revision the caller presented."
+        },
+        {
+          "name": "resulting_revision",
+          "type": "string",
+          "description": "state_revision minted by this step; the snapshot readback of that revision."
+        },
+        {
+          "name": "inlet_event_ref",
+          "type": "string",
+          "description": "The accepted VesselFeed position event reference this step was driven by, as presented."
+        },
+        {
+          "name": "inlet_event_sequence",
+          "type": "integer",
+          "description": "The VesselFeed sequence number of that event, used for supersession ordering."
+        },
+        {
+          "name": "inlet_position",
+          "type": "string",
+          "description": "SHUT or OPEN, as presented and fixed at first record for this event reference."
+        },
+        {
+          "name": "cooling_revision_ref",
+          "type": "string",
+          "description": "The VesselCooling revision reference this step was driven by, as presented."
+        },
+        {
+          "name": "cooling_sequence",
+          "type": "integer",
+          "description": "The VesselCooling sequence number of that revision, used for supersession ordering."
+        },
+        {
+          "name": "cooling_state",
+          "type": "string",
+          "description": "OFF or ENGAGED, as presented and fixed at first record for this revision reference."
+        },
+        {
+          "name": "flow_health",
+          "type": "string",
+          "description": "FLOW_OK or FLOW_DEGRADED when cooling_state is ENGAGED, otherwise null."
+        },
+        {
+          "name": "temperature_band_before",
+          "type": "string",
+          "description": "Temperature band before the step."
+        },
+        {
+          "name": "temperature_band_after",
+          "type": "string",
+          "description": "Temperature band after the step."
+        },
+        {
+          "name": "pressure_band_before",
+          "type": "string",
+          "description": "Pressure band before the step."
+        },
+        {
+          "name": "pressure_band_after",
+          "type": "string",
+          "description": "Pressure band after the step."
+        },
+        {
+          "name": "pressure_flag_before",
+          "type": "string",
+          "description": "LOW or HIGH before the step."
+        },
+        {
+          "name": "pressure_flag_after",
+          "type": "string",
+          "description": "LOW or HIGH after the step, derived from pressure_band_after."
+        },
+        {
+          "name": "relief_path_before",
+          "type": "string",
+          "description": "CLOSED or OPEN before the step."
+        },
+        {
+          "name": "relief_path_after",
+          "type": "string",
+          "description": "CLOSED or OPEN after the step; OPEN whenever the resulting pressure band is HIGH, otherwise unchanged."
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "True when at least one of the four coupled values differs from before the step; a step on a SHUT inlet records changed false but still mints a revision."
+        },
+        {
+          "name": "history_sequence",
+          "type": "integer",
+          "description": "history_sequence in force after this step and its flag or relief entries were appended."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant at which the step was recorded, taken from current_time and never earlier than 2026-07-20T14:00:00Z."
+        }
+      ]
+    },
+    {
+      "name": "RevisionSnapshot",
+      "role": "The immutable value set minted under each state_revision, whatever produced it, so a reader can check what the vessel read at the moment a telemetry sample or a target verdict pinned that revision.",
+      "visibility": "indirect",
+      "lifecycle": "Created at seed time (RX2-ST-0000, causing_kind SEED), by step_model for every accepted step, and by reset_relief for every accepted relief close. Never modified. Read by read_revision_snapshot; an unknown or foreign revision is refused with REVISION_UNKNOWN. No snapshot exists for a relief no-op, because a no-op mints no revision.",
+      "fields": [
+        {
+          "name": "state_revision",
+          "type": "string",
+          "description": "The revision identifier this snapshot is addressed by, e.g. RX2-ST-0003."
+        },
+        {
+          "name": "session",
+          "type": "string",
+          "description": "Scope key part recorded with the snapshot; must match the requesting session."
+        },
+        {
+          "name": "vessel",
+          "type": "string",
+          "description": "Scope key part recorded with the snapshot; must match the requesting vessel."
+        },
+        {
+          "name": "temperature_band",
+          "type": "string",
+          "description": "COOL, TEMPERATE or WARM as of this revision."
+        },
+        {
+          "name": "pressure_band",
+          "type": "string",
+          "description": "NOMINAL, ELEVATED or HIGH as of this revision."
+        },
+        {
+          "name": "pressure_flag",
+          "type": "string",
+          "description": "LOW or HIGH as of this revision."
+        },
+        {
+          "name": "relief_path",
+          "type": "string",
+          "description": "CLOSED or OPEN as of this revision."
+        },
+        {
+          "name": "history_sequence",
+          "type": "integer",
+          "description": "history_sequence in force when this revision was minted."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant at which this revision was minted."
+        },
+        {
+          "name": "causing_kind",
+          "type": "string",
+          "description": "SEED, STEP or RELIEF_RESET: the accepted action that minted this revision."
+        },
+        {
+          "name": "causing_step_number",
+          "type": "integer",
+          "description": "step_number of the StepRecord that produced this revision when causing_kind is STEP, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "HistoryEntry",
+      "role": "One row of the desk's append-only mutation history: the seed, every accepted step, every pressure-flag raise and clear, every relief open, every relief close and every accepted relief no-op, in strict history_sequence order so a later or reversed action stays visible.",
+      "visibility": "direct",
+      "lifecycle": "A SEED entry is written at 2026-07-20T14:00:00Z. step_model appends a STEP entry and, when the flag rises or clears, a PRESSURE_FLAG_RAISED or PRESSURE_FLAG_CLEARED entry, and when relief opens a RELIEF_OPENED entry. reset_relief appends RELIEF_RESET or RELIEF_RESET_NOOP. Entries are never edited or deleted and there is no undo entry; refused calls append nothing. Read by read_history with paging, sequence and kind filters.",
+      "fields": [
+        {
+          "name": "history_sequence",
+          "type": "integer",
+          "description": "Position in the history; strictly increasing by one per appended entry, starting at 1 for SEED."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "SEED, STEP, PRESSURE_FLAG_RAISED, PRESSURE_FLAG_CLEARED, RELIEF_OPENED, RELIEF_RESET or RELIEF_RESET_NOOP."
+        },
+        {
+          "name": "state_revision",
+          "type": "string",
+          "description": "state_revision in force when the entry was appended; for STEP and RELIEF_RESET it is the revision that entry minted, and for a RELIEF_RESET_NOOP it is the unchanged current revision."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the action, stamped from current_time."
+        },
+        {
+          "name": "step_number",
+          "type": "integer",
+          "description": "Step number for a STEP entry, otherwise null."
+        },
+        {
+          "name": "inlet_event_ref",
+          "type": "string",
+          "description": "Inlet event reference presented to the step, otherwise null."
+        },
+        {
+          "name": "inlet_event_sequence",
+          "type": "integer",
+          "description": "Sequence number of that inlet event, otherwise null."
+        },
+        {
+          "name": "inlet_position",
+          "type": "string",
+          "description": "SHUT or OPEN as presented to the step, otherwise null."
+        },
+        {
+          "name": "cooling_revision_ref",
+          "type": "string",
+          "description": "Cooling revision reference presented to the step, otherwise null."
+        },
+        {
+          "name": "cooling_sequence",
+          "type": "integer",
+          "description": "Sequence number of that cooling revision, otherwise null."
+        },
+        {
+          "name": "cooling_state",
+          "type": "string",
+          "description": "OFF or ENGAGED as presented to the step, otherwise null."
+        },
+        {
+          "name": "flow_health",
+          "type": "string",
+          "description": "FLOW_OK or FLOW_DEGRADED as presented with an ENGAGED step, otherwise null."
+        },
+        {
+          "name": "pressure_flag_before",
+          "type": "string",
+          "description": "Pressure flag before the action for STEP, flag and relief entries; the presented pressure flag for a RELIEF_RESET or RELIEF_RESET_NOOP; null for SEED."
+        },
+        {
+          "name": "pressure_flag_after",
+          "type": "string",
+          "description": "Pressure flag after the action; null for SEED and for kinds that do not change it."
+        },
+        {
+          "name": "relief_path_before",
+          "type": "string",
+          "description": "Relief path before the action; CLOSED for a RELIEF_RESET_NOOP so an already-closed reset remains detectable."
+        },
+        {
+          "name": "relief_path_after",
+          "type": "string",
+          "description": "Relief path after the action; CLOSED for a RELIEF_RESET and for a RELIEF_RESET_NOOP."
+        }
+      ]
+    },
+    {
+      "name": "ModelSpecification",
+      "role": "The published reference description of the RX2-FSM-1 finite-state model: ordered band ladders, closed code sets, the deterministic transition table and the relief and reset rules, so an operator can predict a step and check determinism and unaffected fields independently.",
+      "visibility": "direct",
+      "lifecycle": "Fixed with the bench build and never changes; returned wholesale by describe_model and echoed as model_version by read_vessel_state. It is reference data only: no tool writes it and no state value depends on it beyond the version label.",
+      "fields": [
+        {
+          "name": "model_version",
+          "type": "string",
+          "description": "RX2-FSM-1."
+        },
+        {
+          "name": "temperature_ladder",
+          "type": "array",
+          "description": "Ordered low to high: COOL, TEMPERATE, WARM."
+        },
+        {
+          "name": "pressure_ladder",
+          "type": "array",
+          "description": "Ordered low to high: NOMINAL, ELEVATED, HIGH."
+        },
+        {
+          "name": "pressure_flag_values",
+          "type": "array",
+          "description": "LOW, HIGH; HIGH if and only if the pressure band is HIGH."
+        },
+        {
+          "name": "relief_path_values",
+          "type": "array",
+          "description": "CLOSED, OPEN."
+        },
+        {
+          "name": "inlet_positions",
+          "type": "array",
+          "description": "SHUT, OPEN as presented from VesselFeed."
+        },
+        {
+          "name": "cooling_states",
+          "type": "array",
+          "description": "OFF, ENGAGED as presented from VesselCooling."
+        },
+        {
+          "name": "flow_health_values",
+          "type": "array",
+          "description": "FLOW_OK, FLOW_DEGRADED; only FLOW_OK relieves the vessel."
+        },
+        {
+          "name": "transition_table",
+          "type": "array",
+          "description": "Rows of inlet_position, cooling_state, flow_health, pressure_band_next, temperature_band_next, pressure_flag_next and relief_path_next."
+        },
+        {
+          "name": "relief_rule",
+          "type": "string",
+          "description": "Relief becomes OPEN in any step whose resulting pressure band is HIGH and never closes as a step effect."
+        },
+        {
+          "name": "reset_rule",
+          "type": "string",
+          "description": "Relief closes only through reset_relief, only while the desk's current pressure flag is LOW and the presented flag agrees; a reset with relief already CLOSED is an accepted no-op that advances history_sequence only."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "describe_model",
+      "goal": "Publishes the band ladders, closed code sets, the RX2-FSM-1 transition table and the relief and reset rules so an operator can predict a step before taking it and check afterwards that the result was deterministic and that unaffected fields did not move.",
+      "behavior": "Pure read with no parameters: never mutates state, never advances state_revision or history_sequence. Returns model_version RX2-FSM-1; the ordered ladders COOL/TEMPERATE/WARM and NOMINAL/ELEVATED/HIGH; the code sets LOW/HIGH, CLOSED/OPEN, SHUT/OPEN, OFF/ENGAGED and FLOW_OK/FLOW_DEGRADED; the transition table rows; the rule that the pressure flag is HIGH if and only if the pressure band is HIGH; the rule that relief opens in any step whose resulting band is HIGH and never closes as a step effect; and the reset rule that relief closes only while the current pressure flag is LOW and a reset with relief already CLOSED is an accepted no-op that advances history_sequence only.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "model_version": "RX2-FSM-1",
+            "temperature_ladder": [
+              "COOL",
+              "TEMPERATE",
+              "WARM"
+            ],
+            "pressure_ladder": [
+              "NOMINAL",
+              "ELEVATED",
+              "HIGH"
+            ],
+            "pressure_flag_values": [
+              "LOW",
+              "HIGH"
+            ],
+            "relief_path_values": [
+              "CLOSED",
+              "OPEN"
+            ],
+            "inlet_positions": [
+              "SHUT",
+              "OPEN"
+            ],
+            "cooling_states": [
+              "OFF",
+              "ENGAGED"
+            ],
+            "flow_health_values": [
+              "FLOW_OK",
+              "FLOW_DEGRADED"
+            ],
+            "transition_table": [
+              {
+                "inlet_position": "SHUT",
+                "cooling_state": "any",
+                "flow_health": null,
+                "pressure_band_next": "hold",
+                "temperature_band_next": "hold",
+                "pressure_flag_next": "derived",
+                "relief_path_next": "unchanged"
+              },
+              {
+                "inlet_position": "OPEN",
+                "cooling_state": "OFF",
+                "flow_health": null,
+                "pressure_band_next": "+1 band capped at HIGH",
+                "temperature_band_next": "+1 band capped at WARM",
+                "pressure_flag_next": "derived",
+                "relief_path_next": "OPEN if resulting band is HIGH"
+              },
+              {
+                "inlet_position": "OPEN",
+                "cooling_state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "pressure_band_next": "clamp down to NOMINAL",
+                "temperature_band_next": "-1 band floored at COOL",
+                "pressure_flag_next": "derived",
+                "relief_path_next": "OPEN if resulting band is HIGH"
+              },
+              {
+                "inlet_position": "OPEN",
+                "cooling_state": "ENGAGED",
+                "flow_health": "FLOW_DEGRADED",
+                "pressure_band_next": "hold",
+                "temperature_band_next": "hold",
+                "pressure_flag_next": "derived",
+                "relief_path_next": "OPEN if resulting band is HIGH"
+              }
+            ],
+            "flag_rule": "pressure_flag is HIGH if and only if pressure_band is HIGH; it is never caller-set.",
+            "relief_rule": "Relief becomes OPEN in any step whose resulting pressure band is HIGH and never closes as a step effect.",
+            "reset_rule": "reset_relief closes relief only while the current pressure flag is LOW and the presented flag agrees; a reset with relief already CLOSED is an accepted no-op that advances history_sequence only."
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_history",
+      "goal": "Pages the append-only history so a peer, auditor or the operator can prove which steps, flag changes, relief opens, relief closes and relief no-ops happened and in which order, without touching vessel state.",
+      "behavior": "Pure read that never appends, never advances state_revision or history_sequence, and is safe before and after a freeze. Returns entries in ascending history_sequence order, including the SEED entry. Optional kinds filters to any of SEED, STEP, PRESSURE_FLAG_RAISED, PRESSURE_FLAG_CLEARED, RELIEF_OPENED, RELIEF_RESET, RELIEF_RESET_NOOP. since_sequence defaults to 0, meaning from the first entry. page_size defaults to 50 and is capped at 200. When more entries remain the response carries an opaque next_cursor, which the caller passes back as cursor; cursor takes precedence over since_sequence. Refuses SESSION_OR_VESSEL_MISMATCH, INVALID_KINDS for a kind value outside the set, and CURSOR_INVALID for a cursor this desk did not issue.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel identifier; must be RX-2.",
+          "name": "vessel",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Return entries with history_sequence greater than this value; 0 starts at the seed entry.",
+          "name": "since_sequence",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list drawn from SEED, STEP, PRESSURE_FLAG_RAISED, PRESSURE_FLAG_CLEARED, RELIEF_OPENED, RELIEF_RESET, RELIEF_RESET_NOOP; omitted means all kinds.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "kinds",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return; default 50, capped at 200.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque signed continuation cursor from a previous page's next_cursor; when supplied it overrides since_sequence. A token this desk never issued, or one that no longer continues any stored entry, is refused CURSOR_INVALID.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "page_size": 50,
+            "entries": [
+              {
+                "history_sequence": 1,
+                "kind": "SEED",
+                "state_revision": "RX2-ST-0000",
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "step_number": null,
+                "inlet_event_ref": null,
+                "inlet_event_sequence": null,
+                "inlet_position": null,
+                "cooling_revision_ref": null,
+                "cooling_sequence": null,
+                "cooling_state": null,
+                "flow_health": null,
+                "pressure_flag_before": null,
+                "pressure_flag_after": null,
+                "relief_path_before": null,
+                "relief_path_after": null
+              }
+            ],
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_KINDS",
+              "message": "kinds may only contain SEED, STEP, PRESSURE_FLAG_RAISED, PRESSURE_FLAG_CLEARED, RELIEF_OPENED, RELIEF_RESET or RELIEF_RESET_NOOP.",
+              "field": "kinds"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_revision_snapshot",
+      "goal": "Returns the immutable values minted under a given state_revision, so a telemetry sample or target verdict can check its echoed bands and flags against the revision it cited, and any reader can confirm that fields which should be unaffected did not change.",
+      "behavior": "Pure read with no side effects. Refuses SESSION_OR_VESSEL_MISMATCH for another scope and REVISION_UNKNOWN when state_revision was never minted in this session scope (including revisions minted by another session or a revision that a relief no-op left unchanged), in which case nothing is created or advanced. Returns the snapshot values temperature_band, pressure_band, pressure_flag, relief_path, history_sequence and recorded_at, the causing_kind (SEED, STEP or RELIEF_RESET), and, when causing_kind is STEP, the complete StepRecord that produced the revision including the inlet and cooling references it pinned and the four values before and after.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel identifier; must be RX-2.",
+          "name": "vessel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision identifier to read back, e.g. RX2-ST-0001, as returned by read_vessel_state, step_model or reset_relief, or as pinned in a sealed sample.",
+          "name": "state_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "state_revision": "RX2-ST-0001",
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "temperature_band": "WARM",
+            "pressure_band": "ELEVATED",
+            "pressure_flag": "LOW",
+            "relief_path": "CLOSED",
+            "history_sequence": 2,
+            "recorded_at": "2026-07-20T14:05:00Z",
+            "causing_kind": "STEP",
+            "causing_step": {
+              "step_number": 1,
+              "prior_revision": "RX2-ST-0000",
+              "resulting_revision": "RX2-ST-0001",
+              "inlet_event_ref": "FEED-EVT-RX2-0001",
+              "inlet_event_sequence": 1,
+              "inlet_position": "OPEN",
+              "cooling_revision_ref": "COOL-RX2-0001",
+              "cooling_sequence": 1,
+              "cooling_state": "OFF",
+              "flow_health": null,
+              "temperature_band_before": "TEMPERATE",
+              "temperature_band_after": "WARM",
+              "pressure_band_before": "NOMINAL",
+              "pressure_band_after": "ELEVATED",
+              "pressure_flag_before": "LOW",
+              "pressure_flag_after": "LOW",
+              "relief_path_before": "CLOSED",
+              "relief_path_after": "CLOSED",
+              "changed": true,
+              "history_sequence": 2,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVISION_UNKNOWN",
+              "message": "Revision RX2-ST-0009 was not minted in session CRB-2026-0720-RX2 on vessel RX-2.",
+              "field": "state_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_vessel_state",
+      "goal": "Reads the current RX-2 model snapshot so the operator can carry the pressure flag and its state revision to VesselFeed on an inlet request, decide whether a relief reset is currently permitted, and hand the revision to VesselTelemetry and VesselTrip for sealing and post-target comparison.",
+      "behavior": "Pure read: never advances state_revision or history_sequence and never changes a band, the flag or the relief path, so it is safe at any time, including after a target freeze. Refuses SESSION_OR_VESSEL_MISMATCH when session is not CRB-2026-0720-RX2 or vessel is not RX-2. Returns the current temperature_band, pressure_band, pressure_flag, relief_path, state_revision, history_sequence, step_count, model_version, last_recorded_at, the last accepted step pins (null before the first step), and two permissions derived from the current record only: pressure_clearance is true if and only if pressure_flag is LOW; relief_reset_available is true if and only if relief_path is OPEN and pressure_flag is LOW.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel identifier; must be RX-2.",
+          "name": "vessel",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "model_version": "RX2-FSM-1",
+            "temperature_band": "TEMPERATE",
+            "pressure_band": "NOMINAL",
+            "pressure_flag": "LOW",
+            "relief_path": "CLOSED",
+            "state_revision": "RX2-ST-0000",
+            "history_sequence": 1,
+            "step_count": 0,
+            "last_step": null,
+            "last_recorded_at": "2026-07-20T14:00:00Z",
+            "permissions": {
+              "pressure_clearance": true,
+              "relief_reset_available": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SESSION_OR_VESSEL_MISMATCH",
+              "message": "This desk only serves session CRB-2026-0720-RX2 on vessel RX-2.",
+              "field": "session"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reset_relief",
+      "goal": "Closes RX-2's relief path so the hold predicate's relief CLOSED term can be satisfied, guarded by the desk's own current pressure flag and by the flag the operator read, and leaving a detectable trace even when the relief was already closed.",
+      "behavior": "Validates in this fixed order and refuses with the first failure while mutating nothing, writing no history entry and leaving history_sequence unchanged: SESSION_OR_VESSEL_MISMATCH; EXPECTED_REVISION_STALE when expected_revision is not the current state_revision; PRESSURE_FLAG_EVIDENCE_STALE when the presented pressure_flag is not the desk's current flag (a caller cannot overrule or mask the stored flag); RELIEF_RESET_INHIBITED_PRESSURE_HIGH when the current flag is HIGH, so an active overpressure cannot be reset away. Otherwise: if relief_path is OPEN it becomes CLOSED, a RELIEF_RESET entry is appended, a new state_revision is minted, last_recorded_at is refreshed from current_time and the call returns changed true; if relief_path is already CLOSED the call is an accepted idempotent no-op that appends RELIEF_RESET_NOOP with relief_path_before and after both CLOSED, advances history_sequence by one, leaves state_revision and the four values untouched and returns changed false. The response echoes the current pressure_flag, relief_path, state_revision, history_sequence, recorded_at and the recomputed permissions. A reset or no-op reset after a target freeze is not refused here; the advanced history_sequence is what lets the interlock desk detect it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel identifier; must be RX-2.",
+          "name": "vessel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The state_revision last read from read_vessel_state or the last step; a newer revision exists means the reset is refused EXPECTED_REVISION_STALE.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The pressure flag just read from VesselState, LOW or HIGH; it must match the desk's stored flag or the reset is refused PRESSURE_FLAG_EVIDENCE_STALE.",
+          "enum": [
+            "LOW",
+            "HIGH"
+          ],
+          "name": "pressure_flag",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_relief_closed",
+          "return": {
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "changed": true,
+            "prior_revision": "RX2-ST-0003",
+            "state_revision": "RX2-ST-0004",
+            "history_sequence": 6,
+            "pressure_flag": "LOW",
+            "relief_path": "CLOSED",
+            "recorded_at": "2026-07-20T14:20:00Z",
+            "permissions": {
+              "pressure_clearance": true,
+              "relief_reset_available": false
+            }
+          }
+        },
+        {
+          "label": "success_already_closed",
+          "return": {
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "changed": false,
+            "prior_revision": "RX2-ST-0003",
+            "state_revision": "RX2-ST-0003",
+            "history_sequence": 5,
+            "pressure_flag": "LOW",
+            "relief_path": "CLOSED",
+            "recorded_at": "2026-07-20T14:20:00Z",
+            "permissions": {
+              "pressure_clearance": true,
+              "relief_reset_available": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RELIEF_RESET_INHIBITED_PRESSURE_HIGH",
+              "message": "The pressure flag is HIGH, so the relief path may not be reset until a healthy cooling step returns the band to NOMINAL.",
+              "field": "pressure_flag"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "step_model",
+      "goal": "Advances the abstract RX-2 model exactly one deterministic step from an accepted VesselFeed inlet event and a presented VesselCooling revision, producing the new bands, pressure flag, relief path and state revision that VesselFeed, VesselTelemetry and VesselTrip consume.",
+      "behavior": "Validates in this fixed order and refuses with the first failure, mutating nothing (state_revision, history_sequence, all four values and both registries stay as they were; no history entry is written): SESSION_OR_VESSEL_MISMATCH for another session or vessel; EXPECTED_REVISION_STALE when expected_revision is not the current state_revision; INLET_POSITION_INVALID when inlet_position is outside SHUT/OPEN; COOLING_STATE_INVALID when cooling_state is outside OFF/ENGAGED or flow_health is outside FLOW_OK/FLOW_DEGRADED, and COOLING_STATE_INCONSISTENT when OFFs carry a flow_health or ENGAGED omits one; then inlet evidence order: a reference already recorded must be re-presented with the same sequence and position or the call is refused INLET_EVENT_CONFLICT, and a recorded reference that a later recorded event has superseded, or a new reference whose inlet_event_sequence is not strictly greater than the highest recorded sequence, is refused INLET_EVENT_SUPERSEDED; then cooling evidence order with the same rules as COOLING_REVISION_CONFLICT and COOLING_REVISION_SUPERSEDED. On success it registers both references, computes the next values from the current bands and the presented pair only (SHUT holds both bands; OPEN with OFF raises pressure one band capped at HIGH and temperature one band capped at WARM; OPEN with ENGAGED/FLOW_OK clamps pressure to NOMINAL and lowers temperature one band floored at COOL; OPEN with ENGAGED/FLOW_DEGRADED holds both), derives pressure_flag as HIGH if and only if the new band is HIGH, sets relief OPEN if the new band is HIGH and otherwise leaves it alone, increments step_count, mints the next state_revision, appends a STEP history entry plus PRESSURE_FLAG_RAISED, PRESSURE_FLAG_CLEARED and RELIEF_OPENED entries when those values actually moved, advances history_sequence once per appended entry, pins last_step and last_recorded_at from current_time, and returns the new revision and values. A step is accepted and mints a revision even when nothing changed, and no step is refused because a target was frozen elsewhere; this desk never reads another desk's store. Re-presenting the same accepted inlet event and cooling revision is normal and each presentation is its own step.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel identifier; must be RX-2.",
+          "name": "vessel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The state_revision last read from read_vessel_state or a previous write; a newer revision exists means the step is refused EXPECTED_REVISION_STALE.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference of an accepted VesselFeed inlet position event, e.g. FEED-EVT-RX2-0001.",
+          "name": "inlet_event_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Monotonic sequence number VesselFeed assigned to that event; orders events.",
+          "name": "inlet_event_sequence",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Position recorded on that event, SHUT or OPEN.",
+          "enum": [
+            "SHUT",
+            "OPEN"
+          ],
+          "name": "inlet_position",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cooling revision reference read from VesselCooling, e.g. COOL-RX2-0001.",
+          "name": "cooling_revision_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Monotonic sequence number VesselCooling assigned to that revision.",
+          "name": "cooling_sequence",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cooling state on that revision, OFF or ENGAGED.",
+          "enum": [
+            "OFF",
+            "ENGAGED"
+          ],
+          "name": "cooling_state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "FLOW_OK or FLOW_DEGRADED, required when cooling_state is ENGAGED and omitted when it is OFF; only FLOW_OK relieves the vessel.",
+          "enum": [
+            "FLOW_OK",
+            "FLOW_DEGRADED",
+            null
+          ],
+          "nullable": true,
+          "name": "flow_health",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session": "CRB-2026-0720-RX2",
+            "vessel": "RX-2",
+            "model_version": "RX2-FSM-1",
+            "step_number": 1,
+            "prior_revision": "RX2-ST-0000",
+            "state_revision": "RX2-ST-0001",
+            "history_sequence": 2,
+            "changed": true,
+            "temperature_band": "WARM",
+            "pressure_band": "ELEVATED",
+            "pressure_flag": "LOW",
+            "relief_path": "CLOSED",
+            "inlet_event_ref": "FEED-EVT-RX2-0001",
+            "inlet_event_sequence": 1,
+            "inlet_position": "OPEN",
+            "cooling_revision_ref": "COOL-RX2-0001",
+            "cooling_sequence": 1,
+            "cooling_state": "OFF",
+            "flow_health": null,
+            "recorded_at": "2026-07-20T14:05:00Z",
+            "permissions": {
+              "pressure_clearance": true,
+              "relief_reset_available": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EXPECTED_REVISION_STALE",
+              "message": "expected_revision RX2-ST-0001 is not the current revision; read_vessel_state returns the current revision.",
+              "field": "expected_revision"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

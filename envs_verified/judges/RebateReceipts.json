@@ -1,0 +1,1207 @@
+{
+  "env_name": "RebateReceipts",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-VendorRebateDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "ca20fd62391dff1cc053989599af7e980efad126a06b5520fa87090a67875fa7",
+  "finished_at": "2026-12-18T04:02:15Z",
+  "operation_id": "caf6f04ea74a46a6aeb91419264b45a1",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/RebateReceipts.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "ca20fd62391dff1cc053989599af7e980efad126a06b5520fa87090a67875fa7",
+        "sketch_sha256": "e4548dac6fbdb3a72d125dc5ffa37366683dfffa9cea47f310a4cf3f3968ba86",
+        "default_state_sha256": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Five focused read-only tools form one coherent dock desk: list_receipt_inspections/get_receipt_inspection expose the handoff [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools returned success from the opening state: get_line_receiving_summary on the eight NEG lines, get_receipt_inspec[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Read-only member: record_status is fixed 'posted' and no public tool creates, supersedes, edits or deletes an inspection or p[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Effective accepted quantity per receipt is the accepted quantity of the posting with the highest posting_seq, so RCV-90022 reads 200 (duplicate_posting true, posting_seq 2) even though its ledger holds 200 + 200; both postings stay listed with seq 1 superseded by seq 2, and any worksheet figure of 400 on POL-4471-02 is contradicted by get_posting_ledger.",
+    "accepted_qty, returned_qty and rejected_qty are disjoint buckets that sum to the inspected quantity (RCV-90034 185 + 15 returned; RCV-90025 1010 + 190 rejected), so line rollups add the same bucket across a line's receipts — POL-4471-01 yields 585 accepted and 15 returned, never 600 — and a worksheet H column carrying accepted-plus-returned does not agree with these reads.",
+    "Rejections never convert inside this member: RCV-90025 keeps 1010 accepted and 190 rejected even after RebateDisputes attests DSP-2026-014, so a worksheet POL-4471-03 eligible quantity of 1070 is attributable only to the dispute attestation and a re-read here must return identical quantities and dispositions.",
+    "Lines with no inspection — POL-4488-03, POL-4515-01, POL-4502-01, POL-4502-02 — return receipt_status no_receipt_on_file with empty receipt_ids and zero quantities, so a zero on those worksheet rows is traceable to absence of a receipt and never to a fabricated zero-quantity inspection.",
+    "Vendor scoping uses only the globally unique receipt_id or vendor_code: NEG-F receipts RCV-91010/RCV-91011 and HLX receipt RCV-92007 stay readable yet never contribute to the NEG claim, and no tool accepts invoice as a key because INV-88120 exists under both NEG and NEG-F.",
+    "This member's evidence is immutable source fact — no tool creates, supersedes, edits or deletes an inspection or posting — so a wrong worksheet cell is corrected downstream and verified by that member's range readback, while get_receipt_inspection and get_posting_ledger re-reads stay byte-identical before and after the correction."
+  ],
+  "draft_sketch": {
+    "name": "RebateReceipts",
+    "description": "Cedar Rapids dock receiving-inspection desk for Halbrook Components' NRB-2026-Q2 vendor rebate program. The receiving supervisor reads per-PO-line inspections, the raw posting ledger behind a double-posted receipt, per-line receiving rollups and variance exceptions for NEG plus the NEG-F and HLX decoys, in whole units, dates and USD context only.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "ReceiptInspection",
+        "role": "The dock's inspection document for one received delivery, keyed by globally unique receipt_id; it is the unit the analyst hands to the reconciliation worksheet and the only record of what physically arrived, was accepted, returned or rejected.",
+        "visibility": "direct",
+        "lifecycle": "Seeded before the opening clock 2026-07-20T14:00:00Z and immutable thereafter: get_receipt_inspection reads one by receipt_id, list_receipt_inspections lists/filters them and emits the RebateGrid handoff rows, get_line_receiving_summary aggregates them per po_line, and list_receiving_exceptions surfaces the variance-bearing ones. No tool creates, edits or deletes an inspection, so the disputed-60 adjudication in RebateDisputes and any worksheet correction leave these quantities byte-identical.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Globally unique receipt key across all vendors and programs: NEG RCV-900xx, NEG-F RCV-910xx, HLX RCV-920xx. The only safe key; invoice numbers are per-vendor and never a lookup key."
+          },
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "The purchase-order line this receipt delivers against (e.g. POL-4471-01); join key to RebateOrders and to worksheet column A. One po_line may carry several receipts."
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Closed set NEG (Negley Industrial Supply), NEG-F (Negley Fasteners, decoy) or HLX (decoy); NEG alone feeds the NRB-2026-Q2 claim."
+          },
+          {
+            "name": "sku",
+            "type": "string",
+            "description": "Received item SKU copied from the delivery: NEG-BRG-220, NEG-SLT-118, NEG-VLV-330, NF-WSH-010, NF-BLT-044 or HX-GSK-077."
+          },
+          {
+            "name": "inspected_on",
+            "type": "string",
+            "description": "America/Chicago calendar date of the dock inspection, YYYY-MM-DD; every seeded value precedes 2026-07-20."
+          },
+          {
+            "name": "inspected_at",
+            "type": "string",
+            "description": "ISO-8601 UTC instant of inspection closure, equal to the receipt's first posting time."
+          },
+          {
+            "name": "accepted_qty",
+            "type": "integer",
+            "description": "Whole units accepted in this receipt, already excluding returned and rejected units (RCV-90034 185 with 15 returned separately; RCV-90025 1010 with 190 rejected separately)."
+          },
+          {
+            "name": "returned_qty",
+            "type": "integer",
+            "description": "Whole units returned to the vendor from this receipt; disjoint from accepted_qty and rejected_qty."
+          },
+          {
+            "name": "rejected_qty",
+            "type": "integer",
+            "description": "Whole units rejected at inspection (damaged or nonconforming); stays rejected here permanently, even when a vendor dispute is later upheld elsewhere."
+          },
+          {
+            "name": "duplicate_posting",
+            "type": "boolean",
+            "description": "True when the receipt carries more than one posting; only RCV-90022 is true, signalling that raw posting totals must not be summed for effective quantity."
+          },
+          {
+            "name": "posting_seq",
+            "type": "integer",
+            "description": "Governing posting sequence for the receipt, i.e. the highest posting_seq on its ledger (2 on RCV-90022, 1 elsewhere); it identifies which posting supplies the effective accepted quantity."
+          },
+          {
+            "name": "dispositions",
+            "type": "array",
+            "description": "Usage decision breakdown, list of {code: string in accepted_to_stock|returned_to_vendor|rejected_damaged|rejected_nonconforming, qty: integer}; quantities sum to accepted_qty + returned_qty + rejected_qty."
+          },
+          {
+            "name": "record_status",
+            "type": "string",
+            "description": "Fixed 'posted' for every seeded inspection; there is no draft, edit or delete path."
+          }
+        ]
+      },
+      {
+        "name": "ReceiptPosting",
+        "role": "The raw dock posting ledger, one row per posting attempt including superseded ones; it is the audit trail that makes the double posting of RCV-90022 visible instead of netted away.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at open and read-only: get_posting_ledger returns every posting of a receipt in posting_seq order plus the effective-vs-raw totals, list_receiving_exceptions exposes duplicate-bearing receipts, and get_receipt_inspection reports the governing posting_seq. Nothing in this member appends, supersedes or deletes a posting.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "The ReceiptInspection this posting belongs to."
+          },
+          {
+            "name": "posting_seq",
+            "type": "integer",
+            "description": "Posting attempt number, 1-based and ascending; the highest value is the governing posting."
+          },
+          {
+            "name": "posted_qty_accepted",
+            "type": "integer",
+            "description": "Whole units accepted as posted by this attempt (RCV-90022 posts 200 twice, so the raw sum is 400 while the effective accepted quantity is 200)."
+          },
+          {
+            "name": "posted_qty_rejected",
+            "type": "integer",
+            "description": "Whole units rejected as posted by this attempt (190 on RCV-90025, 40 on RCV-92007)."
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "description": "ISO-8601 UTC instant the posting was made."
+          },
+          {
+            "name": "posted_by",
+            "type": "string",
+            "description": "Dock clerk who posted the attempt."
+          },
+          {
+            "name": "superseded_by_seq",
+            "type": "integer",
+            "description": "posting_seq of the posting that supersedes this one, or null when it is still effective; RCV-90022 seq 1 carries 2."
+          },
+          {
+            "name": "superseded_reason",
+            "type": "string",
+            "description": "Reason text for the supersession, or null; RCV-90022 seq 1 reads 'duplicate posting, superseded by seq 2'."
+          }
+        ]
+      },
+      {
+        "name": "LineReceivingSummary",
+        "role": "Derived per-PO-line rollup of receiving evidence, computed at read time from ReceiptInspection and ReceiptPosting so the analyst can carry one row per worksheet line, including lines whose answer is that nothing arrived.",
+        "visibility": "indirect",
+        "lifecycle": "No stored state: get_line_receiving_summary builds one row per caller-supplied po_line from current receipts and ledger, returning receipt_status no_receipt_on_file with empty receipt_ids and zero quantities for lines that never received anything.",
+        "fields": [
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "The caller-supplied PO line, echoed in request order."
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Vendor of the line's receipts, or null when no receipt exists for that line (this member cannot know a vendor it never received from)."
+          },
+          {
+            "name": "receipt_ids",
+            "type": "array",
+            "description": "Receipts on the line in inspected_on then receipt_id order (POL-4471-01 yields RCV-90021 and RCV-90034); empty when none."
+          },
+          {
+            "name": "accepted_qty",
+            "type": "integer",
+            "description": "Sum of effective accepted_qty across the line's receipts (585 on POL-4471-01, 200 on POL-4471-02, 1010 on POL-4471-03, 690 on POL-4488-02, 0 when no receipt)."
+          },
+          {
+            "name": "returned_qty",
+            "type": "integer",
+            "description": "Sum of returned_qty across the line's receipts (15 on POL-4471-01)."
+          },
+          {
+            "name": "rejected_qty",
+            "type": "integer",
+            "description": "Sum of rejected_qty across the line's receipts (190 on POL-4471-03)."
+          },
+          {
+            "name": "duplicate_posting",
+            "type": "boolean",
+            "description": "True when any receipt on the line has more than one posting (true on POL-4471-02)."
+          },
+          {
+            "name": "posting_seqs",
+            "type": "array",
+            "description": "Distinct governing posting sequences of the line's receipts, ascending."
+          },
+          {
+            "name": "last_inspected_on",
+            "type": "string",
+            "description": "Latest inspected_on among the line's receipts, or null when none."
+          },
+          {
+            "name": "receipt_status",
+            "type": "string",
+            "description": "receipts_on_file when at least one receipt exists, else no_receipt_on_file — absence, never a zero-quantity receipt."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_receipt_inspection",
+        "goal": "Read the full dock inspection document for one globally unique receipt_id so the analyst can source accepted, returned and rejected quantities, dispositions and the governing posting sequence for a worksheet line.",
+        "behavior": "Looks up ReceiptInspection by exact receipt_id (no invoice lookup exists; INV-88120 belongs to both NEG and NEG-F). Returns the full record including dispositions, duplicate_posting, posting_seq, inspected_on/inspected_at and record_status 'posted'. An unknown receipt_id is refused with receipt_not_found and nothing is returned; a blank receipt_id is refused with missing_parameter. Pure read: it never persists, corrects or appends anything.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Globally unique receipt identifier such as RCV-90022 or RCV-91011; obtained from list_receipt_inspections, list_receiving_exceptions or get_line_receiving_summary. NEG receipts are RCV-900xx, NEG-F RCV-910xx, HLX RCV-920xx.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt_id": "RCV-90022",
+              "po_line": "POL-4471-02",
+              "vendor_code": "NEG",
+              "sku": "NEG-BRG-220",
+              "inspected_on": "2026-04-22",
+              "inspected_at": "2026-04-22T16:05:00Z",
+              "accepted_qty": 200,
+              "returned_qty": 0,
+              "rejected_qty": 0,
+              "duplicate_posting": true,
+              "posting_seq": 2,
+              "dispositions": [
+                {
+                  "code": "accepted_to_stock",
+                  "qty": 200
+                }
+              ],
+              "record_status": "posted"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "receipt_not_found",
+                "message": "No receipt inspection exists for receipt_id 'RCV-90099'.",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_receipt_inspections",
+        "goal": "Enumerate and filter dock inspections — typically vendor_code=NEG to isolate the NRB-2026-Q2 claim — and emit the flat one-row-per-receipt payload that RebateGrid consumes for its accepted, returned, rejected, duplicate and posting-sequence columns.",
+        "behavior": "Returns inspections sorted by inspected_on then receipt_id ascending, one row per receipt (a line with two receipts yields two rows). All filters are ANDed: vendor_code (exact, must be NEG/NEG-F/HLX), po_line (exact), inspected_from/inspected_to (inclusive America/Chicago calendar dates), has_duplicate_posting (boolean). Pagination via limit (1-200, default 50) and offset (>=0, default 0); the response echoes total, limit, offset and has_more. Row fields are the agreed handoff payload (receipt_id, po_line, accepted_qty, returned_qty, rejected_qty, duplicate_posting, posting_seq, inspected_on) plus vendor_code and sku; dispositions and record_status are only on get_receipt_inspection. An empty result is a success with items [] and match_status 'no_match', never an error. Invalid vendor_code is refused with invalid_argument; an inverted date range is refused with invalid_date_range. Pure read, no persistence.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Exact vendor filter: NEG (Negley Industrial Supply), NEG-F (Negley Fasteners) or HLX. Omit to include every vendor.",
+            "required": false
+          },
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "Exact PO line filter such as POL-4471-01; the line values come from RebateOrders. Omit to include every line.",
+            "required": false
+          },
+          {
+            "name": "inspected_from",
+            "type": "string",
+            "description": "Inclusive lower bound on inspected_on as YYYY-MM-DD (e.g. 2026-04-01 for the Q2 window). Omit for no lower bound.",
+            "required": false
+          },
+          {
+            "name": "inspected_to",
+            "type": "string",
+            "description": "Inclusive upper bound on inspected_on as YYYY-MM-DD (e.g. 2026-06-30). Omit for no upper bound.",
+            "required": false
+          },
+          {
+            "name": "has_duplicate_posting",
+            "type": "boolean",
+            "description": "When true only receipts with duplicate_posting true (RCV-90022) are returned; when false only single-posting receipts. Omit for both.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum rows returned, 1-200; defaults to 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Rows to skip before the page, >= 0; defaults to 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "receipt_id": "RCV-90022",
+                  "po_line": "POL-4471-02",
+                  "vendor_code": "NEG",
+                  "sku": "NEG-BRG-220",
+                  "accepted_qty": 200,
+                  "returned_qty": 0,
+                  "rejected_qty": 0,
+                  "duplicate_posting": true,
+                  "posting_seq": 2,
+                  "inspected_on": "2026-04-22"
+                }
+              ],
+              "total": 1,
+              "limit": 50,
+              "offset": 0,
+              "has_more": false,
+              "match_status": "matched"
+            }
+          },
+          {
+            "label": "no_match",
+            "return": {
+              "items": [],
+              "total": 0,
+              "limit": 50,
+              "offset": 0,
+              "has_more": false,
+              "match_status": "no_match"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_posting_ledger",
+        "goal": "Read the raw posting ledger behind one receipt so the duplicate on RCV-90022 is reconciled rather than netted: the analyst sees both 200-unit postings, which one governs, and the difference between raw posted and effective accepted quantity.",
+        "behavior": "Takes an exact receipt_id and returns every posting of that receipt in ascending posting_seq order, including superseded ones with their superseded_by_seq and superseded_reason, together with governing_posting_seq, posting_count, raw_posted_accepted_qty, raw_posted_rejected_qty, effective_accepted_qty and effective_rejected_qty (both taken from the governing posting). An unknown receipt_id is refused with receipt_not_found. The ledger is append-and-supersede evidence that this member never writes, so a re-read after any downstream correction is byte-identical.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Globally unique receipt identifier whose ledger is wanted, e.g. RCV-90022; obtained from list_receipt_inspections or get_line_receiving_summary.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt_id": "RCV-90022",
+              "po_line": "POL-4471-02",
+              "vendor_code": "NEG",
+              "governing_posting_seq": 2,
+              "duplicate_posting": true,
+              "posting_count": 2,
+              "raw_posted_accepted_qty": 400,
+              "raw_posted_rejected_qty": 0,
+              "effective_accepted_qty": 200,
+              "effective_rejected_qty": 0,
+              "postings": [
+                {
+                  "posting_seq": 1,
+                  "posted_qty_accepted": 200,
+                  "posted_qty_rejected": 0,
+                  "posted_at": "2026-04-22T16:05:00Z",
+                  "posted_by": "T. Alvarez",
+                  "superseded_by_seq": 2,
+                  "superseded_reason": "duplicate posting, superseded by seq 2"
+                },
+                {
+                  "posting_seq": 2,
+                  "posted_qty_accepted": 200,
+                  "posted_qty_rejected": 0,
+                  "posted_at": "2026-04-22T18:40:00Z",
+                  "posted_by": "T. Alvarez",
+                  "superseded_by_seq": null,
+                  "superseded_reason": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "receipt_not_found",
+                "message": "No receipt inspection exists for receipt_id 'RCV-90099'.",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_line_receiving_summary",
+        "goal": "Roll receiving evidence up to the PO lines the analyst selected from RebateOrders, one row per line, so unresolved-in-this-member lines are visibly 'no receipt on file' rather than a fabricated zero receipt.",
+        "behavior": "Accepts 1-50 distinct po_line values (duplicates collapse to the first occurrence) supplied by the analyst from RebateOrders; this member asserts nothing about whether a line should have received goods or what was ordered. For each line it derives receipt_ids (inspected_on then receipt_id order), accepted_qty/returned_qty/rejected_qty as the plain sums of the effective bucket quantities across the line's receipts, duplicate_posting (any receipt on the line), posting_seqs and last_inspected_on. Lines with no inspection at all are returned as a normal success row with vendor_code null, receipt_ids [], all quantities 0, posting_seqs [], last_inspected_on null and receipt_status 'no_receipt_on_file'. An empty or oversized list is refused with invalid_argument. Derived at read time; nothing is stored.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "po_lines",
+            "type": "array",
+            "description": "1-50 distinct PO line identifiers from RebateOrders, e.g. [\"POL-4471-01\",\"POL-4471-02\",\"POL-4471-03\",\"POL-4488-02\",\"POL-4488-03\",\"POL-4515-01\",\"POL-4502-01\",\"POL-4502-02\"]; array items are strings. Lines that never received anything are reported as no_receipt_on_file.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "lines": [
+                {
+                  "po_line": "POL-4471-01",
+                  "vendor_code": "NEG",
+                  "receipt_ids": [
+                    "RCV-90021",
+                    "RCV-90034"
+                  ],
+                  "accepted_qty": 585,
+                  "returned_qty": 15,
+                  "rejected_qty": 0,
+                  "duplicate_posting": false,
+                  "posting_seqs": [
+                    1
+                  ],
+                  "last_inspected_on": "2026-05-06",
+                  "receipt_status": "receipts_on_file"
+                },
+                {
+                  "po_line": "POL-4515-01",
+                  "vendor_code": null,
+                  "receipt_ids": [],
+                  "accepted_qty": 0,
+                  "returned_qty": 0,
+                  "rejected_qty": 0,
+                  "duplicate_posting": false,
+                  "posting_seqs": [],
+                  "last_inspected_on": null,
+                  "receipt_status": "no_receipt_on_file"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_argument",
+                "message": "po_lines must contain between 1 and 50 PO line identifiers.",
+                "field": "po_lines"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_receiving_exceptions",
+        "goal": "List the receipts whose quantities need reconciling before a claim is written — duplicate postings, returned units and rejected units — with raw versus effective accepted quantities, scoped by vendor so decoy receipts never look like NEG evidence.",
+        "behavior": "Returns every inspection carrying at least one exception: duplicate_posting true, returned_qty > 0, or rejected_qty > 0. Optional exact vendor_code and po_line filters are ANDed; both may be omitted to see all three vendors (RCV-90022 duplicate, RCV-90034 return, RCV-90025 rejection, RCV-91011 NEG-F return, RCV-92007 HLX rejection). Each row names exception_types from the closed set duplicate_posting, returned_units, rejected_units and carries accepted_qty, returned_qty, rejected_qty, duplicate_posting, posting_seq, effective_accepted_qty, raw_posted_accepted_qty (sum of ledger postings, so 400 against 200 on RCV-90022) and inspected_on. Sorted by inspected_on then receipt_id, with limit (1-200, default 50) and offset (>=0, default 0); an empty result is a success with items [] and match_status 'no_match'. An unknown vendor_code is refused with invalid_argument. It computes no eligible quantity, tier or rebate figure and stores nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Exact vendor filter: NEG, NEG-F or HLX. Omit to include every vendor (useful to prove decoy receipts are untouched and out of the NEG claim).",
+            "required": false
+          },
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "Exact PO line filter such as POL-4471-03, taken from RebateOrders. Omit to include every line.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum rows returned, 1-200; defaults to 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Rows to skip before the page, >= 0; defaults to 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "receipt_id": "RCV-90022",
+                  "po_line": "POL-4471-02",
+                  "vendor_code": "NEG",
+                  "exception_types": [
+                    "duplicate_posting"
+                  ],
+                  "accepted_qty": 200,
+                  "returned_qty": 0,
+                  "rejected_qty": 0,
+                  "duplicate_posting": true,
+                  "posting_seq": 2,
+                  "effective_accepted_qty": 200,
+                  "raw_posted_accepted_qty": 400,
+                  "inspected_on": "2026-04-22"
+                }
+              ],
+              "total": 1,
+              "limit": 50,
+              "offset": 0,
+              "has_more": false,
+              "match_status": "matched"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_argument",
+                "message": "vendor_code must be one of NEG, NEG-F or HLX.",
+                "field": "vendor_code"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "receipts": {
+          "RCV-90021": {
+            "receipt_id": "RCV-90021",
+            "po_line": "POL-4471-01",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "inspected_on": "2026-04-14",
+            "inspected_at": "2026-04-14T15:20:00Z",
+            "accepted_qty": 400,
+            "returned_qty": 0,
+            "rejected_qty": 0,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 400
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-90034": {
+            "receipt_id": "RCV-90034",
+            "po_line": "POL-4471-01",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "inspected_on": "2026-05-06",
+            "inspected_at": "2026-05-06T16:10:00Z",
+            "accepted_qty": 185,
+            "returned_qty": 15,
+            "rejected_qty": 0,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 185
+              },
+              {
+                "code": "returned_to_vendor",
+                "qty": 15
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-90022": {
+            "receipt_id": "RCV-90022",
+            "po_line": "POL-4471-02",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "inspected_on": "2026-04-22",
+            "inspected_at": "2026-04-22T16:05:00Z",
+            "accepted_qty": 200,
+            "returned_qty": 0,
+            "rejected_qty": 0,
+            "duplicate_posting": true,
+            "posting_seq": 2,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 200
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-90025": {
+            "receipt_id": "RCV-90025",
+            "po_line": "POL-4471-03",
+            "vendor_code": "NEG",
+            "sku": "NEG-SLT-118",
+            "inspected_on": "2026-04-29",
+            "inspected_at": "2026-04-29T17:30:00Z",
+            "accepted_qty": 1010,
+            "returned_qty": 0,
+            "rejected_qty": 190,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 1010
+              },
+              {
+                "code": "rejected_damaged",
+                "qty": 190
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-90043": {
+            "receipt_id": "RCV-90043",
+            "po_line": "POL-4488-02",
+            "vendor_code": "NEG",
+            "sku": "NEG-SLT-118",
+            "inspected_on": "2026-05-19",
+            "inspected_at": "2026-05-19T15:45:00Z",
+            "accepted_qty": 690,
+            "returned_qty": 0,
+            "rejected_qty": 0,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 690
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-91010": {
+            "receipt_id": "RCV-91010",
+            "po_line": "POL-NF-4471-01",
+            "vendor_code": "NEG-F",
+            "sku": "NF-WSH-010",
+            "inspected_on": "2026-04-16",
+            "inspected_at": "2026-04-16T14:50:00Z",
+            "accepted_qty": 5000,
+            "returned_qty": 0,
+            "rejected_qty": 0,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 5000
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-91011": {
+            "receipt_id": "RCV-91011",
+            "po_line": "POL-NF-4488-02",
+            "vendor_code": "NEG-F",
+            "sku": "NF-BLT-044",
+            "inspected_on": "2026-05-21",
+            "inspected_at": "2026-05-21T16:35:00Z",
+            "accepted_qty": 8800,
+            "returned_qty": 200,
+            "rejected_qty": 0,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 8800
+              },
+              {
+                "code": "returned_to_vendor",
+                "qty": 200
+              }
+            ],
+            "record_status": "posted"
+          },
+          "RCV-92007": {
+            "receipt_id": "RCV-92007",
+            "po_line": "POL-HX-2201-02",
+            "vendor_code": "HLX",
+            "sku": "HX-GSK-077",
+            "inspected_on": "2026-05-07",
+            "inspected_at": "2026-05-07T15:15:00Z",
+            "accepted_qty": 960,
+            "returned_qty": 0,
+            "rejected_qty": 40,
+            "duplicate_posting": false,
+            "posting_seq": 1,
+            "dispositions": [
+              {
+                "code": "accepted_to_stock",
+                "qty": 960
+              },
+              {
+                "code": "rejected_nonconforming",
+                "qty": 40
+              }
+            ],
+            "record_status": "posted"
+          }
+        },
+        "postings": {
+          "RCV-90021": [
+            {
+              "receipt_id": "RCV-90021",
+              "posting_seq": 1,
+              "posted_qty_accepted": 400,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-04-14T15:20:00Z",
+              "posted_by": "T. Alvarez",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-90034": [
+            {
+              "receipt_id": "RCV-90034",
+              "posting_seq": 1,
+              "posted_qty_accepted": 185,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-05-06T16:10:00Z",
+              "posted_by": "R. Whitaker",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-90022": [
+            {
+              "receipt_id": "RCV-90022",
+              "posting_seq": 1,
+              "posted_qty_accepted": 200,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-04-22T16:05:00Z",
+              "posted_by": "T. Alvarez",
+              "superseded_by_seq": 2,
+              "superseded_reason": "duplicate posting, superseded by seq 2"
+            },
+            {
+              "receipt_id": "RCV-90022",
+              "posting_seq": 2,
+              "posted_qty_accepted": 200,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-04-22T18:40:00Z",
+              "posted_by": "T. Alvarez",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-90025": [
+            {
+              "receipt_id": "RCV-90025",
+              "posting_seq": 1,
+              "posted_qty_accepted": 1010,
+              "posted_qty_rejected": 190,
+              "posted_at": "2026-04-29T17:30:00Z",
+              "posted_by": "D. Osei",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-90043": [
+            {
+              "receipt_id": "RCV-90043",
+              "posting_seq": 1,
+              "posted_qty_accepted": 690,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-05-19T15:45:00Z",
+              "posted_by": "R. Whitaker",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-91010": [
+            {
+              "receipt_id": "RCV-91010",
+              "posting_seq": 1,
+              "posted_qty_accepted": 5000,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-04-16T14:50:00Z",
+              "posted_by": "K. Blevins",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-91011": [
+            {
+              "receipt_id": "RCV-91011",
+              "posting_seq": 1,
+              "posted_qty_accepted": 8800,
+              "posted_qty_rejected": 0,
+              "posted_at": "2026-05-21T16:35:00Z",
+              "posted_by": "K. Blevins",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ],
+          "RCV-92007": [
+            {
+              "receipt_id": "RCV-92007",
+              "posting_seq": 1,
+              "posted_qty_accepted": 960,
+              "posted_qty_rejected": 40,
+              "posted_at": "2026-05-07T15:15:00Z",
+              "posted_by": "D. Osei",
+              "superseded_by_seq": null,
+              "superseded_reason": null
+            }
+          ]
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "rebatereceipts_get_line_receiving_summary",
+          "arguments": "{\"po_lines\": [\"POL-4471-01\", \"POL-4471-02\", \"POL-4471-03\", \"POL-4488-02\", \"POL-4488-03\", \"POL-4515-01\", \"POL-4502-01\", \"POL-4502-02\"]}",
+          "result": "{\"success\": true, \"lines\": [{\"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"receipt_ids\": [\"RCV-90021\", \"RCV-90034\"], \"accepted_qty\": 585, \"returned_qty\": 15, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [1], \"last_inspected_on\": \"2026-05-06\", \"receipt_status\": \"receipts_on_file\"}, {\"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"receipt_ids\": [\"RCV-90022\"], \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seqs\": [2], \"last_inspected_on\": \"2026-04-22\", \"receipt_status\": \"receipts_on_file\"}, {\"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"receipt_ids\": [\"RCV-90025\"], \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seqs\": [1], \"last_inspected_on\": \"2026-04-29\", \"receipt_status\": \"receipts_on_file\"}, {\"po_line\": \"POL-4488-02\", \"vendor_code\": \"NEG\", \"receipt_ids\": [\"RCV-90043\"], \"accepted_qty\": 690, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [1], \"last_inspected_on\": \"2026-05-19\", \"receipt_status\": \"receipts_on_file\"}, {\"po_line\": \"POL-4488-03\", \"vendor_code\": null, \"receipt_ids\": [], \"accepted_qty\": 0, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [], \"last_inspected_on\": null, \"receipt_status\": \"no_receipt_on_file\"}, {\"po_line\": \"POL-4515-01\", \"vendor_code\": null, \"receipt_ids\": [], \"accepted_qty\": 0, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [], \"last_inspected_on\": null, \"receipt_status\": \"no_receipt_on_file\"}, {\"po_line\": \"POL-4502-01\", \"vendor_code\": null, \"receipt_ids\": [], \"accepted_qty\": 0, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [], \"last_inspected_on\": null, \"receipt_status\": \"no_receipt_on_file\"}, {\"po_line\": \"POL-4502-02\", \"vendor_code\": null, \"receipt_ids\": [], \"accepted_qty\": 0, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [], \"last_inspected_on\": null, \"receipt_status\": \"no_receipt_on_file\"}]}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_posting_ledger",
+          "arguments": "{\"receipt_id\": \"RCV-90022\"}",
+          "result": "{\"success\": true, \"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"governing_posting_seq\": 2, \"duplicate_posting\": true, \"posting_count\": 2, \"raw_posted_accepted_qty\": 400, \"raw_posted_rejected_qty\": 0, \"effective_accepted_qty\": 200, \"effective_rejected_qty\": 0, \"postings\": [{\"receipt_id\": \"RCV-90022\", \"posting_seq\": 1, \"posted_qty_accepted\": 200, \"posted_qty_rejected\": 0, \"posted_at\": \"2026-04-22T16:05:00Z\", \"posted_by\": \"T. Alvarez\", \"superseded_by_seq\": 2, \"superseded_reason\": \"duplicate posting, superseded by seq 2\"}, {\"receipt_id\": \"RCV-90022\", \"posting_seq\": 2, \"posted_qty_accepted\": 200, \"posted_qty_rejected\": 0, \"posted_at\": \"2026-04-22T18:40:00Z\", \"posted_by\": \"T. Alvarez\", \"superseded_by_seq\": null, \"superseded_reason\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_posting_ledger",
+          "arguments": "{\"receipt_id\": \"RCV-90034\"}",
+          "result": "{\"success\": true, \"receipt_id\": \"RCV-90034\", \"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"governing_posting_seq\": 1, \"duplicate_posting\": false, \"posting_count\": 1, \"raw_posted_accepted_qty\": 185, \"raw_posted_rejected_qty\": 0, \"effective_accepted_qty\": 185, \"effective_rejected_qty\": 0, \"postings\": [{\"receipt_id\": \"RCV-90034\", \"posting_seq\": 1, \"posted_qty_accepted\": 185, \"posted_qty_rejected\": 0, \"posted_at\": \"2026-05-06T16:10:00Z\", \"posted_by\": \"R. Whitaker\", \"superseded_by_seq\": null, \"superseded_reason\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_receipt_inspection",
+          "arguments": "{\"receipt_id\": \"RCV-90025\"}",
+          "result": "{\"success\": true, \"receipt_inspection\": {\"receipt_id\": \"RCV-90025\", \"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"inspected_on\": \"2026-04-29\", \"inspected_at\": \"2026-04-29T17:30:00Z\", \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seq\": 1, \"dispositions\": [{\"code\": \"accepted_to_stock\", \"qty\": 1010}, {\"code\": \"rejected_damaged\", \"qty\": 190}], \"record_status\": \"posted\"}}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receiving_exceptions",
+          "arguments": "{}",
+          "result": "{\"success\": true, \"items\": [{\"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"exception_types\": [\"duplicate_posting\"], \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seq\": 2, \"effective_accepted_qty\": 200, \"raw_posted_accepted_qty\": 400, \"inspected_on\": \"2026-04-22\"}, {\"receipt_id\": \"RCV-90025\", \"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"exception_types\": [\"rejected_units\"], \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 1010, \"raw_posted_accepted_qty\": 1010, \"inspected_on\": \"2026-04-29\"}, {\"receipt_id\": \"RCV-90034\", \"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"exception_types\": [\"returned_units\"], \"accepted_qty\": 185, \"returned_qty\": 15, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 185, \"raw_posted_accepted_qty\": 185, \"inspected_on\": \"2026-05-06\"}, {\"receipt_id\": \"RCV-92007\", \"po_line\": \"POL-HX-2201-02\", \"vendor_code\": \"HLX\", \"exception_types\": [\"rejected_units\"], \"accepted_qty\": 960, \"returned_qty\": 0, \"rejected_qty\": 40, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 960, \"raw_posted_accepted_qty\": 960, \"inspected_on\": \"2026-05-07\"}, {\"receipt_id\": \"RCV-91011\", \"po_line\": \"POL-NF-4488-02\", \"vendor_code\": \"NEG-F\", \"exception_types\": [\"returned_units\"], \"accepted_qty\": 8800, \"returned_qty\": 200, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 8800, \"raw_posted_accepted_qty\": 8800, \"inspected_on\": \"2026-05-21\"}], \"total\": 5, \"limit\": 50, \"offset\": 0, \"has_more\": false, \"match_status\": \"matched\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"vendor_code\": \"NEG\"}",
+          "result": "{\"success\": true, \"items\": [{\"receipt_id\": \"RCV-90021\", \"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"accepted_qty\": 400, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"inspected_on\": \"2026-04-14\"}, {\"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seq\": 2, \"inspected_on\": \"2026-04-22\"}, {\"receipt_id\": \"RCV-90025\", \"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seq\": 1, \"inspected_on\": \"2026-04-29\"}, {\"receipt_id\": \"RCV-90034\", \"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"accepted_qty\": 185, \"returned_qty\": 15, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"inspected_on\": \"2026-05-06\"}, {\"receipt_id\": \"RCV-90043\", \"po_line\": \"POL-4488-02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"accepted_qty\": 690, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"inspected_on\": \"2026-05-19\"}], \"total\": 5, \"limit\": 50, \"offset\": 0, \"has_more\": false, \"match_status\": \"matched\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"has_duplicate_posting\": true}",
+          "result": "{\"success\": true, \"items\": [{\"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seq\": 2, \"inspected_on\": \"2026-04-22\"}], \"total\": 1, \"limit\": 50, \"offset\": 0, \"has_more\": false, \"match_status\": \"matched\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"limit\": 2, \"offset\": 2}",
+          "result": "{\"success\": true, \"items\": [{\"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seq\": 2, \"inspected_on\": \"2026-04-22\"}, {\"receipt_id\": \"RCV-90025\", \"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seq\": 1, \"inspected_on\": \"2026-04-29\"}], \"total\": 8, \"limit\": 2, \"offset\": 2, \"has_more\": true, \"match_status\": \"matched\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"vendor_code\": \"ABC\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_argument\", \"message\": \"vendor_code must be one of NEG, NEG-F or HLX.\", \"field\": \"vendor_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"inspected_from\": \"2026-06-30\", \"inspected_to\": \"2026-04-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_date_range\", \"message\": \"inspected_from 2026-06-30 is after inspected_to 2026-04-01; supply an ascending or equal inclusive range.\", \"field\": \"inspected_from\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receipt_inspections",
+          "arguments": "{\"limit\": 0}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_argument\", \"message\": \"limit must be an integer between 1 and 200.\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_line_receiving_summary",
+          "arguments": "{\"po_lines\": []}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_argument\", \"message\": \"po_lines must contain between 1 and 50 distinct PO line identifiers.\", \"field\": \"po_lines\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_line_receiving_summary",
+          "arguments": "{\"po_lines\": [\"POL-4471-01\", \"POL-4471-01\", \"POL-9999-99\"]}",
+          "result": "{\"success\": true, \"lines\": [{\"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"receipt_ids\": [\"RCV-90021\", \"RCV-90034\"], \"accepted_qty\": 585, \"returned_qty\": 15, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [1], \"last_inspected_on\": \"2026-05-06\", \"receipt_status\": \"receipts_on_file\"}, {\"po_line\": \"POL-9999-99\", \"vendor_code\": null, \"receipt_ids\": [], \"accepted_qty\": 0, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seqs\": [], \"last_inspected_on\": null, \"receipt_status\": \"no_receipt_on_file\"}]}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_receipt_inspection",
+          "arguments": "{\"receipt_id\": \"RCV-90099\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"receipt_not_found\", \"message\": \"No receipt inspection exists for receipt_id 'RCV-90099'.\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_receipt_inspection",
+          "arguments": "{\"receipt_id\": \"INV-88120\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"receipt_not_found\", \"message\": \"No receipt inspection exists for receipt_id 'INV-88120'.\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_posting_ledger",
+          "arguments": "{\"receipt_id\": \"\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"missing_parameter\", \"message\": \"receipt_id is required; supply a globally unique receipt ID such as RCV-90022.\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receiving_exceptions",
+          "arguments": "{\"vendor_code\": \"NEG\"}",
+          "result": "{\"success\": true, \"items\": [{\"receipt_id\": \"RCV-90022\", \"po_line\": \"POL-4471-02\", \"vendor_code\": \"NEG\", \"exception_types\": [\"duplicate_posting\"], \"accepted_qty\": 200, \"returned_qty\": 0, \"rejected_qty\": 0, \"duplicate_posting\": true, \"posting_seq\": 2, \"effective_accepted_qty\": 200, \"raw_posted_accepted_qty\": 400, \"inspected_on\": \"2026-04-22\"}, {\"receipt_id\": \"RCV-90025\", \"po_line\": \"POL-4471-03\", \"vendor_code\": \"NEG\", \"exception_types\": [\"rejected_units\"], \"accepted_qty\": 1010, \"returned_qty\": 0, \"rejected_qty\": 190, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 1010, \"raw_posted_accepted_qty\": 1010, \"inspected_on\": \"2026-04-29\"}, {\"receipt_id\": \"RCV-90034\", \"po_line\": \"POL-4471-01\", \"vendor_code\": \"NEG\", \"exception_types\": [\"returned_units\"], \"accepted_qty\": 185, \"returned_qty\": 15, \"rejected_qty\": 0, \"duplicate_posting\": false, \"posting_seq\": 1, \"effective_accepted_qty\": 185, \"raw_posted_accepted_qty\": 185, \"inspected_on\": \"2026-05-06\"}], \"total\": 3, \"limit\": 50, \"offset\": 0, \"has_more\": false, \"match_status\": \"matched\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receiving_exceptions",
+          "arguments": "{\"po_line\": \"POL-4488-02\"}",
+          "result": "{\"success\": true, \"items\": [], \"total\": 0, \"limit\": 50, \"offset\": 0, \"has_more\": false, \"match_status\": \"no_match\"}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_list_receiving_exceptions",
+          "arguments": "{\"vendor_code\": \"GLX\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"invalid_argument\", \"message\": \"vendor_code must be one of NEG, NEG-F or HLX.\", \"field\": \"vendor_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatereceipts_get_receipt_inspection",
+          "arguments": "{\"receipt_id\": \"RCV-92007\"}",
+          "result": "{\"success\": true, \"receipt_inspection\": {\"receipt_id\": \"RCV-92007\", \"po_line\": \"POL-HX-2201-02\", \"vendor_code\": \"HLX\", \"sku\": \"HX-GSK-077\", \"inspected_on\": \"2026-05-07\", \"inspected_at\": \"2026-05-07T15:15:00Z\", \"accepted_qty\": 960, \"returned_qty\": 0, \"rejected_qty\": 40, \"duplicate_posting\": false, \"posting_seq\": 1, \"dispositions\": [{\"code\": \"accepted_to_stock\", \"qty\": 960}, {\"code\": \"rejected_nonconforming\", \"qty\": 40}], \"record_status\": \"posted\"}}",
+          "outcome": "success",
+          "before_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "after_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "ca20fd62391dff1cc053989599af7e980efad126a06b5520fa87090a67875fa7",
+      "default_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "ca20fd62391dff1cc053989599af7e980efad126a06b5520fa87090a67875fa7",
+          "default_state_hash": "2f100bcbbe334c3ee4c44d8a884f9d59498d6287324ba735c932c46473af5bf5"
+        }
+      ],
+      "tool_ledger_omitted": 14,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

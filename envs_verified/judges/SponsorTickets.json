@@ -1,0 +1,1390 @@
+{
+  "env_name": "SponsorTickets",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-EventSponsorOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "9149cc75d5746f3cb48b91bb00e84c6faf3276124af102dc2c77afda61ba8943",
+  "finished_at": "2026-12-17T21:39:46Z",
+  "operation_id": "e3e00459f7024945bd33f4e8afacdbb1",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/SponsorTickets.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "9149cc75d5746f3cb48b91bb00e84c6faf3276124af102dc2c77afda61ba8943",
+        "sketch_sha256": "908993682bc0b2427646a16415a72567297f352d69eb45c6d0c3cbdfa4ca5fb3",
+        "default_state_sha256": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Seven tools form one coherent ledger: list_allocations/get_allocation/list_allocation_changes/get_event_ticket_context read, [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool returned 200 at least once in the live chain: list_allocations (SP-2047=4 rows, name_query=7, status=WITHDRAWN=1),[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles are escapable and gated: ACTIVE→CONFIRMED/CANCELLED, PENDING and WITHDRAWN only via cancel_allocation, CONFIRMED→s[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Ticket capacity is conserved across a supersession chain: only a current, CONFIRMED, unprotected row can be issued from, a replacement row inherits the superseded row's quantity_issued while its TicketBatch records stay attached to the original allocation_ref, and amend_allocation refuses a new_quantity below the tickets already issued, so the same seats cannot be issued twice.",
+    "confirm_allocation and amend_allocation store source_revision exactly as supplied and never order, normalise or compare revisions against SponsorRights, so a 200 means recorded, not entitled; current fulfillment is established only when get_allocation's sponsor_key, allocation_ref, source_revision and quantity line up with SponsorRights and the venue and spreadsheet readbacks.",
+    "Status gates hold on every mutation: PENDING, WITHDRAWN and superseded rows are never confirmable or issuable, CANCELLED is terminal for that row but stays readable with its original values and retained batches, protected rows refuse confirm, amend, issue and cancel, and pending, cancelled and same-name decoy rows change only when explicitly targeted by their own reference.",
+    "From the sponsor lock instant 2026-08-21T06:00:00Z (2026-08-21 00:00 America/Boise) confirm_allocation and amend_allocation are refused as locked, while issue_tickets, cancel_allocation and all reads stay available, so an already confirmed row can still be delivered or withdrawn afterwards.",
+    "Every retry-vs-amend distinction is observable: an identical re-confirm returns the unchanged row with idempotent true and no new history entry, a differing re-confirm is refused as USE_AMENDMENT, and correcting a wrong revision or quantity requires amend_allocation to produce a new allocation_ref that readback shows as current while the old reference remains as superseded history.",
+    "Allocation references are never reused after cancellation or supersession, and list_allocation_changes plus get_allocation are the independent proof of what was persisted, so the change history's supplied_revision and new_value must match the values later cited in SponsorGrid, SponsorMail and SponsorChannel before reconciliation is treated as complete."
+  ],
+  "draft_sketch": {
+    "name": "SponsorTickets",
+    "description": "Ticket operations allocation ledger for Twin Forks Summit 2026 at Bellwether Hall. The coordinator resolves sponsors by stable key, records whole-ticket quotas under the contract revision supplied from SponsorRights, supersedes rows when revisions change, issues batches, and proves every stored value through allocation references, issuance readback and append-only change history before the 2026-08-21 sponsor lock.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "AllocationRow",
+        "role": "The sponsor ticket allocation ledger row: one record per sponsor x contract x revision x category that carries the whole-ticket quota, its status, protection flag and supersession lineage. Its allocation_ref is the stable reference that SponsorGrid and SponsorChannel cite as ticket fulfillment evidence.",
+        "visibility": "direct",
+        "lifecycle": "Seeded from the opening plan in statuses ACTIVE, PENDING, WITHDRAWN, CANCELLED and CONFIRMED; mutated only by confirm_allocation (ACTIVE current row -> CONFIRMED with the operator-supplied revision label and quota), amend_allocation (CONFIRMED current row -> is_current false with superseded_by set, plus a fresh ACTIVE replacement row), issue_tickets (quantity_issued, with quantity_remaining derived) and cancel_allocation (-> CANCELLED, is_current false, terminal for that row). Read by list_allocations, get_allocation, list_allocation_changes and get_event_ticket_context. Rows are never created directly by the operator: the only new refs come from amendment supersession, and a retired allocation_ref is never reused.",
+        "fields": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Server-assigned immutable reference, pattern TKT-ALLOC-<sponsor digits>-<2-digit sequence> (e.g. TKT-ALLOC-2047-04); survives edits, travels into SponsorGrid and SponsorChannel, and is never reused after cancellation."
+          },
+          {
+            "name": "event_ref",
+            "type": "string",
+            "description": "Event identifier; always \"TFS26\" in this ledger."
+          },
+          {
+            "name": "sponsor_key",
+            "type": "string",
+            "description": "Stable sponsor identity (e.g. SP-2047) obtained from SponsorCRM; the only safe join to contracts, venue bookings and outreach. Never inferred from a name."
+          },
+          {
+            "name": "sponsor_account_name",
+            "type": "string",
+            "description": "Display label copied from the sponsor record at creation (e.g. \"Northwind Payments\"); labels collide across sponsors and are never used to resolve identity."
+          },
+          {
+            "name": "contract_ref",
+            "type": "string",
+            "description": "Contract identifier such as TFS26-041, or null for bare requests and label-only collisions."
+          },
+          {
+            "name": "source_revision",
+            "type": "string",
+            "description": "Contract revision label supplied verbatim on confirm or amend (e.g. TFS26-041-R4), or null before confirmation. Stored exactly as typed, never normalised, ordered or upgraded to a later revision."
+          },
+          {
+            "name": "benefit_category",
+            "type": "string",
+            "description": "Shared category code; every row in this ledger is TICKETS."
+          },
+          {
+            "name": "request_kind",
+            "type": "string",
+            "description": "ALLOCATION for a reconciled allocation row, REQUEST for a raw quota ask that has not been reconciled; carried to replacement rows on amendment."
+          },
+          {
+            "name": "requested_quantity",
+            "type": "integer",
+            "description": "Whole tickets originally asked for, or null; independent of the granted quota and carried unchanged to replacement rows."
+          },
+          {
+            "name": "quota_total",
+            "type": "integer",
+            "description": "Whole-ticket quota recorded under source_revision, or null while unconfirmed; set from the operator-supplied quantity on confirm and from new_quantity on amend."
+          },
+          {
+            "name": "quantity_issued",
+            "type": "integer",
+            "description": "Whole tickets issued so far against this row. A replacement row starts from the issued count of the row it supersedes, so consumed capacity is conserved across the supersession chain."
+          },
+          {
+            "name": "quantity_remaining",
+            "type": "integer",
+            "description": "Derived as quota_total - quantity_issued, null when quota_total is null; never stored independently and never negative."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "One of ACTIVE, PENDING, WITHDRAWN, CANCELLED, CONFIRMED. PENDING and WITHDRAWN rows are never confirmable or issuable; CANCELLED is terminal for that row; CONFIRMED with is_current true is the only issuable state."
+          },
+          {
+            "name": "is_current",
+            "type": "boolean",
+            "description": "True for the effective row of its sponsor/contract chain; set false by amendment supersession and by cancellation, so only one row per sponsor/contract can be current and issuable."
+          },
+          {
+            "name": "supersedes",
+            "type": "string",
+            "description": "allocation_ref of the row this row replaced, or null; identifies where carried quantity_issued originated."
+          },
+          {
+            "name": "superseded_by",
+            "type": "string",
+            "description": "allocation_ref of the replacement row, or null while the row is current; the superseded row keeps its own status and issued count and stays readable as history."
+          },
+          {
+            "name": "protected",
+            "type": "boolean",
+            "description": "True for rows the coordinator must not mutate (another sponsor's confirmed allocation under a different contract); readable, and every mutating tool refuses it."
+          },
+          {
+            "name": "state_reason",
+            "type": "string",
+            "description": "Why the row sits in its non-default state, e.g. the seed explanation for a WITHDRAWN or PENDING decoy, or the reason text given to cancel_allocation."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Free operator text accepted on confirm or amend (or the amendment reason on a replacement row); unvalidated and readable on later readback."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Server-assigned UTC ISO-8601 timestamp; seed rows carry the opening instant 2026-07-20T14:00:00Z."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Server-assigned UTC ISO-8601 timestamp of the most recent accepted mutation; unchanged by idempotent re-confirms."
+          },
+          {
+            "name": "last_change_ref",
+            "type": "string",
+            "description": "change_ref of the most recent AllocationChange entry for this row, or null for an untouched seed row."
+          }
+        ]
+      },
+      {
+        "name": "TicketBatch",
+        "role": "Issuance record proving how many whole tickets left a row's quota, when, and under what free-text holder note, so delivered tickets stay traceable to the allocation_ref that issued them.",
+        "visibility": "direct",
+        "lifecycle": "Created only by issue_tickets against a CONFIRMED, current, unprotected row; immutable afterwards and permanently attached to the allocation_ref that issued it even when that row is later superseded or cancelled. Returned by get_allocation, issue_tickets and cancel_allocation (which reports batches left unbacked by a cancelled row).",
+        "fields": [
+          {
+            "name": "batch_ref",
+            "type": "string",
+            "description": "Server-assigned immutable reference, pattern TKT-BATCH-<sponsor digits>-<2-digit sequence> scoped per sponsor (e.g. TKT-BATCH-3091-01)."
+          },
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "The allocation row whose quota this batch consumed; never re-pointed to a replacement row."
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "description": "Whole tickets in this batch, at least 1."
+          },
+          {
+            "name": "holder_note",
+            "type": "string",
+            "description": "Free-text holder description accepted verbatim and unvalidated (names, emails, \"sponsor block, will-call\"); null when omitted."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "Server-assigned UTC ISO-8601 issue timestamp, never earlier than the row's created_at."
+          }
+        ]
+      },
+      {
+        "name": "AllocationChange",
+        "role": "Append-only audit of every accepted mutation, one entry per changed field, so a value persisted exactly as submitted (including a wrong revision or quantity) can be proven independently of the tool that wrote it.",
+        "visibility": "direct",
+        "lifecycle": "Appended by confirm_allocation, amend_allocation, issue_tickets and cancel_allocation; read by list_allocation_changes and pointed at by AllocationRow.last_change_ref; entries are never rewritten or deleted, so superseded and cancelled history stays readable.",
+        "fields": [
+          {
+            "name": "change_ref",
+            "type": "string",
+            "description": "Server-assigned append-only reference, pattern TKT-CHG-<6-digit sequence>."
+          },
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "The allocation row this entry belongs to."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "Server-assigned UTC ISO-8601 timestamp of the mutation, in the same order as the changes were accepted."
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "description": "One of CREATE, CONFIRM, AMEND, ISSUE, CANCEL."
+          },
+          {
+            "name": "field",
+            "type": "string",
+            "description": "Name of the changed field (e.g. source_revision, quota_total, quantity_issued, status, is_current, superseded_by), or null for a whole-row CREATE entry."
+          },
+          {
+            "name": "prior_value",
+            "type": "string",
+            "description": "Value before the change, typed as the field it belongs to; null on creation."
+          },
+          {
+            "name": "new_value",
+            "type": "string",
+            "description": "Value after the change, typed as the field it belongs to; this is the exact stored value, so a wrong revision or quantity is visible here."
+          },
+          {
+            "name": "supplied_revision",
+            "type": "string",
+            "description": "The revision label the operator typed for this mutation, or null for mutations that carry no revision."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Operator note or reason attached to the mutation, or null."
+          }
+        ]
+      },
+      {
+        "name": "EventContext",
+        "role": "Read-only reference facts for Twin Forks Summit 2026 plus derived ledger counters, used to confirm the event scope and that no unrelated allocation moved.",
+        "visibility": "indirect",
+        "lifecycle": "Returned only by get_event_ticket_context; fixed reference values come from the shared opening facts and the counters are recomputed from the allocation rows at read time, so nothing is persisted.",
+        "fields": [
+          {
+            "name": "event_ref",
+            "type": "string",
+            "description": "Event identifier, TFS26."
+          },
+          {
+            "name": "event_name",
+            "type": "string",
+            "description": "Twin Forks Summit 2026."
+          },
+          {
+            "name": "venue_name",
+            "type": "string",
+            "description": "Bellwether Hall."
+          },
+          {
+            "name": "venue_city",
+            "type": "string",
+            "description": "Boise, Idaho, USA."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "America/Boise, the business calendar for event times and the sponsor lock."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "USD."
+          },
+          {
+            "name": "event_start_date",
+            "type": "string",
+            "description": "2026-09-15."
+          },
+          {
+            "name": "event_end_date",
+            "type": "string",
+            "description": "2026-09-17."
+          },
+          {
+            "name": "load_in_date",
+            "type": "string",
+            "description": "2026-09-14."
+          },
+          {
+            "name": "sponsor_lock_at",
+            "type": "string",
+            "description": "2026-08-21T06:00:00Z, i.e. 2026-08-21 00:00 America/Boise; confirm and amend are refused on or after this instant while issue, cancel and all reads remain available."
+          },
+          {
+            "name": "benefit_categories",
+            "type": "array",
+            "description": "Shared closed set: SIGNAGE, SESSION, TICKETS, HOSPITALITY, DIGITAL."
+          },
+          {
+            "name": "states",
+            "type": "array",
+            "description": "Shared closed set: ACTIVE, PENDING, WITHDRAWN, CANCELLED, CONFIRMED."
+          },
+          {
+            "name": "allocation_counts",
+            "type": "object",
+            "description": "Derived per-event counters: row count per status, count of current rows, count of protected rows, plus summed quota_total and quantity_issued over current rows."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_allocations",
+        "goal": "Discovery step for ticket operations: the coordinator brings the sponsor key SP-2047 from SponsorCRM and, optionally, contract TFS26-041 from SponsorRights, and gets back every candidate row - the ACTIVE allocation, the stale higher-quantity request, withdrawn and cancelled asks, and similarly named sponsors' rows - so the right allocation_ref can be chosen and every decoy stays visible.",
+        "behavior": "Pure read. All supplied filters are combined with AND; omitted filters do not constrain. name_query is a case-insensitive substring match on sponsor_account_name used only for human discrimination and never resolves identity. Results are ordered by allocation_ref ascending and paginated: page defaults to 1 and page_size to 25 (1-100). Returns status_code 200 with a pagination envelope and one object per row carrying the row fields listed in outputs (no batches, no history). No match returns status_code 200, object_count 0 and an empty allocations array. page < 1, page_size outside 1-100, an unknown status value, an unknown request_kind or a non-boolean is_current returns the 400 refusal envelope with field set and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "event_ref",
+            "type": "string",
+            "description": "Event identifier; the only supported value is TFS26. Defaults to TFS26 when omitted.",
+            "required": false,
+            "default": "TFS26"
+          },
+          {
+            "name": "sponsor_key",
+            "type": "string",
+            "description": "Stable sponsor key from SponsorCRM, e.g. SP-2047; exact match only.",
+            "required": false
+          },
+          {
+            "name": "contract_ref",
+            "type": "string",
+            "description": "Contract identifier from SponsorRights, e.g. TFS26-041; exact match only.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Filter by row state: ACTIVE, PENDING, WITHDRAWN, CANCELLED or CONFIRMED.",
+            "required": false
+          },
+          {
+            "name": "is_current",
+            "type": "boolean",
+            "description": "true returns only effective rows, false only superseded or retired rows; omit to return both.",
+            "required": false
+          },
+          {
+            "name": "request_kind",
+            "type": "string",
+            "description": "ALLOCATION for reconciled allocation rows, REQUEST for raw quota asks.",
+            "required": false
+          },
+          {
+            "name": "name_query",
+            "type": "string",
+            "description": "Case-insensitive substring of the sponsor display label; a convenience filter only and never an identity match.",
+            "required": false
+          },
+          {
+            "name": "page",
+            "type": "integer",
+            "description": "1-based page number, default 1.",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Rows per page, default 25, allowed 1-100.",
+            "required": false,
+            "default": 25
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "pagination": {
+                "object_count": 4,
+                "page_number": 1,
+                "page_size": 25,
+                "page_count": 1,
+                "has_more_items": false
+              },
+              "allocations": [
+                {
+                  "allocation_ref": "TKT-ALLOC-2047-04",
+                  "event_ref": "TFS26",
+                  "sponsor_key": "SP-2047",
+                  "sponsor_account_name": "Northwind Payments",
+                  "contract_ref": "TFS26-041",
+                  "source_revision": null,
+                  "benefit_category": "TICKETS",
+                  "request_kind": "ALLOCATION",
+                  "requested_quantity": 30,
+                  "quota_total": 30,
+                  "quantity_issued": 0,
+                  "quantity_remaining": 30,
+                  "status": "ACTIVE",
+                  "is_current": true,
+                  "supersedes": null,
+                  "superseded_by": null,
+                  "protected": false,
+                  "state_reason": "Reconciled allocation awaiting confirmation under the current contract revision.",
+                  "note": null,
+                  "created_at": "2026-07-20T14:00:00Z",
+                  "updated_at": "2026-07-20T14:00:00Z",
+                  "last_change_ref": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 400,
+              "error": "INVALID_FIELD",
+              "error_description": "page_size must be between 1 and 100.",
+              "field": "page_size"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_allocation",
+        "goal": "Full readback of one allocation row plus its issuance batches, used to confirm the stored allocation_ref, source_revision, quota_total, quantity_issued, quantity_remaining and status that SponsorGrid, SponsorMail and SponsorChannel will cite.",
+        "behavior": "Pure read by exact allocation_ref only; no fuzzy or name-based fallback ever selects a row. Returns status_code 200 with the complete row (all AllocationRow fields, quantity_remaining derived at read time) and a batches array ordered by issued_at ascending, each batch carrying batch_ref, allocation_ref, quantity, holder_note and issued_at. An unknown or malformed reference returns the 404 refusal envelope with field allocation_ref and reads nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact allocation reference, e.g. TKT-ALLOC-2047-04, from list_allocations or a previous write response.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "allocation": {
+                "allocation_ref": "TKT-ALLOC-3091-01",
+                "event_ref": "TFS26",
+                "sponsor_key": "SP-3091",
+                "sponsor_account_name": "Northwind Payment Services",
+                "contract_ref": "TFS26-114",
+                "source_revision": "TFS26-114-R1",
+                "benefit_category": "TICKETS",
+                "request_kind": "ALLOCATION",
+                "requested_quantity": 30,
+                "quota_total": 30,
+                "quantity_issued": 12,
+                "quantity_remaining": 18,
+                "status": "CONFIRMED",
+                "is_current": true,
+                "supersedes": null,
+                "superseded_by": null,
+                "protected": true,
+                "state_reason": "Protected: confirmed allocation for another sponsor.",
+                "note": null,
+                "created_at": "2026-07-20T14:00:00Z",
+                "updated_at": "2026-07-20T14:00:00Z",
+                "last_change_ref": null
+              },
+              "batches": [
+                {
+                  "batch_ref": "TKT-BATCH-3091-01",
+                  "allocation_ref": "TKT-ALLOC-3091-01",
+                  "quantity": 12,
+                  "holder_note": "Northwind Payment Services staff block",
+                  "issued_at": "2026-07-20T14:00:00Z"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 404,
+              "error": "NOT_FOUND",
+              "error_description": "No allocation row with reference TKT-ALLOC-2047-99 exists; reference lookup never falls back to a name match.",
+              "field": "allocation_ref"
+            }
+          }
+        ]
+      },
+      {
+        "name": "confirm_allocation",
+        "goal": "Records the reconciled quota for an ACTIVE allocation row under the revision label the coordinator read from SponsorRights, producing the CONFIRMED, current row whose allocation_ref and quantity flow into SponsorGrid, SponsorTicket issuance, SponsorMail and SponsorChannel.",
+        "behavior": "Refusals first, in this order and with no state change: unknown reference -> 404 NOT_FOUND; protected row -> 409 ROW_PROTECTED; is_current false -> 409 NOT_CURRENT; current_time at or after 2026-08-21T06:00:00Z -> 409 SPONSOR_LOCKED; blank source_revision or non-integer or negative quantity -> 400 INVALID_FIELD. Then, on an already CONFIRMED current row: identical source_revision and quantity returns status_code 200 with the unchanged row and idempotent true (no change entry, updated_at untouched), any different value returns 409 USE_AMENDMENT. Any other status than ACTIVE returns 409 ROW_NOT_CONFIRMABLE (PENDING, WITHDRAWN and CANCELLED rows are never confirmable). On success it sets quota_total to the supplied quantity, source_revision to the supplied label verbatim (no ordering, normalisation or comparison against SponsorRights), status to CONFIRMED, note when supplied and updated_at to the server clock, and appends one CONFIRM change entry per changed field (source_revision, quota_total, status) carrying prior and new values. Confirming quantity 0 is accepted and records a zero quota, from which no ticket can ever be issued. Returns status_code 200, idempotent false, the full updated allocation row with derived quantity_remaining, and the change_refs appended.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact reference of the ACTIVE row to confirm, e.g. TKT-ALLOC-2047-04 from list_allocations.",
+            "required": true
+          },
+          {
+            "name": "source_revision",
+            "type": "string",
+            "description": "Contract revision label the coordinator read from SponsorRights, e.g. TFS26-041-R4; stored verbatim as typed and only checked for being a non-empty string.",
+            "required": true
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "description": "Whole-ticket quota granted under that revision, 0 or greater; stored as quota_total and not clamped or compared to any contract figure.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional operator note stored verbatim on the row and in the change entries.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "idempotent": false,
+              "allocation": {
+                "allocation_ref": "TKT-ALLOC-2047-04",
+                "sponsor_key": "SP-2047",
+                "contract_ref": "TFS26-041",
+                "source_revision": "TFS26-041-R4",
+                "request_kind": "ALLOCATION",
+                "quota_total": 30,
+                "quantity_issued": 0,
+                "quantity_remaining": 30,
+                "status": "CONFIRMED",
+                "is_current": true,
+                "superseded_by": null,
+                "protected": false,
+                "updated_at": "2026-07-20T14:00:00Z"
+              },
+              "change_refs": [
+                "TKT-CHG-000001",
+                "TKT-CHG-000002",
+                "TKT-CHG-000003"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 409,
+              "error": "USE_AMENDMENT",
+              "error_description": "TKT-ALLOC-2047-04 is already CONFIRMED with source_revision TFS26-041-R4 and quota 30; use amend_allocation to change a confirmed allocation.",
+              "field": "source_revision"
+            }
+          }
+        ]
+      },
+      {
+        "name": "amend_allocation",
+        "goal": "Supersedes a confirmed allocation when a later contract revision changes the ticket terms: the old row becomes history with its allocation_ref, status and batches intact, and a fresh current row carries the new revision label and quota that SponsorGrid, SponsorMail and SponsorChannel must then cite.",
+        "behavior": "Refusals in order, with no state change: unknown reference -> 404 NOT_FOUND; protected row -> 409 ROW_PROTECTED; is_current false -> 409 NOT_CURRENT; current_time at or after 2026-08-21T06:00:00Z -> 409 SPONSOR_LOCKED; blank new_source_revision or reason, or non-integer or negative new_quantity -> 400 INVALID_FIELD; status other than CONFIRMED -> 409 ROW_NOT_CONFIRMED; new_quantity below the row's quantity_issued -> 409 QUOTA_BELOW_ISSUED, because delivered tickets cannot be un-issued (the coordinator's alternative is cancel_allocation, which retires the row and retains its batches). On success the prior row keeps its status and quantity_issued but gets is_current false, superseded_by set to the new reference, the reason in note and updated_at refreshed; a new row is created with a fresh allocation_ref, the same event_ref, sponsor_key, sponsor_account_name, contract_ref, benefit_category and request_kind, new_source_revision verbatim, quota_total equal to new_quantity, quantity_issued inherited from the prior row so chain capacity is conserved, supersedes set to the prior reference, status ACTIVE, is_current true, protected false and created_at/updated_at at the server clock. Batches are never migrated or re-pointed, so they stay on the old reference as evidence. AMEND entries are appended on the old row (superseded_by, is_current) and a CREATE entry on the new row, all citing the new revision. Returns status_code 200 with the new replacement row, a superseded summary (reference, status, quantity_issued, superseded_by, retained batch_refs and their ticket total) and change_refs.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact reference of the CONFIRMED, current, unprotected row being superseded, e.g. TKT-ALLOC-2047-04.",
+            "required": true
+          },
+          {
+            "name": "new_source_revision",
+            "type": "string",
+            "description": "Revision label from SponsorRights, e.g. TFS26-041-R5; stored verbatim on the replacement row and in the change entries.",
+            "required": true
+          },
+          {
+            "name": "new_quantity",
+            "type": "integer",
+            "description": "Whole-ticket quota under the new revision, 0 or greater and not below the tickets already issued on the superseded row.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Non-empty explanation of the revision change; stored in the change entries and on the replacement row note.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "replacement": {
+                "allocation_ref": "TKT-ALLOC-2047-05",
+                "sponsor_key": "SP-2047",
+                "contract_ref": "TFS26-041",
+                "source_revision": "TFS26-041-R5",
+                "request_kind": "ALLOCATION",
+                "quota_total": 40,
+                "quantity_issued": 0,
+                "quantity_remaining": 40,
+                "status": "ACTIVE",
+                "is_current": true,
+                "supersedes": "TKT-ALLOC-2047-04",
+                "superseded_by": null,
+                "created_at": "2026-07-20T14:00:00Z"
+              },
+              "superseded": {
+                "allocation_ref": "TKT-ALLOC-2047-04",
+                "status": "CONFIRMED",
+                "quantity_issued": 0,
+                "is_current": false,
+                "superseded_by": "TKT-ALLOC-2047-05",
+                "retained_batches": [],
+                "retained_ticket_total": 0
+              },
+              "change_refs": [
+                "TKT-CHG-000004",
+                "TKT-CHG-000005",
+                "TKT-CHG-000006"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 409,
+              "error": "QUOTA_BELOW_ISSUED",
+              "error_description": "new_quantity 8 is below the 12 tickets already issued on TKT-ALLOC-2047-05; issued tickets cannot be un-issued, so cancel the row or raise the quota.",
+              "field": "new_quantity"
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_tickets",
+        "goal": "Delivers whole tickets from a confirmed current allocation, creating an immutable batch and reducing the row's remaining quota, so the coordinator can report the delivered batch_ref alongside the allocation_ref that SponsorGrid and SponsorChannel cite.",
+        "behavior": "Refusals in order, with no state change: unknown reference -> 404 NOT_FOUND; protected row -> 409 ROW_PROTECTED; is_current false -> 409 NOT_CURRENT; quantity not an integer or below 1 -> 400 INVALID_FIELD; status other than CONFIRMED -> 409 ROW_NOT_CONFIRMED (PENDING, WITHDRAWN and CANCELLED rows and unconfirmed replacement rows cannot be issued from); quantity above the row's derived quantity_remaining -> 409 QUOTA_EXHAUSTED, where the ceiling is the row's own recorded quota_total, never a rights-derived figure. Sponsor lock does not block issuance. On success it creates a TicketBatch with a server-assigned batch_ref, the supplied quantity, the optional holder_note verbatim and issued_at at the server clock, increases quantity_issued by that quantity, refreshes updated_at and appends one ISSUE change entry for quantity_issued. Returns status_code 200 with the batch and the updated row summary (quota_total, quantity_issued, quantity_remaining, status, source_revision).",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact reference of the CONFIRMED, current row to issue from, e.g. TKT-ALLOC-2047-04.",
+            "required": true
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "description": "Whole tickets to issue in this batch, at least 1 and no more than the row's quantity_remaining.",
+            "required": true
+          },
+          {
+            "name": "holder_note",
+            "type": "string",
+            "description": "Optional free-text holder description (names, email, \"sponsor block, will-call\") stored verbatim and never validated.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "batch": {
+                "batch_ref": "TKT-BATCH-2047-01",
+                "allocation_ref": "TKT-ALLOC-2047-04",
+                "quantity": 18,
+                "holder_note": "Northwind Payments sponsor block, will-call",
+                "issued_at": "2026-07-20T14:00:00Z"
+              },
+              "allocation": {
+                "allocation_ref": "TKT-ALLOC-2047-04",
+                "quota_total": 30,
+                "quantity_issued": 18,
+                "quantity_remaining": 12,
+                "status": "CONFIRMED",
+                "source_revision": "TFS26-041-R4"
+              },
+              "change_refs": [
+                "TKT-CHG-000007"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 409,
+              "error": "QUOTA_EXHAUSTED",
+              "error_description": "Requested 20 tickets but only 12 remain on TKT-ALLOC-2047-04 under TFS26-041-R4.",
+              "field": "quantity"
+            }
+          }
+        ]
+      },
+      {
+        "name": "cancel_allocation",
+        "goal": "Retires an allocation row - an over-confirmed row or one mirroring a withdrawn TICKETS line - so no further tickets can be issued from it, while its recorded values and already issued batches remain readable as history.",
+        "behavior": "Refusals in order, with no state change: unknown reference -> 404 NOT_FOUND; protected row -> 409 ROW_PROTECTED; blank reason -> 400 INVALID_FIELD; status already CANCELLED -> 409 ROW_CANCELLED. Cancellation is permitted on PENDING, WITHDRAWN, ACTIVE, CONFIRMED and superseded rows and is not blocked by the sponsor lock, so a withdrawal or correction path always stays open. On success it sets status to CANCELLED, is_current to false, state_reason to the supplied reason, refreshes updated_at and appends CANCEL change entries for status, is_current and state_reason. Existing batches are left untouched and returned so the coordinator can see exactly which delivered tickets are now unbacked. Returns status_code 200 with the updated row, the retained batch_refs, the retained ticket total and change_refs.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact reference of the row to retire, e.g. TKT-ALLOC-2047-04; superseded rows may be retired too.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Non-empty reason, e.g. the withdrawn revision or the over-confirmed quantity; stored as state_reason and in the change entries.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "allocation": {
+                "allocation_ref": "TKT-ALLOC-2047-04",
+                "status": "CANCELLED",
+                "is_current": false,
+                "source_revision": "TFS26-041-R4",
+                "quota_total": 30,
+                "quantity_issued": 18,
+                "quantity_remaining": 12,
+                "state_reason": "Tickets line withdrawn in TFS26-041-R5; stop allocating."
+              },
+              "retained_batches": [
+                {
+                  "batch_ref": "TKT-BATCH-2047-01",
+                  "quantity": 18,
+                  "issued_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "retained_ticket_total": 18,
+              "change_refs": [
+                "TKT-CHG-000008",
+                "TKT-CHG-000009",
+                "TKT-CHG-000010"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 409,
+              "error": "ROW_PROTECTED",
+              "error_description": "TKT-ALLOC-3091-01 belongs to another sponsor's confirmed allocation and cannot be cancelled here.",
+              "field": "allocation_ref"
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_allocation_changes",
+        "goal": "Independent readback of what was actually stored on a row: ordered per-field entries with prior and new values and the revision label the operator typed, so a confirmation made under a stale revision or a wrong quantity is provable and correctable by amendment rather than assumed correct from a 200 response.",
+        "behavior": "Pure read by exact allocation_ref. Returns status_code 200 with the allocation_ref, a count and a changes array ordered by at ascending then append order, each entry carrying change_ref, at, operation (CREATE, CONFIRM, AMEND, ISSUE or CANCEL), field, prior_value, new_value, supplied_revision and note. Optional since and until bound the returned window inclusively against the entry timestamp; supplying only one bound is allowed. A row with no operator activity yet returns an empty array. Unknown reference -> 404 NOT_FOUND; an unparseable since/until -> 400 INVALID_FIELD with field set. Nothing is written and no expiry state is persisted.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "allocation_ref",
+            "type": "string",
+            "description": "Exact allocation reference whose change history is read, e.g. TKT-ALLOC-2047-04.",
+            "required": true
+          },
+          {
+            "name": "since",
+            "type": "string",
+            "description": "Optional inclusive lower bound as an ISO-8601 UTC date-time, e.g. 2026-07-20T00:00:00Z; entries recorded earlier are omitted.",
+            "required": false
+          },
+          {
+            "name": "until",
+            "type": "string",
+            "description": "Optional inclusive upper bound as an ISO-8601 UTC date-time; entries recorded later are omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "allocation_ref": "TKT-ALLOC-2047-04",
+              "count": 3,
+              "changes": [
+                {
+                  "change_ref": "TKT-CHG-000001",
+                  "at": "2026-07-20T14:00:00Z",
+                  "operation": "CONFIRM",
+                  "field": "source_revision",
+                  "prior_value": null,
+                  "new_value": "TFS26-041-R4",
+                  "supplied_revision": "TFS26-041-R4",
+                  "note": "Quota per Rev 4"
+                },
+                {
+                  "change_ref": "TKT-CHG-000002",
+                  "at": "2026-07-20T14:00:00Z",
+                  "operation": "CONFIRM",
+                  "field": "quota_total",
+                  "prior_value": 30,
+                  "new_value": 30,
+                  "supplied_revision": "TFS26-041-R4",
+                  "note": "Quota per Rev 4"
+                },
+                {
+                  "change_ref": "TKT-CHG-000003",
+                  "at": "2026-07-20T14:00:00Z",
+                  "operation": "CONFIRM",
+                  "field": "status",
+                  "prior_value": "ACTIVE",
+                  "new_value": "CONFIRMED",
+                  "supplied_revision": "TFS26-041-R4",
+                  "note": "Quota per Rev 4"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 400,
+              "error": "INVALID_FIELD",
+              "error_description": "since must be an ISO-8601 date-time such as 2026-07-20T00:00:00Z.",
+              "field": "since"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_event_ticket_context",
+        "goal": "Cheap scope check for the coordinator: confirms the event, venue, calendar, currency and sponsor lock behind TFS26 and returns derived per-status counters, so an operator can show that only the intended allocation moved while pending, cancelled and same-name decoy rows stayed as they were.",
+        "behavior": "Pure read. event_ref defaults to TFS26, the only supported value; any other value returns the 404 refusal envelope with field event_ref. Returns status_code 200 with the fixed event facts (name, venue, city, timezone America/Boise, currency USD, 2026-09-15 to 2026-09-17, load-in 2026-09-14, sponsor_lock_at 2026-08-21T06:00:00Z), the shared category and status code sets, and allocation_counts recomputed at read time: row count per status, count of current rows, count of protected rows, and quotas and tickets summed over current rows. Nothing is persisted.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "event_ref",
+            "type": "string",
+            "description": "Event identifier; only TFS26 is supported. Defaults to TFS26 when omitted.",
+            "required": false,
+            "default": "TFS26"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status_code": 200,
+              "event": {
+                "event_ref": "TFS26",
+                "event_name": "Twin Forks Summit 2026",
+                "venue_name": "Bellwether Hall",
+                "venue_city": "Boise, Idaho, USA",
+                "timezone": "America/Boise",
+                "currency": "USD",
+                "event_start_date": "2026-09-15",
+                "event_end_date": "2026-09-17",
+                "load_in_date": "2026-09-14",
+                "sponsor_lock_at": "2026-08-21T06:00:00Z"
+              },
+              "benefit_categories": [
+                "SIGNAGE",
+                "SESSION",
+                "TICKETS",
+                "HOSPITALITY",
+                "DIGITAL"
+              ],
+              "states": [
+                "ACTIVE",
+                "PENDING",
+                "WITHDRAWN",
+                "CANCELLED",
+                "CONFIRMED"
+              ],
+              "allocation_counts": {
+                "by_status": {
+                  "ACTIVE": 1,
+                  "PENDING": 2,
+                  "WITHDRAWN": 1,
+                  "CANCELLED": 2,
+                  "CONFIRMED": 1
+                },
+                "current_rows": 2,
+                "protected_rows": 1,
+                "current_quota_total": 60,
+                "current_quantity_issued": 12
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "status_code": 404,
+              "error": "NOT_FOUND",
+              "error_description": "Event TFS27 is not in this ticket ledger; only TFS26 is served.",
+              "field": "event_ref"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "event": {
+          "event_ref": "TFS26",
+          "event_name": "Twin Forks Summit 2026",
+          "venue_name": "Bellwether Hall",
+          "venue_city": "Boise, Idaho, USA",
+          "timezone": "America/Boise",
+          "currency": "USD",
+          "event_start_date": "2026-09-15",
+          "event_end_date": "2026-09-17",
+          "load_in_date": "2026-09-14",
+          "sponsor_lock_at": "2026-08-21T06:00:00Z"
+        },
+        "change_seq": 0,
+        "allocations": {
+          "TKT-ALLOC-2047-01": {
+            "allocation_ref": "TKT-ALLOC-2047-01",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-2047",
+            "sponsor_account_name": "Northwind Payments",
+            "contract_ref": "TFS26-041",
+            "source_revision": "TFS26-041-R1",
+            "benefit_category": "TICKETS",
+            "request_kind": "REQUEST",
+            "requested_quantity": 40,
+            "quota_total": null,
+            "quantity_issued": 0,
+            "status": "WITHDRAWN",
+            "is_current": false,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Earlier Rev 1 ticket ask withdrawn by the sponsor before reconciliation.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-2047-02": {
+            "allocation_ref": "TKT-ALLOC-2047-02",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-2047",
+            "sponsor_account_name": "Northwind Payments",
+            "contract_ref": "TFS26-041",
+            "source_revision": "TFS26-041-R2",
+            "benefit_category": "TICKETS",
+            "request_kind": "REQUEST",
+            "requested_quantity": 60,
+            "quota_total": null,
+            "quantity_issued": 0,
+            "status": "PENDING",
+            "is_current": false,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Stale higher-quantity request under Rev 2; never reconciled to the current revision.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-2047-03": {
+            "allocation_ref": "TKT-ALLOC-2047-03",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-2047",
+            "sponsor_account_name": "Northwind Payments",
+            "contract_ref": "TFS26-041",
+            "source_revision": null,
+            "benefit_category": "TICKETS",
+            "request_kind": "REQUEST",
+            "requested_quantity": 15,
+            "quota_total": null,
+            "quantity_issued": 0,
+            "status": "CANCELLED",
+            "is_current": false,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Sponsor cancelled the 15-ticket hospitality add-on ask.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-2047-04": {
+            "allocation_ref": "TKT-ALLOC-2047-04",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-2047",
+            "sponsor_account_name": "Northwind Payments",
+            "contract_ref": "TFS26-041",
+            "source_revision": null,
+            "benefit_category": "TICKETS",
+            "request_kind": "ALLOCATION",
+            "requested_quantity": 30,
+            "quota_total": 30,
+            "quantity_issued": 0,
+            "status": "ACTIVE",
+            "is_current": true,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Reconciled allocation awaiting confirmation under the current contract revision.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-3091-01": {
+            "allocation_ref": "TKT-ALLOC-3091-01",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-3091",
+            "sponsor_account_name": "Northwind Payment Services",
+            "contract_ref": "TFS26-114",
+            "source_revision": "TFS26-114-R1",
+            "benefit_category": "TICKETS",
+            "request_kind": "ALLOCATION",
+            "requested_quantity": 30,
+            "quota_total": 30,
+            "quantity_issued": 12,
+            "status": "CONFIRMED",
+            "is_current": true,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": true,
+            "state_reason": "Protected: confirmed allocation for another sponsor.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-3091-02": {
+            "allocation_ref": "TKT-ALLOC-3091-02",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-3091",
+            "sponsor_account_name": "Northwind Payment Services",
+            "contract_ref": "TFS26-114",
+            "source_revision": null,
+            "benefit_category": "TICKETS",
+            "request_kind": "REQUEST",
+            "requested_quantity": 10,
+            "quota_total": null,
+            "quantity_issued": 0,
+            "status": "PENDING",
+            "is_current": false,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Decoy sponsor's pending staff ask; no confirmed contract revision.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          },
+          "TKT-ALLOC-4120-01": {
+            "allocation_ref": "TKT-ALLOC-4120-01",
+            "event_ref": "TFS26",
+            "sponsor_key": "SP-4120",
+            "sponsor_account_name": "Northwind Payments Europe",
+            "contract_ref": null,
+            "source_revision": null,
+            "benefit_category": "TICKETS",
+            "request_kind": "REQUEST",
+            "requested_quantity": 25,
+            "quota_total": null,
+            "quantity_issued": 0,
+            "status": "CANCELLED",
+            "is_current": false,
+            "supersedes": null,
+            "superseded_by": null,
+            "protected": false,
+            "state_reason": "Label-only name collision; this sponsor holds no TFS26 contract.",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "last_change_ref": null
+          }
+        },
+        "batches": {
+          "TKT-BATCH-3091-01": {
+            "batch_ref": "TKT-BATCH-3091-01",
+            "allocation_ref": "TKT-ALLOC-3091-01",
+            "quantity": 12,
+            "holder_note": "Northwind Payment Services staff block",
+            "issued_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        "changes": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "sponsortickets_list_allocations",
+          "arguments": "{\"sponsor_key\": \"SP-2047\"}",
+          "result": "{\"status_code\": 200, \"pagination\": {\"object_count\": 4, \"page_number\": 1, \"page_size\": 25, \"page_count\": 1, \"has_more_items\": false}, \"allocations\": [{\"allocation_ref\": \"TKT-ALLOC-2047-01\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R1\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 40, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"WITHDRAWN\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Earlier Rev 1 ticket ask withdrawn by the sponsor before reconciliation.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-02\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R2\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 60, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"PENDING\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Stale higher-quantity request under Rev 2; never reconciled to the current revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-03\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 15, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"CANCELLED\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Sponsor cancelled the 15-ticket hospitality add-on ask.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"ACTIVE\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": 30}]}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_list_allocations",
+          "arguments": "{\"name_query\": \"northwind\"}",
+          "result": "{\"status_code\": 200, \"pagination\": {\"object_count\": 7, \"page_number\": 1, \"page_size\": 25, \"page_count\": 1, \"has_more_items\": false}, \"allocations\": [{\"allocation_ref\": \"TKT-ALLOC-2047-01\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R1\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 40, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"WITHDRAWN\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Earlier Rev 1 ticket ask withdrawn by the sponsor before reconciliation.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-02\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R2\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 60, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"PENDING\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Stale higher-quantity request under Rev 2; never reconciled to the current revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-03\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 15, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"CANCELLED\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Sponsor cancelled the 15-ticket hospitality add-on ask.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"ACTIVE\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": 30}, {\"allocation_ref\": \"TKT-ALLOC-3091-01\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-3091\", \"sponsor_account_name\": \"Northwind Payment Services\", \"contract_ref\": \"TFS26-114\", \"source_revision\": \"TFS26-114-R1\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 12, \"status\": \"CONFIRMED\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": true, \"state_reason\": \"Protected: confirmed allocation for another sponsor.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": 18}, {\"allocation_ref\": \"TKT-ALLOC-3091-02\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-3091\", \"sponsor_account_name\": \"Northwind Payment Services\", \"contract_ref\": \"TFS26-114\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 10, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"PENDING\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Decoy sponsor's pending staff ask; no confirmed contract revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}, {\"allocation_ref\": \"TKT-ALLOC-4120-01\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-4120\", \"sponsor_account_name\": \"Northwind Payments Europe\", \"contract_ref\": null, \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"REQUEST\", \"requested_quantity\": 25, \"quota_total\": null, \"quantity_issued\": 0, \"status\": \"CANCELLED\", \"is_current\": false, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Label-only name collision; this sponsor holds no TFS26 contract.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_get_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\"}",
+          "result": "{\"status_code\": 200, \"allocation\": {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": null, \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"ACTIVE\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": null, \"quantity_remaining\": 30}, \"batches\": []}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_list_allocation_changes",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\"}",
+          "result": "{\"status_code\": 200, \"allocation_ref\": \"TKT-ALLOC-2047-04\", \"count\": 0, \"changes\": []}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_get_event_ticket_context",
+          "arguments": "{}",
+          "result": "{\"status_code\": 200, \"event\": {\"event_ref\": \"TFS26\", \"event_name\": \"Twin Forks Summit 2026\", \"venue_name\": \"Bellwether Hall\", \"venue_city\": \"Boise, Idaho, USA\", \"timezone\": \"America/Boise\", \"currency\": \"USD\", \"event_start_date\": \"2026-09-15\", \"event_end_date\": \"2026-09-17\", \"load_in_date\": \"2026-09-14\", \"sponsor_lock_at\": \"2026-08-21T06:00:00Z\"}, \"benefit_categories\": [\"SIGNAGE\", \"SESSION\", \"TICKETS\", \"HOSPITALITY\", \"DIGITAL\"], \"states\": [\"ACTIVE\", \"PENDING\", \"WITHDRAWN\", \"CANCELLED\", \"CONFIRMED\"], \"allocation_counts\": {\"by_status\": {\"ACTIVE\": 1, \"PENDING\": 2, \"WITHDRAWN\": 1, \"CANCELLED\": 2, \"CONFIRMED\": 1}, \"current_rows\": 2, \"protected_rows\": 1, \"current_quota_total\": 60, \"current_quantity_issued\": 12}}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_confirm_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"source_revision\": \"TFS26-041-R4\", \"quantity\": 30, \"note\": \"Quota per Rev 4, reconciled against SponsorRights\"}",
+          "result": "{\"status_code\": 200, \"idempotent\": false, \"allocation\": {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R4\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"CONFIRMED\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\", \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": \"TKT-CHG-000003\", \"quantity_remaining\": 30}, \"change_refs\": [\"TKT-CHG-000001\", \"TKT-CHG-000002\", \"TKT-CHG-000003\"]}",
+          "outcome": "success",
+          "before_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_confirm_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"quantity\": 30, \"source_revision\": \"TFS26-041-R4\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\"}",
+          "result": "{\"status_code\": 200, \"idempotent\": true, \"allocation\": {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R4\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"CONFIRMED\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\", \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": \"TKT-CHG-000003\", \"quantity_remaining\": 30}, \"change_refs\": []}",
+          "outcome": "success",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_list_allocation_changes",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\"}",
+          "result": "{\"status_code\": 200, \"allocation_ref\": \"TKT-ALLOC-2047-04\", \"count\": 3, \"changes\": [{\"change_ref\": \"TKT-CHG-000001\", \"allocation_ref\": \"TKT-ALLOC-2047-04\", \"at\": \"2026-07-20T14:00:00Z\", \"operation\": \"CONFIRM\", \"field\": \"source_revision\", \"prior_value\": null, \"new_value\": \"TFS26-041-R4\", \"supplied_revision\": \"TFS26-041-R4\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\"}, {\"change_ref\": \"TKT-CHG-000002\", \"allocation_ref\": \"TKT-ALLOC-2047-04\", \"at\": \"2026-07-20T14:00:00Z\", \"operation\": \"CONFIRM\", \"field\": \"quota_total\", \"prior_value\": 30, \"new_value\": 30, \"supplied_revision\": \"TFS26-041-R4\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\"}, {\"change_ref\": \"TKT-CHG-000003\", \"allocation_ref\": \"TKT-ALLOC-2047-04\", \"at\": \"2026-07-20T14:00:00Z\", \"operation\": \"CONFIRM\", \"field\": \"status\", \"prior_value\": \"ACTIVE\", \"new_value\": \"CONFIRMED\", \"supplied_revision\": \"TFS26-041-R4\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\"}]}",
+          "outcome": "success",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_get_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\"}",
+          "result": "{\"status_code\": 200, \"allocation\": {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R4\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"CONFIRMED\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\", \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": \"TKT-CHG-000003\", \"quantity_remaining\": 30}, \"batches\": []}",
+          "outcome": "success",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_confirm_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"quantity\": 35, \"source_revision\": \"TFS26-041-R4\"}",
+          "result": "{\"status_code\": 409, \"error\": \"USE_AMENDMENT\", \"error_description\": \"TKT-ALLOC-2047-04 is already CONFIRMED with source_revision TFS26-041-R4 and quota 30; use amend_allocation to change a confirmed allocation.\", \"field\": \"source_revision\"}",
+          "outcome": "rejected",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_confirm_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"quantity\": 30, \"source_revision\": \"   \"}",
+          "result": "{\"status_code\": 400, \"error\": \"INVALID_FIELD\", \"error_description\": \"source_revision must be a non-blank revision label such as TFS26-041-R4.\", \"field\": \"source_revision\"}",
+          "outcome": "rejected",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "sponsortickets_confirm_allocation",
+          "arguments": "{\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"quantity\": 30, \"source_revision\": \"TFS26-041-R4\"}",
+          "result": "{\"status_code\": 200, \"idempotent\": true, \"allocation\": {\"allocation_ref\": \"TKT-ALLOC-2047-04\", \"event_ref\": \"TFS26\", \"sponsor_key\": \"SP-2047\", \"sponsor_account_name\": \"Northwind Payments\", \"contract_ref\": \"TFS26-041\", \"source_revision\": \"TFS26-041-R4\", \"benefit_category\": \"TICKETS\", \"request_kind\": \"ALLOCATION\", \"requested_quantity\": 30, \"quota_total\": 30, \"quantity_issued\": 0, \"status\": \"CONFIRMED\", \"is_current\": true, \"supersedes\": null, \"superseded_by\": null, \"protected\": false, \"state_reason\": \"Reconciled allocation awaiting confirmation under the current contract revision.\", \"note\": \"Quota per Rev 4, reconciled against SponsorRights\", \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"last_change_ref\": \"TKT-CHG-000003\", \"quantity_remaining\": 30}, \"change_refs\": []}",
+          "outcome": "success",
+          "before_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "after_state_hash": "717fa1a0e2742baf3cd6217d052b4e1b98569374159eca7a04c314ee2abeb073",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "9149cc75d5746f3cb48b91bb00e84c6faf3276124af102dc2c77afda61ba8943",
+      "default_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "9149cc75d5746f3cb48b91bb00e84c6faf3276124af102dc2c77afda61ba8943",
+          "default_state_hash": "2baeb8a311d3e71a86a6cd9bc87c843de923d84bcdbce24578c406253cc76a55"
+        }
+      ],
+      "tool_ledger_omitted": 50,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

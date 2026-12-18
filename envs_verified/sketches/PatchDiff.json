@@ -1,0 +1,404 @@
+{
+  "name": "PatchDiff",
+  "description": "PatchDiff is the change-author store for Halcyon Systems' CodePatchBench. It owns ticket CHG-2041, paged unified diff proposals, revision labels and attestation, scope notes against inv-2041-v1, and ingested lint and test review evidence; it never applies, runs or approves code.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Ticket"
+    },
+    {
+      "name": "Revision"
+    },
+    {
+      "name": "LintReview"
+    },
+    {
+      "name": "TestReview"
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft_revision",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New unique label for the proposal, e.g. `r-2041-b`.",
+          "name": "revision_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unified-diff text, LF separated, at most 400 lines / 40000 characters / 20 touched paths; no rename, delete, binary or submodule hunks.",
+          "name": "diff_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "64-hex lowercase attestation of `diff_text`.",
+          "name": "diff_sha256",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional repo-relative path for the proposal text; defaults to `proposals/<ticket>.patch` when that path is free.",
+          "nullable": true,
+          "name": "diff_path",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "get_ticket",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, for this bench `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "ingest_lint_review",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review id from PatchLint, e.g. `lint-2041-a`.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-hex digest PatchLint reviewed, e.g. `3f9c...`.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lint policy id that was applied, e.g. `lint-policy-v3`.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Findings, each `{file, line, rule, severity, message, disposition}` with rule `E501` or `F401`, severity `error`, `warning` or `info`, and disposition `open`, `waived` or `fixed`; at most 200 per review.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object of non-negative integer counts, e.g. `{error: 2}`.",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "name": "counts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`clean` or `open_findings`; it must agree with the findings.",
+          "enum": [
+            "clean",
+            "open_findings"
+          ],
+          "name": "verdict",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "ingest_test_review",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review id from PatchTests, e.g. `inv-review-2041-002`.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required inventory the manifest was scored against, e.g. `inv-2041-v1`.",
+          "name": "inventory_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-hex digest the run was bound to, e.g. `b41d...`.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Required node count of the inventory (6 here).",
+          "name": "required_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Node count actually present in the imported manifest.",
+          "name": "observed_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Required node ids absent from the manifest.",
+          "items": {
+            "type": "string"
+          },
+          "name": "missing",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Collected node ids outside the required inventory.",
+          "items": {
+            "type": "string"
+          },
+          "name": "extra",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Required node ids that were reported `skipped`.",
+          "items": {
+            "type": "string"
+          },
+          "name": "skipped",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`approved` or `rejected`.",
+          "enum": [
+            "approved",
+            "rejected"
+          ],
+          "name": "verdict",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Machine-readable reason, e.g. `required_case_skipped`.",
+          "name": "reason_code",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_reviews",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the reviewed revision label.",
+          "nullable": true,
+          "name": "revision_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on one review id.",
+          "nullable": true,
+          "name": "review_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based review offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Reviews per page, clamped to 1-50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset into a lint review's findings page; each findings page holds at most 50 records.",
+          "name": "findings_offset",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_revisions",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based record offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Records per page, clamped to 1-50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When given, return only that revision as a single detailed record instead of a page.",
+          "nullable": true,
+          "name": "revision_label",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "read_proposal",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision label such as `r-2041-a` or `r-2041-b`.",
+          "name": "revision_label",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based line offset into the stored text; defaults to 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Lines to return, clamped to 1-200; defaults to 80.",
+          "name": "limit",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "submit_revision",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket join key, `CHG-2041`.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing draft label to submit.",
+          "name": "revision_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "64-hex attestation, which must equal the stored one.",
+          "name": "diff_sha256",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-hex base the proposal applies to, `8e5a...` here.",
+          "name": "base_digest",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Repo-relative paths the proposal touches; must equal the set of paths in the diff's own file headers.",
+          "items": {
+            "type": "string"
+          },
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required pytest inventory id, `inv-2041-v1`.",
+          "name": "inventory_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the proposal adds or removes a collected test node, and then `proposed_inventory_id` is needed.",
+          "name": "node_set_change",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "English note of 1-2000 characters naming the ticket and the inventory id it was written against.",
+          "name": "scope_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New inventory id when the node set changes.",
+          "nullable": true,
+          "name": "proposed_inventory_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Review ids this revision claims to correct, e.g. `lint-2041-a` and `inv-review-2041-002`.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "addresses",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

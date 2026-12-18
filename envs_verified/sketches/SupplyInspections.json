@@ -1,0 +1,884 @@
+{
+  "name": "SupplyInspections",
+  "description": "Receiving-inspection lab desk at Kestrel Aerostructures, Wichita. A dimensional inspection technician locates a lot receipt by receiving site, short date window and exact lot, part or supplier site; reads whole-micrometre per-serial readings, process certifications naming a processor site and certificate lot, serial accept/quarantine disposition and gage calibration; and corrects bad measurements with a linked re-inspection record.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "InspectionRecord",
+      "role": "The receiving lab's sealed evidence of one receipt of one lot at WIC-01: identity, serial coverage, overall result and lab-local disposition. It is the header that discovery returns and the anchor every other lab entity hangs from.",
+      "visibility": "direct",
+      "lifecycle": "Seeded opening receipts create the four existing records; create_reinspection creates a corrected record with a new server-assigned inspection_id and a reinspection_of link. Read as a summary row by search_inspections and in full by get_inspection. Received values, readings and overall_result are never edited in place; only the serial dispositions of serials covered by a reinspection change, to superseded.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Public identifier RI-<year>-<4 digits>, server-assigned. Seeded records are fixed; records created by create_reinspection are allocated sequentially from RI-2026-0861."
+        },
+        {
+          "name": "item_number",
+          "type": "string",
+          "description": "Part number in NNNN-NNNN-NN form as printed on the traveler, e.g. 2204-4412-03; exact string used as an inspection and downstream join key."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Single-letter revision recorded on the traveler as received (e.g. C). The lab records the letter only: it holds no effectivity date, change notice or disposition."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Supplier lot code in XX-NN-NNNN form. The two-digit middle group is the supplier's cell code, never a calendar year."
+        },
+        {
+          "name": "supplier_site",
+          "type": "string",
+          "description": "S-NNNNN code of the manufacturer that supplied the lot; must exist in SiteReference with site_role supplier."
+        },
+        {
+          "name": "received_site",
+          "type": "string",
+          "description": "Kestrel receiving site code that booked the lot; seeded value is WIC-01 (Wichita receiving inspection)."
+        },
+        {
+          "name": "received_on",
+          "type": "string",
+          "description": "ISO date the lot was booked into receiving; never later than the clock date. Immutable."
+        },
+        {
+          "name": "result_recorded_on",
+          "type": "string",
+          "description": "ISO date the inspection result was signed off; always on or after received_on and never later than the clock date. Reinspection records carry the clock date at creation."
+        },
+        {
+          "name": "quantity_declared",
+          "type": "integer",
+          "description": "Pieces declared on the shipping paperwork."
+        },
+        {
+          "name": "quantity_received",
+          "type": "integer",
+          "description": "Pieces actually booked in and measured; may be fewer than quantity_declared."
+        },
+        {
+          "name": "serials_declared",
+          "type": "string",
+          "description": "Dashed inclusive range of serials declared on the paperwork, e.g. 1000-1039."
+        },
+        {
+          "name": "serials_received",
+          "type": "string",
+          "description": "Dashed inclusive range of serials physically received and measured. Only serials inside this range can be re-inspected."
+        },
+        {
+          "name": "gage_ids",
+          "type": "array",
+          "description": "String gage_ids (GAGE-XX-NNNN) of every measuring device used on the record."
+        },
+        {
+          "name": "overall_result",
+          "type": "string",
+          "description": "pass | fail | indeterminate. fail when any stored DimensionReading of any characteristic on the record is outside its limits at record time; computed, never caller-supplied."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "accept | quarantine. Lab-local material disposition of the received pieces; not the change desk's quarantine-and-suspend disposition class."
+        },
+        {
+          "name": "dispositioned_on",
+          "type": "string",
+          "description": "ISO date the lab disposition was signed off; equal to result_recorded_on on every seeded record."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | dispositioned. Only a dispositioned record can serve as the prior record of a reinspection."
+        },
+        {
+          "name": "reinspection_of",
+          "type": "string",
+          "description": "inspection_id of the record this one corrects, or null for an original receipt record."
+        }
+      ]
+    },
+    {
+      "name": "Characteristic",
+      "role": "The drawing requirement as recorded on one inspection record: which dimension was checked, in which unit, with which limits and class, and how many readings it carries.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its inspection record (seeded or by create_reinspection, which copies the prior record's limits for the single dimension it re-measures) and read through the characteristics list of get_inspection and the definition block of get_dimension_readings. Never edited in place.",
+      "fields": [
+        {
+          "name": "dimension_code",
+          "type": "string",
+          "description": "Dimension identifier from the drawing, e.g. DIM-07; exact string required by get_dimension_readings."
+        },
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Owning inspection record."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the dimension measures, e.g. pin shank diameter."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always micrometre for this lab; every limit and reading on the wire is a whole micrometre integer and no mm field exists."
+        },
+        {
+          "name": "nominal_um",
+          "type": "integer",
+          "description": "Nominal size in whole micrometres."
+        },
+        {
+          "name": "lower_limit_um",
+          "type": "integer",
+          "description": "Lower specification limit in whole micrometres; a reading below it is below_lower_limit."
+        },
+        {
+          "name": "upper_limit_um",
+          "type": "integer",
+          "description": "Upper specification limit in whole micrometres; a reading above it is above_upper_limit."
+        },
+        {
+          "name": "characteristic_class",
+          "type": "string",
+          "description": "critical | major | minor as classified on the drawing."
+        },
+        {
+          "name": "reading_count",
+          "type": "integer",
+          "description": "Number of DimensionReading rows stored for this characteristic on this record; equals the number of serials measured."
+        }
+      ]
+    },
+    {
+      "name": "DimensionReading",
+      "role": "Append-only per-serial measured evidence: one whole-micrometre value per characteristic per serial, with the gage used and the conformance evaluated at record time.",
+      "visibility": "indirect",
+      "lifecycle": "Written once with its inspection record and never edited; a wrong reading is corrected only by create_reinspection, which writes new readings on a new record and leaves these untouched. Read by get_dimension_readings; its conformance values drive InspectionRecord.overall_result.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Owning inspection record."
+        },
+        {
+          "name": "dimension_code",
+          "type": "string",
+          "description": "Characteristic this reading belongs to."
+        },
+        {
+          "name": "serial",
+          "type": "integer",
+          "description": "Unit serial number measured; always inside the owning record's serials_received."
+        },
+        {
+          "name": "value_um",
+          "type": "integer",
+          "description": "Measured size in whole micrometres; no fractional or millimetre value is ever stored or returned."
+        },
+        {
+          "name": "conformance",
+          "type": "string",
+          "description": "within | below_lower_limit | above_upper_limit, evaluated once against the stored limits: value_um < lower_limit_um or value_um > upper_limit_um is out of limits."
+        },
+        {
+          "name": "gage_id",
+          "type": "string",
+          "description": "The measuring device used for this reading; resolvable through get_gage_calibration."
+        }
+      ]
+    },
+    {
+      "name": "ProcessCertification",
+      "role": "Special-process evidence attached to a lot: which outside processor site performed the process and under which certificate lot. This is the only place in the ecosystem where a contributing process manufacturer becomes observable from the physical lot.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its inspection record and read only through get_process_certifications. Never edited in place; a record may legitimately carry no certification at all, and the tool returns an empty list rather than an error.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Owning inspection record."
+        },
+        {
+          "name": "process_code",
+          "type": "string",
+          "description": "Short process code; seeded code HT for heat treat."
+        },
+        {
+          "name": "process_name",
+          "type": "string",
+          "description": "Human process name, e.g. heat treat; may name an in-house line when the supplier processed the lot itself."
+        },
+        {
+          "name": "processor_site",
+          "type": "string",
+          "description": "S-NNNNN site code of the processor that signed the certificate; exact string carried downstream as a mailbox key."
+        },
+        {
+          "name": "processor_name",
+          "type": "string",
+          "description": "Legal name of the processor site, resolved from SiteReference."
+        },
+        {
+          "name": "certificate_lot",
+          "type": "string",
+          "description": "Certificate lot code printed on the process certificate, e.g. HT-26-0417; supplier-specific format, not a Kestrel lot."
+        },
+        {
+          "name": "certificate_date",
+          "type": "string",
+          "description": "ISO date the process certificate was issued; on or before the lot's received_on."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "current | expired at the time the process was certified; recorded, not re-derived by any tool."
+        },
+        {
+          "name": "accreditation",
+          "type": "string",
+          "description": "Accreditation scheme on the certificate, e.g. Nadcap HT; null when the process was performed in house."
+        }
+      ]
+    },
+    {
+      "name": "SerialDisposition",
+      "role": "Serial-level outcome of the receipt: which received serials are accepted or quarantined and with what reason, plus the range of declared serials that never arrived. Makes the received-versus-declared split inspectable.",
+      "visibility": "indirect",
+      "lifecycle": "One row per received serial plus one range row per declared-but-unshipped block, created with the inspection record. Read by get_serial_disposition. A serial row becomes superseded (reason_code reinspected, superseded_by set) when create_reinspection re-measures that serial on a new record; a not_received range row never changes and can never be re-inspected.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "Owning inspection record."
+        },
+        {
+          "name": "serial",
+          "type": "integer",
+          "description": "Unit serial number for a received-serial row; null on a declared-but-not-received range row."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "accept | quarantine | superseded (received serials); not_received (range rows)."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "none (accepted) | dimension_nonconformance (quarantined) | reinspected (superseded by a later record)."
+        },
+        {
+          "name": "reason_dimension",
+          "type": "string",
+          "description": "Dimension code that caused a quarantine, or null when the serial was accepted or superseded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "inspection_id of the later record that re-measured this serial, or null."
+        },
+        {
+          "name": "serial_from",
+          "type": "integer",
+          "description": "First serial of a declared-but-not-received range row; null on received-serial rows."
+        },
+        {
+          "name": "serial_to",
+          "type": "integer",
+          "description": "Last serial of a declared-but-not-received range row; null on received-serial rows."
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of serials in the declared-but-not-received range row; null on received-serial rows."
+        }
+      ]
+    },
+    {
+      "name": "GageCalibrationRecord",
+      "role": "Measurement-traceability evidence: the calibration interval, last and next calibration dates and certificate of each measuring device, so a reading can be shown to be valid evidence on the date it was taken.",
+      "visibility": "direct",
+      "lifecycle": "Seeded static records read by exact gage_id through get_gage_calibration, which computes status_as_of for a supplied date without persisting anything. create_reinspection requires the named gage to be in calibration at the current clock instant.",
+      "fields": [
+        {
+          "name": "gage_id",
+          "type": "string",
+          "description": "Device identifier in GAGE-<TYPE>-NNNN form, e.g. GAGE-MIC-0117; exact string, also referenced from DimensionReading and InspectionRecord.gage_ids."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Device type and range, e.g. outside micrometer 0-25 mm or digital caliper 0-150 mm."
+        },
+        {
+          "name": "resolution_um",
+          "type": "integer",
+          "description": "Display resolution in whole micrometres (1 for a 1 µm micrometer, 10 for a 0.01 mm caliper)."
+        },
+        {
+          "name": "calibration_interval_months",
+          "type": "integer",
+          "description": "Length of the calibration interval in months, used only to describe the record."
+        },
+        {
+          "name": "last_calibrated_on",
+          "type": "string",
+          "description": "ISO date of the most recent calibration; calibration starts here."
+        },
+        {
+          "name": "next_due_on",
+          "type": "string",
+          "description": "ISO date the calibration expires. A legitimate future attribute; evaluated per requested date, never treated as expired because it is in the future."
+        },
+        {
+          "name": "calibration_certificate",
+          "type": "string",
+          "description": "Calibration certificate number, e.g. CAL-26-0033."
+        },
+        {
+          "name": "calibration_provider",
+          "type": "string",
+          "description": "ISO/IEC 17025-accredited calibration laboratory that issued the certificate."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Static supplier, processor and receiving-site registry used to validate site codes on every query and to resolve processor_name and site_role on certification and search responses.",
+      "visibility": "internal",
+      "lifecycle": "Seeded, read-only, never returned as a list and never enumerable; individual names surface only as resolved fields on another record's response and as the validation basis for received_site and selector formats.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "S-NNNNN for external sites; WIC-01 style code for Kestrel receiving sites."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Legal name used to resolve processor_name on certifications and supplier names on rejections."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City of the site."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter US state code."
+        },
+        {
+          "name": "site_role",
+          "type": "string",
+          "description": "supplier | processor | receiving_site; used to validate received_site arguments and to label contributing sites."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_reinspection",
+      "goal": "Correct bad measuring evidence the only way the lab permits - by re-measuring named serials of an existing dispositioned record with an in-calibration gage and filing the result as a new linked inspection record - so a transcription error, wrong gage or unrepresentative sample is retired without altering the original evidence.",
+      "behavior": "Preconditions: prior_inspection_id must exist and have status dispositioned; dimension_code must be a characteristic recorded on that prior record; every entry of serials must be a serial inside that record's serials_received and must not already be superseded on it (a serial already re-measured is refused - read the newer record instead); serials and readings_um must be arrays of the same length, 1 to 20 entries, every reading a whole integer micrometre value from 1 to 99999 (a fractional or millimetre value is refused, never rescaled); gage_id must exist and be in_calibration at the current clock instant (2026-07-20) - an expired device is refused and the refusal may name its next_due_on as calibration evidence; reason_note must be 5 to 500 characters. Effects on success: a new record is created with a server-assigned identifier allocated sequentially from RI-2026-0861, carrying reinspection_of = prior_inspection_id and copying item_number, revision, lot_code, supplier_site, received_site, received_on, quantity_declared and serials_declared from the prior record; quantity_received equals the number of serials supplied and serials_received holds their compact dashed ranges; gage_ids holds the one gage used; the characteristic list holds only the supplied dimension_code with the prior record's limits and reading_count equal to the number of readings; conformance is evaluated per reading and overall_result is fail if any new reading is outside limits, else pass, with disposition quarantine or accept accordingly; result_recorded_on and dispositioned_on are stamped with the clock date and status is dispositioned. On the prior record each re-measured serial's disposition row becomes status superseded, reason_code reinspected, superseded_by set to the new identifier, while its readings and overall_result stay untouched. The supplied reason_code (transcription_error | wrong_gage | sample_not_representative | wrong_lot_code) and reason_note are retained on the new record. Any refusal leaves the whole state unchanged, including identifier allocation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact identifier of the dispositioned record whose readings are wrong, in RI-YYYY-NNNN form.",
+          "name": "prior_inspection_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact dimension code being re-measured; it must already be recorded on the prior record.",
+          "name": "dimension_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Integer serial numbers to re-measure, 1 to 20 unique entries, each inside the prior record's received serial range.",
+          "items": {
+            "type": "integer"
+          },
+          "name": "serials",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Whole-micrometre integer readings, one per entry of serials in the same order, each from 1 to 99999; no fractional or millimetre value is accepted.",
+          "items": {
+            "type": "integer"
+          },
+          "name": "readings_um",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact GAGE-<TYPE>-NNNN identifier of the device used; it must be in calibration on the desk clock date according to get_gage_calibration.",
+          "name": "gage_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cause of the correction: transcription_error, wrong_gage, sample_not_representative or wrong_lot_code.",
+          "enum": [
+            "transcription_error",
+            "wrong_gage",
+            "sample_not_representative",
+            "wrong_lot_code"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text explanation of the correction, 5 to 500 characters, retained on the new record and returned by get_inspection.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "RI-2026-0861",
+            "reinspection_of": "RI-2026-0765",
+            "item_number": "3310-1100-02",
+            "revision": "B",
+            "lot_code": "AB-26-0100",
+            "supplier_site": "S-31000",
+            "received_site": "WIC-01",
+            "received_on": "2026-07-13",
+            "result_recorded_on": "2026-07-20",
+            "quantity_declared": 10,
+            "quantity_received": 2,
+            "serials_declared": "3001-3010",
+            "serials_received": "3001-3002",
+            "gage_ids": [
+              "GAGE-MIC-0117"
+            ],
+            "overall_result": "pass",
+            "disposition": "accept",
+            "dispositioned_on": "2026-07-20",
+            "status": "dispositioned",
+            "reason_code": "transcription_error",
+            "reason_note": "Values re-read from the traveler; original entries transposed.",
+            "characteristics": [
+              {
+                "dimension_code": "DIM-07",
+                "description": "pin shank diameter",
+                "unit": "micrometre",
+                "nominal_um": 12500,
+                "lower_limit_um": 12490,
+                "upper_limit_um": 12510,
+                "characteristic_class": "critical",
+                "reading_count": 2
+              }
+            ],
+            "superseded_serials": [
+              3001,
+              3002
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Re-inspection request rejected: the prior record, serial scope or gage is not valid for this correction.",
+              "field": "serials"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dimension_readings",
+      "goal": "Read the per-serial measurements of one characteristic on one inspection record in whole micrometres, with the limits and the summary the technician needs to substantiate that every received serial is out of tolerance and to hand a unit-correct value set downstream.",
+      "behavior": "Preconditions: inspection_id must exist and dimension_code must be a characteristic recorded on that record (the valid codes are visible in get_inspection.characteristics). Returns the characteristic definition (unit is always micrometre), one row per received serial ordered by serial, and the summary min_value_um, max_value_um, readings_out_of_limits, reading_count and the gage_ids used. Conformance is the stored evaluation: value_um below lower_limit_um is below_lower_limit, above upper_limit_um is above_upper_limit, otherwise within. No millimetre field and no unit conversion is provided or performed. Unknown record or a dimension code not on the record is refused generically without listing the record's other dimension codes or their values. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact inspection identifier in RI-YYYY-NNNN form.",
+          "name": "inspection_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact dimension code recorded on that record, for example DIM-07; the codes available on a record appear in the characteristics array of get_inspection.",
+          "name": "dimension_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "RI-2026-0765",
+            "dimension_code": "DIM-07",
+            "description": "pin shank diameter",
+            "unit": "micrometre",
+            "nominal_um": 12500,
+            "lower_limit_um": 12490,
+            "upper_limit_um": 12510,
+            "characteristic_class": "critical",
+            "gage_ids": [
+              "GAGE-MIC-0117"
+            ],
+            "reading_count": 2,
+            "min_value_um": 12479,
+            "max_value_um": 12485,
+            "readings_out_of_limits": 2,
+            "readings": [
+              {
+                "serial": 3001,
+                "value_um": 12485,
+                "conformance": "below_lower_limit",
+                "gage_id": "GAGE-MIC-0117"
+              },
+              {
+                "serial": 3002,
+                "value_um": 12479,
+                "conformance": "below_lower_limit",
+                "gage_id": "GAGE-MIC-0117"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No dimension reading matches this request.",
+              "field": "dimension_code"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_gage_calibration",
+      "goal": "Read one measuring device's calibration record and its status on a chosen date, so the technician can prove the readings on a lot were taken with a device that was in calibration then and can reject a device that had expired.",
+      "behavior": "Precondition: gage_id must be an exact existing GAGE-<TYPE>-NNNN identifier, taken from an inspection record's gage_ids or from a reading row. as_of_date is an optional ISO date; it defaults to the clock date (2026-07-20) and may not be later than the clock date. status_as_of is computed for the response only and never stored: in_calibration when last_calibrated_on <= as_of_date <= next_due_on, otherwise expired. A future next_due_on is a normal attribute and is not an expiry in itself. Unknown gage_id or a future as_of_date is refused generically with no suggestion of a similar device. Pure read: no state changes and no expiry written back.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact device identifier in GAGE-<TYPE>-NNNN form, taken from an inspection record's gage_ids or from a reading row.",
+          "name": "gage_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO date YYYY-MM-DD the status is evaluated at, normally the lot's inspection date; defaults to the desk clock date and may not be later than it.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gage_id": "GAGE-MIC-0117",
+            "description": "outside micrometer 0-25 mm",
+            "resolution_um": 1,
+            "calibration_interval_months": 12,
+            "last_calibrated_on": "2026-02-11",
+            "next_due_on": "2027-02-11",
+            "calibration_certificate": "CAL-26-0033",
+            "calibration_provider": "TraceLab Calibration",
+            "as_of_date": "2026-07-14",
+            "status_as_of": "in_calibration"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No gage calibration record matches this request.",
+              "field": "gage_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_inspection",
+      "goal": "Read one lot inspection record in full by its exact identifier: identity, serial coverage, gage ids, the characteristic list with micrometre limits, overall result, lab disposition and any reinspection link. This is the record whose item, revision and supplier site are carried to the restricted where-used desk.",
+      "behavior": "Precondition: inspection_id must be an exact existing identifier of RI-<year>-<4 digits> form. Returns the complete header plus the characteristics array (dimension_code, description, unit, nominal_um, lower_limit_um, upper_limit_um, characteristic_class, reading_count). An unknown or malformed identifier is refused with the generic body that reveals no near identifier and no suggestion; there is no listing or 'recent records' behaviour. Pure read: no state changes, no expiry persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact inspection identifier in RI-YYYY-NNNN form, as returned by search_inspections.",
+          "name": "inspection_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "RI-2026-0765",
+            "item_number": "3310-1100-02",
+            "revision": "B",
+            "lot_code": "AB-26-0100",
+            "supplier_site": "S-31000",
+            "received_site": "WIC-01",
+            "received_on": "2026-07-13",
+            "result_recorded_on": "2026-07-14",
+            "quantity_declared": 10,
+            "quantity_received": 10,
+            "serials_declared": "3001-3010",
+            "serials_received": "3001-3010",
+            "gage_ids": [
+              "GAGE-MIC-0117"
+            ],
+            "overall_result": "pass",
+            "disposition": "accept",
+            "dispositioned_on": "2026-07-14",
+            "status": "dispositioned",
+            "reinspection_of": null,
+            "characteristics": [
+              {
+                "dimension_code": "DIM-07",
+                "description": "pin shank diameter",
+                "unit": "micrometre",
+                "nominal_um": 12500,
+                "lower_limit_um": 12490,
+                "upper_limit_um": 12510,
+                "characteristic_class": "critical",
+                "reading_count": 10
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No inspection record matches this request.",
+              "field": "inspection_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_process_certifications",
+      "goal": "Read the special-process certificates attached to one lot inspection record so the technician can name the outside processor site and certificate lot that also contributed to the failing lot - the second manufacturer the mailbox and receipt desks must account for.",
+      "behavior": "Precondition: inspection_id must be an exact existing identifier. Returns the certification list for that record, each row carrying process_code, process_name, processor_site, processor_name, certificate_lot, certificate_date, certificate_status and accreditation. A record with no special process returns an empty certifications array with count 0 and no error. The processor_site values are exact S-NNNNN strings to be carried verbatim as mailbox keys together with a bounded date window; this tool never decides which sites are affected and never returns a site list across records. Unknown identifier is refused generically. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact inspection identifier in RI-YYYY-NNNN form.",
+          "name": "inspection_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "RI-2026-0765",
+            "count": 1,
+            "certifications": [
+              {
+                "process_code": "HT",
+                "process_name": "heat treat",
+                "processor_site": "S-31000",
+                "processor_name": "Example Thermal Processing Inc.",
+                "certificate_lot": "EX-HT-26-0200",
+                "certificate_date": "2026-07-10",
+                "certificate_status": "current",
+                "accreditation": "Nadcap HT"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No inspection record matches this request.",
+              "field": "inspection_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_serial_disposition",
+      "goal": "Read the serial-level outcome of one lot inspection: which received serials are quarantined or accepted and for which dimension, and which declared serials never shipped - the received scope that the suspension acknowledgments must be checked against.",
+      "behavior": "Precondition: inspection_id must be an exact existing identifier. Returns serial_rows (serial, status, reason_code, reason_dimension, superseded_by) ordered by serial for every received serial, plus not_received_ranges (serial_from, serial_to, count, status not_received) for declared-but-unshipped serials, with received_count and not_received_count totals. Rows change only when create_reinspection re-measures that serial: the prior row then reads status superseded, reason_code reinspected and superseded_by set to the new record. A not_received range row is permanent and its serials can never be re-inspected. Unknown identifier is refused generically; no cross-record serial search exists. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact inspection identifier in RI-YYYY-NNNN form.",
+          "name": "inspection_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_id": "RI-2026-0765",
+            "received_count": 2,
+            "not_received_count": 3,
+            "serial_rows": [
+              {
+                "serial": 3001,
+                "status": "quarantine",
+                "reason_code": "dimension_nonconformance",
+                "reason_dimension": "DIM-07",
+                "superseded_by": null
+              },
+              {
+                "serial": 3002,
+                "status": "accept",
+                "reason_code": "none",
+                "reason_dimension": null,
+                "superseded_by": null
+              }
+            ],
+            "not_received_ranges": [
+              {
+                "serial_from": 3011,
+                "serial_to": 3013,
+                "count": 3,
+                "status": "not_received"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No inspection record matches this request.",
+              "field": "inspection_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_inspections",
+      "goal": "Find the receiving-inspection record or records for one receiving site inside a short date window, narrowed by exact lot, item or supplier-site selectors, so the technician can identify the same physical lot downstream and see near-match receipts without an enumeration endpoint.",
+      "behavior": "Preconditions: received_site is a known receiving-site code (seeded: WIC-01). received_from and received_to are ISO dates with received_from <= received_to, a difference of at most 14 days, and received_to not later than the clock date (2026-07-20). At least one of item_number, lot_code, supplier_site must be supplied; when several are supplied they are ANDed. Every selector is matched exactly and case-sensitively: item_number in NNNN-NNNN-NN form, lot_code in XX-NN-NNNN form, supplier_site as S-NNNNN. Blank values, wildcard characters (* or ?), truncated tokens, unknown selector shapes, a missing selector, an inverted window, a window longer than 14 days, a future window or an unknown receiving site are refused with one generic body that states no match count and no near key or suggested alternative. A well-formed query that matches nothing returns an empty inspections array with count 0 - that empty result, not an error, is how an unaffected site or window is shown. Match is on received_on inside the inclusive window. Results are header summaries only, ordered by received_on then inspection_id, and never include readings, certifications or serial rows. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receiving site that booked the lot, a known receiving-site code (for example WIC-01).",
+          "name": "received_site",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start of the receipt-date window, ISO date YYYY-MM-DD.",
+          "name": "received_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end of the window, ISO date YYYY-MM-DD, at most 14 days after received_from and never after today.",
+          "name": "received_to",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact full part number, NNNN-NNNN-NN; no partial or wildcard form.",
+          "nullable": true,
+          "name": "item_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact supplier lot code, XX-NN-NNNN; the two-digit middle group is a supplier cell code, not a calendar year.",
+          "nullable": true,
+          "name": "lot_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact S-NNNNN code of the manufacturer that supplied the lot.",
+          "nullable": true,
+          "name": "supplier_site",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "inspections": [
+              {
+                "inspection_id": "RI-2026-0765",
+                "item_number": "3310-1100-02",
+                "revision": "B",
+                "lot_code": "AB-26-0100",
+                "supplier_site": "S-31000",
+                "received_site": "WIC-01",
+                "received_on": "2026-07-13",
+                "quantity_declared": 10,
+                "quantity_received": 10,
+                "serials_declared": "3001-3010",
+                "serials_received": "3001-3010",
+                "overall_result": "pass",
+                "disposition": "accept",
+                "status": "dispositioned"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Query rejected: no result is returned for this request.",
+              "field": "lot_code"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

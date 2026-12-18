@@ -1,0 +1,1051 @@
+{
+  "env_name": "SupplyReceipts",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-SupplyChainTrace-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f98ae940b6845d4173098b2bbcd3f8021dc549a8faef2ab45c25d94d69882755",
+  "finished_at": "2026-12-18T04:48:45Z",
+  "operation_id": "df8ea1a9a97a4031be97f2119f7cb3c8",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/SupplyReceipts.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f98ae940b6845d4173098b2bbcd3f8021dc549a8faef2ab45c25d94d69882755",
+        "sketch_sha256": "43f88f9065d1adc7844340f913070f60f3863ed47e99fea200089bf144fff159",
+        "default_state_sha256": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Five tools only (case read, receipts read, site-case composite, record, void) with exact-key access and no enumeration; no pe[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools produced legitimate successes: get_containment_case/get_case_receipts/get_site_case_status reads, record_ackno[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Core outcome reachable: recording SUP-2026-0092 moved CASE-26-0074 to fully_acknowledged and the void/re-record cycle via RCP[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A case is `fully_acknowledged` only when every `delivered` SuspensionObligation on that case has exactly one active `acknowledged` AcknowledgmentReceipt; `bounced` obligations are excluded from the requirement, and every `record_acknowledgment` or `void_acknowledgment` must recompute and return this status with the active-receipt count and awaiting sites.",
+    "`record_acknowledgment` is gated by the exact immutable triple (`case_ref`, `site_code`, `notice_ref`) and its `delivery_state`; a bounced notice, a namesake site, a second-source site, a plating site, or a cross-wired site/notice pair is refused with no receipt row, and the refusal must not name an alternative key.",
+    "The recorded `acknowledged_on` is preserved exactly as the manufacturer-stated Chicago business date and must lie between the obligation's `dispatched_on` and the current Chicago date; `lot_code` and `serials` must equal the case's `subject_lot` and `serial_range` after trimming, so a near-match lot or serial range cannot be recorded against this case.",
+    "A mistaken accepted receipt is retired by `void_acknowledgment`, which retains the row with its `voided_on` and non-empty `voided_reason`, reopens the case if the receipt was the only active cover, and does not cascade to another site; a later `record_acknowledgment` for the same obligation creates a new active receipt and links the most recent unlinked voided row through `superseded_by`.",
+    "All reads are exact-key and case-scoped: `get_case_receipts` cannot cross cases, `get_site_case_status` on an unaffected site returns its real site identity but no obligations and no receipts for that case, and no refusal or read exposes obligations or receipts from another case."
+  ],
+  "draft_sketch": {
+    "name": "SupplyReceipts",
+    "description": "Suspension receipt desk at Kestrel Aerostructures for containment cases. The containment coordinator reads exact case files and dispatch rosters, records or retires dated manufacturer acknowledgments with their suspended scope, and reads back per-case acknowledgment status.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "ContainmentCase",
+        "role": "The desk's case file: it fixes the case identity, the subject item/lot/serial scope, and the dispatch roster that determines which manufacturers owe an acknowledgment.",
+        "visibility": "direct",
+        "lifecycle": "Seeded read-only by the containment process outside this member. get_containment_case reads one exact case; record_acknowledgment and void_acknowledgment re-derive case_status from its immutable obligations and active receipts. No tool creates or edits a case. Opening seeds: CASE-26-0074 has subject_item 2204-4412-03, subject_lot MC-24-0618, serial_range 1042-1057, opened_on 2026-07-17 and derived case_status open; CASE-26-0071 has subject_item 2204-4412-03, subject_lot CP-25-0314, serial_range 2001-2016, opened_on 2026-07-09 and derived case_status open, and is reachable only by exact reference as the near-match decoy.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case identifier in CASE-YY-NNNN form; the only case lookup key."
+          },
+          {
+            "name": "subject_item",
+            "type": "string",
+            "description": "Item number the case concerns, for example 2204-4412-03; read-only case identity."
+          },
+          {
+            "name": "subject_lot",
+            "type": "string",
+            "description": "Case subject lot code, for example MC-24-0618; acknowledgment lot_code must equal this after trimming."
+          },
+          {
+            "name": "serial_range",
+            "type": "string",
+            "description": "Case serial scope as a hyphen range expression, for example 1042-1057; acknowledgment serials must equal this after trimming."
+          },
+          {
+            "name": "opened_on",
+            "type": "string",
+            "description": "Chicago business date the case was opened, YYYY-MM-DD."
+          },
+          {
+            "name": "case_status",
+            "type": "string",
+            "description": "Derived status, open or fully_acknowledged. fully_acknowledged only when every delivered obligation on this case has exactly one active acknowledged receipt; never caller-set."
+          },
+          {
+            "name": "obligations",
+            "type": "array",
+            "description": "Read-only SuspensionObligation rows for this case, each with notice_ref, site_code, dispatched_on and delivery_state; immutable."
+          },
+          {
+            "name": "active_receipt_count",
+            "type": "integer",
+            "description": "Derived count of this case's AcknowledgmentReceipt rows whose voided_on is null."
+          },
+          {
+            "name": "awaiting_sites",
+            "type": "array",
+            "description": "Derived list of site_code strings that have at least one delivered obligation on this case lacking an active acknowledged receipt; bounced obligations do not create an awaiting site."
+          }
+        ]
+      },
+      {
+        "name": "SuspensionObligation",
+        "role": "Immutable dispatch-roster row proving that a suspension notice was issued to a specific site under a specific case and whether delivery succeeded; it gates which acknowledgments can be recorded.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded read-only through get_containment_case and get_site_case_status. No public tool creates or changes an obligation, sends a notice, or flips delivery_state, so a receipt cannot invent a suspension. Opening rows: CASE-26-0074/SUP-2026-0091/S-10392 dispatched 2026-07-17 delivered; CASE-26-0074/SUP-2026-0086/S-30418 dispatched 2026-07-16 bounced; CASE-26-0074/SUP-2026-0092/S-30418 dispatched 2026-07-17 delivered; CASE-26-0071/SUP-2026-0088/S-20771 dispatched 2026-07-09 delivered. record_acknowledgment requires the exact triple and a delivered row; a bounced row remains readable and can never support a receipt.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Owning containment case reference, CASE-YY-NNNN."
+          },
+          {
+            "name": "notice_ref",
+            "type": "string",
+            "description": "Suspension notice reference, SUP-YYYY-NNNN."
+          },
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Exact manufacturer or process site code, S-NNNNN."
+          },
+          {
+            "name": "dispatched_on",
+            "type": "string",
+            "description": "Chicago business date the notice was dispatched, YYYY-MM-DD; lower bound for acknowledged_on."
+          },
+          {
+            "name": "delivery_state",
+            "type": "string",
+            "description": "delivered or bounced; only delivered rows can support an acknowledgment, and no tool changes this value."
+          }
+        ]
+      },
+      {
+        "name": "AcknowledgmentReceipt",
+        "role": "Durable dated manufacturer acknowledgment with the suspended lot and serial scope; the record that closes an obligation and can be retired and replaced without deleting history.",
+        "visibility": "direct",
+        "lifecycle": "Created only by record_acknowledgment from the SupplyMail portable six-string payload; read by get_case_receipts and get_site_case_status; retired by void_acknowledgment, which sets void metadata but never deletes. One active receipt is allowed per exact (case_ref, site_code, notice_ref). A voided row does not block a replacement; the most recent voided row for the same obligation with no superseded_by is linked to the new receipt. Opening seed: RCP-2026-0001 for CASE-26-0074/S-10392/SUP-2026-0091, acknowledged_on 2026-07-18, lot_code MC-24-0618, serials 1042-1057, status acknowledged, recorded_at 2026-07-18T15:05:00Z, no void data. Fixed inbound example from SupplyMail: {\"case_ref\":\"CASE-26-0074\",\"site_code\":\"S-30418\",\"notice_ref\":\"SUP-2026-0092\",\"acknowledged_on\":\"2026-07-18\",\"lot_code\":\"MC-24-0618\",\"serials\":\"1042-1057\"}; six strings, no nested objects or nulls. A stale quotation of bounced SUP-2026-0086 is refused and creates no row.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Stable desk-allocated identifier RCP-YYYY-NNNN; used by void_acknowledgment and readbacks."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Case reference copied from the inbound payload and validated against the case file."
+          },
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Exact site code copied from the inbound payload and matched to the case roster."
+          },
+          {
+            "name": "notice_ref",
+            "type": "string",
+            "description": "Exact suspension notice copied from the inbound payload and matched to the case roster."
+          },
+          {
+            "name": "acknowledged_on",
+            "type": "string",
+            "description": "Manufacturer-stated Chicago business date, YYYY-MM-DD, preserved exactly after validation; not the mail arrival instant."
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Suspended lot code stated in the reply; must equal the case subject_lot after trimming."
+          },
+          {
+            "name": "serials",
+            "type": "string",
+            "description": "Suspended serial range stated in the reply; must equal the case serial_range after trimming."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Shared receipt-status enum pending, acknowledged or declined; this desk only ever stores acknowledged."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Desk clock current_time at creation as an ISO 8601 UTC instant ending in Z; opening clock is 2026-07-20T14:00:00Z (09:00 CDT)."
+          },
+          {
+            "name": "evidence_note",
+            "type": "string",
+            "description": "Nullable optional operator note pinning the inbound-mail evidence, for example its arrival date and time; re-emitted on receipt reads."
+          },
+          {
+            "name": "voided_on",
+            "type": "string",
+            "description": "Nullable Chicago business date on which the receipt was retired; null for an active receipt."
+          },
+          {
+            "name": "voided_reason",
+            "type": "string",
+            "description": "Nullable non-empty reason supplied when the receipt was retired; retained with the voided row."
+          },
+          {
+            "name": "superseded_by",
+            "type": "string",
+            "description": "Nullable receipt_id of the replacement active receipt linked when a correction is re-recorded for the same obligation."
+          }
+        ]
+      },
+      {
+        "name": "SiteMasterRecord",
+        "role": "Static site identity used to disambiguate exact site codes and legal entities; it deliberately carries no part approval, revision eligibility or case obligation.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded static and read only through get_site_case_status with an exact case and site. Five rows: S-10392 Meridian Castings LLC, Wichita KS, casting and machining source for the pin; S-30418 Apex Heat Treat, Tulsa OK, approved heat-treat processor; S-20771 Calder Precision, Newton KS, second approved source for the same pin; S-11902 Meridian Castings Ltd., Springfield MO, separate legal entity and namesake; S-45011 Northline Plating, Wichita KS, plating house on the HSG-44 routing. It is not an approval lookup and is never enumerated.",
+        "fields": [
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Exact site identifier, S-NNNNN."
+          },
+          {
+            "name": "legal_name",
+            "type": "string",
+            "description": "Registered legal name; distinguishes S-10392 Meridian Castings LLC from the S-11902 namesake Meridian Castings Ltd."
+          },
+          {
+            "name": "city",
+            "type": "string",
+            "description": "Site city."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Two-letter state code."
+          },
+          {
+            "name": "process_role",
+            "type": "string",
+            "description": "Business process role, for example casting and machining source, heat-treat processor, second approved source, namesake entity, or plating house."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_containment_case",
+        "goal": "Reads one exact containment case so the coordinator can see its subject scope, derived acknowledgment status, immutable dispatch roster and which sites still owe an acknowledgment before or after recording.",
+        "behavior": "Requires an exact case_ref; blank, wildcard and unknown values all return the same generic case_not_found refusal and never enumerate cases. Returns the case fields plus every obligation row for that case only. Derives case_status as fully_acknowledged only when every delivered obligation has exactly one active acknowledged receipt; bounced obligations are excluded from the requirement. active_receipt_count counts non-voided receipts; awaiting_sites lists sites with delivered obligations lacking an active receipt. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case reference in CASE-YY-NNNN form, obtained from the upstream alert or another exact case readback; no wildcard or blank.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CASE-YY-NNNN",
+              "subject_item": "...",
+              "subject_lot": "...",
+              "serial_range": "...",
+              "opened_on": "YYYY-MM-DD",
+              "case_status": "open",
+              "obligations": [
+                {
+                  "notice_ref": "SUP-YYYY-NNNN",
+                  "site_code": "S-NNNNN",
+                  "dispatched_on": "YYYY-MM-DD",
+                  "delivery_state": "delivered"
+                }
+              ],
+              "active_receipt_count": 1,
+              "awaiting_sites": [
+                "S-NNNNN"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "case_not_found",
+              "message": "No containment case matches the supplied exact reference.",
+              "field": "case_ref",
+              "status": 404
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_case_receipts",
+        "goal": "Reads the acknowledgment receipt rows for one exact case so the coordinator can audit what is on file, confirm that a refused write created nothing, and find a receipt_id for retirement.",
+        "behavior": "Requires an exact case_ref; blank, wildcard and unknown values return the same generic case_not_found refusal and never read across cases. By default returns active rows only; include_voided true adds voided rows with voided_on, voided_reason and superseded_by. Rows are ordered by acknowledged_on then receipt_id and capped at 50 with truncated true if more exist. Each row re-emits receipt_id, all six wire fields, status, recorded_at and evidence_note. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case reference in CASE-YY-NNNN form; no wildcard or blank.",
+            "required": true
+          },
+          {
+            "name": "include_voided",
+            "type": "boolean",
+            "description": "Set true to include retired rows with their void metadata; false returns active rows only.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CASE-YY-NNNN",
+              "receipts": [
+                {
+                  "receipt_id": "RCP-YYYY-NNNN",
+                  "case_ref": "CASE-YY-NNNN",
+                  "site_code": "S-NNNNN",
+                  "notice_ref": "SUP-YYYY-NNNN",
+                  "acknowledged_on": "YYYY-MM-DD",
+                  "lot_code": "...",
+                  "serials": "...",
+                  "status": "acknowledged",
+                  "recorded_at": "YYYY-MM-DDTHH:MM:SSZ",
+                  "evidence_note": null
+                }
+              ],
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "case_not_found",
+              "message": "No containment case matches the supplied exact reference.",
+              "field": "case_ref",
+              "status": 404
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_site_case_status",
+        "goal": "Reads one exact case-and-site composite so the coordinator can inspect a namesake, near-match or unaffected site and verify independently that it has no obligation or receipt on the case.",
+        "behavior": "Both arguments are required exact values. Returns the static site identity, that site's obligations on that case, that site's receipts on that case including void metadata, and status_word: no_obligation_on_case when there are no obligations; awaiting_acknowledgment when at least one obligation exists and not every delivered obligation has an active receipt; acknowledged when every delivered obligation has an active receipt and at least one delivered obligation exists. Unknown or blank case returns case_not_found; unknown or blank site returns site_not_found; neither refusal suggests another code or another case. No state changes and no enumeration.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case reference in CASE-YY-NNNN form; no wildcard or blank.",
+            "required": true
+          },
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Exact site code in S-NNNNN form, obtained from the affected-site set or the exclusion review; no wildcard or blank.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CASE-YY-NNNN",
+              "site_code": "S-NNNNN",
+              "site": {
+                "legal_name": "...",
+                "city": "...",
+                "state": "KS",
+                "process_role": "..."
+              },
+              "obligations": [
+                {
+                  "notice_ref": "SUP-YYYY-NNNN",
+                  "dispatched_on": "YYYY-MM-DD",
+                  "delivery_state": "delivered"
+                }
+              ],
+              "receipts": [
+                {
+                  "receipt_id": "RCP-YYYY-NNNN",
+                  "notice_ref": "SUP-YYYY-NNNN",
+                  "acknowledged_on": "YYYY-MM-DD",
+                  "lot_code": "...",
+                  "serials": "...",
+                  "status": "acknowledged",
+                  "recorded_at": "YYYY-MM-DDTHH:MM:SSZ",
+                  "evidence_note": null,
+                  "voided_on": null,
+                  "voided_reason": null,
+                  "superseded_by": null
+                }
+              ],
+              "status_word": "acknowledged"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "site_not_found",
+              "message": "No site master record matches the supplied exact code.",
+              "field": "site_code",
+              "status": 404
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_acknowledgment",
+        "goal": "Records one dated manufacturer acknowledgment from the SupplyMail six-string payload after checking that the exact notice was delivered on the exact case and site and that the stated lot and serial scope matches the case.",
+        "behavior": "Preconditions: exact case exists; exact (case_ref, site_code, notice_ref) obligation exists; its delivery_state is delivered; acknowledged_on is a valid date on or after dispatched_on and no later than the current Chicago business date; lot_code and serials equal the case subject_lot and serial_range after trimming; no active acknowledged receipt already exists for that obligation. On success allocates the next RCP-YYYY-NNNN receipt_id, stores status acknowledged and recorded_at as current_time in ISO 8601 Z, stores evidence_note when supplied, recomputes case_status, and links the most recent voided receipt for the same obligation with no superseded_by to the new receipt. Returns the created row plus case_status, active_receipt_count, awaiting_sites and linked_voided_receipt_id. Refusals are case_not_found, no_suspension_obligation, notice_not_delivered, acknowledged_on_out_of_range, scope_mismatch or duplicate_acknowledgment; each writes nothing and leaves the case unchanged. It never edits the roster, mail evidence, case subject or engineering data.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact case reference from the case readback or upstream alert, CASE-YY-NNNN.",
+            "required": true
+          },
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Exact site code quoted in the manufacturer reply and present on the case roster, S-NNNNN.",
+            "required": true
+          },
+          {
+            "name": "notice_ref",
+            "type": "string",
+            "description": "Exact suspension notice reference quoted in the manufacturer reply, SUP-YYYY-NNNN.",
+            "required": true
+          },
+          {
+            "name": "acknowledged_on",
+            "type": "string",
+            "description": "Manufacturer-stated acknowledgment date in YYYY-MM-DD, interpreted as a Chicago business date; must be on or after the notice's dispatched_on and no later than the current Chicago date.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Suspended lot code stated in the reply; must equal the case subject_lot exactly after trimming.",
+            "required": true
+          },
+          {
+            "name": "serials",
+            "type": "string",
+            "description": "Suspended serial range stated in the reply; must equal the case serial_range exactly after trimming.",
+            "required": true
+          },
+          {
+            "name": "evidence_note",
+            "type": "string",
+            "description": "Optional short note pinning the inbound-mail fact, such as arrival date and time; stored and re-emitted on reads.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt": {
+                "receipt_id": "RCP-YYYY-NNNN",
+                "case_ref": "CASE-YY-NNNN",
+                "site_code": "S-NNNNN",
+                "notice_ref": "SUP-YYYY-NNNN",
+                "acknowledged_on": "YYYY-MM-DD",
+                "lot_code": "...",
+                "serials": "...",
+                "status": "acknowledged",
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "evidence_note": "...",
+                "voided_on": null,
+                "voided_reason": null,
+                "superseded_by": null
+              },
+              "case_status": "fully_acknowledged",
+              "active_receipt_count": 2,
+              "awaiting_sites": [],
+              "linked_voided_receipt_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "no_suspension_obligation",
+              "message": "No suspension obligation matches the supplied case, site and notice.",
+              "field": "notice_ref",
+              "status": 422
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_acknowledgment",
+        "goal": "Retires one active acknowledgment by exact receipt_id so a mistaken date or scope can be corrected without deleting history, and returns the recomputed case status.",
+        "behavior": "Preconditions: exact active receipt exists; reason is non-empty; voided_on is a valid date on or after that receipt's acknowledged_on and no later than the current Chicago business date. On success sets voided_on and voided_reason, leaves status acknowledged and the row retained, and recomputes case_status; if that receipt was closing an obligation the case returns to open. A later record_acknowledgment for the same obligation creates a replacement and links superseded_by. Voiding never touches another site's receipt and never alters the roster or mail evidence. Refusals are receipt_not_found, receipt_already_voided, reason_required or voided_on_out_of_range; each writes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Exact active receipt identifier from get_case_receipts or get_site_case_status, RCP-YYYY-NNNN.",
+            "required": true
+          },
+          {
+            "name": "voided_on",
+            "type": "string",
+            "description": "Chicago business date the retirement takes effect, YYYY-MM-DD; must be on or after the receipt's acknowledged_on and no later than the current Chicago date.",
+            "required": true,
+            "format": "date"
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Non-empty explanation for retiring the acknowledgment; retained on the voided row and re-emitted when voided receipts are read.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt": {
+                "receipt_id": "RCP-YYYY-NNNN",
+                "case_ref": "CASE-YY-NNNN",
+                "site_code": "S-NNNNN",
+                "notice_ref": "SUP-YYYY-NNNN",
+                "acknowledged_on": "YYYY-MM-DD",
+                "lot_code": "...",
+                "serials": "...",
+                "status": "acknowledged",
+                "recorded_at": "2026-07-18T15:05:00Z",
+                "evidence_note": null,
+                "voided_on": "2026-07-20",
+                "voided_reason": "...",
+                "superseded_by": null
+              },
+              "case_status": "open",
+              "active_receipt_count": 1,
+              "awaiting_sites": [
+                "S-NNNNN"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": "receipt_not_found",
+              "message": "No active acknowledgment receipt matches the supplied exact identifier.",
+              "field": "receipt_id",
+              "status": 404
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "receipt_seq": 2,
+        "cases": {
+          "CASE-26-0074": {
+            "case_ref": "CASE-26-0074",
+            "subject_item": "2204-4412-03",
+            "subject_lot": "MC-24-0618",
+            "serial_range": "1042-1057",
+            "opened_on": "2026-07-17"
+          },
+          "CASE-26-0071": {
+            "case_ref": "CASE-26-0071",
+            "subject_item": "2204-4412-03",
+            "subject_lot": "CP-25-0314",
+            "serial_range": "2001-2016",
+            "opened_on": "2026-07-09"
+          }
+        },
+        "obligations": {
+          "SUP-2026-0091": {
+            "case_ref": "CASE-26-0074",
+            "notice_ref": "SUP-2026-0091",
+            "site_code": "S-10392",
+            "dispatched_on": "2026-07-17",
+            "delivery_state": "delivered"
+          },
+          "SUP-2026-0086": {
+            "case_ref": "CASE-26-0074",
+            "notice_ref": "SUP-2026-0086",
+            "site_code": "S-30418",
+            "dispatched_on": "2026-07-16",
+            "delivery_state": "bounced"
+          },
+          "SUP-2026-0092": {
+            "case_ref": "CASE-26-0074",
+            "notice_ref": "SUP-2026-0092",
+            "site_code": "S-30418",
+            "dispatched_on": "2026-07-17",
+            "delivery_state": "delivered"
+          },
+          "SUP-2026-0088": {
+            "case_ref": "CASE-26-0071",
+            "notice_ref": "SUP-2026-0088",
+            "site_code": "S-20771",
+            "dispatched_on": "2026-07-09",
+            "delivery_state": "delivered"
+          }
+        },
+        "receipts": {
+          "RCP-2026-0001": {
+            "receipt_id": "RCP-2026-0001",
+            "case_ref": "CASE-26-0074",
+            "site_code": "S-10392",
+            "notice_ref": "SUP-2026-0091",
+            "acknowledged_on": "2026-07-18",
+            "lot_code": "MC-24-0618",
+            "serials": "1042-1057",
+            "status": "acknowledged",
+            "recorded_at": "2026-07-18T15:05:00Z",
+            "evidence_note": null,
+            "voided_on": null,
+            "voided_reason": null,
+            "superseded_by": null
+          }
+        },
+        "sites": {
+          "S-10392": {
+            "site_code": "S-10392",
+            "legal_name": "Meridian Castings LLC",
+            "city": "Wichita",
+            "state": "KS",
+            "process_role": "casting and machining source for the pin"
+          },
+          "S-30418": {
+            "site_code": "S-30418",
+            "legal_name": "Apex Heat Treat",
+            "city": "Tulsa",
+            "state": "OK",
+            "process_role": "approved heat-treat processor"
+          },
+          "S-20771": {
+            "site_code": "S-20771",
+            "legal_name": "Calder Precision",
+            "city": "Newton",
+            "state": "KS",
+            "process_role": "second approved source for the same pin"
+          },
+          "S-11902": {
+            "site_code": "S-11902",
+            "legal_name": "Meridian Castings Ltd.",
+            "city": "Springfield",
+            "state": "MO",
+            "process_role": "separate legal entity, namesake of the casting source"
+          },
+          "S-45011": {
+            "site_code": "S-45011",
+            "legal_name": "Northline Plating",
+            "city": "Wichita",
+            "state": "KS",
+            "process_role": "plating house on the HSG-44 routing"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Five tools only (case read, receipts read, site-case composite, record, void) with exact-key access and no enumeration; no peer calls, no acting_as, state local. Opening fixture matches the draft literally (CASE-26-0074 open, obligations 0086 bounced / 0091 / 0092 delivered, one receipt RCP-2026-0001); status enums, ID formats, six-string payload and readback fields all consistent, and every retained caller value (evidence_note, voided_reason, superseded_by, all six wire fields) is re-emitted by a public read."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All five tools produced legitimate successes: get_containment_case/get_case_receipts/get_site_case_status reads, record_acknowledgment (RCP-2026-0002, 0003, 0004, 0005) and void_acknowledgment (RCP-2026-0002, 0003), all from the seeded opening state without fixture tools."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Core outcome reachable: recording SUP-2026-0092 moved CASE-26-0074 to fully_acknowledged and the void/re-record cycle via RCP-2026-0003→0005 returned it there after the clock moved to 2026-07-21T14:00:00Z, so the correction path is not stranded past midnight. No status is unreachable: open leaves only via covering all delivered obligations, awaiting leaves via record. Skipping prerequisites is blocked (bounced 0086, namesake S-11902, cross-wired S-10392+0092, wrong scope all refused)."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Six refusals (bounced notice, cross-wire, namesake, scope mismatch, date before dispatch, unknown case) left state untouched — get_case_receipts(include_voided=true) still showed only RCP-2026-0001. Repeating the accepted Apex payload returned duplicate_acknowledgment with the existing RCP-2026-0002 and no new row (count stayed 2, one active row per obligation)."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed values matched independent reads at each step: open/1/[S-30418] → fully_acknowledged/2/[] → open/1/[S-30418] → fully_acknowledged/2/[]; final active rows are RCP-2026-0001 and 0005 with voided 0002 and 0003 excluded, no double count. recorded_at equals the desk clock (2026-07-20T14:00:00Z, then 2026-07-21T14:00:00Z); void reasons and superseded_by links (0002→0003, 0003→0005) remain auditable."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Refused without crash or write: unknown case (three tools), wildcard 'CASE-*' and blank case, blank and wildcard site, unknown receipt RCP-2026-9999, whitespace-only reason, voided_on before acknowledged_on, acknowledged_on before dispatch and after today, near-match lot CP-25-0314/serials 2001-2016, bounced 0086, cross-wired 0091/0092. Legal values differ observably: 2026-07-20 was rejected at opening and 2026-07-21 accepted after the clock advanced, with 2026-07-22 then rejected."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "The record call's keys were discovered from public output: get_containment_case(CASE-26-0074) exposed obligation notice_ref/site_code SUP-2026-0092/S-30418, which drove the successful write, and receipt_id RCP-2026-0002/0003 for the voids came from get_case_receipts. Case refs are intentionally non-enumerable and arrive by handoff from the upstream alert, as the restricted-access contract requires."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Bounced SUP-2026-0086 is present on the roster yet CASE-26-0074 read fully_acknowledged with active_receipt_count 2 and awaiting_sites [] once 0091 and 0092 were covered; both record calls and both void calls returned recomputed case_status/count/awaiting matching the independent get_containment_case reads."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Exact triple plus delivery_state enforced: SUP-2026-0086 → notice_not_delivered, S-10392+SUP-2026-0092 → no_suspension_obligation, namesake S-11902 → no_suspension_obligation, all with no row created; get_site_case_status showed S-20771/S-45011/S-11902 with zero obligations on the case. Refusals name no alternative key."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "acknowledged_on is stored verbatim (2026-07-17, 2026-07-18, 2026-07-21 all read back unchanged) and bounded by dispatch date and current Chicago date with live endpoint tests both sides of the clock move; lot CP-25-0314 with serials 2001-2016 was refused scope_mismatch even against the valid 0092 key."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Voiding RCP-2026-0002 and later 0003 reopened the case (open, count 1, awaiting [S-30418]) while S-10392's RCP-2026-0001 stayed active — no cascade; voided rows kept voided_on and the full reason, and re-record linked the most recent unlinked voided row (linked_voided_receipt_id 0002 then 0003), readable via get_case_receipts(include_voided=true)."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "get_case_receipts(CASE-26-0071) returned only its own RCP-2026-0004 and none of CASE-26-0074's rows; get_site_case_status on S-11902, S-20771 and S-45011 returned real identity (Meridian Castings Ltd./Springfield MO, Calder Precision/Newton KS, Northline Plating/Wichita KS) with empty obligations and receipts and status_word no_obligation_on_case, even after S-20771 acknowledged on the other case; unknown keys return generic case_not_found/site_not_found."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "supplyreceipts_get_containment_case",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"subject_item\": \"2204-4412-03\", \"subject_lot\": \"MC-24-0618\", \"serial_range\": \"1042-1057\", \"opened_on\": \"2026-07-17\", \"case_status\": \"open\", \"obligations\": [{\"notice_ref\": \"SUP-2026-0086\", \"site_code\": \"S-30418\", \"dispatched_on\": \"2026-07-16\", \"delivery_state\": \"bounced\"}, {\"notice_ref\": \"SUP-2026-0091\", \"site_code\": \"S-10392\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}, {\"notice_ref\": \"SUP-2026-0092\", \"site_code\": \"S-30418\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}], \"active_receipt_count\": 1, \"awaiting_sites\": [\"S-30418\"]}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_case_receipts",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"receipts\": [{\"receipt_id\": \"RCP-2026-0001\", \"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\", \"notice_ref\": \"SUP-2026-0091\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-18T15:05:00Z\", \"evidence_note\": null}], \"truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\", \"site\": {\"legal_name\": \"Meridian Castings LLC\", \"city\": \"Wichita\", \"state\": \"KS\", \"process_role\": \"casting and machining source for the pin\"}, \"obligations\": [{\"notice_ref\": \"SUP-2026-0091\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}], \"receipts\": [{\"receipt_id\": \"RCP-2026-0001\", \"notice_ref\": \"SUP-2026-0091\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-18T15:05:00Z\", \"evidence_note\": null, \"voided_on\": null, \"voided_reason\": null, \"superseded_by\": null}], \"status_word\": \"acknowledged\"}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"site\": {\"legal_name\": \"Apex Heat Treat\", \"city\": \"Tulsa\", \"state\": \"OK\", \"process_role\": \"approved heat-treat processor\"}, \"obligations\": [{\"notice_ref\": \"SUP-2026-0086\", \"dispatched_on\": \"2026-07-16\", \"delivery_state\": \"bounced\"}, {\"notice_ref\": \"SUP-2026-0092\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}], \"receipts\": [], \"status_word\": \"awaiting_acknowledgment\"}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-11902\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-11902\", \"site\": {\"legal_name\": \"Meridian Castings Ltd.\", \"city\": \"Springfield\", \"state\": \"MO\", \"process_role\": \"separate legal entity, namesake of the casting source\"}, \"obligations\": [], \"receipts\": [], \"status_word\": \"no_obligation_on_case\"}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-20771\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-20771\", \"site\": {\"legal_name\": \"Calder Precision\", \"city\": \"Newton\", \"state\": \"KS\", \"process_role\": \"second approved source for the same pin\"}, \"obligations\": [], \"receipts\": [], \"status_word\": \"no_obligation_on_case\"}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-45011\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-45011\", \"site\": {\"legal_name\": \"Northline Plating\", \"city\": \"Wichita\", \"state\": \"KS\", \"process_role\": \"plating house on the HSG-44 routing\"}, \"obligations\": [], \"receipts\": [], \"status_word\": \"no_obligation_on_case\"}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_containment_case",
+          "arguments": "{\"case_ref\": \"CASE-26-0071\"}",
+          "result": "{\"case_ref\": \"CASE-26-0071\", \"subject_item\": \"2204-4412-03\", \"subject_lot\": \"CP-25-0314\", \"serial_range\": \"2001-2016\", \"opened_on\": \"2026-07-09\", \"case_status\": \"open\", \"obligations\": [{\"notice_ref\": \"SUP-2026-0088\", \"site_code\": \"S-20771\", \"dispatched_on\": \"2026-07-09\", \"delivery_state\": \"delivered\"}], \"active_receipt_count\": 0, \"awaiting_sites\": [\"S-20771\"]}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_containment_case",
+          "arguments": "{\"case_ref\": \"CASE-*\"}",
+          "result": "{\"error\": \"case_not_found\", \"message\": \"No containment case matches the supplied exact reference.\", \"field\": \"case_ref\", \"status\": 404}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_containment_case",
+          "arguments": "{\"case_ref\": \" \"}",
+          "result": "{\"error\": \"case_not_found\", \"message\": \"No containment case matches the supplied exact reference.\", \"field\": \"case_ref\", \"status\": 404}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0086\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"notice_not_delivered\", \"message\": \"This notice was not delivered and cannot support an acknowledgment.\", \"field\": \"notice_ref\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"no_suspension_obligation\", \"message\": \"No suspension obligation matches the supplied case, site and notice.\", \"field\": \"notice_ref\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-11902\", \"notice_ref\": \"SUP-2026-0091\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"no_suspension_obligation\", \"message\": \"No suspension obligation matches the supplied case, site and notice.\", \"field\": \"notice_ref\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"CP-25-0314\", \"serials\": \"2001-2016\"}",
+          "result": "{\"error\": \"scope_mismatch\", \"message\": \"lot_code must equal the case subject lot MC-24-0618.\", \"field\": \"lot_code\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-16\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"acknowledged_on_out_of_range\", \"message\": \"acknowledged_on must be a Chicago business date on or after 2026-07-17 and no later than 2026-07-20.\", \"field\": \"acknowledged_on\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0079\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"case_not_found\", \"message\": \"No containment case matches the supplied exact reference.\", \"field\": \"case_ref\", \"status\": 404}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_case_receipts",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"include_voided\": true}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"receipts\": [{\"receipt_id\": \"RCP-2026-0001\", \"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\", \"notice_ref\": \"SUP-2026-0091\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-18T15:05:00Z\", \"evidence_note\": null, \"voided_on\": null, \"voided_reason\": null, \"superseded_by\": null}], \"truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-21\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\"}",
+          "result": "{\"error\": \"acknowledged_on_out_of_range\", \"message\": \"acknowledged_on must be a Chicago business date on or after 2026-07-17 and no later than 2026-07-20.\", \"field\": \"acknowledged_on\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-17\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"evidence_note\": \"Inbound reply 2026-07-18 16:40 CDT from Apex Heat Treat quality to case owner; quotes SUP-2026-0092.\"}",
+          "result": "{\"receipt\": {\"receipt_id\": \"RCP-2026-0002\", \"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-17\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-20T14:00:00Z\", \"evidence_note\": \"Inbound reply 2026-07-18 16:40 CDT from Apex Heat Treat quality to case owner; quotes SUP-2026-0092.\", \"voided_on\": null, \"voided_reason\": null, \"superseded_by\": null}, \"case_status\": \"fully_acknowledged\", \"active_receipt_count\": 2, \"awaiting_sites\": [], \"linked_voided_receipt_id\": null}",
+          "outcome": "success",
+          "before_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_record_acknowledgment",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-17\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"evidence_note\": \"Inbound reply 2026-07-18 16:40 CDT from Apex Heat Treat quality to case owner; quotes SUP-2026-0092.\"}",
+          "result": "{\"error\": \"duplicate_acknowledgment\", \"message\": \"An active acknowledgment is already on file for this case, site and notice.\", \"field\": \"notice_ref\", \"status\": 409, \"receipt_id\": \"RCP-2026-0002\", \"acknowledged_on\": \"2026-07-17\"}",
+          "outcome": "rejected",
+          "before_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_containment_case",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"subject_item\": \"2204-4412-03\", \"subject_lot\": \"MC-24-0618\", \"serial_range\": \"1042-1057\", \"opened_on\": \"2026-07-17\", \"case_status\": \"fully_acknowledged\", \"obligations\": [{\"notice_ref\": \"SUP-2026-0086\", \"site_code\": \"S-30418\", \"dispatched_on\": \"2026-07-16\", \"delivery_state\": \"bounced\"}, {\"notice_ref\": \"SUP-2026-0091\", \"site_code\": \"S-10392\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}, {\"notice_ref\": \"SUP-2026-0092\", \"site_code\": \"S-30418\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}], \"active_receipt_count\": 2, \"awaiting_sites\": []}",
+          "outcome": "success",
+          "before_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_case_receipts",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"receipts\": [{\"receipt_id\": \"RCP-2026-0002\", \"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-17\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-20T14:00:00Z\", \"evidence_note\": \"Inbound reply 2026-07-18 16:40 CDT from Apex Heat Treat quality to case owner; quotes SUP-2026-0092.\"}, {\"receipt_id\": \"RCP-2026-0001\", \"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-10392\", \"notice_ref\": \"SUP-2026-0091\", \"acknowledged_on\": \"2026-07-18\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-18T15:05:00Z\", \"evidence_note\": null}], \"truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_get_site_case_status",
+          "arguments": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\"}",
+          "result": "{\"case_ref\": \"CASE-26-0074\", \"site_code\": \"S-30418\", \"site\": {\"legal_name\": \"Apex Heat Treat\", \"city\": \"Tulsa\", \"state\": \"OK\", \"process_role\": \"approved heat-treat processor\"}, \"obligations\": [{\"notice_ref\": \"SUP-2026-0086\", \"dispatched_on\": \"2026-07-16\", \"delivery_state\": \"bounced\"}, {\"notice_ref\": \"SUP-2026-0092\", \"dispatched_on\": \"2026-07-17\", \"delivery_state\": \"delivered\"}], \"receipts\": [{\"receipt_id\": \"RCP-2026-0002\", \"notice_ref\": \"SUP-2026-0092\", \"acknowledged_on\": \"2026-07-17\", \"lot_code\": \"MC-24-0618\", \"serials\": \"1042-1057\", \"status\": \"acknowledged\", \"recorded_at\": \"2026-07-20T14:00:00Z\", \"evidence_note\": \"Inbound reply 2026-07-18 16:40 CDT from Apex Heat Treat quality to case owner; quotes SUP-2026-0092.\", \"voided_on\": null, \"voided_reason\": null, \"superseded_by\": null}], \"status_word\": \"acknowledged\"}",
+          "outcome": "success",
+          "before_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "supplyreceipts_void_acknowledgment",
+          "arguments": "{\"receipt_id\": \"RCP-2026-0002\", \"voided_on\": \"2026-07-20\", \"reason\": \"   \"}",
+          "result": "{\"error\": \"reason_required\", \"message\": \"A non-empty reason is required to retire an acknowledgment.\", \"field\": \"reason\", \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "after_state_hash": "54f5ac35ff3966027ba5669671fb482578687a87af5dcbe32d4de1cfa5670882",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f98ae940b6845d4173098b2bbcd3f8021dc549a8faef2ab45c25d94d69882755",
+      "default_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f98ae940b6845d4173098b2bbcd3f8021dc549a8faef2ab45c25d94d69882755",
+          "default_state_hash": "b51d9317ccb04bfb4cbadf480b2fad4540dc0084ac1d40a442e4566064a3b381"
+        }
+      ],
+      "tool_ledger_omitted": 20,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

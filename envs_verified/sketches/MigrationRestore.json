@@ -1,0 +1,1206 @@
+{
+  "name": "MigrationRestore",
+  "description": "MigrationRestore is Kestrel Freight's recovery-governance desk for the isolated SQLite release lab: it imports a failed acceptance audit and the revision-17 backup, tests both against the current database readback, issues restore authorization RST-204-01, and records drill evidence only after a matching post-restore readback.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "AuditEvidenceImport",
+      "role": "Verbatim copy of one MigrationChecks audit; the only acceptance evidence this desk may reason from when deciding whether a recovery may be authorized.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_audit_evidence; a newer import for the same change marks earlier imports is_current=false and supersedes outstanding issued authorizations built on an older audit. Read by assess_recovery, issue_restore_authorization and get_recovery_case. Append-only: never edited or deleted, corrections arrive as a new import.",
+      "fields": [
+        {
+          "name": "import_local_id",
+          "type": "string",
+          "description": "Desk-local identity of the import, allocated as AEI-0001, AEI-0002, ... and never reused."
+        },
+        {
+          "name": "audit_id",
+          "type": "string",
+          "description": "MigrationChecks audit identifier, e.g. AUD-204-01; portable field and the join key back to the audit."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change request the audit belongs to, e.g. CR-204."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Copied verdict: pass, fail or inconclusive. Only fail and inconclusive can support recovery; a pass is stored but never authorizes."
+        },
+        {
+          "name": "observed_revision",
+          "type": "integer",
+          "description": "Database revision the audit observed, e.g. 18; compared with the current readback revision and with the backup revision."
+        },
+        {
+          "name": "evidence_digest",
+          "type": "string",
+          "description": "Opaque digest exactly as produced by MigrationDB for the audited page image, e.g. an application hash string; never recomputed, trimmed or case-folded here."
+        },
+        {
+          "name": "missing_keys",
+          "type": "array",
+          "description": "Page of missing source order IDs exactly as imported, e.g. [\"D-1002\"]; may be a partial page, and may legitimately be empty on a fail audit."
+        },
+        {
+          "name": "missing_next_offset",
+          "type": "integer",
+          "description": "Offset at which the imported missing-key page continues, or null when the imported page was complete.",
+          "nullable": true
+        },
+        {
+          "name": "missing_truncated",
+          "type": "boolean",
+          "description": "True when the imported missing-key list was itself a truncated page, so the desk must not read it as 'no further gaps'."
+        },
+        {
+          "name": "failure_codes",
+          "type": "array",
+          "description": "Opaque MigrationChecks failure codes carried verbatim, e.g. [\"SHORT_COPY\"]; preserved and never interpreted or validated here."
+        },
+        {
+          "name": "audit_created_at",
+          "type": "string",
+          "description": "Source timestamp of the audit in ISO 8601, echoed exactly as supplied; used only for ordering and range validation."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Instant this import was recorded, ISO 8601 in the Europe/London offset in force."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the newest import of that change; older imports stay readable but are no longer current and cannot authorize recovery."
+        }
+      ]
+    },
+    {
+      "name": "BackupReference",
+      "role": "The desk's registration of a MigrationDB snapshot; proves which revision was captured and supplies both expected_restore_revision and the digest a restored state must reproduce.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_backup_reference and immutable per backup_id; read by assess_recovery, issue_restore_authorization, record_restore_readback, record_drill_evidence and get_recovery_case. Never rewritten; a different snapshot is registered under its own id.",
+      "fields": [
+        {
+          "name": "backup_id",
+          "type": "string",
+          "description": "Backup identifier from MigrationDB, e.g. BK-204-R17; portable field naming the snapshot handed to restore."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change request the snapshot was taken for, e.g. CR-204; must equal the audit's change or authorization is blocked."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Ledger revision captured by the snapshot, e.g. 17; becomes expected_restore_revision at issue time."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "Row count of the source table at capture, e.g. 7; the restored source_count must equal it before a drill can be recorded."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Page-image digest registered by MigrationDB for that revision; the restored digest must equal it exactly."
+        },
+        {
+          "name": "taken_at",
+          "type": "string",
+          "description": "Capture timestamp supplied by MigrationDB, ISO 8601, echoed as given."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the desk registered the reference, ISO 8601 Europe/London offset."
+        }
+      ]
+    },
+    {
+      "name": "DatabaseReadback",
+      "role": "Verbatim copy of the current MigrationDB readback used as the staleness gate: the audit must describe the revision and digest the database is in right now.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_database_readback; a newer readback for the same change marks earlier ones is_current=false. Read by assess_recovery, issue_restore_authorization and get_recovery_case; the desk never derives these values.",
+      "fields": [
+        {
+          "name": "readback_id",
+          "type": "string",
+          "description": "Desk-local identity of the readback, allocated as DBR-0001, DBR-0002, ... ."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change request the readback was taken for, e.g. CR-204."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Current ledger revision reported by MigrationDB, e.g. 18 before restore or 17 after."
+        },
+        {
+          "name": "target_present",
+          "type": "boolean",
+          "description": "Whether the target table exists in the readback, e.g. true at revision 18, false after restore to 17."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "Current row count of the source table, e.g. 7."
+        },
+        {
+          "name": "fk_violations",
+          "type": "integer",
+          "description": "Number of rows returned by the foreign-key check, e.g. 0; clean state is zero."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Opaque digest of the current page image from MigrationDB; the audit digest must equal it exactly for recovery to be eligible."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Timestamp MigrationDB reported for the observation, ISO 8601, echoed as given."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Instant the desk stored this readback, ISO 8601 Europe/London offset."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the newest readback of that change; superseded readbacks stay readable for audit but no longer gate authorization."
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "description": "Authorization identifier handed to MigrationDB, e.g. RST-204-01; allocated as the lowest free RST-<change digits>-<nn> or supplied by the caller.",
+          "name": "authorization_id",
+          "type": "string"
+        },
+        {
+          "description": "Change request being rolled back, e.g. CR-204.",
+          "name": "change_id",
+          "type": "string"
+        },
+        {
+          "description": "Snapshot to restore, e.g. BK-204-R17; must be a registered reference for the same change.",
+          "name": "backup_id",
+          "type": "string"
+        },
+        {
+          "description": "Revision the restore must produce, derived from the backup reference revision (17), never from a caller number.",
+          "name": "expected_restore_revision",
+          "type": "integer"
+        },
+        {
+          "description": "The failed or inconclusive audit this authorization rests on, e.g. AUD-204-01; MigrationDB uses it to match the current failed revision.",
+          "name": "failure_audit_id",
+          "type": "string"
+        },
+        {
+          "description": "Operator rationale carried on the wire to MigrationDB, e.g. 'short key coverage'; 1-200 characters.",
+          "name": "reason",
+          "type": "string"
+        },
+        {
+          "description": "Frozen copy of the audit verdict at issue time (fail or inconclusive).",
+          "name": "audit_verdict",
+          "type": "string"
+        },
+        {
+          "description": "Frozen copy of the audit observed revision, e.g. 18.",
+          "name": "audit_observed_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Frozen copy of the audit digest the authorization was issued on.",
+          "name": "audit_digest",
+          "type": "string"
+        },
+        {
+          "description": "Frozen copy of the backup revision, e.g. 17.",
+          "name": "backup_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Frozen copy of the backup digest the restored state must reproduce.",
+          "name": "backup_digest",
+          "type": "string"
+        },
+        {
+          "description": "Frozen copy of the current database readback revision that matched the audit.",
+          "name": "readback_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Frozen copy of the current database readback digest that matched the audit.",
+          "name": "readback_digest",
+          "type": "string"
+        },
+        {
+          "description": "issued while it can still be used; superseded when replaced by a newer authorization or a newer audit import; used once drill evidence is recorded.",
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "description": "Instant the authorization was issued, ISO 8601 Europe/London offset.",
+          "name": "issued_at",
+          "type": "string"
+        },
+        {
+          "description": "Id of the authorization that replaced this one, or null when it was never replaced.",
+          "name": "superseded_by_authorization_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "description": "Human-readable cause of supersession, e.g. 'replaced by RST-204-02', or null.",
+          "name": "superseded_reason",
+          "type": "string",
+          "nullable": true
+        }
+      ],
+      "lifecycle": "Created by issue_restore_authorization after a successful re-assessment; superseded by a newer authorization for the same change or by a newer audit import; set to used by record_drill_evidence. Read by record_restore_readback, record_drill_evidence, get_recovery_case and list_authorizations. Superseded and used authorizations remain readable; none is deleted.",
+      "name": "RecoveryAuthorization",
+      "role": "The authorization artifact handed to MigrationDB: the only credential the database accepts to execute a restore, with the evidence it was issued on frozen inside it.",
+      "visibility": "direct"
+    },
+    {
+      "fields": [
+        {
+          "description": "Desk-local identity, allocated as RRB-0001, RRB-0002, ... .",
+          "name": "readback_local_id",
+          "type": "string"
+        },
+        {
+          "description": "Authorization this observation was received against.",
+          "name": "authorization_id",
+          "type": "string"
+        },
+        {
+          "description": "Backup the restored database claims to be, e.g. BK-204-R17; must equal the authorization's backup for the drill to pass.",
+          "name": "backup_id",
+          "type": "string"
+        },
+        {
+          "description": "Revision observed after restore, e.g. 17.",
+          "name": "restored_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Source-table row count after restore; must equal the backup source_count (7).",
+          "name": "source_count",
+          "type": "integer"
+        },
+        {
+          "description": "Whether the target table still exists after restore; must be false for the drill to pass.",
+          "name": "target_present",
+          "type": "boolean"
+        },
+        {
+          "description": "Foreign-key violations after restore; must be 0 for the drill to pass.",
+          "name": "fk_violations",
+          "type": "integer"
+        },
+        {
+          "description": "Page-image digest after restore; must equal the backup digest exactly.",
+          "name": "digest",
+          "type": "string"
+        },
+        {
+          "description": "Instant the readback was recorded, ISO 8601 Europe/London offset.",
+          "name": "received_at",
+          "type": "string"
+        },
+        {
+          "description": "True for the newest readback of that authorization; earlier attempts stay readable but cannot back a drill.",
+          "name": "is_current",
+          "type": "boolean"
+        },
+        {
+          "description": "Computed booleans backup_match, revision_match, source_count_match, target_absent, fk_clean, digest_match and all_matched, evaluated against the authorization's frozen evidence and its registered backup.",
+          "name": "matches",
+          "type": "object"
+        },
+        {
+          "description": "Ordered codes of the failed matches, e.g. [\"DIGEST_MISMATCH\"]; empty when every check passed.",
+          "name": "mismatch_codes",
+          "type": "array"
+        }
+      ],
+      "lifecycle": "Created by record_restore_readback for an issued authorization, never altered afterwards; the newest readback for an authorization is current and consumes record_drill_evidence. Read by record_drill_evidence and get_recovery_case.",
+      "name": "RestoreReadback",
+      "role": "MigrationDB's post-restore observation bound to one authorization, with the match matrix that decides whether a drill may be certified.",
+      "visibility": "direct"
+    },
+    {
+      "fields": [
+        {
+          "description": "Drill identifier, allocated as DRL-<change digits>-<nn>, so the first drill for CR-204 is DRL-204-01.",
+          "name": "drill_id",
+          "type": "string"
+        },
+        {
+          "description": "Authorization that was exercised and consumed by this drill.",
+          "name": "authorization_id",
+          "type": "string"
+        },
+        {
+          "description": "Change request recovered, e.g. CR-204.",
+          "name": "change_id",
+          "type": "string"
+        },
+        {
+          "description": "Backup the drill restored from, e.g. BK-204-R17.",
+          "name": "backup_id",
+          "type": "string"
+        },
+        {
+          "description": "Revision the authorization required, e.g. 17.",
+          "name": "expected_restore_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Revision actually observed after restore, e.g. 17.",
+          "name": "restored_revision",
+          "type": "integer"
+        },
+        {
+          "description": "Source-table row count observed after restore, e.g. 7.",
+          "name": "source_count",
+          "type": "integer"
+        },
+        {
+          "description": "Whether the target table existed after restore; false for a certified drill.",
+          "name": "target_present",
+          "type": "boolean"
+        },
+        {
+          "description": "Foreign-key violations observed after restore; 0 for a certified drill.",
+          "name": "fk_violations",
+          "type": "integer"
+        },
+        {
+          "description": "Restored-state digest certified by this drill.",
+          "name": "digest",
+          "type": "string"
+        },
+        {
+          "description": "Backup digest the restored digest was matched against.",
+          "name": "backup_digest",
+          "type": "string"
+        },
+        {
+          "description": "The specific restore readback that satisfied every check.",
+          "name": "readback_local_id",
+          "type": "string"
+        },
+        {
+          "description": "Instant the drill evidence was recorded, ISO 8601 Europe/London offset.",
+          "name": "recorded_at",
+          "type": "string"
+        }
+      ],
+      "lifecycle": "Written once by record_drill_evidence when every match is true; the same call on a used authorization returns it unchanged. Immutable terminal record, read by get_recovery_case.",
+      "name": "DrillEvidence",
+      "role": "Terminal certification that the revision-17 restore was actually exercised and verified, e.g. DRL-204-01, closing the trial.",
+      "visibility": "direct"
+    }
+  ],
+  "tools": [
+    {
+      "behavior": "Read-only and repeatable, so the operator can reproduce the decision independently. Resolves the audit import by audit_id inside change_id, the backup reference (explicit backup_id, otherwise the most recently recorded reference for the change) and the database readback (explicit readback_id, otherwise the current one). Evaluates blockers in this fixed order and returns every applicable code in that order: AUDIT_NOT_IMPORTED, AUDIT_NOT_CURRENT, VERDICT_NOT_RECOVERABLE (verdict pass), BACKUP_UNKNOWN, BACKUP_CHANGE_MISMATCH, BACKUP_NOT_PRIOR (backup revision must be strictly less than the audit observed revision), READBACK_MISSING, DIGEST_MISMATCH (audit evidence_digest must equal the readback digest exactly), REVISION_MISMATCH (audit observed_revision must equal the readback revision). eligible is true only when the list is empty. expected_restore_revision is always read from the resolved backup revision, never from the caller. preview carries the authorization wire issue_restore_authorization would write, including the identifier it would allocate, and is null when ineligible. Writes nothing and never treats a transaction success flag as evidence.",
+      "goal": "Show, without writing anything, whether the imported failed audit plus the named backup plus the current database readback would justify a restore authorization, and name the exact blocker when they would not.",
+      "name": "assess_recovery",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_id": "CR-204",
+            "eligible": false,
+            "blockers": [
+              "VERDICT_NOT_RECOVERABLE"
+            ],
+            "expected_restore_revision": 17,
+            "compared": {
+              "audit_id": "AUD-204-01",
+              "audit_verdict": "pass",
+              "audit_observed_revision": 18,
+              "audit_digest": "3ab8c0f2e119",
+              "audit_is_current": true,
+              "backup_id": "BK-204-R17",
+              "backup_revision": 17,
+              "backup_digest": "1a7b03ce55d2",
+              "backup_change_id": "CR-204",
+              "readback_id": "DBR-0001",
+              "readback_revision": 18,
+              "readback_digest": "3ab8c0f2e119"
+            },
+            "preview": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_CHANGE",
+              "message": "no audit, backup or readback is held for change_id CR-999",
+              "field": "change_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change request being assessed, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported audit identifier, e.g. \"AUD-204-01\".",
+          "name": "audit_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Backup reference to test, e.g. \"BK-204-R17\"; omit for the newest reference.",
+          "nullable": true,
+          "name": "backup_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Database readback to compare against, e.g. \"DBR-0001\"; omit for the current one.",
+          "nullable": true,
+          "name": "readback_id",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Read-only case readback for the release manager and auditor. Returns, for the change: every audit import newest-first with verdict, observed revision, digest, failure codes and is_current; a bounded missing-key page for the current audit (missing_limit 1-200 and missing_offset applied to that audit's stored keys) with next_offset null at the end, truncated, recorded_total and the import's own import_truncated flag; every backup reference; every database readback with is_current; every authorization with status, frozen evidence, supersession fields and its restore readbacks (matches, mismatch_codes, is_current); the drill evidence if recorded; and cross_checks computed from the current records - audit_digest_matches_readback, audit_revision_matches_readback, backup_prior_to_audit, restored_revision_matches_expected, restored_digest_matches_backup, source_count_matches_backup, target_absent_after_restore, foreign_keys_clean_after_restore - each boolean or null when the inputs are missing. case_state is derived in this order: drill_recorded (drill evidence, or an authorization in status used), no_audit, recovery_refused_pass (current audit verdict pass), awaiting_backup, awaiting_readback, blocked (assessment ineligible for any other reason), awaiting_restore_readback (live authorization whose current restore readback does not match), authorized (live authorization, no readback yet), ready_to_authorize. A change with no records at all refuses with UNKNOWN_CHANGE.",
+      "goal": "Give the release manager one independent readback of the whole case - audits, backup, readbacks, authorization list, drill evidence and computed cross-checks - so the outcome and the untouched source state can be verified without trusting any earlier call's status.",
+      "name": "get_recovery_case",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_id": "CR-204",
+            "case_state": "drill_recorded",
+            "audits": [
+              {
+                "import_local_id": "AEI-0001",
+                "audit_id": "AUD-204-01",
+                "verdict": "fail",
+                "observed_revision": 18,
+                "evidence_digest": "9f2c41ab7d0e",
+                "failure_codes": [
+                  "SHORT_COPY"
+                ],
+                "audit_created_at": "2026-07-20T15:05:00+01:00",
+                "imported_at": "2026-07-20T15:06:00+01:00",
+                "is_current": true
+              }
+            ],
+            "missing_page": {
+              "audit_id": "AUD-204-01",
+              "missing_keys": [
+                "D-1002"
+              ],
+              "next_offset": 1,
+              "truncated": true,
+              "recorded_total": 3,
+              "import_truncated": false
+            },
+            "backups": [
+              {
+                "backup_id": "BK-204-R17",
+                "revision": 17,
+                "source_count": 7,
+                "digest": "1a7b03ce55d2",
+                "taken_at": "2026-07-20T15:02:00+01:00",
+                "recorded_at": "2026-07-20T15:07:00+01:00"
+              }
+            ],
+            "readbacks": [
+              {
+                "readback_id": "DBR-0001",
+                "revision": 18,
+                "target_present": true,
+                "source_count": 7,
+                "fk_violations": 0,
+                "digest": "9f2c41ab7d0e",
+                "observed_at": "2026-07-20T15:09:00+01:00",
+                "is_current": true
+              }
+            ],
+            "authorizations": [
+              {
+                "authorization_id": "RST-204-01",
+                "backup_id": "BK-204-R17",
+                "expected_restore_revision": 17,
+                "failure_audit_id": "AUD-204-01",
+                "reason": "short key coverage",
+                "status": "used",
+                "issued_at": "2026-07-20T15:12:00+01:00",
+                "superseded_by_authorization_id": null,
+                "superseded_reason": null,
+                "restore_readbacks": [
+                  {
+                    "readback_local_id": "RRB-0001",
+                    "backup_id": "BK-204-R17",
+                    "restored_revision": 17,
+                    "source_count": 7,
+                    "target_present": false,
+                    "fk_violations": 0,
+                    "digest": "1a7b03ce55d2",
+                    "is_current": true,
+                    "matches": {
+                      "backup_match": true,
+                      "revision_match": true,
+                      "source_count_match": true,
+                      "target_absent": true,
+                      "fk_clean": true,
+                      "digest_match": true,
+                      "all_matched": true
+                    },
+                    "mismatch_codes": []
+                  }
+                ]
+              }
+            ],
+            "drill_evidence": {
+              "drill_id": "DRL-204-01",
+              "authorization_id": "RST-204-01",
+              "restored_revision": 17,
+              "digest": "1a7b03ce55d2",
+              "recorded_at": "2026-07-20T15:22:00+01:00"
+            },
+            "cross_checks": {
+              "audit_digest_matches_readback": true,
+              "audit_revision_matches_readback": true,
+              "backup_prior_to_audit": true,
+              "restored_revision_matches_expected": true,
+              "restored_digest_matches_backup": true,
+              "source_count_matches_backup": true,
+              "target_absent_after_restore": true,
+              "foreign_keys_clean_after_restore": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_CHANGE",
+              "message": "no audit, backup, readback or authorization is held for change_id CR-999",
+              "field": "change_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change request to read back, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum missing order IDs to return from the current audit page, 1 to 200; default 50.",
+          "name": "missing_limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Offset into the current audit's stored missing keys, 0 or greater; default 0.",
+          "name": "missing_offset",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Validates that audit_id and change_id are non-empty (INVALID_IDENTIFIER) and that audit_created_at lies between the opening instant 2026-07-20T14:00:00Z and the current instant (EVENT_TIME_OUT_OF_RANGE). Stores a verbatim copy of the MigrationChecks audit as AEI-0001, AEI-0002, ... with imported_at set to the current instant and is_current true; every earlier import for the same change becomes is_current false, and any authorization for that change still in status issued whose failure_audit_id names an older audit becomes superseded with superseded_by_authorization_id null and superseded_reason 'newer audit evidence imported'. Re-importing an existing audit_id with identical fields returns the stored record unchanged; any differing field refuses with AUDIT_IMPORT_CONFLICT and writes nothing. A pass verdict is accepted and stored - refusing recovery happens later, so the operator can see why nothing was authorized. Returns the stored import plus the ids of authorizations superseded by this call.",
+      "goal": "Bring MigrationChecks' actual audit result (AUD-204-01: verdict, observed revision, digest, bounded missing keys, failure codes) into the recovery desk, because adoption of a verdict is the only basis on which this desk may authorize anything.",
+      "name": "import_audit_evidence",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "import_local_id": "AEI-0001",
+            "audit_id": "AUD-204-01",
+            "change_id": "CR-204",
+            "verdict": "fail",
+            "observed_revision": 18,
+            "evidence_digest": "9f2c41ab7d0e",
+            "missing_keys": [
+              "D-1002"
+            ],
+            "missing_next_offset": 1,
+            "missing_truncated": true,
+            "failure_codes": [
+              "SHORT_COPY"
+            ],
+            "audit_created_at": "2026-07-20T15:05:00+01:00",
+            "imported_at": "2026-07-20T15:06:00+01:00",
+            "is_current": true,
+            "superseded_authorization_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AUDIT_IMPORT_CONFLICT",
+              "message": "audit_id AUD-204-01 is already imported with different evidence",
+              "field": "audit_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audit identifier from MigrationChecks, e.g. \"AUD-204-01\".",
+          "name": "audit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Change request the audit belongs to, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Copied verdict: \"pass\", \"fail\" or \"inconclusive\"; a pass is stored but never authorizes.",
+          "enum": [
+            "pass",
+            "fail",
+            "inconclusive"
+          ],
+          "name": "verdict",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the audit observed, e.g. 18.",
+          "name": "observed_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Database digest exactly as MigrationDB reported it; stored opaquely, never recomputed.",
+          "name": "evidence_digest",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Missing order IDs from the audit's bounded page, e.g. [\"D-1002\"]; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "missing_keys",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offset where that page continues, or null when the page was complete.",
+          "nullable": true,
+          "name": "missing_next_offset",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the imported missing-key list was itself a truncated page.",
+          "name": "missing_truncated",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "MigrationChecks failure codes carried verbatim, e.g. [\"SHORT_COPY\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "failure_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Audit timestamp, ISO 8601 date-time, e.g. \"2026-07-20T15:05:00+01:00\".",
+          "format": "date-time",
+          "name": "audit_created_at",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Validates backup_id and change_id are non-empty (INVALID_IDENTIFIER), revision >= 1 and source_count >= 0 (INVALID_ARGUMENT), and taken_at within the opening-to-current range (EVENT_TIME_OUT_OF_RANGE). Registers the snapshot immutably with recorded_at set to the current instant. Re-registering the same backup_id with identical change_id, revision, source_count and digest returns the stored reference unchanged; any differing value refuses with BACKUP_REFERENCE_CONFLICT and writes nothing, because a reference is never rewritten - a different snapshot is registered under its own id. Returns the stored reference, whose revision later becomes expected_restore_revision and whose digest is the target for the restored state.",
+      "goal": "Register the MigrationDB snapshot readback (BK-204-R17, revision 17, source_count 7, digest) that a restore would target, so the authorization can name it and the restored state can be compared against it.",
+      "name": "import_backup_reference",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "backup_id": "BK-204-R17",
+            "change_id": "CR-204",
+            "revision": 17,
+            "source_count": 7,
+            "digest": "1a7b03ce55d2",
+            "taken_at": "2026-07-20T15:02:00+01:00",
+            "recorded_at": "2026-07-20T15:07:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "BACKUP_REFERENCE_CONFLICT",
+              "message": "backup_id BK-204-R17 is already registered with a different revision, digest or change",
+              "field": "backup_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Backup identifier from MigrationDB, e.g. \"BK-204-R17\".",
+          "name": "backup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Change request the snapshot was taken for, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ledger revision captured by the snapshot, e.g. 17; must be 1 or greater.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Source-table row count at capture, e.g. 7; 0 or greater.",
+          "name": "source_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Page-image digest MigrationDB registered for that revision; stored opaquely.",
+          "name": "digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Capture timestamp, ISO 8601 date-time, e.g. \"2026-07-20T15:02:00+01:00\".",
+          "format": "date-time",
+          "name": "taken_at",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Validates that change_id is non-empty (INVALID_IDENTIFIER), revision >= 0 and fk_violations >= 0 (INVALID_ARGUMENT), and that observed_at lies between 2026-07-20T14:00:00Z and the current instant (EVENT_TIME_OUT_OF_RANGE). Stores the values verbatim as DBR-0001, DBR-0002, ... with imported_at set to the current instant and is_current true, and marks every earlier readback for the same change is_current false. The desk never derives or recomputes these values; the digest is compared as an exact, case-sensitive string during assessment. Returns the stored readback.",
+      "goal": "Capture MigrationDB's fresh read-only state (revision, target presence, counts, foreign-key violations, digest) so the desk can prove the audit still describes the revision the database is actually in before authorizing a restore.",
+      "name": "import_database_readback",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "readback_id": "DBR-0001",
+            "change_id": "CR-204",
+            "revision": 18,
+            "target_present": true,
+            "source_count": 7,
+            "fk_violations": 0,
+            "digest": "9f2c41ab7d0e",
+            "observed_at": "2026-07-20T15:09:00+01:00",
+            "imported_at": "2026-07-20T15:10:00+01:00",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EVENT_TIME_OUT_OF_RANGE",
+              "message": "observed_at must be between 2026-07-20T14:00:00Z and the current instant",
+              "field": "observed_at"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change request the readback was taken for, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ledger revision reported by MigrationDB, e.g. 18 before restore or 17 after.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the target table exists in that image, e.g. true at revision 18.",
+          "name": "target_present",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current source-table row count, e.g. 7.",
+          "name": "source_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Rows returned by the foreign-key check, e.g. 0; clean state is zero.",
+          "name": "fk_violations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque page-image digest exactly as MigrationDB reported it.",
+          "name": "digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timestamp MigrationDB reported, ISO 8601 date-time.",
+          "format": "date-time",
+          "name": "observed_at",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Re-runs the assessment with the supplied audit_id, backup_id and the current database readback; when any blocker remains, the call refuses with error.code equal to the first blocker and writes nothing. Otherwise it allocates authorization_id: a caller-supplied value is accepted only when unused (AUTHORIZATION_ID_CONFLICT otherwise), and an omitted value takes the lowest free RST-<change digits>-<nn>, e.g. RST-204-01 for CR-204, then RST-204-02. reason must be 1-200 characters (INVALID_REASON). It freezes the evidence the authorization rests on (audit verdict, observed revision and digest; backup revision and digest; readback revision and digest), sets expected_restore_revision from the backup revision, status issued and issued_at to the current instant, and supersedes every other authorization for the same change still in status issued with superseded_by_authorization_id set to the new id and superseded_reason 'replaced by <new id>'. The first six returned fields are exactly the portable wire MigrationDB's restore consumes.",
+      "goal": "Turn a passing assessment into the single restore authorization (RST-204-01) that MigrationDB will accept, and retire any older outstanding authorization so only one is live.",
+      "name": "issue_restore_authorization",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "RST-204-01",
+            "change_id": "CR-204",
+            "backup_id": "BK-204-R17",
+            "expected_restore_revision": 17,
+            "failure_audit_id": "AUD-204-01",
+            "reason": "short key coverage",
+            "status": "issued",
+            "issued_at": "2026-07-20T15:12:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DIGEST_MISMATCH",
+              "message": "audit digest does not match the current database readback digest",
+              "field": "audit_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change request being rolled back, e.g. \"CR-204\".",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported failed or inconclusive audit, e.g. \"AUD-204-01\"; it must be current and match the current database readback on revision and digest.",
+          "name": "audit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered backup reference to restore, e.g. \"BK-204-R17\"; supplies the expected restored revision.",
+          "name": "backup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator rationale carried to MigrationDB, e.g. \"short key coverage\"; 1 to 200 characters.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit identifier, e.g. \"RST-204-01\"; omit to allocate the lowest free RST-<change digits>-<nn> for this change.",
+          "nullable": true,
+          "name": "authorization_id",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Returns authorizations newest-first by issued_at then authorization_id, optionally filtered by change_id and by status (issued, used or superseded), in bounded pages. limit is 1-200 (default 50) and offset is a non-negative integer (default 0); the response carries next_offset, which is null when the page is the last one, and truncated, which is true exactly when further matching rows remain. Each item carries authorization_id, change_id, backup_id, expected_restore_revision, failure_audit_id, reason, status, issued_at, superseded_by_authorization_id and superseded_reason, so a superseded authorization is visible alongside its replacement. Out-of-range limit or negative offset refuses with INVALID_ARGUMENT; an empty page is a valid result.",
+      "goal": "Let the operator discover and page through the authorizations the desk has issued for a change, including superseded ones, without needing an identifier in advance.",
+      "name": "list_authorizations",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "authorization_id": "RST-204-02",
+                "change_id": "CR-204",
+                "backup_id": "BK-204-R17",
+                "expected_restore_revision": 17,
+                "failure_audit_id": "AUD-204-02",
+                "reason": "short key coverage after re-audit",
+                "status": "issued",
+                "issued_at": "2026-07-20T16:05:00+01:00",
+                "superseded_by_authorization_id": null,
+                "superseded_reason": null
+              },
+              {
+                "authorization_id": "RST-204-01",
+                "change_id": "CR-204",
+                "backup_id": "BK-204-R17",
+                "expected_restore_revision": 17,
+                "failure_audit_id": "AUD-204-01",
+                "reason": "short key coverage",
+                "status": "superseded",
+                "issued_at": "2026-07-20T15:12:00+01:00",
+                "superseded_by_authorization_id": "RST-204-02",
+                "superseded_reason": "replaced by RST-204-02"
+              }
+            ],
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one change request, e.g. \"CR-204\"; omit to list every change held.",
+          "nullable": true,
+          "name": "change_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one authorization status: \"issued\", \"used\" or \"superseded\"; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return, 1 to 200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip, 0 or greater; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "When the authorization is already used, the call returns its existing drill evidence unchanged without validating the arguments (idempotent, immutable). Otherwise the authorization must exist (AUTHORIZATION_UNKNOWN), not be superseded (AUTHORIZATION_SUPERSEDED) and still be issued (AUTHORIZATION_NOT_ISSUED); the cited readback must exist for that authorization (READBACK_UNKNOWN / READBACK_AUTHORIZATION_MISMATCH) and be its current one (READBACK_NOT_CURRENT). Then the match matrix must hold, checked in this order, each refusal writing nothing: REVISION_MISMATCH (restored_revision equals expected_restore_revision and the backup revision), SOURCE_COUNT_MISMATCH (equals the backup source_count), TARGET_PRESENT_AFTER_RESTORE (target_present must be false), FK_VIOLATIONS_PRESENT (fk_violations must be 0), DIGEST_MISMATCH (digest equals the backup digest exactly). On success it writes DRL-<change digits>-<nn>, so the first drill for CR-204 is DRL-204-01, marks the authorization used and returns the immutable drill record.",
+      "goal": "Certify the recovery drill (DRL-204-01) only from a stored, current post-restore readback that matches the authorization's backup on every check, closing the failed trial with evidence rather than with the restore request itself.",
+      "name": "record_drill_evidence",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drill_id": "DRL-204-01",
+            "authorization_id": "RST-204-01",
+            "change_id": "CR-204",
+            "backup_id": "BK-204-R17",
+            "expected_restore_revision": 17,
+            "restored_revision": 17,
+            "source_count": 7,
+            "target_present": false,
+            "fk_violations": 0,
+            "digest": "1a7b03ce55d2",
+            "backup_digest": "1a7b03ce55d2",
+            "readback_local_id": "RRB-0001",
+            "recorded_at": "2026-07-20T15:22:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DIGEST_MISMATCH",
+              "message": "restored digest does not equal the backup digest for BK-204-R17",
+              "field": "readback_local_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued authorization whose drill is being certified, e.g. \"RST-204-01\".",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stored post-restore readback to certify, e.g. \"RRB-0001\".",
+          "name": "readback_local_id",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Accepts MigrationDB's post-restore readback for an authorization that is still issued: an unknown identifier refuses with AUTHORIZATION_UNKNOWN, a superseded one with AUTHORIZATION_SUPERSEDED and an already used one with AUTHORIZATION_ALREADY_USED, all without writing. Stores the observation as RRB-0001, RRB-0002, ... with received_at set to the current instant and is_current true, marking earlier readbacks for the same authorization is_current false. Computes matches against the authorization's frozen evidence and its registered backup: backup_match (this backup_id equals the authorization's), revision_match (restored_revision equals expected_restore_revision and the backup revision), source_count_match (equals the backup source_count), target_absent (target_present false), fk_clean (fk_violations 0), digest_match (digest equals the backup digest exactly) and all_matched. A readback naming a different backup is still stored, never silently dropped, as the current non-matching readback and carries READBACK_BACKUP_MISMATCH; mismatch_codes is otherwise the ordered list of failed checks. A rejected restore in MigrationDB produces no readback at all, which stays visible as an authorization still in status issued.",
+      "goal": "Attach MigrationDB's actual post-restore observation to the authorization and compute whether it matches the backup on revision, source count, target absence, foreign keys and digest - the evidence a drill is certified from.",
+      "name": "record_restore_readback",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "readback_local_id": "RRB-0001",
+            "authorization_id": "RST-204-01",
+            "backup_id": "BK-204-R17",
+            "restored_revision": 17,
+            "source_count": 7,
+            "target_present": false,
+            "fk_violations": 0,
+            "digest": "1a7b03ce55d2",
+            "received_at": "2026-07-20T15:20:00+01:00",
+            "is_current": true,
+            "matches": {
+              "backup_match": true,
+              "revision_match": true,
+              "source_count_match": true,
+              "target_absent": true,
+              "fk_clean": true,
+              "digest_match": true,
+              "all_matched": true
+            },
+            "mismatch_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AUTHORIZATION_SUPERSEDED",
+              "message": "authorization RST-204-01 was superseded by RST-204-02; re-assess and use the live authorization",
+              "field": "authorization_id"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued authorization this observation belongs to, e.g. \"RST-204-01\".",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Backup the restored database claims to be, e.g. \"BK-204-R17\".",
+          "name": "backup_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision observed after restore, e.g. 17.",
+          "name": "restored_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Source-table row count after restore, e.g. 7.",
+          "name": "source_count",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the target table still exists; false for a revision-17 image.",
+          "name": "target_present",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Foreign-key violations after restore, e.g. 0.",
+          "name": "fk_violations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Page-image digest after restore; compared byte-exactly with the backup digest.",
+          "name": "digest",
+          "required": true
+        }
+      ],
+      "writes": true
+    }
+  ]
+}

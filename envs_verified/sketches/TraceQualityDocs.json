@@ -1,0 +1,843 @@
+{
+  "name": "TraceQualityDocs",
+  "description": "Document-control workspace for Northfield Foods' Dock 4 cold warehouse in Eagan, Minnesota. The document control specialist opens supplier quality reports by exact reference, reads immutable revision history, resolves the revision effective as of a receipt date, and records an inspectable lot snapshot for downstream testing and recall work.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "QualityReport",
+      "role": "Supplier-origin quality document header that the receiving clerk attaches to a delivery and the document control specialist opens by exact reference; it owns product and printed supplier/site evidence but no approval, receipt, lot-test or notice data.",
+      "visibility": "direct",
+      "lifecycle": "Created only by external supplier issue and loaded as opening fixture; read by open_quality_report and search_quality_reports; its revisions are read by get_report_revision and consumed by resolve_effective_revision. It is never edited or deleted in this member. Opening fixture reports: QDR-2026-0618-HM-04 (MW-D-2214, Greek yogurt, prepared 2026-06-18), QDR-2026-0618-HC-02 (MW-D-3390 namesake, buttermilk, prepared 2026-06-18), QDR-2026-0709-HM-02 (MW-D-2214, sour cream, prepared 2026-07-09), QDR-2026-0714-CV-03 (MW-D-1877, cottage cheese, prepared 2026-07-14).",
+      "fields": [
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Exact key printed on the report and attached to the receipt; pattern QDR-{yyyy}-{MMdd}-{site-token}-{NN}. The trailing NN is the report sequence within that site and date, not a revision number. Surrounding whitespace is trimmed and ASCII case is normalized for exact lookup."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Printed report title, including the product name, used for human disambiguation in headers and search rows."
+        },
+        {
+          "name": "product_description",
+          "type": "string",
+          "description": "Product as printed on the report; frozen into a resolution and consumed by downstream notice scope."
+        },
+        {
+          "name": "product_family",
+          "type": "string",
+          "description": "Closed search-filter value. Opening fixtures are all 'cultured dairy'; the simulator catalog is 'cultured dairy', 'cheese', 'fluid milk', 'butter'."
+        },
+        {
+          "name": "supplier_legal_name_as_printed",
+          "type": "string",
+          "description": "Supplier name exactly as printed on the document, for example Highmoor Creamery. This is a document fact only and carries no approval or suspension status."
+        },
+        {
+          "name": "supplier_site_code_as_printed",
+          "type": "string",
+          "description": "Facility site code exactly as printed on the document, for example MW-D-2214. Compared with the receipt-confirmed site code during resolution but not treated as an approval determination."
+        },
+        {
+          "name": "report_prepared_date",
+          "type": "string",
+          "description": "Original report date in America/Chicago, used by the bounded search and as the document's issue date."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Ordered ascending QualityReportRevision objects; at least one; immutable source evidence that is never deleted. Revision history is read as a whole report, not enumerated across reports."
+        }
+      ]
+    },
+    {
+      "name": "QualityReportRevision",
+      "role": "Immutable revision of a supplier quality report; the unit that carries lot identity, effective interval and audit standing, and the only source of the lot code released downstream.",
+      "visibility": "direct",
+      "lifecycle": "External revision loaded with its report; read in summary by open_quality_report, in full by get_report_revision, and evaluated by resolve_effective_revision; recorded into a frozen snapshot only by record_document_resolution when status is effective and the as-of date falls in its interval. Superseded and withdrawn revisions remain readable for audit and cannot be recorded. The case report QDR-2026-0618-HM-04 has revision 1 [2026-06-18, 2026-06-25) with lot HM-2606-118, 180 cases, line 2, superseded by revision 2; revision 2 [2026-06-25, open) has lot HM-2606-181, production 2026-06-24, best before 2026-07-22, 240 cases, line 3, effective. QDR-2026-0709-HM-02 has revision 1 [2026-07-09, 2026-07-10) withdrawn 2026-07-10 with reason best-before date transcribed from the prior run, replaced by revision 2 [2026-07-11, open) with lot HM-2607-204, 120 cases, line 1. Current effective revision is computed from intervals against current_time; no background write changes stored status.",
+      "fields": [
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Parent QualityReport exact key; with revision_number it forms the composite revision identity."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based sequential revision number within the report; not the trailing -NN sequence of the document reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed catalog: 'effective', 'superseded', 'withdrawn'. Only 'effective' can be recorded in a resolution, and an effective revision is not in force before its effective_date."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Inclusive interval start date; the revision is in force from 00:00 America/Chicago on this date."
+        },
+        {
+          "name": "effective_to_date",
+          "type": "string",
+          "description": "Exclusive interval end date, or null for an open-ended effective revision. For a superseded revision it is the successor's effective_date; for a withdrawn revision it is the withdrawal date."
+        },
+        {
+          "name": "supersedes_revision_number",
+          "type": "integer",
+          "description": "Earlier revision number replaced by this revision, or null."
+        },
+        {
+          "name": "superseded_by_revision_number",
+          "type": "integer",
+          "description": "Later revision number that replaces this revision, set for superseded revisions and for withdrawn revisions that have a replacement; otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "America/Chicago offset timestamp when the revision was withdrawn, or null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded for a withdrawn revision, or null."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Supplier-assigned traceability lot code, uppercase alphanumeric with hyphens. It is released downstream only through a recorded resolution, not through search."
+        },
+        {
+          "name": "production_date",
+          "type": "string",
+          "description": "Date the lot was produced, in America/Chicago."
+        },
+        {
+          "name": "best_before_date",
+          "type": "string",
+          "description": "Best-before business date, which may legitimately be in the future relative to the opening instant."
+        },
+        {
+          "name": "packing_line",
+          "type": "string",
+          "description": "Packing line as printed, for example '3'. Comparison normalizes surrounding whitespace, ASCII case and an optional leading 'LINE ' or 'L' prefix."
+        },
+        {
+          "name": "case_allocation",
+          "type": "integer",
+          "description": "Positive integer count of cases of this lot released under this revision for the shipment the report covers."
+        },
+        {
+          "name": "qa_signed_by",
+          "type": "string",
+          "description": "Supplier QA signer name for this revision, or null if not recorded."
+        },
+        {
+          "name": "qa_signed_role",
+          "type": "string",
+          "description": "Supplier QA signer role for this revision, or null if not recorded."
+        },
+        {
+          "name": "qa_signed_at",
+          "type": "string",
+          "description": "America/Chicago offset timestamp of QA sign-off for this revision, or null if not recorded."
+        }
+      ]
+    },
+    {
+      "name": "EffectiveRevisionResolution",
+      "role": "The specialist's recorded determination that one revision governs one case as of one date; it freezes the released lot facts and supersession chain so downstream testing and recall work can consume stable evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_document_resolution after validation; read by get_resolution and counted by open_quality_report. There are zero at opening. A correction or a withdrawn snapshot is handled by recording a new resolution that names supersedes_resolution_id; the prior record becomes superseded, stays readable, and is linked in both directions. No delete or in-place edit exists. A superseding record may carry a corrected case_reference or report reference because the link is by resolution_id; only one active resolution may exist per case_reference.",
+      "fields": [
+        {
+          "name": "resolution_id",
+          "type": "string",
+          "description": "Local unique identifier in the form RES-{yyyyMMdd}-{NNNN}, assigned at record time from the America/Chicago resolution date and a daily sequence."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque upstream shipment or alert handle recorded from the caller after surrounding whitespace is trimmed; used for lookup and supersession grouping. This member asserts nothing about its truth."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Opaque upstream receipt reference recorded after surrounding whitespace is trimmed; this member holds no receipt fields and asserts nothing about its truth."
+        },
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Exact quality report reference used for the determination."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "Receipt or business date used to select the revision; preserved unchanged in the frozen snapshot."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Revision selected and validated at record time."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Frozen snapshot of the revision lot code; the only downstream lot handoff from this member."
+        },
+        {
+          "name": "product_description",
+          "type": "string",
+          "description": "Frozen snapshot of the report product description for downstream notice scope."
+        },
+        {
+          "name": "production_date",
+          "type": "string",
+          "description": "Frozen snapshot of the revision production date."
+        },
+        {
+          "name": "best_before_date",
+          "type": "string",
+          "description": "Frozen snapshot of the revision best-before date."
+        },
+        {
+          "name": "packing_line",
+          "type": "string",
+          "description": "Frozen snapshot of the revision packing line as printed."
+        },
+        {
+          "name": "case_allocation",
+          "type": "integer",
+          "description": "Frozen snapshot of the cases released under the revision."
+        },
+        {
+          "name": "expected_case_count",
+          "type": "integer",
+          "description": "Receipt case count supplied by the specialist and checked against the revision's case_allocation."
+        },
+        {
+          "name": "expected_packing_line",
+          "type": "string",
+          "description": "Receipt packing line supplied and checked after trim, ASCII case normalization and optional leading LINE/L prefix removal; stored after trimming."
+        },
+        {
+          "name": "expected_supplier_site_code",
+          "type": "string",
+          "description": "Receipt-confirmed site code supplied and checked against the report's printed site code; stored trimmed and ASCII-uppercased."
+        },
+        {
+          "name": "corroboration",
+          "type": "string",
+          "description": "Always 'matched' on a created record; a failed comparison is a refusal and writes nothing."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed catalog: 'active' or 'superseded'. Only one active resolution may exist per case_reference."
+        },
+        {
+          "name": "supersedes_resolution_id",
+          "type": "string",
+          "description": "Prior resolution replaced by this one, or null."
+        },
+        {
+          "name": "superseded_by_resolution_id",
+          "type": "string",
+          "description": "Later resolution that replaces this one, or null."
+        },
+        {
+          "name": "resolved_by",
+          "type": "string",
+          "description": "Internal operator label, fixed to 'Document Control Specialist'; not caller-set."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Creation timestamp from current_time converted to America/Chicago with its UTC offset."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional correction context supplied at record time and read back by get_resolution, or null."
+        },
+        {
+          "name": "current_effective_revision_number",
+          "type": "integer",
+          "description": "Computed on read as the report revision whose interval contains the current America/Chicago date; never written over the snapshot."
+        },
+        {
+          "name": "snapshot_revision_status",
+          "type": "string",
+          "description": "Computed on read as the current status of the frozen revision, so a later withdrawal or supersession remains visible."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Computed on read; true when current_effective_revision_number is greater than the snapshot revision_number."
+        },
+        {
+          "name": "usable_for_current_delivery",
+          "type": "boolean",
+          "description": "Computed on read; false when the resolution state is superseded or the snapshot revision is now withdrawn, otherwise true."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_report_revision",
+      "goal": "Read one revision of a held report in full so the specialist can inspect lot identity, effective dates and audit standing, including superseded and withdrawn revisions that must remain readable but not usable.",
+      "behavior": "Read-only. Requires the exact document_reference and an integer revision_number of at least 1. Returns the report header and the full revision, including product, lot, production and best-before dates, packing line, case allocation, QA sign-off, supersede and withdrawal links, and an explicit standing banner: usable_for_current_delivery is true only when status is effective, and audit_only_reason names the supersession or withdrawal when it is not. Unknown report returns report_not_found; unknown revision returns revision_not_found; neither refusal names another report, revision or lot. A refusal writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact quality-report reference from TraceWaybills; surrounding whitespace is ignored and ASCII case is normalized.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based revision number taken from open_quality_report rows; this is not the trailing -NN sequence of the document reference.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report": {
+              "document_reference": "QDR-2026-0618-HM-04",
+              "title": "Supplier Quality Report — Greek Yogurt Whole Milk 5.3 oz",
+              "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+              "product_family": "cultured dairy",
+              "supplier_legal_name_as_printed": "Highmoor Creamery",
+              "supplier_site_code_as_printed": "MW-D-2214",
+              "report_prepared_date": "2026-06-18"
+            },
+            "revision": {
+              "revision_number": 2,
+              "status": "effective",
+              "effective_date": "2026-06-25",
+              "effective_to_date": null,
+              "supersedes_revision_number": 1,
+              "superseded_by_revision_number": null,
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "lot_code": "LOT-YYYY-YYY",
+              "production_date": "2026-06-24",
+              "best_before_date": "2026-07-22",
+              "packing_line": "3",
+              "case_allocation": 240,
+              "qa_signed_by": "Dana Whitfield",
+              "qa_signed_role": "Supplier QA Manager",
+              "qa_signed_at": "2026-06-24T14:20:00-05:00",
+              "usable_for_current_delivery": true,
+              "audit_only_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_found",
+              "message": "No revision matches that report and revision number.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_resolution",
+      "goal": "Read a recorded resolution and its supersession chain so the specialist, recall coordinator and supplier quality manager can verify the frozen lot determination, its audit state and any stale evidence.",
+      "behavior": "Read-only. Requires exactly one of resolution_id or case_reference: both or neither refuses with resolution_lookup_scope_required; an unknown value refuses with resolution_not_found. A resolution_id lookup returns that exact record, including a superseded one, and follows supersession links across corrected case or report references. A case_reference lookup returns the active resolution for that exact case reference, or the most recent resolution when all records for that case have been superseded, so a corrected-away case remains inspectable. Returns the frozen snapshot with computed current_effective_revision_number, snapshot_revision_status, stale and usable_for_current_delivery; the report header with the report's current effective revision and date; and the full chain ordered oldest to newest with resolution_id, case_reference, revision_number, as_of_date, state, resolved_at and superseded_by_resolution_id. stale is true when current_effective_revision_number is greater than the snapshot revision_number. usable_for_current_delivery is false when state is superseded or the snapshot revision is now withdrawn, and true otherwise. A refusal writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Resolution ID from record_document_resolution or this tool, for exact read-back including superseded records.",
+          "nullable": true,
+          "name": "resolution_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque case handle recorded with the resolution; surrounding whitespace is trimmed for the exact lookup.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolution": {
+              "resolution_id": "RES-2026-0720-0001",
+              "case_reference": "SHP-2026-0716-4821",
+              "receipt_reference": "RCV-2026-0716-0913",
+              "document_reference": "QDR-2026-0618-HM-04",
+              "as_of_date": "2026-07-16",
+              "revision_number": 2,
+              "lot_code": "LOT-YYYY-YYY",
+              "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+              "production_date": "2026-06-24",
+              "best_before_date": "2026-07-22",
+              "packing_line": "3",
+              "case_allocation": 240,
+              "expected_case_count": 240,
+              "expected_packing_line": "3",
+              "expected_supplier_site_code": "MW-D-2214",
+              "corroboration": "matched",
+              "state": "active",
+              "supersedes_resolution_id": null,
+              "superseded_by_resolution_id": null,
+              "resolved_by": "Document Control Specialist",
+              "resolved_at": "2026-07-20T09:00:00-05:00",
+              "note": null,
+              "current_effective_revision_number": 2,
+              "snapshot_revision_status": "effective",
+              "stale": false,
+              "usable_for_current_delivery": true
+            },
+            "report": {
+              "document_reference": "QDR-2026-0618-HM-04",
+              "title": "Supplier Quality Report — Greek Yogurt Whole Milk 5.3 oz",
+              "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+              "supplier_legal_name_as_printed": "Highmoor Creamery",
+              "supplier_site_code_as_printed": "MW-D-2214",
+              "current_effective_revision_number": 2,
+              "current_effective_effective_date": "2026-06-25"
+            },
+            "chain": [
+              {
+                "resolution_id": "RES-2026-0720-0001",
+                "case_reference": "SHP-2026-0716-4821",
+                "revision_number": 2,
+                "as_of_date": "2026-07-16",
+                "state": "active",
+                "resolved_at": "2026-07-20T09:00:00-05:00",
+                "superseded_by_resolution_id": null
+              }
+            ],
+            "stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "resolution_not_found",
+              "message": "No recorded resolution matches that exact lookup.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_quality_report",
+      "goal": "Open one supplier quality report by the exact reference attached to the receipt, so the document control specialist can read its revision history and see which revision is current without enumerating other reports.",
+      "behavior": "Read-only. Normalizes document_reference by trimming surrounding whitespace and ASCII case, then requires an exact match; prefix, fuzzy, wildcard, blank and unknown references all return the same report_not_found refusal with no hint about another report. Returns the report header plus every revision summary row in ascending revision_number, including status, effective interval, lot_code, supersede link and withdrawal marker, plus recorded_resolution_count for that report. This is audit access inside a report the operator already holds, not cross-report enumeration. A refusal writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference printed on the report and attached to the receipt, for example QDR-2026-0618-HM-04. No wildcard or partial match is accepted.",
+          "name": "document_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report": {
+              "document_reference": "QDR-2026-0618-HM-04",
+              "title": "Supplier Quality Report — Greek Yogurt Whole Milk 5.3 oz",
+              "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+              "product_family": "cultured dairy",
+              "supplier_legal_name_as_printed": "Highmoor Creamery",
+              "supplier_site_code_as_printed": "MW-D-2214",
+              "report_prepared_date": "2026-06-18",
+              "revision_count": 2,
+              "current_effective_revision_number": 2,
+              "recorded_resolution_count": 0
+            },
+            "revisions": [
+              {
+                "revision_number": 1,
+                "status": "superseded",
+                "effective_date": "2026-06-18",
+                "effective_to_date": "2026-06-25",
+                "lot_code": "LOT-XXXX-XXX",
+                "superseded_by_revision_number": 2,
+                "withdrawn_at": null,
+                "withdrawal_reason": null
+              },
+              {
+                "revision_number": 2,
+                "status": "effective",
+                "effective_date": "2026-06-25",
+                "effective_to_date": null,
+                "lot_code": "LOT-YYYY-YYY",
+                "superseded_by_revision_number": null,
+                "withdrawn_at": null,
+                "withdrawal_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_not_found",
+              "message": "No quality report matches that exact reference.",
+              "field": "document_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_document_resolution",
+      "goal": "Record the specialist's determination that one revision of one report governs one case as of a date, freezing the lot facts that TraceTests and TraceBulletin consume and preserving an inspectable audit chain.",
+      "behavior": "Validates that case_reference and receipt_reference are non-blank after trimming; that the report and revision exist; that as_of_date is not later than the current local date and falls inside the revision interval; that the revision status is effective, not superseded or withdrawn; that the report's printed site code equals expected_supplier_site_code after trim and ASCII uppercase; that expected_case_count equals case_allocation; and that expected_packing_line matches after trim, ASCII case normalization and optional leading LINE or L prefix removal. If the new case_reference already has an active resolution, that resolution must be named as supersedes_resolution_id; otherwise the call refuses with active_resolution_exists and names the existing resolution_id in its message. A supplied supersede target must exist and be active, otherwise supersede_target_invalid; it may have a different case_reference or document_reference because a mistaken opaque reference or report reference is correctable, and the link is by resolution_id. On success it creates an immutable snapshot with all released lot facts, stores the supplied expected values and corroboration matched, assigns resolution_id RES-{yyyyMMdd}-{NNNN}, sets resolved_by to Document Control Specialist and resolved_at from current_time in America/Chicago, marks any supersede target superseded, and sets both supersession links. Refusals write nothing: report_not_found, revision_not_found, as_of_date_in_future, invalid_as_of_date, invalid_case_reference, invalid_receipt_reference, revision_not_effective_at_as_of, revision_withdrawn_or_superseded, supplier_site_mismatch, corroboration_mismatch, active_resolution_exists, supersede_target_invalid.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque upstream case handle, for example SHP-2026-0716-4821; trimmed, otherwise recorded verbatim.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque receipt reference from TraceWaybills, for example RCV-2026-0716-0913.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact quality-report reference attached to the receipt.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt date in YYYY-MM-DD, interpreted in America/Chicago.",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision number from open_quality_report or resolve_effective_revision.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Receipt case count, compared with the revision's case_allocation.",
+          "name": "expected_case_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt packing line, compared after normalization.",
+          "name": "expected_packing_line",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt-confirmed gate site code, compared with the report's printed site code.",
+          "name": "expected_supplier_site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional correction context retained in the snapshot.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active resolution ID being replaced, or omit for a first resolution for the case.",
+          "nullable": true,
+          "name": "supersedes_resolution_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolution": {
+              "resolution_id": "RES-2026-0720-0001",
+              "case_reference": "SHP-2026-0716-4821",
+              "receipt_reference": "RCV-2026-0716-0913",
+              "document_reference": "QDR-2026-0618-HM-04",
+              "as_of_date": "2026-07-16",
+              "revision_number": 2,
+              "lot_code": "LOT-YYYY-YYY",
+              "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+              "production_date": "2026-06-24",
+              "best_before_date": "2026-07-22",
+              "packing_line": "3",
+              "case_allocation": 240,
+              "expected_case_count": 240,
+              "expected_packing_line": "3",
+              "expected_supplier_site_code": "MW-D-2214",
+              "corroboration": "matched",
+              "state": "active",
+              "supersedes_resolution_id": null,
+              "superseded_by_resolution_id": null,
+              "resolved_by": "Document Control Specialist",
+              "resolved_at": "2026-07-20T09:00:00-05:00",
+              "note": null,
+              "current_effective_revision_number": 2,
+              "snapshot_revision_status": "effective",
+              "stale": false,
+              "usable_for_current_delivery": true
+            },
+            "superseded_resolution": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "corroboration_mismatch",
+              "message": "The supplied case count or packing line does not match the selected revision.",
+              "field": "corroboration"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_effective_revision",
+      "goal": "Resolve which report revision governed a stated receipt date and show every considered revision and exclusion, so the lot selection is independently inspectable before anything is recorded.",
+      "behavior": "Read-only. Requires an exact report reference and an as_of_date in America/Chicago; as_of_date later than the current local date is refused as as_of_date_in_future, and an unknown report returns report_not_found. Selects the revision whose interval contains as_of_date: effective from 00:00 America/Chicago on effective_date, exclusive at effective_to_date. Status and corroborating values never select. Returns outcome resolved when the covering revision is currently effective and usable; resolved_historical_audit_only when a now-superseded revision historically covered the date (usable_for_current_delivery false); covered_by_withdrawn_revision when only a now-withdrawn revision covered the date (selected for audit, usable false); or no_effective_revision when no interval contains the date (selected_revision null and no lot handoff). Every result includes the selection_rule, selected_revision or null, considered_revisions in ascending revision_number with covers_as_of_date, excluded_reason (superseded_before_as_of, effective_after_as_of, withdrawn, no_interval) and usable_for_current_delivery, and a corroboration block comparing any supplied expected_case_count, expected_packing_line and expected_supplier_site_code with the selected revision. Packing-line comparison normalizes trim, ASCII case and optional leading LINE or L prefix; site-code comparison normalizes trim and ASCII case. If no selected revision or no expected values are supplied, corroboration.result is not_evaluated. A refusal writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact quality-report reference attached to the receipt.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt or business date in YYYY-MM-DD format, interpreted in America/Chicago; it cannot be later than the current local date.",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional receipt case count for corroboration.",
+          "nullable": true,
+          "name": "expected_case_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt packing line; trim, ASCII case and an optional leading LINE or L prefix are normalized before comparison.",
+          "nullable": true,
+          "name": "expected_packing_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt-confirmed gate site code, compared after trim and ASCII uppercase with the report's printed site code.",
+          "nullable": true,
+          "name": "expected_supplier_site_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "QDR-2026-0618-HM-04",
+            "as_of_date": "2026-07-16",
+            "selection_rule": "The effective revision is the one whose interval [effective_date 00:00 America/Chicago, effective_to_date 00:00 America/Chicago) contains as_of_date; status and corroborating values never override date selection.",
+            "outcome": "resolved",
+            "selected_revision": {
+              "revision_number": 2,
+              "status": "effective",
+              "effective_date": "2026-06-25",
+              "effective_to_date": null,
+              "lot_code": "LOT-YYYY-YYY",
+              "production_date": "2026-06-24",
+              "best_before_date": "2026-07-22",
+              "packing_line": "3",
+              "case_allocation": 240,
+              "usable_for_current_delivery": true,
+              "audit_only_reason": null
+            },
+            "considered_revisions": [
+              {
+                "revision_number": 1,
+                "status": "superseded",
+                "effective_date": "2026-06-18",
+                "effective_to_date": "2026-06-25",
+                "lot_code": "LOT-XXXX-XXX",
+                "covers_as_of_date": false,
+                "excluded_reason": "superseded_before_as_of",
+                "usable_for_current_delivery": false
+              },
+              {
+                "revision_number": 2,
+                "status": "effective",
+                "effective_date": "2026-06-25",
+                "effective_to_date": null,
+                "lot_code": "LOT-YYYY-YYY",
+                "covers_as_of_date": true,
+                "excluded_reason": null,
+                "usable_for_current_delivery": true
+              }
+            ],
+            "corroboration": {
+              "result": "matched",
+              "expected_case_count": 240,
+              "expected_packing_line": "3",
+              "expected_supplier_site_code": "MW-D-2214",
+              "case_count_matches": true,
+              "packing_line_matches": true,
+              "supplier_site_matches": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "as_of_date_in_future",
+              "message": "as_of_date cannot be later than the current local date in America/Chicago.",
+              "field": "as_of_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_quality_reports",
+      "goal": "Recover a report reference when the attached reference is unreadable or mistyped, using an exact site code and a bounded prepared-date window and returning headers only so unrelated lot data is not disclosed.",
+      "behavior": "Read-only. Requires a non-blank exact supplier_site_code, trimmed and ASCII-uppercased; wildcard characters *, ? and % are refused. Requires from_date and to_date in YYYY-MM-DD format, inclusive; blank dates refuse search_scope_required, invalid dates refuse invalid_date, from_date later than to_date refuses invalid_date_range, and an inclusive span greater than 31 days refuses date_span_too_wide. The optional product_family must be one of cultured dairy, cheese, fluid milk, butter; any other value refuses invalid_product_family. Filters on exact supplier_site_code, report_prepared_date between the two dates inclusive, and product_family when supplied. Returns at most 25 report header rows ordered by report_prepared_date descending and document_reference ascending for ties: document_reference, title, product_description, supplier_legal_name_as_printed, supplier_site_code_as_printed, report_prepared_date, revision_count, current_effective_revision_number, current_effective_effective_date. It returns no lot codes and no revision contents. An empty result is a successful zero-row result, not an error and not a hint. truncated is true when more than 25 rows matched. A refusal writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact printed site code, for example MW-D-2214; trimmed and ASCII uppercased, no wildcard or blank value.",
+          "name": "supplier_site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower bound in YYYY-MM-DD for report_prepared_date.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound in YYYY-MM-DD for report_prepared_date.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact family filter: cultured dairy, cheese, fluid milk or butter.",
+          "enum": [
+            "cultured dairy",
+            "cheese",
+            "fluid milk",
+            "butter",
+            null
+          ],
+          "nullable": true,
+          "name": "product_family",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "document_reference": "QDR-2026-0709-HM-02",
+                "title": "Supplier Quality Report — Sour Cream 16 oz",
+                "product_description": "Sour cream 16 oz",
+                "supplier_legal_name_as_printed": "Highmoor Creamery",
+                "supplier_site_code_as_printed": "MW-D-2214",
+                "report_prepared_date": "2026-07-09",
+                "revision_count": 2,
+                "current_effective_revision_number": 2,
+                "current_effective_effective_date": "2026-07-11"
+              },
+              {
+                "document_reference": "QDR-2026-0618-HM-04",
+                "title": "Supplier Quality Report — Greek Yogurt Whole Milk 5.3 oz",
+                "product_description": "Greek yogurt whole milk 5.3 oz cup 12/case",
+                "supplier_legal_name_as_printed": "Highmoor Creamery",
+                "supplier_site_code_as_printed": "MW-D-2214",
+                "report_prepared_date": "2026-06-18",
+                "revision_count": 2,
+                "current_effective_revision_number": 2,
+                "current_effective_effective_date": "2026-06-25"
+              }
+            ],
+            "count": 2,
+            "limit": 25,
+            "truncated": false,
+            "filters": {
+              "supplier_site_code": "MW-D-2214",
+              "from_date": "2026-06-18",
+              "to_date": "2026-07-16",
+              "product_family": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "date_span_too_wide",
+              "message": "The prepared-date window must span no more than 31 days inclusive.",
+              "field": "to_date"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

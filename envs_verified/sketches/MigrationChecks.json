@@ -1,0 +1,1165 @@
+{
+  "name": "MigrationChecks",
+  "description": "Independent data-steward audit desk for Kestrel Freight's Manchester SQLite release lab. It holds CR-204's acceptance specification, imports MigrationDB's actual result and current source/target rows, derives eligible-key coverage itself, and issues immutable pass/fail/inconclusive audits with bounded missing keys and failure codes for the recovery lead. It never opens a database.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "AcceptanceSpecification",
+      "role": "Steward-owned acceptance rules for the change under trial.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at opening (CR-204 v1); read by get_acceptance_spec and consumed by run_audit and verify_coverage; never mutated.",
+      "fields": [
+        {
+          "name": "spec_id",
+          "type": "string",
+          "description": "Specification identity, equal to the governed change_id, e.g. CR-204."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change the rules apply to; the join key every import, audit and coverage check must match."
+        },
+        {
+          "name": "spec_version",
+          "type": "integer",
+          "description": "Rule-set version, 1 at opening."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short business wording of the change."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "description": "Revision a change must start from, 17."
+        },
+        {
+          "name": "target_revision",
+          "type": "integer",
+          "description": "Revision a committed change must reach for acceptance, 18."
+        },
+        {
+          "name": "target_table",
+          "type": "string",
+          "description": "Table required after a commit, dispatch_orders_v2."
+        },
+        {
+          "name": "required_columns",
+          "type": "array",
+          "description": "Ordered required columns of the target table."
+        },
+        {
+          "name": "eligible_statuses",
+          "type": "array",
+          "description": "Closed ordered subset of the shared status catalogue that must be covered: paid, open."
+        },
+        {
+          "name": "excluded_statuses",
+          "type": "array",
+          "description": "Closed ordered subset that must never reach the target: void, cancelled."
+        },
+        {
+          "name": "key_column",
+          "type": "string",
+          "description": "Coverage key column, order_id."
+        },
+        {
+          "name": "fk_child_column",
+          "type": "string",
+          "description": "Foreign-key child column on the target table, depot_id."
+        },
+        {
+          "name": "fk_parent_table",
+          "type": "string",
+          "description": "Foreign-key parent table, depots."
+        },
+        {
+          "name": "fk_parent_column",
+          "type": "string",
+          "description": "Foreign-key parent key column, depot_id."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Primary trial site, NTH; context only, never filters imported facts."
+        },
+        {
+          "name": "trial_window_start",
+          "type": "string",
+          "description": "ISO-8601 window start with offset, 2026-07-20T15:00:00+01:00; scheduling context, used by no verdict rule."
+        },
+        {
+          "name": "trial_window_end",
+          "type": "string",
+          "description": "ISO-8601 window end with offset, 2026-07-20T16:00:00+01:00."
+        },
+        {
+          "name": "required_checks",
+          "type": "array",
+          "description": "Closed ordered list of the six checks every audit reports."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp the specification was opened, 2026-07-20T14:00:00+00:00."
+        }
+      ]
+    },
+    {
+      "name": "ResultImport",
+      "role": "Verbatim copy of MigrationDB's actual result readback, the only evidence the desk may reason from.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_result; identical re-import is idempotent, a different digest for the same change allocates the next IMP-204-nn and sets superseded_by_import_id on earlier imports. Read via list_imports, audited by run_audit, re-derived by verify_coverage; never edited.",
+      "fields": [
+        {
+          "name": "import_id",
+          "type": "string",
+          "description": "Local identity per change, IMP-204-01, IMP-204-02, ..."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change the evidence belongs to, e.g. CR-204."
+        },
+        {
+          "name": "observed_revision",
+          "type": "integer",
+          "description": "Revision MigrationDB observed, 17 or 18."
+        },
+        {
+          "name": "schema_present",
+          "type": "boolean",
+          "description": "Whether the peer's fresh query found the target table."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "Reported source row count; cross-checked against imported source facts."
+        },
+        {
+          "name": "target_count",
+          "type": "integer",
+          "description": "Reported target row count; cross-checked against imported target facts when the schema is present."
+        },
+        {
+          "name": "missing_keys",
+          "type": "array",
+          "description": "Reported missing order IDs, stored as the bounded page delivered."
+        },
+        {
+          "name": "missing_next_offset",
+          "type": "integer",
+          "description": "Offset for the next reported page, or null when the report was complete."
+        },
+        {
+          "name": "missing_truncated",
+          "type": "boolean",
+          "description": "Whether the reported missing-key list was truncated; truncated is cross-checked by subset, complete by equality."
+        },
+        {
+          "name": "fk_violations",
+          "type": "integer",
+          "description": "Foreign-key violation count the peer derived; consumed unchanged."
+        },
+        {
+          "name": "evidence_digest",
+          "type": "string",
+          "description": "Opaque peer digest; stored and compared, never recomputed here."
+        },
+        {
+          "name": "operation_status",
+          "type": "string",
+          "description": "Peer outcome enum: committed or rolled_back."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "ISO-8601 import timestamp from current_time."
+        },
+        {
+          "name": "superseded_by_import_id",
+          "type": "string",
+          "description": "Newer import of the same change that replaced this one, or null while current."
+        }
+      ]
+    },
+    {
+      "name": "KeyFact",
+      "role": "Imported current source and target rows from which the desk derives eligible keys and coverage itself.",
+      "visibility": "direct",
+      "lifecycle": "Appended page by page by import_key_facts bound to a stored import; consumed by run_audit and verify_coverage; read back paged by get_import_facts; immutable once stored.",
+      "fields": [
+        {
+          "name": "import_id",
+          "type": "string",
+          "description": "Owning ResultImport, and through it the change/revision/digest binding."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "source (dispatch_orders) or target (dispatch_orders_v2)."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order key such as D-1002; unique within an import and side."
+        },
+        {
+          "name": "depot_id",
+          "type": "string",
+          "description": "Depot key such as NTH, SOU or the absent ZZZ."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Source rows only: paid, open, void or cancelled; drives eligibility and excluded-status detection. Null for target rows."
+        },
+        {
+          "name": "total_pence",
+          "type": "integer",
+          "description": "Source rows only: order total in integer GBP pence. Null for target rows."
+        },
+        {
+          "name": "page_offset",
+          "type": "integer",
+          "description": "Offset within the side's fact set at which this row was appended."
+        }
+      ]
+    },
+    {
+      "name": "FactPage",
+      "role": "Page bookkeeping that decides whether a fact set counts as complete and therefore whether a pass is possible.",
+      "visibility": "internal",
+      "lifecycle": "Created by import_key_facts for each accepted page; its truncated flag on the highest offset, or a reported count of zero with no page, completes the side. Surfaced only as derived source_facts_complete / target_facts_complete / coverage_complete booleans.",
+      "fields": [
+        {
+          "name": "import_id",
+          "type": "string",
+          "description": "The ResultImport whose fact set this page extends."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "source or target."
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Offset the page started at; pages must be contiguous from zero."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Rows carried by the page; sets the next required offset."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "Whether further rows follow; false marks the final page."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp of the page import from current_time."
+        }
+      ]
+    },
+    {
+      "name": "Audit",
+      "role": "Immutable acceptance decision on one imported result and the evidence record handed to MigrationRestore.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_audit as AUD-204-01, AUD-204-02, ...; immutable thereafter. Read by get_audit, which computes is_latest (most recently created audit of the change) and evidence_current (this audit's import is still the change's current import), and listed by list_audits.",
+      "fields": [
+        {
+          "name": "audit_id",
+          "type": "string",
+          "description": "AUD-204-01 for the first audit of CR-204, incrementing per change."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Change audited, CR-204."
+        },
+        {
+          "name": "import_id",
+          "type": "string",
+          "description": "ResultImport the verdict was derived from."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Closed enum pass, fail, inconclusive."
+        },
+        {
+          "name": "observed_revision",
+          "type": "integer",
+          "description": "Revision carried by the audited import, 17 or 18."
+        },
+        {
+          "name": "evidence_digest",
+          "type": "string",
+          "description": "Digest carried by the audited import, passed through for MigrationRestore's comparison."
+        },
+        {
+          "name": "eligible_count",
+          "type": "integer",
+          "description": "Imported source keys with status paid or open at audit time."
+        },
+        {
+          "name": "covered_count",
+          "type": "integer",
+          "description": "Eligible keys also present among imported target keys."
+        },
+        {
+          "name": "missing_keys",
+          "type": "array",
+          "description": "Snapshot of eligible keys absent from the target, sorted by order_id, bounded on read."
+        },
+        {
+          "name": "extra_target_keys",
+          "type": "array",
+          "description": "Snapshot of target keys that are not eligible source keys, sorted."
+        },
+        {
+          "name": "excluded_status_hits",
+          "type": "array",
+          "description": "Snapshot of target keys whose source row is void or cancelled, sorted."
+        },
+        {
+          "name": "target_count",
+          "type": "integer",
+          "description": "Target row count derived from imported target facts, or as reported when the schema is absent."
+        },
+        {
+          "name": "source_count",
+          "type": "integer",
+          "description": "Source row count derived from imported source facts."
+        },
+        {
+          "name": "fk_violations",
+          "type": "integer",
+          "description": "Foreign-key violation count carried by the audited import."
+        },
+        {
+          "name": "failure_codes",
+          "type": "array",
+          "description": "Closed catalogue in fixed order: SHORT_COPY, SCHEMA_MISSING, REVISION_MISMATCH, FK_VIOLATIONS, EXTRA_TARGET_ROWS, EXCLUDED_STATUS_COPIED, COUNT_MISMATCH, MIGRATION_ROLLED_BACK; STALE_EVIDENCE, EVIDENCE_INCOMPLETE; empty only for pass."
+        },
+        {
+          "name": "checks_run",
+          "type": "array",
+          "description": "One entry per required check with check name, outcome pass/fail/unknown and derived detail text."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 audit timestamp from current_time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_acceptance_spec",
+      "goal": "Reads CR-204's acceptance rules; its change_id feeds import_result, run_audit and verify_coverage.",
+      "behavior": "Pure read; refuses SPEC_NOT_FOUND or SPEC_VERSION_NOT_FOUND; returns rules only, never counts or digests.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change whose rules are wanted, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rule-set version; omit to read the latest version.",
+          "nullable": true,
+          "name": "spec_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spec_id": "CR-204",
+            "change_id": "CR-204",
+            "spec_version": 1,
+            "title": "dispatch order schema v2 and backfill",
+            "base_revision": 17,
+            "target_revision": 18,
+            "target_table": "dispatch_orders_v2",
+            "required_columns": [
+              "order_id",
+              "depot_id",
+              "customer_ref",
+              "dispatched_on",
+              "total_pence",
+              "status"
+            ],
+            "eligible_statuses": [
+              "paid",
+              "open"
+            ],
+            "excluded_statuses": [
+              "void",
+              "cancelled"
+            ],
+            "key_column": "order_id",
+            "fk_child_column": "depot_id",
+            "fk_parent_table": "depots",
+            "fk_parent_column": "depot_id",
+            "site_code": "NTH",
+            "trial_window_start": "2026-07-20T15:00:00+01:00",
+            "trial_window_end": "2026-07-20T16:00:00+01:00",
+            "required_checks": [
+              "target_schema_present",
+              "source_to_target_key_coverage",
+              "no_excluded_status_rows",
+              "no_extra_target_rows",
+              "foreign_key_clean",
+              "counts_consistent"
+            ],
+            "registered_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SPEC_NOT_FOUND",
+              "message": "No acceptance specification for change_id CH-999; known change IDs: CR-204.",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_audit",
+      "goal": "Reads one stored audit with a bounded missing-key page plus computed is_latest and evidence_current, the readback MigrationRestore uses.",
+      "behavior": "Pure read; AUDIT_NOT_FOUND for unknown IDs. missing_limit defaults to 2 (maximum 100) from missing_offset 0, reporting missing_key_count, missing_next_offset and missing_truncated; extra and excluded key lists are capped at 100 with truncation flags. Never alters the verdict.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audit to read, e.g. AUD-204-01.",
+          "name": "audit_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Missing-key page size, default 2, maximum 100.",
+          "nullable": true,
+          "name": "missing_limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offset into the stored missing-key snapshot, default 0.",
+          "nullable": true,
+          "name": "missing_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audit_id": "AUD-204-01",
+            "change_id": "CR-204",
+            "import_id": "IMP-204-01",
+            "verdict": "fail",
+            "observed_revision": 18,
+            "evidence_digest": "3f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f40",
+            "eligible_count": 6,
+            "covered_count": 3,
+            "missing_key_count": 3,
+            "missing_keys": [
+              "D-1002",
+              "D-1004"
+            ],
+            "missing_offset": 0,
+            "missing_limit": 2,
+            "missing_next_offset": 2,
+            "missing_truncated": true,
+            "extra_target_keys": [],
+            "extra_target_keys_truncated": false,
+            "excluded_status_hits": [],
+            "excluded_status_hits_truncated": false,
+            "source_count": 7,
+            "target_count": 3,
+            "fk_violations": 0,
+            "failure_codes": [
+              "SHORT_COPY",
+              "COUNT_MISMATCH"
+            ],
+            "checks_run": [
+              {
+                "check": "counts_consistent",
+                "outcome": "fail",
+                "detail": "target_count 3 differs from eligible_count 6"
+              }
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "is_latest": true,
+            "evidence_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AUDIT_NOT_FOUND",
+              "message": "No audit with audit_id AUD-204-09.",
+              "field": "audit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_import_facts",
+      "goal": "Bounded readback of the source or target rows stored for one import so the steward can inspect exactly what the audit was derived from.",
+      "behavior": "Pure read; requires an existing import_id (IMPORT_NOT_FOUND otherwise) and side source or target. Rows are ordered by order_id and paged by limit (default 20, maximum 200) with total_rows, next_offset, truncated and fact_set_complete; source rows include status and total_pence, target rows order_id and depot_id only; an out-of-range page returns an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Import whose facts are wanted, e.g. IMP-204-01.",
+          "name": "import_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "source or target.",
+          "enum": [
+            "source",
+            "target"
+          ],
+          "name": "side",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "import_id": "IMP-204-01",
+            "side": "source",
+            "rows": [
+              {
+                "order_id": "D-1002",
+                "depot_id": "NTH",
+                "status": "open",
+                "total_pence": 8800
+              },
+              {
+                "order_id": "D-1003",
+                "depot_id": "SOU",
+                "status": "paid",
+                "total_pence": 15600
+              }
+            ],
+            "offset": 0,
+            "limit": 20,
+            "total_rows": 7,
+            "next_offset": 2,
+            "truncated": true,
+            "fact_set_complete": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "side must be one of source, target.",
+              "field": "side"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_key_facts",
+      "goal": "Imports the peer's current source and target rows page by page so run_audit and verify_coverage derive coverage themselves.",
+      "behavior": "Requires a stored import_id; validates row types against the closed status set, contiguous offsets from zero, duplicate keys and the 200-row page cap; completes a side when a page reports truncated false or the import reports zero rows for that side and no page was stored. Exact replay is idempotent, other writes after completion are refused with FACT_SET_COMPLETE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Import the page belongs to, e.g. IMP-204-01.",
+          "name": "import_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "source (dispatch_orders) or target (dispatch_orders_v2).",
+          "enum": [
+            "source",
+            "target"
+          ],
+          "name": "side",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Source rows need order_id, depot_id, status (paid/open/void/cancelled) and total_pence in integer pence; target rows need order_id and depot_id. At most 200 rows per call and no repeated order_id.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "rows",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset; must equal the rows already stored for that import and side.",
+          "name": "offset",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when further rows follow; false completes that side's fact set.",
+          "name": "truncated",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "import_id": "IMP-204-01",
+            "side": "source",
+            "offset": 0,
+            "rows_in_page": 7,
+            "rows_stored": 7,
+            "next_offset": 7,
+            "fact_set_complete": true,
+            "created": true,
+            "received_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAGE_OFFSET_MISMATCH",
+              "message": "offset 3 does not continue the source fact set for IMP-204-01, which holds 7 rows.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_result",
+      "goal": "Copies MigrationDB's actual result readback into the desk so an audit is possible without database access; returns the import_id used by every later call.",
+      "behavior": "Validates change, revision in {17,18}, non-empty digest, non-negative counts, closed operation_status, and refuses a rolled_back result at revision 18 with INCONSISTENT_EVIDENCE. Identical tuples are idempotent; a different digest supersedes earlier imports of the change. Never sets a verdict.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change the evidence belongs to; must have a stored specification.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the peer observed, either base 17 or target 18.",
+          "name": "observed_revision",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the peer's fresh query found dispatch_orders_v2.",
+          "name": "schema_present",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Source row count the peer reported, non-negative.",
+          "name": "source_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Target row count the peer reported, non-negative, 0 when absent.",
+          "name": "target_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Order-ID strings the peer reported missing, as one bounded page.",
+          "items": {
+            "type": "string"
+          },
+          "name": "missing_keys",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether that reported missing-key list was truncated.",
+          "name": "missing_truncated",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Foreign-key violation count the peer derived, non-negative.",
+          "name": "fk_violations",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque peer digest identifying the readback; compared, never recomputed.",
+          "name": "evidence_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "committed or rolled_back.",
+          "enum": [
+            "committed",
+            "rolled_back"
+          ],
+          "name": "operation_status",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offset of the next reported page; omit or null when complete.",
+          "nullable": true,
+          "name": "missing_next_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "import_id": "IMP-204-01",
+            "change_id": "CR-204",
+            "observed_revision": 18,
+            "schema_present": true,
+            "source_count": 7,
+            "target_count": 3,
+            "missing_keys": [
+              "D-1002",
+              "D-1004"
+            ],
+            "missing_next_offset": 2,
+            "missing_truncated": true,
+            "fk_violations": 0,
+            "evidence_digest": "3f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f40",
+            "operation_status": "committed",
+            "imported_at": "2026-07-20T14:00:00+00:00",
+            "created": true,
+            "superseded_by_import_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INCONSISTENT_EVIDENCE",
+              "message": "operation_status rolled_back cannot be reported at observed_revision 18; a rollback leaves the base revision.",
+              "field": "observed_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audits",
+      "goal": "Bounded discovery of produced audits so the operator can find AUD-204-01 and see that a later audit did not overwrite it.",
+      "behavior": "Pure read; optional change_id and verdict (pass, fail, inconclusive) filters, newest first, limit default 10 (maximum 50) with next_offset and truncated, plus computed is_latest and evidence_current per row.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one change, e.g. CR-204; omit for all changes.",
+          "nullable": true,
+          "name": "change_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "pass, fail or inconclusive; omit for all verdicts.",
+          "nullable": true,
+          "name": "verdict",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 10, maximum 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Audits to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audits": [
+              {
+                "audit_id": "AUD-204-01",
+                "change_id": "CR-204",
+                "verdict": "fail",
+                "observed_revision": 18,
+                "evidence_digest": "3f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f40",
+                "failure_codes": [
+                  "SHORT_COPY",
+                  "COUNT_MISMATCH"
+                ],
+                "created_at": "2026-07-20T14:00:00+00:00",
+                "is_latest": true,
+                "evidence_current": true
+              }
+            ],
+            "limit": 10,
+            "offset": 0,
+            "total": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "verdict must be one of pass, fail, inconclusive.",
+              "field": "verdict"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_imports",
+      "goal": "Bounded discovery of stored result imports with current/superseded state and fact-set completeness, before auditing.",
+      "behavior": "Pure read; optional change_id filter, newest first, limit default 10 (maximum 50) with total, next_offset and truncated; each row reports is_current, superseded_by_import_id and the derived imported-row counts and completeness of each side.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one change, e.g. CR-204; omit for all changes.",
+          "nullable": true,
+          "name": "change_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 10, maximum 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Imports to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "imports": [
+              {
+                "import_id": "IMP-204-01",
+                "change_id": "CR-204",
+                "observed_revision": 18,
+                "schema_present": true,
+                "source_count": 7,
+                "target_count": 3,
+                "fk_violations": 0,
+                "evidence_digest": "3f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f40",
+                "operation_status": "committed",
+                "imported_at": "2026-07-20T14:00:00+00:00",
+                "is_current": true,
+                "superseded_by_import_id": null,
+                "source_rows_imported": 7,
+                "source_facts_complete": true,
+                "target_rows_imported": 3,
+                "target_facts_complete": true
+              }
+            ],
+            "limit": 10,
+            "offset": 0,
+            "total": 1,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 50.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_audit",
+      "goal": "Runs the independent acceptance audit on an import and stores AUD-204-nn for handoff to MigrationRestore.",
+      "behavior": "Refuses only unknown change or import. Derives eligible, covered, missing, extra and excluded key sets from imported facts; evidence problems yield a stored inconclusive audit (STALE_EVIDENCE, EVIDENCE_INCOMPLETE), a rollback yields fail MIGRATION_ROLLED_BACK, and a commit accumulates failures in catalogue order, passing only with an empty code list. Stores an immutable snapshot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change to audit, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Import to audit; omit to audit the change's current import.",
+          "nullable": true,
+          "name": "import_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audit_id": "AUD-204-01",
+            "change_id": "CR-204",
+            "import_id": "IMP-204-01",
+            "verdict": "fail",
+            "observed_revision": 18,
+            "evidence_digest": "3f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f403f9c1d8b7a6e5f40",
+            "eligible_count": 6,
+            "covered_count": 3,
+            "missing_keys": [
+              "D-1002",
+              "D-1004",
+              "D-1007"
+            ],
+            "missing_key_count": 3,
+            "missing_next_offset": 3,
+            "missing_truncated": false,
+            "extra_target_keys": [],
+            "extra_target_keys_truncated": false,
+            "excluded_status_hits": [],
+            "excluded_status_hits_truncated": false,
+            "source_count": 7,
+            "target_count": 3,
+            "fk_violations": 0,
+            "failure_codes": [
+              "SHORT_COPY",
+              "COUNT_MISMATCH"
+            ],
+            "checks_run": [
+              {
+                "check": "source_to_target_key_coverage",
+                "outcome": "fail",
+                "detail": "3 of 6 eligible keys covered"
+              }
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "IMPORT_NOT_FOUND",
+              "message": "Change CR-204 has no result import to audit; call import_result first.",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_coverage",
+      "goal": "Reproducible read-only recomputation of eligible-key coverage from imported facts, independent of any stored verdict or operation_status.",
+      "behavior": "Pure read; never writes. Requires change with a specification and an import (IMPORT_NOT_FOUND otherwise). Re-derives eligible, covered, missing, extra and excluded sets, compares them with the reported missing_keys (subset when truncated, equality when complete) and reported counts, lists disagreements in differences, sets coverage_complete, and returns a computation_digest over the spec, revision, evidence digest and sorted key sets; missing keys are paged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change being rechecked, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Import to recompute against; omit for the change's current import.",
+          "nullable": true,
+          "name": "import_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Missing-key page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "missing_limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offset into the derived missing-key list, default 0.",
+          "nullable": true,
+          "name": "missing_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_id": "CR-204",
+            "import_id": "IMP-204-01",
+            "observed_revision": 18,
+            "operation_status": "committed",
+            "eligible_count": 6,
+            "covered_count": 3,
+            "missing_key_count": 3,
+            "missing_keys": [
+              "D-1002",
+              "D-1004"
+            ],
+            "missing_offset": 0,
+            "missing_limit": 20,
+            "missing_next_offset": 2,
+            "missing_truncated": true,
+            "extra_target_keys": [],
+            "excluded_status_hits": [],
+            "source_count_derived": 7,
+            "source_count_reported": 7,
+            "target_count_derived": 3,
+            "target_count_reported": 3,
+            "fk_violations": 0,
+            "source_facts_complete": true,
+            "target_facts_complete": true,
+            "coverage_complete": false,
+            "differences": [
+              {
+                "field": "missing_keys",
+                "reported": [
+                  "D-1002",
+                  "D-1004"
+                ],
+                "derived": [
+                  "D-1002",
+                  "D-1004",
+                  "D-1007"
+                ]
+              }
+            ],
+            "computation_digest": "d41f0a7c6b9e2158d41f0a7c6b9e2158d41f0a7c6b9e2158d41f0a7c6b9e2158"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "IMPORT_NOT_FOUND",
+              "message": "Change CR-204 has no result import to recompute.",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

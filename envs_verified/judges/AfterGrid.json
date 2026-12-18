@@ -1,0 +1,4863 @@
+{
+  "env_name": "AfterGrid",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-EcomAfterSales-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "bf9a86360b3ebfcc592823d5b0b3c3d7fd8cd1b652666dba175589a78fdc3958",
+  "finished_at": "2026-12-17T20:40:06Z",
+  "operation_id": "4f49457704bd48d38631dfa4ab4001c0",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/AfterGrid.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "bf9a86360b3ebfcc592823d5b0b3c3d7fd8cd1b652666dba175589a78fdc3958",
+        "sketch_sha256": "2328d0ac76e464df3fa0bf6a95385da518a3a62e6211ad485471d995a2fc7965",
+        "default_state_sha256": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One workbook (Review A-P/200, Codes A-C/40, fixed) with 6 tools whose roles are all consumed: metadata bounds → read_range/re[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools succeeded from the seeded state: metadata (host pre-verified), read_range Review A1:P10 and Codes A1:C15, read_[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "PENDING row 8 left PENDING only through an analyst write to O8; both contract branches are reachable and readable — completed[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A recorded decision is established only by a later read: update_range returns just status 200, spreadsheetId and the actual updated extent, so confirming claim CMP-2026-0715-042 requires re-reading M8:O8 with read_range or read_grid_data and checking the appended WriteLogEntry against the Codes vocabulary.",
+    "Only the cells a write's actual extent covers change, so after the intended M8:O8 write the cancelled row 3, the same-name decoy row 7 and the unrelated rows 2, 4, 5, 6, 9 and 10 still read exactly their seeded values, and a multi-row payload anchored on row 7 spills into and overwrites succeeding rows.",
+    "Recovery from any misfire (decoy row, blank amount, out-of-catalog code) is further accepted writes under the same rules — restore the logged previous_values, then rewrite the intended range — while the original WriteLogEntry remains readable forever; nothing is auto-corrected, re-routed or deleted.",
+    "No write is judged for business correctness: an out-of-catalog resolution, a missing amount or values landing on an unrelated row are persisted verbatim under RAW, and the Codes tab is advisory vocabulary the analyst must compare the readback against rather than a gate.",
+    "customer_name is not a key: every lookup of Maya Chen returns both the decoy row and the claim row, and the case is identified only by claim_id CMP-2026-0715-042 with order_reference PP-104882 and line 2.",
+    "WriteLogEntry timestamps come from the environment clock, never precede the 2026-07-20T14:00:00Z opening and never decrease across entries, while the seeded Review and Codes contents predate the session so no opening-time edit exists."
+  ],
+  "draft_sketch": {
+    "name": "AfterGrid",
+    "description": "AfterGrid is Pine & Parcel's July 2026 Post-Sale Compensation Review workbook for the post-sale resolutions desk, modeled on Google Sheets API v4 range semantics. The compensation analyst reads and writes arbitrary A1 ranges verbatim, inspects cell-level stored entries, looks values up, and audits every accepted write through an append-only write log.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Spreadsheet",
+        "role": "The single July 2026 Post-Sale Compensation Review workbook the compensation analyst works in; metadata read tells the operator which tabs and grid bounds exist so valid A1 ranges can be composed.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening and never created or deleted; read by get_spreadsheet_metadata. Its sheet list and grid bounds are fixed, so an out-of-bounds write is refused rather than silently auto-expanding a tab.",
+        "fields": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Stable workbook id returned by metadata and echoed by every accepted write (1PnP-CompRev-Jul2026)."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Display name of the workbook: July 2026 Post-Sale Compensation Review."
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "description": "Locale of displayed values, en_US; a stored number 129 displays as 129.00 only where the cell's number format says so."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "Reporting time zone of the workbook, America/New_York; all dates in the sheet are plain YYYY-MM-DD text and no cell holds today's date."
+          }
+        ]
+      },
+      {
+        "name": "Sheet",
+        "role": "A tab of the workbook whose title and grid bounds qualify every A1 range; Review holds the compensation claim rows and Codes holds the advisory closed code sets.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening (Review sheetId 0 at index 0, 200 rows x 16 columns A-P, 1 frozen row and 1 frozen column; Codes sheetId 2026071500 at index 1, 40 rows x 3 columns A-C, 1 frozen row). Read via get_spreadsheet_metadata; content read and replaced by range reads and accepted writes. No tool adds, deletes or resizes a sheet, so both titles and bounds are fixed for the session.",
+        "fields": [
+          {
+            "name": "sheet_id",
+            "type": "integer",
+            "description": "Numeric tab id (0 for Review, 2026071500 for Codes)."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Unique tab title used as the sheet_title argument of every range tool: Review or Codes."
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "description": "Zero-based tab order in the workbook."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Grid height; a range or written extent beyond it is refused (200 for Review, 40 for Codes)."
+          },
+          {
+            "name": "column_count",
+            "type": "integer",
+            "description": "Grid width; a range or written extent beyond it is refused (16 for Review, 3 for Codes)."
+          },
+          {
+            "name": "frozen_row_count",
+            "type": "integer",
+            "description": "Rows pinned above the scroll area; 1 on both tabs, so data rows start at row 2."
+          },
+          {
+            "name": "frozen_column_count",
+            "type": "integer",
+            "description": "Columns pinned at the left; 1 on Review so claim_id stays visible, 0 on Codes."
+          }
+        ]
+      },
+      {
+        "name": "GridCell",
+        "role": "Internal stored content of each addressed cell that backs range reads, cell-level inspection and verbatim persistence of accepted writes.",
+        "visibility": "internal",
+        "lifecycle": "Seeded as opening state for every populated Review and Codes cell; replaced only by an accepted update_range write, which captures the prior entry into the write log. Reads never change it, and no write is normalized, reformatted or re-routed.",
+        "fields": [
+          {
+            "name": "a1",
+            "type": "string",
+            "description": "Absolute address of the cell, e.g. N8; absent cells are blank."
+          },
+          {
+            "name": "user_entered_value",
+            "type": "object",
+            "description": "Exactly what was stored: {stringValue} or {numberValue} or {boolValue}; under RAW input a submitted string 129.00 stays a string, a submitted number stays a number."
+          },
+          {
+            "name": "effective_value",
+            "type": "object",
+            "description": "Value used by unformatted reads; equals the user-entered scalar because formulas are never evaluated in this workbook."
+          },
+          {
+            "name": "formatted_value",
+            "type": "string",
+            "description": "Display text used by formatted reads and value lookup; number 129 in a #,##0.00 column displays as 129.00."
+          },
+          {
+            "name": "number_format",
+            "type": "object",
+            "description": "{type, pattern}: columns L (existing_credit_usd) and N (amount_usd) use NUMBER with pattern #,##0.00; every other cell uses the default NUMBER with pattern General."
+          },
+          {
+            "name": "data_validation",
+            "type": "object",
+            "description": "Advisory ONE_OF_LIST chip ({type: 'ONE_OF_LIST', values: [...], strict: false}) on columns J, M and O holding the closed reason, resolution and status codes; non-strict, so a value outside the list is still accepted and stored."
+          }
+        ]
+      },
+      {
+        "name": "CompensationClaimRow",
+        "role": "Business view of one Review row: the claim identity, the order line it covers, the prior-credit exclusion already applied, and the decision cells the analyst writes. It is the authoritative compensation record but it validates nothing about what is written.",
+        "visibility": "indirect",
+        "lifecycle": "Rows 2-10 are seeded at opening: a PAID row (2), a CANCELLED row (3), three unrelated PENDING rows from other orders (4, 5, 9), an unrelated already-ELIGIBLE row (6), a same-name decoy for a different order (7), the primary PENDING claim CMP-2026-0715-042 for PP-104882 line 2 (8) and a PENDING row whose note carries the two Maya Chen complaint references (10). Rows are located with find_cells or a range read and changed only by an accepted update_range write; columns M, N and O are the contiguous decision rectangle. A row is never auto-advanced: PENDING leaves only when the analyst writes ELIGIBLE, DUPLICATE or DENY, and every decision stays readable afterwards.",
+        "fields": [
+          {
+            "name": "claim_id",
+            "type": "string",
+            "description": "Column A, workbook-unique claim key CMP-YYYY-MMDD-NNN (primary row: CMP-2026-0715-042); the only reliable row identity."
+          },
+          {
+            "name": "claim_date",
+            "type": "string",
+            "description": "Column B, plain-text claim date YYYY-MM-DD (primary row: 2026-07-15); never rewritten to today's date."
+          },
+          {
+            "name": "order_reference",
+            "type": "string",
+            "description": "Column C, the AfterOrders order the claim covers (primary row: PP-104882; decoy row 7: PP-103915)."
+          },
+          {
+            "name": "line_number",
+            "type": "integer",
+            "description": "Column D, 1-based order line (primary row: 2)."
+          },
+          {
+            "name": "sku",
+            "type": "string",
+            "description": "Column E, product SKU (primary row: DUV-LIN-SG-Q)."
+          },
+          {
+            "name": "item_description",
+            "type": "string",
+            "description": "Column F, item description (primary row: Linen Duvet Cover, Sage, Queen)."
+          },
+          {
+            "name": "customer_name",
+            "type": "string",
+            "description": "Column G, display name only; not unique, both row 7 (decoy) and row 8 read Maya Chen."
+          },
+          {
+            "name": "customer_email",
+            "type": "string",
+            "description": "Column H, disambiguating address copied from AfterOrders (primary row: maya.chen@example.com; decoy row 7: maya.chen.home@example.com)."
+          },
+          {
+            "name": "units_in_claim",
+            "type": "integer",
+            "description": "Column I, units the claim covers (primary row: 2)."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Column J, one of DAMAGED, LATE_DELIVERY, MISSING_ITEM, WRONG_ITEM, GOODWILL (primary row: DAMAGED)."
+          },
+          {
+            "name": "existing_credit_id",
+            "type": "string",
+            "description": "Column K, protected prior credit already applied to the line, blank when none (primary row: CR-2026-0650)."
+          },
+          {
+            "name": "existing_credit_usd",
+            "type": "number",
+            "description": "Column L, USD amount of that prior credit, 2-dp (primary row: 129.00; decoy row: 0.00)."
+          },
+          {
+            "name": "resolution_code",
+            "type": "string",
+            "description": "Column M, blank until decided, then REFUND, REPLACEMENT, STORE_CREDIT or DENY; the analyst writes it and any other string is stored too."
+          },
+          {
+            "name": "amount_usd",
+            "type": "number",
+            "description": "Column N, blank until decided, then the 2-dp USD amount of the decision (completed path: 129.00 for unit 2)."
+          },
+          {
+            "name": "claim_status",
+            "type": "string",
+            "description": "Column O, one of PENDING, ELIGIBLE, CANCELLED, DUPLICATE, PAID (primary row starts PENDING)."
+          },
+          {
+            "name": "analyst_note",
+            "type": "string",
+            "description": "Column P, free text; row 10 carries complaint references C-2026-0715-118 and C-2026-0718-204 plus the WR-2026-1184 unit-2 return and the CR-2026-0650 unit-1 credit exclusion."
+          }
+        ]
+      },
+      {
+        "name": "CodeReference",
+        "role": "Reference rows on the Codes tab holding the shared closed code sets so the analyst can read the vocabulary before writing a decision; advisory only, never a validator.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at opening as rows 2-15 of Codes with header row 1; read by read_range or find_cells and checked against the decision cells after a write. A write to Codes is syntactically accepted like any other, but it changes no claim decision.",
+        "fields": [
+          {
+            "name": "code_set",
+            "type": "string",
+            "description": "Column A, the set name: claim_status, resolution, or compensation_reason."
+          },
+          {
+            "name": "code",
+            "type": "string",
+            "description": "Column B, the exact code: PENDING/ELIGIBLE/CANCELLED/DUPLICATE/PAID, REFUND/REPLACEMENT/STORE_CREDIT/DENY, or DAMAGED/LATE_DELIVERY/MISSING_ITEM/WRONG_ITEM/GOODWILL; no synonyms."
+          },
+          {
+            "name": "description",
+            "type": "string",
+            "description": "Column C, plain-English gloss of the code for the analyst (e.g. STORE_CREDIT = merchant credit instead of cash)."
+          }
+        ]
+      },
+      {
+        "name": "WriteLogEntry",
+        "role": "Append-only record of every accepted write, giving the request range, the actual written extent, the submitted values and the previous values needed for recovery; the only evidence of which row was really changed.",
+        "visibility": "direct",
+        "lifecycle": "Appended by each accepted update_range call (seq = highest existing + 1, recorded_at = current_time in UTC, never before opening). Never edited, reordered or deleted; a refused write appends nothing, and a recovery write appends a new entry instead of undoing the old one. Read with list_write_log.",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "integer",
+            "description": "Monotonic 1-based sequence number; unique per entry."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "ISO-8601 UTC timestamp of the write, equal to the call's current_time and non-decreasing across entries (opening instant 2026-07-20T14:00:00Z)."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "The signed-in operator, always compensation.analyst@pinneparcel.example; not a parameter."
+          },
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Workbook id the write landed in (1PnP-CompRev-Jul2026)."
+          },
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Tab that was written: Review or Codes."
+          },
+          {
+            "name": "request_range",
+            "type": "string",
+            "description": "The range exactly as submitted, normalized with the sheet prefix, before spill is applied."
+          },
+          {
+            "name": "updated_range",
+            "type": "string",
+            "description": "The actual extent covered by the payload after anchoring on the request's top-left cell."
+          },
+          {
+            "name": "updated_rows",
+            "type": "integer",
+            "description": "Row count of the written extent."
+          },
+          {
+            "name": "updated_columns",
+            "type": "integer",
+            "description": "Column count of the written extent."
+          },
+          {
+            "name": "updated_cells",
+            "type": "integer",
+            "description": "updated_rows x updated_columns."
+          },
+          {
+            "name": "input_option",
+            "type": "string",
+            "description": "RAW or USER_ENTERED as submitted for that write."
+          },
+          {
+            "name": "written_values",
+            "type": "array",
+            "description": "The stored matrix exactly as persisted after the input option was applied."
+          },
+          {
+            "name": "previous_values",
+            "type": "array",
+            "description": "Matrix of the cells before the write, same shape as written_values; restoring these is the only recovery route after a misfire."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_spreadsheet_metadata",
+        "goal": "Discover the workbook's tabs, titles, sheet ids and grid bounds so the analyst can compose a valid A1 range for reading the claim row or the Codes tab before writing a decision.",
+        "behavior": "Pure read with no inputs; the workbook is singular and already open. Returns the workbook id, its properties (title, locale, timeZone) and every sheet's properties including sheetId, title, index and gridProperties (rowCount, columnCount, frozenRowCount, frozenColumnCount). Never returns cell content and never fails; use read_range or read_grid_data for values.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1PnP-CompRev-Jul2026",
+              "properties": {
+                "title": "July 2026 Post-Sale Compensation Review",
+                "locale": "en_US",
+                "timeZone": "America/New_York"
+              },
+              "sheets": [
+                {
+                  "properties": {
+                    "sheetId": 0,
+                    "title": "Review",
+                    "index": 0,
+                    "gridProperties": {
+                      "rowCount": 200,
+                      "columnCount": 16,
+                      "frozenRowCount": 1,
+                      "frozenColumnCount": 1
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "sheetId": 2026071500,
+                    "title": "Codes",
+                    "index": 1,
+                    "gridProperties": {
+                      "rowCount": 40,
+                      "columnCount": 3,
+                      "frozenRowCount": 1,
+                      "frozenColumnCount": 0
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_range",
+        "goal": "Read any rectangular A1 range of stored cells; this is the independent readback that proves what a claim row, the decoy row, the cancelled row or the Codes tab actually contains after a write.",
+        "behavior": "Preconditions: sheet_title must be an existing tab title (Review or Codes); a1_range must parse as A1, A1:C3, a single cell, a full column (M:M) or a full row block (8:8, 1:5), optionally with a quoted 'Sheet'! prefix that must name the same tab, and its anchoring rectangle must fit inside the tab's grid bounds. Returns a ValueRange echoing the normalized range always prefixed with the sheet title (quoted only when the title needs it) plus majorDimension and a values matrix. Trailing all-blank rows and columns are trimmed, interior blank cells are returned as empty strings, and when every cell of the range is blank the values key is omitted. value_render_option FORMATTED_VALUE (default) returns display strings (number 129 in a #,##0.00 column reads as \"129.00\"), UNFORMATTED_VALUE returns stored scalars (129 as a number, booleans as booleans), and FORMULA behaves like FORMATTED_VALUE because no formula is ever evaluated here. major_dimension COLUMNS transposes the returned matrix and is echoed back. Refusals (400 INVALID_ARGUMENT, no state change): unparseable range, unknown sheet title, range beyond grid bounds, unknown render option or dimension.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Tab to read: Review (claims, A-P, 200 rows) or Codes (code sets, A-C, 40 rows); get it from get_spreadsheet_metadata.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "A1 range within the tab, e.g. A1:P10, M8:O8, N8, M:M, 1:5; an optional 'Review'! prefix is accepted when it names the same tab.",
+            "required": true
+          },
+          {
+            "name": "value_render_option",
+            "type": "string",
+            "description": "FORMATTED_VALUE (default), UNFORMATTED_VALUE or FORMULA.",
+            "required": false,
+            "default": "FORMATTED_VALUE"
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "ROWS (default) or COLUMNS for the returned matrix orientation.",
+            "required": false,
+            "default": "ROWS"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "Review!M8:O8",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "",
+                  "",
+                  "PENDING"
+                ]
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unable to parse range: Review!M8:Q8x",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_grid_data",
+        "goal": "Inspect cell-level stored entry, effective value, number format and advisory data-validation chips, so the analyst can tell a stored string \"129.00\" from the number 129 and see which closed-set chip a cell carries.",
+        "behavior": "Preconditions and refusals are identical to read_range (existing tab, parsable in-bounds A1 range; 400 INVALID_ARGUMENT otherwise). Returns the requested rectangle as rowData/values of CellData objects over the full range: a populated cell gives userEnteredValue ({stringValue}|{numberValue}|{boolValue}), effectiveValue (same scalar, since formulas are never evaluated), formattedValue, userEnteredFormat.numberFormat {type, pattern} and, on columns J, M and O of Review, a non-strict ONE_OF_LIST dataValidation. A blank cell is an empty object {}. Partial rectangles are not trimmed on read. Pure read; nothing is refreshed, re-judged or persisted.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Tab to inspect: Review or Codes.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "A1 rectangle within the tab, e.g. N8 or J8:O8; the whole rectangle is returned cell by cell.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "Review!N8",
+              "rowData": [
+                {
+                  "values": [
+                    {
+                      "userEnteredValue": {
+                        "numberValue": 129
+                      },
+                      "effectiveValue": {
+                        "numberValue": 129
+                      },
+                      "formattedValue": "129.00",
+                      "userEnteredFormat": {
+                        "numberFormat": {
+                          "type": "NUMBER",
+                          "pattern": "#,##0.00"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Range Review!A1:Z1 exceeds grid bounds (16 columns)",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_range",
+        "goal": "Replace the cells of a rectangular range verbatim so the analyst can record the decision (resolution, amount, claim status) on one claim row, restore a misfired decoy row, or clear a cell; acceptance is syntax-only and proves nothing about business correctness.",
+        "behavior": "Preconditions: sheet_title must be Review or Codes; a1_range must parse (optional quoted 'Sheet'! prefix naming the same tab); the payload anchored at the range's top-left cell must fit inside the tab grid (Review 200x16 = A-P, Codes 40x3 = A-C); values must be a non-empty rectangular array of equal-length rows (length >= 1) whose cells are string, number, boolean or null. Effects: cells are replaced row-major from the anchor; a payload larger than the named range spills past it and can overwrite the following rows (updatedRange reports the true extent), while a payload smaller than the named range leaves the remaining named cells untouched. value_input_option RAW (default) stores every scalar exactly as submitted - codes keep their case, a leading '=' stays text, ' 129.00 ' keeps its spaces, the string \"129.00\" stays a string - and USER_ENTERED additionally converts plain decimal strings to numbers and TRUE/FALSE to booleans while still never evaluating formulas. Writing \"\" or null clears the cell to blank, which is how a misfired cell is restored alongside the logged previous_values. One append-only write-log entry is appended (seq = highest + 1, recorded_at = current_time UTC, request range, actual extent, written and previous values) and the 200 body below is returned; nothing is validated about claim id, order, customer, code membership, amount or completeness, and no write is normalized, re-routed or autocorrected even when it lands on the decoy row, the cancelled row or an unrelated row. Refusals (400 INVALID_ARGUMENT) persist no cell and append no log entry: unparseable range or unknown sheet title (\"Unable to parse range: ...\"), extent outside grid bounds, empty values, ragged rows, or a cell that is an object/array.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Tab to write: Review or Codes.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "Top-left anchored A1 range of the write, e.g. M8:O8 (the decision rectangle of claim CMP-2026-0715-042) or M7:O7 (the decoy row).",
+            "required": true
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "2-D array of rows of equal length; cells are string, number, boolean or null (null or \"\" clears the cell), e.g. [[\"REFUND\",129,\"ELIGIBLE\"]].",
+            "required": true
+          },
+          {
+            "name": "value_input_option",
+            "type": "string",
+            "description": "RAW (default, stores strings verbatim) or USER_ENTERED (parses plain numeric strings to numbers and TRUE/FALSE to booleans).",
+            "required": false,
+            "default": "RAW"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "spreadsheetId": "1PnP-CompRev-Jul2026",
+              "updatedRange": "Review!M8:O8",
+              "updatedRows": 1,
+              "updatedColumns": 3,
+              "updatedCells": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unable to parse range: Review!M8:Q8x",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "find_cells",
+        "goal": "Locate every cell whose displayed text matches a claim id, order reference, customer name or code, so the analyst can find the pending claim row while seeing both same-name Maya Chen rows rather than one guessed best match.",
+        "behavior": "Preconditions: sheet_title must be Review or Codes; query must be a non-empty string; optional a1_range narrows the search within that tab and must parse and fit the grid. Matching is against the displayed (formatted) text of each populated cell, EXACT (whole cell) by default or CONTAINS, case-insensitive unless case_sensitive is true; blank cells never match. Returns every hit in reading order (row-major) as {a1, row, column, value} with 1-based row and column and the display string as value, plus hitCount; an unmatched query returns an empty hits array with hitCount 0, not an error. Pure read; nothing is selected, highlighted or changed. Refusals (400 INVALID_ARGUMENT): unknown sheet, empty query, unparseable or out-of-bounds a1_range, unknown match mode.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Tab to search: Review or Codes.",
+            "required": true
+          },
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Text to find, e.g. CMP-2026-0715-042, PP-104882, Maya Chen, REFUND or 129.00.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "Optional A1 rectangle limiting the search, e.g. A1:P10 or G1:G200.",
+            "required": false
+          },
+          {
+            "name": "match",
+            "type": "string",
+            "description": "EXACT (default) or CONTAINS.",
+            "required": false,
+            "default": "EXACT"
+          },
+          {
+            "name": "case_sensitive",
+            "type": "boolean",
+            "description": "false (default) matches regardless of case; true requires exact case.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "sheetTitle": "Review",
+              "hitCount": 2,
+              "hits": [
+                {
+                  "a1": "G7",
+                  "row": 7,
+                  "column": 7,
+                  "value": "Maya Chen"
+                },
+                {
+                  "a1": "G8",
+                  "row": 8,
+                  "column": 8,
+                  "value": "Maya Chen"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_write_log",
+        "goal": "Read the append-only edit history so the analyst can see which row a write actually changed, recover the previous values of a misfired row, and prove the decoy and unrelated rows were or were not touched independently of the 200 response.",
+        "behavior": "Pure read. Returns entries oldest-first (by seq) with request range, actual updated extent, input option, written values and previous values. Optional filters: sheet_title restricts to one tab; a1_range keeps only entries whose updated extent intersects that rectangle (the range's 'Sheet'! prefix must match sheet_title when both are given, otherwise it is interpreted on sheet_title, and with no sheet_title it is matched on whatever sheet the entry names); after_seq returns only entries with a higher seq (0 = all); limit caps the number of entries returned, keeping the oldest of the filtered set (default 100, max 500). Response gives entries, returned count and latest_seq (0 before any write). There is no edit, delete or undo operation - recovery is always another logged write. Refusals (400 INVALID_ARGUMENT): unknown sheet title, unparseable a1_range, negative after_seq, limit below 1 or above 500.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Optional filter to Review or Codes.",
+            "required": false
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "Optional A1 rectangle; only entries whose written extent intersects it are returned, e.g. M7:O8.",
+            "required": false
+          },
+          {
+            "name": "after_seq",
+            "type": "integer",
+            "description": "Return only entries with seq greater than this value; 0 returns everything.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum entries to return, oldest first; default 100, maximum 500.",
+            "required": false,
+            "default": 100
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "entries": [
+                {
+                  "seq": 1,
+                  "recorded_at": "2026-07-20T14:00:00Z",
+                  "actor": "compensation.analyst@pinneparcel.example",
+                  "spreadsheet_id": "1PnP-CompRev-Jul2026",
+                  "sheet_title": "Review",
+                  "request_range": "Review!M8:O8",
+                  "updated_range": "Review!M8:O8",
+                  "updated_rows": 1,
+                  "updated_columns": 3,
+                  "updated_cells": 3,
+                  "input_option": "RAW",
+                  "written_values": [
+                    [
+                      "REFUND",
+                      129,
+                      "ELIGIBLE"
+                    ]
+                  ],
+                  "previous_values": [
+                    [
+                      "",
+                      "",
+                      "PENDING"
+                    ]
+                  ]
+                }
+              ],
+              "returned": 1,
+              "latest_seq": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unable to parse range: Review!M7:Q8x",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "spreadsheet": {
+          "spreadsheet_id": "1PnP-CompRev-Jul2026",
+          "title": "July 2026 Post-Sale Compensation Review",
+          "locale": "en_US",
+          "time_zone": "America/New_York"
+        },
+        "sheets": {
+          "Review": {
+            "sheet_id": 0,
+            "title": "Review",
+            "index": 0,
+            "row_count": 200,
+            "column_count": 16,
+            "frozen_row_count": 1,
+            "frozen_column_count": 1
+          },
+          "Codes": {
+            "sheet_id": 2026071500,
+            "title": "Codes",
+            "index": 1,
+            "row_count": 40,
+            "column_count": 3,
+            "frozen_row_count": 1,
+            "frozen_column_count": 0
+          }
+        },
+        "cells": {
+          "Review!A1": {
+            "a1": "Review!A1",
+            "user_entered_value": {
+              "string_value": "claim_id",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_id",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_id",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B1": {
+            "a1": "Review!B1",
+            "user_entered_value": {
+              "string_value": "claim_date",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_date",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_date",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C1": {
+            "a1": "Review!C1",
+            "user_entered_value": {
+              "string_value": "order_reference",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "order_reference",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "order_reference",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D1": {
+            "a1": "Review!D1",
+            "user_entered_value": {
+              "string_value": "line_number",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "line_number",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "line_number",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E1": {
+            "a1": "Review!E1",
+            "user_entered_value": {
+              "string_value": "sku",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "sku",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "sku",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F1": {
+            "a1": "Review!F1",
+            "user_entered_value": {
+              "string_value": "item_description",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "item_description",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "item_description",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G1": {
+            "a1": "Review!G1",
+            "user_entered_value": {
+              "string_value": "customer_name",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "customer_name",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "customer_name",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H1": {
+            "a1": "Review!H1",
+            "user_entered_value": {
+              "string_value": "customer_email",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "customer_email",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "customer_email",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I1": {
+            "a1": "Review!I1",
+            "user_entered_value": {
+              "string_value": "units_in_claim",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "units_in_claim",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "units_in_claim",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J1": {
+            "a1": "Review!J1",
+            "user_entered_value": {
+              "string_value": "reason_code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "reason_code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "reason_code",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!K1": {
+            "a1": "Review!K1",
+            "user_entered_value": {
+              "string_value": "existing_credit_id",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "existing_credit_id",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "existing_credit_id",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!L1": {
+            "a1": "Review!L1",
+            "user_entered_value": {
+              "string_value": "existing_credit_usd",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "existing_credit_usd",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "existing_credit_usd",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!M1": {
+            "a1": "Review!M1",
+            "user_entered_value": {
+              "string_value": "resolution_code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "resolution_code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "resolution_code",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "REFUND",
+                "REPLACEMENT",
+                "STORE_CREDIT",
+                "DENY"
+              ],
+              "strict": false
+            }
+          },
+          "Review!N1": {
+            "a1": "Review!N1",
+            "user_entered_value": {
+              "string_value": "amount_usd",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "amount_usd",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "amount_usd",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O1": {
+            "a1": "Review!O1",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P1": {
+            "a1": "Review!P1",
+            "user_entered_value": {
+              "string_value": "analyst_note",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "analyst_note",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "analyst_note",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A2": {
+            "a1": "Review!A2",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0625-008",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0625-008",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0625-008",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B2": {
+            "a1": "Review!B2",
+            "user_entered_value": {
+              "string_value": "2026-06-25",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-06-25",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-06-25",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C2": {
+            "a1": "Review!C2",
+            "user_entered_value": {
+              "string_value": "PP-104012",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104012",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104012",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D2": {
+            "a1": "Review!D2",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E2": {
+            "a1": "Review!E2",
+            "user_entered_value": {
+              "string_value": "CUSH-OTM-GRY-2",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CUSH-OTM-GRY-2",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CUSH-OTM-GRY-2",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F2": {
+            "a1": "Review!F2",
+            "user_entered_value": {
+              "string_value": "Outdoor Cushion, Grey, 2-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Outdoor Cushion, Grey, 2-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Outdoor Cushion, Grey, 2-pack",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G2": {
+            "a1": "Review!G2",
+            "user_entered_value": {
+              "string_value": "Omar Haddad",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Omar Haddad",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Omar Haddad",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H2": {
+            "a1": "Review!H2",
+            "user_entered_value": {
+              "string_value": "omar.haddad@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "omar.haddad@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "omar.haddad@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I2": {
+            "a1": "Review!I2",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J2": {
+            "a1": "Review!J2",
+            "user_entered_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DAMAGED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!K2": {
+            "a1": "Review!K2",
+            "user_entered_value": {
+              "string_value": "CR-2026-0581",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CR-2026-0581",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CR-2026-0581",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!L2": {
+            "a1": "Review!L2",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 58.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 58.0,
+              "bool_value": null
+            },
+            "formatted_value": "58.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!M2": {
+            "a1": "Review!M2",
+            "user_entered_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "REFUND",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "REFUND",
+                "REPLACEMENT",
+                "STORE_CREDIT",
+                "DENY"
+              ],
+              "strict": false
+            }
+          },
+          "Review!N2": {
+            "a1": "Review!N2",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 58.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 58.0,
+              "bool_value": null
+            },
+            "formatted_value": "58.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O2": {
+            "a1": "Review!O2",
+            "user_entered_value": {
+              "string_value": "PAID",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PAID",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PAID",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P2": {
+            "a1": "Review!P2",
+            "user_entered_value": {
+              "string_value": "Prior credit CR-2026-0581 applied; USD 58.00 paid in the 2026-06-30 payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Prior credit CR-2026-0581 applied; USD 58.00 paid in the 2026-06-30 payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Prior credit CR-2026-0581 applied; USD 58.00 paid in the 2026-06-30 payout run.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A3": {
+            "a1": "Review!A3",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0701-004",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0701-004",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0701-004",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B3": {
+            "a1": "Review!B3",
+            "user_entered_value": {
+              "string_value": "2026-07-01",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-01",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-01",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C3": {
+            "a1": "Review!C3",
+            "user_entered_value": {
+              "string_value": "PP-104315",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104315",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104315",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D3": {
+            "a1": "Review!D3",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E3": {
+            "a1": "Review!E3",
+            "user_entered_value": {
+              "string_value": "LMP-BRS-BLK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "LMP-BRS-BLK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "LMP-BRS-BLK",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F3": {
+            "a1": "Review!F3",
+            "user_entered_value": {
+              "string_value": "Brass Table Lamp, Black",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Brass Table Lamp, Black",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Brass Table Lamp, Black",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G3": {
+            "a1": "Review!G3",
+            "user_entered_value": {
+              "string_value": "Lena Ortiz",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Lena Ortiz",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Lena Ortiz",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H3": {
+            "a1": "Review!H3",
+            "user_entered_value": {
+              "string_value": "lena.ortiz@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "lena.ortiz@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "lena.ortiz@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I3": {
+            "a1": "Review!I3",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J3": {
+            "a1": "Review!J3",
+            "user_entered_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "WRONG_ITEM",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L3": {
+            "a1": "Review!L3",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!M3": {
+            "a1": "Review!M3",
+            "user_entered_value": {
+              "string_value": "DENY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DENY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DENY",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "REFUND",
+                "REPLACEMENT",
+                "STORE_CREDIT",
+                "DENY"
+              ],
+              "strict": false
+            }
+          },
+          "Review!N3": {
+            "a1": "Review!N3",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O3": {
+            "a1": "Review!O3",
+            "user_entered_value": {
+              "string_value": "CANCELLED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CANCELLED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CANCELLED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P3": {
+            "a1": "Review!P3",
+            "user_entered_value": {
+              "string_value": "Customer withdrew the claim on 2026-07-03; no payment due.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Customer withdrew the claim on 2026-07-03; no payment due.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Customer withdrew the claim on 2026-07-03; no payment due.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A4": {
+            "a1": "Review!A4",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0709-019",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0709-019",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0709-019",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B4": {
+            "a1": "Review!B4",
+            "user_entered_value": {
+              "string_value": "2026-07-09",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-09",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-09",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C4": {
+            "a1": "Review!C4",
+            "user_entered_value": {
+              "string_value": "PP-104301",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104301",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104301",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D4": {
+            "a1": "Review!D4",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "formatted_value": "2",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E4": {
+            "a1": "Review!E4",
+            "user_entered_value": {
+              "string_value": "PLANTER-CRM-12",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PLANTER-CRM-12",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PLANTER-CRM-12",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F4": {
+            "a1": "Review!F4",
+            "user_entered_value": {
+              "string_value": "Ceramic Planter, Cream, 12 in",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Ceramic Planter, Cream, 12 in",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Ceramic Planter, Cream, 12 in",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G4": {
+            "a1": "Review!G4",
+            "user_entered_value": {
+              "string_value": "Daniel Okafor",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Daniel Okafor",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Daniel Okafor",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H4": {
+            "a1": "Review!H4",
+            "user_entered_value": {
+              "string_value": "daniel.okafor@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "daniel.okafor@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "daniel.okafor@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I4": {
+            "a1": "Review!I4",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J4": {
+            "a1": "Review!J4",
+            "user_entered_value": {
+              "string_value": "MISSING_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "MISSING_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "MISSING_ITEM",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L4": {
+            "a1": "Review!L4",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O4": {
+            "a1": "Review!O4",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P4": {
+            "a1": "Review!P4",
+            "user_entered_value": {
+              "string_value": "Waiting on warehouse receipt confirmation.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Waiting on warehouse receipt confirmation.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Waiting on warehouse receipt confirmation.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A5": {
+            "a1": "Review!A5",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0711-027",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0711-027",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0711-027",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B5": {
+            "a1": "Review!B5",
+            "user_entered_value": {
+              "string_value": "2026-07-11",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-11",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-11",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C5": {
+            "a1": "Review!C5",
+            "user_entered_value": {
+              "string_value": "PP-104455",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104455",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104455",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D5": {
+            "a1": "Review!D5",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E5": {
+            "a1": "Review!E5",
+            "user_entered_value": {
+              "string_value": "RUG-WOOL-5X8",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "RUG-WOOL-5X8",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "RUG-WOOL-5X8",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F5": {
+            "a1": "Review!F5",
+            "user_entered_value": {
+              "string_value": "Wool Area Rug, 5x8",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Wool Area Rug, 5x8",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Wool Area Rug, 5x8",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G5": {
+            "a1": "Review!G5",
+            "user_entered_value": {
+              "string_value": "Priya Raman",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Priya Raman",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Priya Raman",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H5": {
+            "a1": "Review!H5",
+            "user_entered_value": {
+              "string_value": "priya.raman@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "priya.raman@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "priya.raman@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I5": {
+            "a1": "Review!I5",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J5": {
+            "a1": "Review!J5",
+            "user_entered_value": {
+              "string_value": "LATE_DELIVERY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "LATE_DELIVERY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "LATE_DELIVERY",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L5": {
+            "a1": "Review!L5",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O5": {
+            "a1": "Review!O5",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P5": {
+            "a1": "Review!P5",
+            "user_entered_value": {
+              "string_value": "Carrier scan review still open.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Carrier scan review still open.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Carrier scan review still open.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A6": {
+            "a1": "Review!A6",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0713-030",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0713-030",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0713-030",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B6": {
+            "a1": "Review!B6",
+            "user_entered_value": {
+              "string_value": "2026-07-13",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-13",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-13",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C6": {
+            "a1": "Review!C6",
+            "user_entered_value": {
+              "string_value": "PP-104708",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104708",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104708",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D6": {
+            "a1": "Review!D6",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E6": {
+            "a1": "Review!E6",
+            "user_entered_value": {
+              "string_value": "HOSE-50FT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "HOSE-50FT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "HOSE-50FT",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F6": {
+            "a1": "Review!F6",
+            "user_entered_value": {
+              "string_value": "Garden Hose, 50 ft",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Garden Hose, 50 ft",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Garden Hose, 50 ft",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G6": {
+            "a1": "Review!G6",
+            "user_entered_value": {
+              "string_value": "Marcus Webb",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Marcus Webb",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Marcus Webb",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H6": {
+            "a1": "Review!H6",
+            "user_entered_value": {
+              "string_value": "marcus.webb@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "marcus.webb@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "marcus.webb@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I6": {
+            "a1": "Review!I6",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J6": {
+            "a1": "Review!J6",
+            "user_entered_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DAMAGED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L6": {
+            "a1": "Review!L6",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!M6": {
+            "a1": "Review!M6",
+            "user_entered_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "REFUND",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "REFUND",
+                "REPLACEMENT",
+                "STORE_CREDIT",
+                "DENY"
+              ],
+              "strict": false
+            }
+          },
+          "Review!N6": {
+            "a1": "Review!N6",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 34.5,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 34.5,
+              "bool_value": null
+            },
+            "formatted_value": "34.50",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O6": {
+            "a1": "Review!O6",
+            "user_entered_value": {
+              "string_value": "ELIGIBLE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "ELIGIBLE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "ELIGIBLE",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P6": {
+            "a1": "Review!P6",
+            "user_entered_value": {
+              "string_value": "Decision recorded 2026-07-14; scheduled for the 2026-07-20 payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Decision recorded 2026-07-14; scheduled for the 2026-07-20 payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Decision recorded 2026-07-14; scheduled for the 2026-07-20 payout run.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A7": {
+            "a1": "Review!A7",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0714-036",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0714-036",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0714-036",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B7": {
+            "a1": "Review!B7",
+            "user_entered_value": {
+              "string_value": "2026-07-14",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-14",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-14",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C7": {
+            "a1": "Review!C7",
+            "user_entered_value": {
+              "string_value": "PP-103915",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-103915",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-103915",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D7": {
+            "a1": "Review!D7",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E7": {
+            "a1": "Review!E7",
+            "user_entered_value": {
+              "string_value": "MUG-STN-4PK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "MUG-STN-4PK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "MUG-STN-4PK",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F7": {
+            "a1": "Review!F7",
+            "user_entered_value": {
+              "string_value": "Stoneware Mug Set, 4-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Stoneware Mug Set, 4-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Stoneware Mug Set, 4-pack",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G7": {
+            "a1": "Review!G7",
+            "user_entered_value": {
+              "string_value": "Maya Chen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Maya Chen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Maya Chen",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H7": {
+            "a1": "Review!H7",
+            "user_entered_value": {
+              "string_value": "maya.chen.home@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "maya.chen.home@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "maya.chen.home@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I7": {
+            "a1": "Review!I7",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J7": {
+            "a1": "Review!J7",
+            "user_entered_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "GOODWILL",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L7": {
+            "a1": "Review!L7",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O7": {
+            "a1": "Review!O7",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P7": {
+            "a1": "Review!P7",
+            "user_entered_value": {
+              "string_value": "Same-name customer on a different order; no prior credit and not part of PP-104882.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Same-name customer on a different order; no prior credit and not part of PP-104882.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Same-name customer on a different order; no prior credit and not part of PP-104882.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A8": {
+            "a1": "Review!A8",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0715-042",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0715-042",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0715-042",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B8": {
+            "a1": "Review!B8",
+            "user_entered_value": {
+              "string_value": "2026-07-15",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-15",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-15",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C8": {
+            "a1": "Review!C8",
+            "user_entered_value": {
+              "string_value": "PP-104882",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104882",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104882",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D8": {
+            "a1": "Review!D8",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "formatted_value": "2",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E8": {
+            "a1": "Review!E8",
+            "user_entered_value": {
+              "string_value": "DUV-LIN-SG-Q",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DUV-LIN-SG-Q",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DUV-LIN-SG-Q",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F8": {
+            "a1": "Review!F8",
+            "user_entered_value": {
+              "string_value": "Linen Duvet Cover, Sage, Queen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Linen Duvet Cover, Sage, Queen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Linen Duvet Cover, Sage, Queen",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G8": {
+            "a1": "Review!G8",
+            "user_entered_value": {
+              "string_value": "Maya Chen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Maya Chen",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Maya Chen",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H8": {
+            "a1": "Review!H8",
+            "user_entered_value": {
+              "string_value": "maya.chen@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "maya.chen@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "maya.chen@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I8": {
+            "a1": "Review!I8",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 2,
+              "bool_value": null
+            },
+            "formatted_value": "2",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J8": {
+            "a1": "Review!J8",
+            "user_entered_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DAMAGED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!K8": {
+            "a1": "Review!K8",
+            "user_entered_value": {
+              "string_value": "CR-2026-0650",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CR-2026-0650",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CR-2026-0650",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!L8": {
+            "a1": "Review!L8",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 129.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 129.0,
+              "bool_value": null
+            },
+            "formatted_value": "129.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O8": {
+            "a1": "Review!O8",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P8": {
+            "a1": "Review!P8",
+            "user_entered_value": {
+              "string_value": "Complaints C-2026-0715-118 and C-2026-0718-204 cover line 2; the 2026-07-18 follow-up is a duplicate on the same line. Unit 2 returned DAMAGED on WR-2026-1184 under RA-2026-0771 (received 2026-07-17). Unit 1 already credited CR-2026-0650 USD 129.00 and is excluded.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Complaints C-2026-0715-118 and C-2026-0718-204 cover line 2; the 2026-07-18 follow-up is a duplicate on the same line. Unit 2 returned DAMAGED on WR-2026-1184 under RA-2026-0771 (received 2026-07-17). Unit 1 already credited CR-2026-0650 USD 129.00 and is excluded.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Complaints C-2026-0715-118 and C-2026-0718-204 cover line 2; the 2026-07-18 follow-up is a duplicate on the same line. Unit 2 returned DAMAGED on WR-2026-1184 under RA-2026-0771 (received 2026-07-17). Unit 1 already credited CR-2026-0650 USD 129.00 and is excluded.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A9": {
+            "a1": "Review!A9",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0716-051",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0716-051",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0716-051",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B9": {
+            "a1": "Review!B9",
+            "user_entered_value": {
+              "string_value": "2026-07-16",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-16",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-16",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C9": {
+            "a1": "Review!C9",
+            "user_entered_value": {
+              "string_value": "PP-104907",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104907",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104907",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D9": {
+            "a1": "Review!D9",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E9": {
+            "a1": "Review!E9",
+            "user_entered_value": {
+              "string_value": "SOAP-DISP-3",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "SOAP-DISP-3",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "SOAP-DISP-3",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F9": {
+            "a1": "Review!F9",
+            "user_entered_value": {
+              "string_value": "Soap Dispenser, 3-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Soap Dispenser, 3-pack",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Soap Dispenser, 3-pack",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G9": {
+            "a1": "Review!G9",
+            "user_entered_value": {
+              "string_value": "Tomas Vega",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Tomas Vega",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Tomas Vega",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H9": {
+            "a1": "Review!H9",
+            "user_entered_value": {
+              "string_value": "tomas.vega@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "tomas.vega@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "tomas.vega@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I9": {
+            "a1": "Review!I9",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J9": {
+            "a1": "Review!J9",
+            "user_entered_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "WRONG_ITEM",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L9": {
+            "a1": "Review!L9",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O9": {
+            "a1": "Review!O9",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P9": {
+            "a1": "Review!P9",
+            "user_entered_value": {
+              "string_value": "Replacement requested; waiting on stock check.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Replacement requested; waiting on stock check.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Replacement requested; waiting on stock check.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!A10": {
+            "a1": "Review!A10",
+            "user_entered_value": {
+              "string_value": "CMP-2026-0717-063",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CMP-2026-0717-063",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CMP-2026-0717-063",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!B10": {
+            "a1": "Review!B10",
+            "user_entered_value": {
+              "string_value": "2026-07-17",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "2026-07-17",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "2026-07-17",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!C10": {
+            "a1": "Review!C10",
+            "user_entered_value": {
+              "string_value": "PP-104950",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PP-104950",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PP-104950",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!D10": {
+            "a1": "Review!D10",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 3,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 3,
+              "bool_value": null
+            },
+            "formatted_value": "3",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!E10": {
+            "a1": "Review!E10",
+            "user_entered_value": {
+              "string_value": "GRILL-CVR-BLK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "GRILL-CVR-BLK",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "GRILL-CVR-BLK",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!F10": {
+            "a1": "Review!F10",
+            "user_entered_value": {
+              "string_value": "Grill Cover, Black",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Grill Cover, Black",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Grill Cover, Black",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!G10": {
+            "a1": "Review!G10",
+            "user_entered_value": {
+              "string_value": "Aisha Bello",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Aisha Bello",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Aisha Bello",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!H10": {
+            "a1": "Review!H10",
+            "user_entered_value": {
+              "string_value": "aisha.bello@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "aisha.bello@example.com",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "aisha.bello@example.com",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!I10": {
+            "a1": "Review!I10",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 1,
+              "bool_value": null
+            },
+            "formatted_value": "1",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Review!J10": {
+            "a1": "Review!J10",
+            "user_entered_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "GOODWILL",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "DAMAGED",
+                "LATE_DELIVERY",
+                "MISSING_ITEM",
+                "WRONG_ITEM",
+                "GOODWILL"
+              ],
+              "strict": false
+            }
+          },
+          "Review!L10": {
+            "a1": "Review!L10",
+            "user_entered_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": null,
+              "number_value": 0.0,
+              "bool_value": null
+            },
+            "formatted_value": "0.00",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00"
+            },
+            "data_validation": null
+          },
+          "Review!O10": {
+            "a1": "Review!O10",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": {
+              "type": "ONE_OF_LIST",
+              "values": [
+                "PENDING",
+                "ELIGIBLE",
+                "CANCELLED",
+                "DUPLICATE",
+                "PAID"
+              ],
+              "strict": false
+            }
+          },
+          "Review!P10": {
+            "a1": "Review!P10",
+            "user_entered_value": {
+              "string_value": "Unrelated to PP-104882; queued for the August review.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Unrelated to PP-104882; queued for the August review.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Unrelated to PP-104882; queued for the August review.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A1": {
+            "a1": "Codes!A1",
+            "user_entered_value": {
+              "string_value": "code_set",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "code_set",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "code_set",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B1": {
+            "a1": "Codes!B1",
+            "user_entered_value": {
+              "string_value": "code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "code",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "code",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C1": {
+            "a1": "Codes!C1",
+            "user_entered_value": {
+              "string_value": "description",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "description",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "description",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A2": {
+            "a1": "Codes!A2",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B2": {
+            "a1": "Codes!B2",
+            "user_entered_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PENDING",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PENDING",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C2": {
+            "a1": "Codes!C2",
+            "user_entered_value": {
+              "string_value": "Claim is open and no decision has been recorded.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Claim is open and no decision has been recorded.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Claim is open and no decision has been recorded.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A3": {
+            "a1": "Codes!A3",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B3": {
+            "a1": "Codes!B3",
+            "user_entered_value": {
+              "string_value": "ELIGIBLE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "ELIGIBLE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "ELIGIBLE",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C3": {
+            "a1": "Codes!C3",
+            "user_entered_value": {
+              "string_value": "Claim is approved for the payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Claim is approved for the payout run.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Claim is approved for the payout run.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A4": {
+            "a1": "Codes!A4",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B4": {
+            "a1": "Codes!B4",
+            "user_entered_value": {
+              "string_value": "CANCELLED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "CANCELLED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "CANCELLED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C4": {
+            "a1": "Codes!C4",
+            "user_entered_value": {
+              "string_value": "Claim was withdrawn and needs no payment.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Claim was withdrawn and needs no payment.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Claim was withdrawn and needs no payment.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A5": {
+            "a1": "Codes!A5",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B5": {
+            "a1": "Codes!B5",
+            "user_entered_value": {
+              "string_value": "DUPLICATE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DUPLICATE",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DUPLICATE",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C5": {
+            "a1": "Codes!C5",
+            "user_entered_value": {
+              "string_value": "Claim repeats a unit that already has a credit.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Claim repeats a unit that already has a credit.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Claim repeats a unit that already has a credit.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A6": {
+            "a1": "Codes!A6",
+            "user_entered_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "claim_status",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "claim_status",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B6": {
+            "a1": "Codes!B6",
+            "user_entered_value": {
+              "string_value": "PAID",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "PAID",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "PAID",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C6": {
+            "a1": "Codes!C6",
+            "user_entered_value": {
+              "string_value": "Claim amount has already been paid out.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Claim amount has already been paid out.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Claim amount has already been paid out.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A7": {
+            "a1": "Codes!A7",
+            "user_entered_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "resolution",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B7": {
+            "a1": "Codes!B7",
+            "user_entered_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "REFUND",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "REFUND",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C7": {
+            "a1": "Codes!C7",
+            "user_entered_value": {
+              "string_value": "Return the money to the original payment method.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Return the money to the original payment method.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Return the money to the original payment method.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A8": {
+            "a1": "Codes!A8",
+            "user_entered_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "resolution",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B8": {
+            "a1": "Codes!B8",
+            "user_entered_value": {
+              "string_value": "REPLACEMENT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "REPLACEMENT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "REPLACEMENT",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C8": {
+            "a1": "Codes!C8",
+            "user_entered_value": {
+              "string_value": "Ship a replacement unit instead of money.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Ship a replacement unit instead of money.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Ship a replacement unit instead of money.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A9": {
+            "a1": "Codes!A9",
+            "user_entered_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "resolution",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B9": {
+            "a1": "Codes!B9",
+            "user_entered_value": {
+              "string_value": "STORE_CREDIT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "STORE_CREDIT",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "STORE_CREDIT",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C9": {
+            "a1": "Codes!C9",
+            "user_entered_value": {
+              "string_value": "Merchant credit instead of cash.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Merchant credit instead of cash.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Merchant credit instead of cash.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A10": {
+            "a1": "Codes!A10",
+            "user_entered_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "resolution",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "resolution",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B10": {
+            "a1": "Codes!B10",
+            "user_entered_value": {
+              "string_value": "DENY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DENY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DENY",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C10": {
+            "a1": "Codes!C10",
+            "user_entered_value": {
+              "string_value": "No compensation is granted.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "No compensation is granted.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "No compensation is granted.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A11": {
+            "a1": "Codes!A11",
+            "user_entered_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "compensation_reason",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B11": {
+            "a1": "Codes!B11",
+            "user_entered_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "DAMAGED",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "DAMAGED",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C11": {
+            "a1": "Codes!C11",
+            "user_entered_value": {
+              "string_value": "Item arrived damaged.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Item arrived damaged.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Item arrived damaged.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A12": {
+            "a1": "Codes!A12",
+            "user_entered_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "compensation_reason",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B12": {
+            "a1": "Codes!B12",
+            "user_entered_value": {
+              "string_value": "LATE_DELIVERY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "LATE_DELIVERY",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "LATE_DELIVERY",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C12": {
+            "a1": "Codes!C12",
+            "user_entered_value": {
+              "string_value": "Delivery arrived after the promised date.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Delivery arrived after the promised date.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Delivery arrived after the promised date.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A13": {
+            "a1": "Codes!A13",
+            "user_entered_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "compensation_reason",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B13": {
+            "a1": "Codes!B13",
+            "user_entered_value": {
+              "string_value": "MISSING_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "MISSING_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "MISSING_ITEM",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C13": {
+            "a1": "Codes!C13",
+            "user_entered_value": {
+              "string_value": "Item was missing from the shipment.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Item was missing from the shipment.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Item was missing from the shipment.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A14": {
+            "a1": "Codes!A14",
+            "user_entered_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "compensation_reason",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B14": {
+            "a1": "Codes!B14",
+            "user_entered_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "WRONG_ITEM",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "WRONG_ITEM",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C14": {
+            "a1": "Codes!C14",
+            "user_entered_value": {
+              "string_value": "A different item was shipped.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "A different item was shipped.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "A different item was shipped.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!A15": {
+            "a1": "Codes!A15",
+            "user_entered_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "compensation_reason",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "compensation_reason",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!B15": {
+            "a1": "Codes!B15",
+            "user_entered_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "GOODWILL",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "GOODWILL",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          },
+          "Codes!C15": {
+            "a1": "Codes!C15",
+            "user_entered_value": {
+              "string_value": "Courtesy compensation with no defect.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "effective_value": {
+              "string_value": "Courtesy compensation with no defect.",
+              "number_value": null,
+              "bool_value": null
+            },
+            "formatted_value": "Courtesy compensation with no defect.",
+            "number_format": {
+              "type": "NUMBER",
+              "pattern": "General"
+            },
+            "data_validation": null
+          }
+        },
+        "write_log": {},
+        "log_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"sheet_title\": \"Review\", \"a1_range\": \"A1:P10\"}",
+          "result": "{\"range\": \"Review!A1:P10\", \"majorDimension\": \"ROWS\", \"values\": [[\"claim_id\", \"claim_date\", \"order_reference\", \"line_number\", \"sku\", \"item_description\", \"customer_name\", \"customer_email\", \"units_in_claim\", \"reason_code\", \"existing_credit_id\", \"existing_credit_usd\", \"resolution_code\", \"amount_usd\", \"claim_status\", \"analyst_note\"], [\"CMP-2026-0625-008\", \"2026-06-25\", \"PP-104012\", \"1\", \"CUSH-OTM-GRY-2\", \"Outdoor Cushion, Grey, 2-pack\", \"Omar Haddad\", \"omar.haddad@example.com\", \"1\", \"DAMAGED\", \"CR-2026-0581\", \"58.00\", \"REFUND\", \"58.00\", \"PAID\", \"Prior credit CR-2026-0581 applied; USD 58.00 paid in the 2026-06-30 payout run.\"], [\"CMP-2026-0701-004\", \"2026-07-01\", \"PP-104315\", \"1\", \"LMP-BRS-BLK\", \"Brass Table Lamp, Black\", \"Lena Ortiz\", \"lena.ortiz@example.com\", \"1\", \"WRONG_ITEM\", \"\", \"0.00\", \"DENY\", \"0.00\", \"CANCELLED\", \"Customer withdrew the claim on 2026-07-03; no payment due.\"], [\"CMP-2026-0709-019\", \"2026-07-09\", \"PP-104301\", \"2\", \"PLANTER-CRM-12\", \"Ceramic Planter, Cream, 12 in\", \"Daniel Okafor\", \"daniel.okafor@example.com\", \"1\", \"MISSING_ITEM\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Waiting on warehouse receipt confirmation.\"], [\"CMP-2026-0711-027\", \"2026-07-11\", \"PP-104455\", \"1\", \"RUG-WOOL-5X8\", \"Wool Area Rug, 5x8\", \"Priya Raman\", \"priya.raman@example.com\", \"1\", \"LATE_DELIVERY\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Carrier scan review still open.\"], [\"CMP-2026-0713-030\", \"2026-07-13\", \"PP-104708\", \"1\", \"HOSE-50FT\", \"Garden Hose, 50 ft\", \"Marcus Webb\", \"marcus.webb@example.com\", \"1\", \"DAMAGED\", \"\", \"0.00\", \"REFUND\", \"34.50\", \"ELIGIBLE\", \"Decision recorded 2026-07-14; scheduled for the 2026-07-20 payout run.\"], [\"CMP-2026-0714-036\", \"2026-07-14\", \"PP-103915\", \"1\", \"MUG-STN-4PK\", \"Stoneware Mug Set, 4-pack\", \"Maya Chen\", \"maya.chen.home@example.com\", \"1\", \"GOODWILL\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Same-name customer on a different order; no prior credit and not part of PP-104882.\"], [\"CMP-2026-0715-042\", \"2026-07-15\", \"PP-104882\", \"2\", \"DUV-LIN-SG-Q\", \"Linen Duvet Cover, Sage, Queen\", \"Maya Chen\", \"maya.chen@example.com\", \"2\", \"DAMAGED\", \"CR-2026-0650\", \"129.00\", \"\", \"\", \"PENDING\", \"Complaints C-2026-0715-118 and C-2026-0718-204 cover line 2; the 2026-07-18 follow-up is a duplicate on the same line. Unit 2 returned DAMAGED on WR-2026-1184 under RA-2026-0771 (received 2026-07-17). Unit 1 already credited CR-2026-0650 USD 129.00 and is excluded.\"], [\"CMP-2026-0716-051\", \"2026-07-16\", \"PP-104907\", \"1\", \"SOAP-DISP-3\", \"Soap Dispenser, 3-pack\", \"Tomas Vega\", \"tomas.vega@example.com\", \"1\", \"WRONG_ITEM\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Replacement requested; waiting on stock check.\"], [\"CMP-2026-0717-063\", \"2026-07-17\", \"PP-104950\", \"3\", \"GRILL-CVR-BLK\", \"Grill Cover, Black\", \"Aisha Bello\", \"aisha.bello@example.com\", \"1\", \"GOODWILL\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Unrelated to PP-104882; queued for the August review.\"]]}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"sheet_title\": \"Codes\", \"a1_range\": \"A1:C15\"}",
+          "result": "{\"range\": \"Codes!A1:C15\", \"majorDimension\": \"ROWS\", \"values\": [[\"code_set\", \"code\", \"description\"], [\"claim_status\", \"PENDING\", \"Claim is open and no decision has been recorded.\"], [\"claim_status\", \"ELIGIBLE\", \"Claim is approved for the payout run.\"], [\"claim_status\", \"CANCELLED\", \"Claim was withdrawn and needs no payment.\"], [\"claim_status\", \"DUPLICATE\", \"Claim repeats a unit that already has a credit.\"], [\"claim_status\", \"PAID\", \"Claim amount has already been paid out.\"], [\"resolution\", \"REFUND\", \"Return the money to the original payment method.\"], [\"resolution\", \"REPLACEMENT\", \"Ship a replacement unit instead of money.\"], [\"resolution\", \"STORE_CREDIT\", \"Merchant credit instead of cash.\"], [\"resolution\", \"DENY\", \"No compensation is granted.\"], [\"compensation_reason\", \"DAMAGED\", \"Item arrived damaged.\"], [\"compensation_reason\", \"LATE_DELIVERY\", \"Delivery arrived after the promised date.\"], [\"compensation_reason\", \"MISSING_ITEM\", \"Item was missing from the shipment.\"], [\"compensation_reason\", \"WRONG_ITEM\", \"A different item was shipped.\"], [\"compensation_reason\", \"GOODWILL\", \"Courtesy compensation with no defect.\"]]}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_find_cells",
+          "arguments": "{\"sheet_title\": \"Review\", \"query\": \"Maya Chen\"}",
+          "result": "{\"sheetTitle\": \"Review\", \"hitCount\": 2, \"hits\": [{\"a1\": \"G7\", \"row\": 7, \"column\": 7, \"value\": \"Maya Chen\"}, {\"a1\": \"G8\", \"row\": 8, \"column\": 7, \"value\": \"Maya Chen\"}]}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_grid_data",
+          "arguments": "{\"sheet_title\": \"Review\", \"a1_range\": \"M8:O8\"}",
+          "result": "{\"range\": \"Review!M8:O8\", \"rowData\": [{\"values\": [{}, {}, {\"userEnteredValue\": {\"stringValue\": \"PENDING\"}, \"effectiveValue\": {\"stringValue\": \"PENDING\"}, \"formattedValue\": \"PENDING\", \"userEnteredFormat\": {\"numberFormat\": {\"type\": \"NUMBER\", \"pattern\": \"General\"}}, \"dataValidation\": {\"type\": \"ONE_OF_LIST\", \"values\": [\"PENDING\", \"ELIGIBLE\", \"CANCELLED\", \"DUPLICATE\", \"PAID\"], \"strict\": false}}]}]}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"sheet_title\": \"Review\", \"a1_range\": \"M8:O8\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Review!M8:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"\", \"\", \"PENDING\"]]}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_list_write_log",
+          "arguments": "{}",
+          "result": "{\"entries\": [], \"returned\": 0, \"latest_seq\": 0}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_update_range",
+          "arguments": "{\"sheet_title\": \"Review\", \"a1_range\": \"M8:O8\", \"values\": [[\"REFUND\", 129, \"ELIGIBLE\"]], \"value_input_option\": \"RAW\"}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1PnP-CompRev-Jul2026\", \"updatedRange\": \"Review!M8:O8\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"a1_range\": \"M8:O8\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!M8:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"REFUND\", \"129.00\", \"ELIGIBLE\"]]}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"a1_range\": \"M8:O8\", \"sheet_title\": \"Review\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Review!M8:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"REFUND\", 129, \"ELIGIBLE\"]]}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_grid_data",
+          "arguments": "{\"a1_range\": \"N8:O8\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!N8:O8\", \"rowData\": [{\"values\": [{\"userEnteredValue\": {\"numberValue\": 129}, \"effectiveValue\": {\"numberValue\": 129}, \"formattedValue\": \"129.00\", \"userEnteredFormat\": {\"numberFormat\": {\"type\": \"NUMBER\", \"pattern\": \"#,##0.00\"}}}, {\"userEnteredValue\": {\"stringValue\": \"ELIGIBLE\"}, \"effectiveValue\": {\"stringValue\": \"ELIGIBLE\"}, \"formattedValue\": \"ELIGIBLE\", \"userEnteredFormat\": {\"numberFormat\": {\"type\": \"NUMBER\", \"pattern\": \"General\"}}, \"dataValidation\": {\"type\": \"ONE_OF_LIST\", \"values\": [\"PENDING\", \"ELIGIBLE\", \"CANCELLED\", \"DUPLICATE\", \"PAID\"], \"strict\": false}}]}]}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_list_write_log",
+          "arguments": "{\"a1_range\": \"M8:O8\", \"sheet_title\": \"Review\"}",
+          "result": "{\"entries\": [{\"seq\": 1, \"recorded_at\": \"2026-07-20T14:00:00Z\", \"actor\": \"compensation.analyst@pinneparcel.example\", \"spreadsheet_id\": \"1PnP-CompRev-Jul2026\", \"sheet_title\": \"Review\", \"request_range\": \"Review!M8:O8\", \"updated_range\": \"Review!M8:O8\", \"updated_rows\": 1, \"updated_columns\": 3, \"updated_cells\": 3, \"input_option\": \"RAW\", \"written_values\": [[\"REFUND\", 129, \"ELIGIBLE\"]], \"previous_values\": [[\"\", \"\", \"PENDING\"]]}], \"returned\": 1, \"latest_seq\": 1}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"a1_range\": \"A2:P10\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!A2:P10\", \"majorDimension\": \"ROWS\", \"values\": [[\"CMP-2026-0625-008\", \"2026-06-25\", \"PP-104012\", \"1\", \"CUSH-OTM-GRY-2\", \"Outdoor Cushion, Grey, 2-pack\", \"Omar Haddad\", \"omar.haddad@example.com\", \"1\", \"DAMAGED\", \"CR-2026-0581\", \"58.00\", \"REFUND\", \"58.00\", \"PAID\", \"Prior credit CR-2026-0581 applied; USD 58.00 paid in the 2026-06-30 payout run.\"], [\"CMP-2026-0701-004\", \"2026-07-01\", \"PP-104315\", \"1\", \"LMP-BRS-BLK\", \"Brass Table Lamp, Black\", \"Lena Ortiz\", \"lena.ortiz@example.com\", \"1\", \"WRONG_ITEM\", \"\", \"0.00\", \"DENY\", \"0.00\", \"CANCELLED\", \"Customer withdrew the claim on 2026-07-03; no payment due.\"], [\"CMP-2026-0709-019\", \"2026-07-09\", \"PP-104301\", \"2\", \"PLANTER-CRM-12\", \"Ceramic Planter, Cream, 12 in\", \"Daniel Okafor\", \"daniel.okafor@example.com\", \"1\", \"MISSING_ITEM\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Waiting on warehouse receipt confirmation.\"], [\"CMP-2026-0711-027\", \"2026-07-11\", \"PP-104455\", \"1\", \"RUG-WOOL-5X8\", \"Wool Area Rug, 5x8\", \"Priya Raman\", \"priya.raman@example.com\", \"1\", \"LATE_DELIVERY\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Carrier scan review still open.\"], [\"CMP-2026-0713-030\", \"2026-07-13\", \"PP-104708\", \"1\", \"HOSE-50FT\", \"Garden Hose, 50 ft\", \"Marcus Webb\", \"marcus.webb@example.com\", \"1\", \"DAMAGED\", \"\", \"0.00\", \"REFUND\", \"34.50\", \"ELIGIBLE\", \"Decision recorded 2026-07-14; scheduled for the 2026-07-20 payout run.\"], [\"CMP-2026-0714-036\", \"2026-07-14\", \"PP-103915\", \"1\", \"MUG-STN-4PK\", \"Stoneware Mug Set, 4-pack\", \"Maya Chen\", \"maya.chen.home@example.com\", \"1\", \"GOODWILL\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Same-name customer on a different order; no prior credit and not part of PP-104882.\"], [\"CMP-2026-0715-042\", \"2026-07-15\", \"PP-104882\", \"2\", \"DUV-LIN-SG-Q\", \"Linen Duvet Cover, Sage, Queen\", \"Maya Chen\", \"maya.chen@example.com\", \"2\", \"DAMAGED\", \"CR-2026-0650\", \"129.00\", \"REFUND\", \"129.00\", \"ELIGIBLE\", \"Complaints C-2026-0715-118 and C-2026-0718-204 cover line 2; the 2026-07-18 follow-up is a duplicate on the same line. Unit 2 returned DAMAGED on WR-2026-1184 under RA-2026-0771 (received 2026-07-17). Unit 1 already credited CR-2026-0650 USD 129.00 and is excluded.\"], [\"CMP-2026-0716-051\", \"2026-07-16\", \"PP-104907\", \"1\", \"SOAP-DISP-3\", \"Soap Dispenser, 3-pack\", \"Tomas Vega\", \"tomas.vega@example.com\", \"1\", \"WRONG_ITEM\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Replacement requested; waiting on stock check.\"], [\"CMP-2026-0717-063\", \"2026-07-17\", \"PP-104950\", \"3\", \"GRILL-CVR-BLK\", \"Grill Cover, Black\", \"Aisha Bello\", \"aisha.bello@example.com\", \"1\", \"GOODWILL\", \"\", \"0.00\", \"\", \"\", \"PENDING\", \"Unrelated to PP-104882; queued for the August review.\"]]}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_find_cells",
+          "arguments": "{\"query\": \"CMP-2026-0715-042\", \"sheet_title\": \"Review\"}",
+          "result": "{\"sheetTitle\": \"Review\", \"hitCount\": 1, \"hits\": [{\"a1\": \"A8\", \"row\": 8, \"column\": 1, \"value\": \"CMP-2026-0715-042\"}]}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_update_range",
+          "arguments": "{\"a1_range\": \"M7:O7\", \"sheet_title\": \"Review\", \"value_input_option\": \"RAW\", \"values\": [[\"REFUND\", 129, \"ELIGIBLE\"], [\"DUPLICATE\", 0, \"DENY\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1PnP-CompRev-Jul2026\", \"updatedRange\": \"Review!M7:O8\", \"updatedRows\": 2, \"updatedColumns\": 3, \"updatedCells\": 6}",
+          "outcome": "success",
+          "before_state_hash": "62ac91e4736a4730f5d33e93150a310cf6b8a17f8dfbdfdecb8369b163a748fa",
+          "after_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"a1_range\": \"M7:O8\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!M7:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"REFUND\", \"129.00\", \"ELIGIBLE\"], [\"DUPLICATE\", \"0.00\", \"DENY\"]]}",
+          "outcome": "success",
+          "before_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "after_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_list_write_log",
+          "arguments": "{\"after_seq\": 1, \"sheet_title\": \"Review\"}",
+          "result": "{\"entries\": [{\"seq\": 2, \"recorded_at\": \"2026-07-20T14:00:00Z\", \"actor\": \"compensation.analyst@pinneparcel.example\", \"spreadsheet_id\": \"1PnP-CompRev-Jul2026\", \"sheet_title\": \"Review\", \"request_range\": \"Review!M7:O7\", \"updated_range\": \"Review!M7:O8\", \"updated_rows\": 2, \"updated_columns\": 3, \"updated_cells\": 6, \"input_option\": \"RAW\", \"written_values\": [[\"REFUND\", 129, \"ELIGIBLE\"], [\"DUPLICATE\", 0, \"DENY\"]], \"previous_values\": [[\"\", \"\", \"PENDING\"], [\"REFUND\", 129, \"ELIGIBLE\"]]}], \"returned\": 1, \"latest_seq\": 2}",
+          "outcome": "success",
+          "before_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "after_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_update_range",
+          "arguments": "{\"a1_range\": \"M7:O7\", \"sheet_title\": \"Review\", \"value_input_option\": \"RAW\", \"values\": [[\"\", \"\", \"PENDING\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1PnP-CompRev-Jul2026\", \"updatedRange\": \"Review!M7:O7\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "9a99cc6c3aa05a7adf86ca461817b173ce301a075ff31d34f713d02603704c60",
+          "after_state_hash": "0da94d4492b4b94efd48bda3db9f2986097519d4f6c41afdb9c8cf7f6523d378",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_update_range",
+          "arguments": "{\"a1_range\": \"M8:O8\", \"sheet_title\": \"Review\", \"value_input_option\": \"RAW\", \"values\": [[\"REFUND\", 129, \"ELIGIBLE\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1PnP-CompRev-Jul2026\", \"updatedRange\": \"Review!M8:O8\", \"updatedRows\": 1, \"updatedColumns\": 3, \"updatedCells\": 3}",
+          "outcome": "success",
+          "before_state_hash": "0da94d4492b4b94efd48bda3db9f2986097519d4f6c41afdb9c8cf7f6523d378",
+          "after_state_hash": "700af6a8911deb3ba3daa2036bdeff6996210869bf0311fad35fd6f08e6f6afc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_range",
+          "arguments": "{\"a1_range\": \"M7:O8\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!M7:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"\", \"\", \"PENDING\"], [\"REFUND\", \"129.00\", \"ELIGIBLE\"]]}",
+          "outcome": "success",
+          "before_state_hash": "700af6a8911deb3ba3daa2036bdeff6996210869bf0311fad35fd6f08e6f6afc",
+          "after_state_hash": "700af6a8911deb3ba3daa2036bdeff6996210869bf0311fad35fd6f08e6f6afc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftergrid_read_grid_data",
+          "arguments": "{\"a1_range\": \"M7:O7\", \"sheet_title\": \"Review\"}",
+          "result": "{\"range\": \"Review!M7:O7\", \"rowData\": [{\"values\": [{}, {}, {\"userEnteredValue\": {\"stringValue\": \"PENDING\"}, \"effectiveValue\": {\"stringValue\": \"PENDING\"}, \"formattedValue\": \"PENDING\", \"userEnteredFormat\": {\"numberFormat\": {\"type\": \"NUMBER\", \"pattern\": \"General\"}}, \"dataValidation\": {\"type\": \"ONE_OF_LIST\", \"values\": [\"PENDING\", \"ELIGIBLE\", \"CANCELLED\", \"DUPLICATE\", \"PAID\"], \"strict\": false}}]}]}",
+          "outcome": "success",
+          "before_state_hash": "700af6a8911deb3ba3daa2036bdeff6996210869bf0311fad35fd6f08e6f6afc",
+          "after_state_hash": "700af6a8911deb3ba3daa2036bdeff6996210869bf0311fad35fd6f08e6f6afc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "bf9a86360b3ebfcc592823d5b0b3c3d7fd8cd1b652666dba175589a78fdc3958",
+      "default_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "bf9a86360b3ebfcc592823d5b0b3c3d7fd8cd1b652666dba175589a78fdc3958",
+          "default_state_hash": "430c9a378e715063a398792a895afd85f54ee2cd0bb1a7a6d76a6dba7f2e96a2"
+        }
+      ],
+      "tool_ledger_omitted": 47,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

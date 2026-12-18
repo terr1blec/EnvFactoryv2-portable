@@ -1,0 +1,1287 @@
+{
+  "env_name": "IncidentAlerts",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-LogSliceOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "b9d7ffa04919d001774b1a8bd015af98676e0d2c1819b4cb4ecbbf6ad1444e67",
+  "finished_at": "2026-12-18T05:02:52Z",
+  "operation_id": "b65d938028f542708dbc0bda3ef80861",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/IncidentAlerts.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "b9d7ffa04919d001774b1a8bd015af98676e0d2c1819b4cb4ecbbf6ad1444e67",
+        "sketch_sha256": "90f5e66914b86dd0e517aa6ba6f194d035b2941a31a3412ce7b581ad0c95a7b2",
+        "default_state_sha256": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Seven tools each carry a live role: list_tickets/get_ticket discover and read back T-8841 (INC-4417), T-8834 (INC-4402) and T[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 7 tools returned a legitimate success: list_tickets (default, limit=1 paged), get_ticket (T-8841/T-8834/T-8840, history p[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way transition tested live: T-8841 resolved→open via reopen_ticket with a reason, then resolve_ticket from o[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Ticket state carries no causal evidence: the case handed to IncidentGrep is exactly the ticket's own ticket_id, incident_id, service, region, rule, severity and fired_at, so T-8834's 11:14:03Z fire for INC-4402 search-api and T-8840's suppression at 12:41:15Z remain facts about another incident and duplicate delivery even after T-8841 becomes resolved.",
+    "resolved and suppressed tickets refuse acknowledge_ticket and resolve_ticket with invalid_transition and write nothing; only reopen_ticket (resolved to open, reason required) restores the path, and it keeps report_revision on the ticket while the withdrawn reference and the original resolution note stay readable on the resolved and reopened history entries.",
+    "resolve_ticket requires a report reference already stored for the ticket's own incident: a packet naming a different incident_id is refused and stores nothing, a replacement attach leaves the superseded revision readable on the earlier report_reference_attached entry, and IncidentAlerts never judges that revision's presence or currency in IncidentReport.",
+    "Every accepted ticket-record write (acknowledge, attach or replace, resolve, reopen) advances state_revision by exactly one and appends exactly one transition stamped from the member clock, while add_ticket_note appends a note transition with state_revision unchanged, so get_ticket readback separates a state change from commentary.",
+    "A list_tickets page with total 0 and truncated false asserts only that no ticket matched the filter as typed — a mistyped service such as checkout_api or a state no ticket holds returns that silently empty page — so the INC-4417 case identity is always confirmed by get_ticket through ticket_id T-8841 or incident_id INC-4417."
+  ],
+  "draft_sketch": {
+    "name": "IncidentAlerts",
+    "description": "IncidentAlerts is the pager-desk ticket book for Fernway Commerce's Dublin reliability desk: it holds the alert ticket that paged INC-4417 and the decoy tickets beside it, append-only firing and state history, rule and assignee references, and the published report revision attached before a ticket is resolved.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "AlertTicket",
+        "role": "The pager-desk ticket book for Fernway Commerce reliability: one row per alert ticket. It carries the case identity (ticket_id, incident_id, service, region, rule, severity, fired_at) that the on-call investigator hands to IncidentGrep, and the declared report revision published by IncidentReport that the commander cites when closing the ticket.",
+        "visibility": "direct",
+        "lifecycle": "Three rows exist at opening only (T-8841, T-8834, T-8840) from pager ingestion; no tool creates or deletes a ticket. Read through list_tickets and get_ticket. State is changed by acknowledge_ticket (open -> acknowledged), resolve_ticket (acknowledged -> resolved) and reopen_ticket (resolved -> open); attach_report_revision sets the report reference on a non-suppressed ticket without changing state; add_ticket_note only appends history. suppressed is terminal. Every accepted ticket-record write (acknowledge, attach, resolve, reopen) increments state_revision by exactly one and appends one TicketTransition stamped from the member clock.",
+        "fields": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Immutable pager ticket id, format T-nnnn: T-8841 (INC-4417), T-8834 (INC-4402), T-8840 (suppressed duplicate). The identifier every tool takes and the identity handed to IncidentGrep."
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Immutable shared case identity owned by IncidentReport (INC-4417, INC-4402). attach_report_revision refuses a report packet whose incident_id differs from this value."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Immutable monitored service, exact-match string (checkout-api on T-8841/T-8840, search-api on T-8834); becomes the svc field filter in the IncidentGrep search plan."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Immutable deployment region; prod-eu-west-1 on all three opening tickets."
+          },
+          {
+            "name": "rule",
+            "type": "string",
+            "description": "Immutable alert rule id referencing AlertRule: checkout-api-5xx-rate (T-8841, T-8840) or search-api-retry-budget (T-8834)."
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "Closed enum P1 | P2 | P3. P1 on T-8841 and T-8840, P3 on T-8834; carried into the IncidentGrep handoff, never a gate on transitions."
+          },
+          {
+            "name": "fired_at",
+            "type": "string",
+            "description": "ISO-8601 UTC instant with Z, second precision, immutable: T-8841 2026-07-20T12:41:12Z, T-8834 2026-07-20T11:14:03Z, T-8840 2026-07-20T12:41:15Z. Only T-8841's value may be cited as the INC-4417 start time."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Closed enum open | acknowledged | resolved | suppressed. Opening values: T-8841 acknowledged (since 12:44:03Z), T-8834 resolved (11:31:40Z), T-8840 suppressed (12:41:15Z)."
+          },
+          {
+            "name": "assignee",
+            "type": "string",
+            "description": "person_id from Assignee, or null. reliability-primary on T-8841, reliability-secondary on T-8834, null on suppressed T-8840; set by acknowledge_ticket."
+          },
+          {
+            "name": "dedup_key",
+            "type": "string",
+            "description": "Immutable pager dedup key: checkout-api-5xx-rate:prod-eu-west-1 shared by T-8841 and T-8840 (which is why the second delivery was suppressed, not opened), search-api-retry-budget:prod-eu-west-1 on T-8834."
+          },
+          {
+            "name": "duplicate_of_ticket_id",
+            "type": "string",
+            "description": "T-8841 on T-8840; null on every other ticket. One hop only, never resolved further."
+          },
+          {
+            "name": "report_revision",
+            "type": "string",
+            "description": "Declared published report reference supplied by IncidentReport (e.g. INC-4417-r1); null at opening on all three tickets. Set only by attach_report_revision, retained through reopen_ticket; its content and currency are never validated here."
+          },
+          {
+            "name": "report_published_at",
+            "type": "string",
+            "description": "The published_at instant declared by the report packet that supplied report_revision; null until a reference is attached. A packet whose published_at is later than the member clock is refused and stores nothing."
+          },
+          {
+            "name": "report_reference_attached_at",
+            "type": "string",
+            "description": "Member-clock instant of the most recent successful attach or replacement; null until then."
+          },
+          {
+            "name": "last_state_change_at",
+            "type": "string",
+            "description": "Member-clock instant of the most recent accepted state change; seeded 2026-07-20T12:44:03Z (T-8841 acknowledged), 11:31:40Z (T-8834 resolved), 12:41:15Z (T-8840 suppressed). Unchanged by attach and note."
+          },
+          {
+            "name": "state_revision",
+            "type": "integer",
+            "description": "Monotonic count of accepted ticket-record writes: 2 at opening on T-8841 (fired, acknowledged), 3 on T-8834, 1 on T-8840. +1 per acknowledge, attach/replace, resolve and reopen; unchanged by add_ticket_note."
+          },
+          {
+            "name": "resolved_at",
+            "type": "string",
+            "description": "Member-clock instant of the accepted resolution, or null; cleared when reopen_ticket returns the ticket to open (the instant remains readable on the resolved transition)."
+          },
+          {
+            "name": "resolution_note",
+            "type": "string",
+            "description": "Up to 500 characters supplied to resolve_ticket, or null; cleared on reopen and preserved as the content of the resolved transition."
+          }
+        ]
+      },
+      {
+        "name": "TicketTransition",
+        "role": "Append-only firing and state history per ticket, the local analogue of PagerDuty log entries: it proves what changed, when, by whom and which report revision was attached, replaced or withdrawn, and it is the only place a superseded reference or a reopen reason stays readable.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by the opening seed and by every accepted tool write; never updated or deleted. Read as the bounded history page of get_ticket, ordered by sequence ascending, with history_offset, history_limit (cap 50), history_total, next_history_offset and history_truncated.",
+        "fields": [
+          {
+            "name": "transition_id",
+            "type": "string",
+            "description": "ticket_id + '-' + sequence, e.g. T-8841-2; returned by every mutating tool and usable to locate the entry in a later history page."
+          },
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Owning ticket."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "1-based position within the ticket's history; strictly increasing, unique per ticket."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Enum fired | acknowledged | report_reference_attached | report_reference_replaced | resolved | reopened | duplicate_suppressed | note."
+          },
+          {
+            "name": "from_state",
+            "type": "string",
+            "description": "State before the event (open | acknowledged | resolved | suppressed) or null for fired and duplicate_suppressed."
+          },
+          {
+            "name": "to_state",
+            "type": "string",
+            "description": "State after the event, or null for report_reference_attached, report_reference_replaced and note."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "person_id of the acting assignee, or 'pager' for seeded ingestion events."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "Member-clock instant of the event; seeded entries legitimately predate the opening clock (11:14:03Z through 12:44:03Z)."
+          },
+          {
+            "name": "report_revision",
+            "type": "string",
+            "description": "For report_reference_attached/replaced the reference stored by that event (so a replaced value stays readable on the earlier attach entry); for resolved and reopened the reference in force at that moment; null otherwise."
+          },
+          {
+            "name": "content",
+            "type": "string",
+            "description": "Up to 500 characters: the acknowledge/resolve note, the required reopen reason, or a free note; null when none was supplied."
+          }
+        ]
+      },
+      {
+        "name": "AlertRule",
+        "role": "Static read-only reference giving each ticket's rule its wording and default routing, so a reader can label the page without resolving the rule against a peer system.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded once with two rows and never written; surfaced as the rule_detail object of get_ticket. There is no separate list tool because every ticket already carries its rule id, service, region and severity.",
+        "fields": [
+          {
+            "name": "rule_id",
+            "type": "string",
+            "description": "checkout-api-5xx-rate or search-api-retry-budget; matches AlertTicket.rule."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service the rule evaluates: checkout-api or search-api."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Region the rule evaluates; prod-eu-west-1 on both rows."
+          },
+          {
+            "name": "default_severity",
+            "type": "string",
+            "description": "P1 for checkout-api-5xx-rate, P3 for search-api-retry-budget; the severity the fired ticket carries."
+          },
+          {
+            "name": "summary",
+            "type": "string",
+            "description": "Human wording: 'elevated 5xx rate on checkout-api' / 'retry budget exhausted on search-api'."
+          }
+        ]
+      },
+      {
+        "name": "Assignee",
+        "role": "Static directory of the four desk people a ticket can be assigned to; it validates acknowledge_ticket and add_ticket_note actor values and gives get_ticket a display name and role for the person accountable for the page.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded once with four rows and never written; validated by acknowledge_ticket and add_ticket_note, surfaced as assignee_detail on get_ticket.",
+        "fields": [
+          {
+            "name": "person_id",
+            "type": "string",
+            "description": "reliability-primary | reliability-secondary | observability-analyst | incident-scribe; the value stored in AlertTicket.assignee and supplied as note actor."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Aoife Byrne (on-call), Marcus Lindqvist, Priya Raman, Tomas O Riain."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "description": "Desk role wording: on-call engineer, secondary on-call, observability analyst, incident scribe."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_tickets",
+        "goal": "Discover the page that opened the incident: enumerate Fernway's alert tickets newest-first so the commander can pick T-8841 and see that T-8834 is a different incident (INC-4402, search-api) and T-8840 a suppressed duplicate, then carry ticket_id/incident_id/service/region/rule/severity/fired_at into the IncidentGrep search plan.",
+        "behavior": "Read-only. Filters combine with AND: incident_id, service and region are exact string matches (a mistyped value such as service 'checkout_api' is not corrected and simply matches nothing); states accepts any of open, acknowledged, resolved, suppressed; fired_from is inclusive and fired_to exclusive over fired_at; include_suppressed (default true) removes every suppressed ticket when false even if states names suppressed. Results are ordered fired_at descending then ticket_id ascending. limit defaults 25 and must be 1-50, offset must be >= 0; otherwise the call is refused with invalid_parameter and nothing changes. Returns limit, offset, total (all matching tickets, ignoring paging), next_offset (offset + rows returned when more remain, else null) and truncated. A filter that matches nothing returns tickets [], total 0, next_offset null, truncated false with no error; that only asserts no ticket matched the filter as typed, never that no incident fired.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Exact incident id, e.g. INC-4417.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Exact service name as paged, e.g. checkout-api (observed values checkout-api, search-api).",
+            "required": false
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Exact region, e.g. prod-eu-west-1.",
+            "required": false
+          },
+          {
+            "name": "states",
+            "type": "array",
+            "description": "Any of open, acknowledged, resolved, suppressed; a ticket matches if its state is in the list.",
+            "required": false
+          },
+          {
+            "name": "fired_from",
+            "type": "string",
+            "format": "date-time",
+            "description": "Inclusive lower bound on fired_at, UTC ISO-8601 with Z, e.g. 2026-07-20T00:00:00Z.",
+            "required": false
+          },
+          {
+            "name": "fired_to",
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive upper bound on fired_at, UTC ISO-8601 with Z; must be later than fired_from.",
+            "required": false
+          },
+          {
+            "name": "include_suppressed",
+            "type": "boolean",
+            "description": "Default true. When false, suppressed tickets are excluded even if states names suppressed.",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, default 25, minimum 1, maximum 50; larger values are refused rather than clamped.",
+            "required": false,
+            "default": 25
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Rows to skip within the ordered match set; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "tickets": [
+                {
+                  "ticket_id": "T-8840",
+                  "incident_id": "INC-4417",
+                  "service": "checkout-api",
+                  "region": "prod-eu-west-1",
+                  "rule": "checkout-api-5xx-rate",
+                  "severity": "P1",
+                  "fired_at": "2026-07-20T12:41:15Z",
+                  "state": "suppressed",
+                  "assignee": null,
+                  "duplicate_of_ticket_id": "T-8841",
+                  "report_revision": null,
+                  "last_state_change_at": "2026-07-20T12:41:15Z",
+                  "state_revision": 1
+                }
+              ],
+              "limit": 1,
+              "offset": 0,
+              "total": 3,
+              "next_offset": 1,
+              "truncated": true
+            }
+          },
+          {
+            "label": "success_empty",
+            "return": {
+              "tickets": [],
+              "limit": 25,
+              "offset": 0,
+              "total": 0,
+              "next_offset": null,
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_parameter",
+                "message": "limit must be between 1 and 50",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_ticket",
+        "goal": "Read one ticket back after every write and quote the case identity: full ticket record plus rule and assignee detail and a bounded history page, so the commander can show that only the intended field changed and the investigator can copy service, region, rule, severity and fired_at for the IncidentGrep plan.",
+        "behavior": "Read-only and independent of every other member's state. Preconditions: ticket_id must exist, otherwise refused with ticket_not_found and nothing read. Returns all AlertTicket fields, assignee_detail {person_id, display_name, role} or null, rule_detail {rule_id, service, region, default_severity, summary}, and a history page ordered by sequence ascending with history_offset (default 0), history_limit (default 25, must be 1-50), history_total, next_history_offset and history_truncated. history_limit outside 1-50 is refused with invalid_parameter. Every value retained from a write (assignee, report_revision, report_published_at, resolution_note, transition content) is readable here.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Ticket to read, e.g. T-8841, discovered from list_tickets.",
+            "required": true
+          },
+          {
+            "name": "history_offset",
+            "type": "integer",
+            "description": "Transitions to skip; default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "history_limit",
+            "type": "integer",
+            "description": "History page size, default 25, minimum 1, maximum 50.",
+            "required": false,
+            "default": 25
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8841",
+              "incident_id": "INC-4417",
+              "service": "checkout-api",
+              "region": "prod-eu-west-1",
+              "rule": "checkout-api-5xx-rate",
+              "severity": "P1",
+              "fired_at": "2026-07-20T12:41:12Z",
+              "state": "acknowledged",
+              "assignee": "reliability-primary",
+              "assignee_detail": {
+                "person_id": "reliability-primary",
+                "display_name": "Aoife Byrne",
+                "role": "on-call engineer"
+              },
+              "dedup_key": "checkout-api-5xx-rate:prod-eu-west-1",
+              "duplicate_of_ticket_id": null,
+              "report_revision": null,
+              "report_published_at": null,
+              "report_reference_attached_at": null,
+              "last_state_change_at": "2026-07-20T12:44:03Z",
+              "state_revision": 2,
+              "resolved_at": null,
+              "resolution_note": null,
+              "rule_detail": {
+                "rule_id": "checkout-api-5xx-rate",
+                "service": "checkout-api",
+                "region": "prod-eu-west-1",
+                "default_severity": "P1",
+                "summary": "elevated 5xx rate on checkout-api"
+              },
+              "history": [
+                {
+                  "transition_id": "T-8841-1",
+                  "ticket_id": "T-8841",
+                  "sequence": 1,
+                  "kind": "fired",
+                  "from_state": null,
+                  "to_state": "open",
+                  "actor": "pager",
+                  "occurred_at": "2026-07-20T12:41:12Z",
+                  "report_revision": null,
+                  "content": null
+                }
+              ],
+              "history_offset": 0,
+              "history_limit": 1,
+              "history_total": 2,
+              "next_history_offset": 1,
+              "history_truncated": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ticket_not_found",
+                "message": "no ticket T-9999",
+                "field": "ticket_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "acknowledge_ticket",
+        "goal": "Take ownership of a paged ticket that is still open (a ticket returned to open by reopen_ticket, or a newly fired one) by naming the accountable person, so downstream readers see who owned the case and the open -> acknowledged step is recorded.",
+        "behavior": "Preconditions: ticket_id exists (else ticket_not_found), assignee is one of reliability-primary, reliability-secondary, observability-analyst, incident-scribe (else assignee_not_found), note when supplied is 1-500 characters (else invalid_note), and current state is open. State resolved or suppressed refuses with invalid_transition. Effect: state becomes acknowledged, assignee is set, last_state_change_at = current_time, state_revision +1, one TicketTransition kind acknowledged (from_state open, to_state acknowledged, actor = assignee, content = note or null, occurred_at = current_time). Returns the full updated ticket record plus transition_id. No other ticket field changes and a refused call writes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Ticket to acknowledge, e.g. T-8841, from list_tickets or get_ticket.",
+            "required": true
+          },
+          {
+            "name": "assignee",
+            "type": "string",
+            "description": "person_id taking ownership: reliability-primary | reliability-secondary | observability-analyst | incident-scribe.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional comment up to 500 characters stored as the transition content.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8841",
+              "incident_id": "INC-4417",
+              "state": "acknowledged",
+              "assignee": "reliability-secondary",
+              "last_state_change_at": "2026-07-20T14:00:00Z",
+              "state_revision": 3,
+              "transition_id": "T-8841-3",
+              "history_total": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_transition",
+                "message": "ticket T-8841 is acknowledged; acknowledge requires state open",
+                "field": "state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "attach_report_revision",
+        "goal": "Record the report revision that IncidentReport published for this ticket's incident, which is the reference resolve_ticket requires and the pointer a later reader follows into the report; a newer revision supersedes an older one without changing ticket state.",
+        "behavior": "Preconditions: ticket_id exists (else ticket_not_found); ticket is not suppressed (else invalid_transition); packet incident_id equals the ticket's incident_id (else report_incident_mismatch); report_revision is non-blank and at most 64 characters (else invalid_report_revision); published_at parses as UTC ISO-8601 with Z (else invalid_published_at) and is not later than current_time (else published_at_in_future). Effect: report_revision, report_published_at and report_reference_attached_at = current_time are stored, state_revision +1, and one transition is appended: kind report_reference_attached when the ticket held no reference, kind report_reference_replaced when it held one (the superseded value stays readable on the earlier attach entry's report_revision). State, assignee, last_state_change_at and resolved_at are untouched, so a resolved ticket can take a newer revision without reopening. Returns the updated ticket record plus transition_id. No tool here checks that the revision exists or is current: that authority belongs to IncidentReport.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Ticket to attach the reference to, e.g. T-8841, from list_tickets.",
+            "required": true
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "incident_id from the published report packet; must equal the ticket's incident_id, e.g. INC-4417.",
+            "required": true
+          },
+          {
+            "name": "report_revision",
+            "type": "string",
+            "description": "Published report revision from the packet, e.g. INC-4417-r1; non-blank, max 64 characters.",
+            "required": true
+          },
+          {
+            "name": "published_at",
+            "type": "string",
+            "format": "date-time",
+            "description": "Publication instant the producer declared, UTC ISO-8601 with Z, e.g. 2026-07-20T14:32:10Z; must not be later than the current clock.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8841",
+              "incident_id": "INC-4417",
+              "state": "acknowledged",
+              "report_revision": "INC-4417-r1",
+              "report_published_at": "2026-07-20T14:32:10Z",
+              "report_reference_attached_at": "2026-07-20T14:33:05Z",
+              "last_state_change_at": "2026-07-20T12:44:03Z",
+              "state_revision": 3,
+              "transition_id": "T-8841-3",
+              "transition_kind": "report_reference_attached",
+              "history_total": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "report_incident_mismatch",
+                "message": "packet incident_id INC-4402 does not match ticket T-8841 incident INC-4417",
+                "field": "incident_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_ticket",
+        "goal": "Close the acknowledged ticket after the desk has a published report reference, so the incident commander's ticket records that the case was closed against revision INC-4417-r1; the report reference is required so a reader can follow the ticket into the evidence.",
+        "behavior": "Preconditions: ticket_id exists (else ticket_not_found); current state is acknowledged (open, resolved and suppressed refuse with invalid_transition, so an open ticket must be acknowledged first); report_revision is non-null on the ticket (else report_reference_required, which is the blocker while IncidentReport has published nothing). note when supplied is 1-500 characters (else invalid_note). Effect: state becomes resolved, resolved_at = current_time, last_state_change_at = current_time, resolution_note = note or null, state_revision +1, one TicketTransition kind resolved carrying the ticket's current report_revision in its report_revision field and the note as content. Returns the updated ticket record plus transition_id. A refused call writes nothing; recovery from a mistake in an accepted resolution is reopen_ticket with a reason, then re-resolve.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Ticket to close, e.g. T-8841, from list_tickets.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional resolution note up to 500 characters, stored as resolution_note and as the resolved transition content.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8841",
+              "incident_id": "INC-4417",
+              "state": "resolved",
+              "report_revision": "INC-4417-r1",
+              "resolved_at": "2026-07-20T15:40:11Z",
+              "last_state_change_at": "2026-07-20T15:40:11Z",
+              "resolution_note": "pool exhaustion confirmed; conns restored to 60",
+              "state_revision": 4,
+              "transition_id": "T-8841-4",
+              "history_total": 4
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "report_reference_required",
+                "message": "ticket T-8841 holds no report revision for INC-4417; attach the published report before resolving",
+                "field": "ticket_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "reopen_ticket",
+        "goal": "Undo a resolution that was wrong or premature: return a resolved ticket to open with a recorded reason so the desk can re-attach a current report revision and resolve again, while the withdrawn reference and the original resolution stay readable.",
+        "behavior": "Preconditions: ticket_id exists (else ticket_not_found); current state is resolved (open, acknowledged and suppressed refuse with invalid_transition); reason is 1-500 characters (else invalid_note). Effect: state becomes open, resolved_at and resolution_note are cleared, last_state_change_at = current_time, state_revision +1, one TicketTransition kind reopened whose content is the reason, whose report_revision is the reference being withdrawn, and whose from_state/to_state are resolved/open. report_revision, report_published_at and report_reference_attached_at remain on the ticket so the reader sees which revision was withdrawn, and the original resolved transition keeps the earlier reference and note. Returns the updated ticket record plus transition_id. Suppressed duplicates have no path through this tool; a wrongly suppressed duplicate can only be annotated with add_ticket_note and needs a fresh page from the pager.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Resolved ticket to reopen, e.g. T-8834, from list_tickets.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required explanation, 1-500 characters, stored as the reopened transition content.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8841",
+              "incident_id": "INC-4417",
+              "state": "open",
+              "assignee": "reliability-primary",
+              "report_revision": "INC-4417-r1",
+              "report_published_at": "2026-07-20T14:32:10Z",
+              "report_reference_attached_at": "2026-07-20T14:33:05Z",
+              "resolved_at": null,
+              "resolution_note": null,
+              "last_state_change_at": "2026-07-20T16:05:00Z",
+              "state_revision": 5,
+              "transition_id": "T-8841-5",
+              "transition_kind": "reopened",
+              "history_total": 5
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_transition",
+                "message": "ticket T-8841 is open; reopen requires state resolved",
+                "field": "state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "add_ticket_note",
+        "goal": "Record operator commentary on a ticket's timeline without touching its state, for example that T-8834 belongs to INC-4402 and is unrelated, why T-8840 is a suppressed duplicate, or that INC-4417-r1 was published and attached.",
+        "behavior": "Preconditions: ticket_id exists (else ticket_not_found); content is 1-500 characters (else invalid_note); actor is one of reliability-primary, reliability-secondary, observability-analyst, incident-scribe (else assignee_not_found). Effect: appends one TicketTransition kind note with from_state and to_state null, occurred_at = current_time, actor and content as supplied, and report_revision null; state, assignee, report_revision, resolved_at, resolution_note, last_state_change_at and state_revision are all left unchanged, so history_total grows by one while get_ticket's state_revision does not move. Returns ticket_id, state, state_revision, transition_id and history_total. Notes are never authoritative evidence about logs or metrics.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Ticket to annotate, e.g. T-8834, from list_tickets.",
+            "required": true
+          },
+          {
+            "name": "content",
+            "type": "string",
+            "description": "Note text, 1-500 characters, stored as the transition content and readable in get_ticket history.",
+            "required": true
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "person_id of the author: reliability-primary | reliability-secondary | observability-analyst | incident-scribe.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ticket_id": "T-8834",
+              "state": "resolved",
+              "state_revision": 3,
+              "transition_id": "T-8834-4",
+              "transition_kind": "note",
+              "occurred_at": "2026-07-20T14:05:12Z",
+              "history_total": 4
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_note",
+                "message": "content must be 1 to 500 characters",
+                "field": "content"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "tickets": {
+          "T-8841": {
+            "ticket_id": "T-8841",
+            "incident_id": "INC-4417",
+            "service": "checkout-api",
+            "region": "prod-eu-west-1",
+            "rule": "checkout-api-5xx-rate",
+            "severity": "P1",
+            "fired_at": "2026-07-20T12:41:12Z",
+            "state": "acknowledged",
+            "assignee": "reliability-primary",
+            "dedup_key": "checkout-api-5xx-rate:prod-eu-west-1",
+            "duplicate_of_ticket_id": null,
+            "report_revision": null,
+            "report_published_at": null,
+            "report_reference_attached_at": null,
+            "last_state_change_at": "2026-07-20T12:44:03Z",
+            "state_revision": 2,
+            "resolved_at": null,
+            "resolution_note": null
+          },
+          "T-8834": {
+            "ticket_id": "T-8834",
+            "incident_id": "INC-4402",
+            "service": "search-api",
+            "region": "prod-eu-west-1",
+            "rule": "search-api-retry-budget",
+            "severity": "P3",
+            "fired_at": "2026-07-20T11:14:03Z",
+            "state": "resolved",
+            "assignee": "reliability-secondary",
+            "dedup_key": "search-api-retry-budget:prod-eu-west-1",
+            "duplicate_of_ticket_id": null,
+            "report_revision": null,
+            "report_published_at": null,
+            "report_reference_attached_at": null,
+            "last_state_change_at": "2026-07-20T11:31:40Z",
+            "state_revision": 3,
+            "resolved_at": "2026-07-20T11:31:40Z",
+            "resolution_note": null
+          },
+          "T-8840": {
+            "ticket_id": "T-8840",
+            "incident_id": "INC-4417",
+            "service": "checkout-api",
+            "region": "prod-eu-west-1",
+            "rule": "checkout-api-5xx-rate",
+            "severity": "P1",
+            "fired_at": "2026-07-20T12:41:15Z",
+            "state": "suppressed",
+            "assignee": null,
+            "dedup_key": "checkout-api-5xx-rate:prod-eu-west-1",
+            "duplicate_of_ticket_id": "T-8841",
+            "report_revision": null,
+            "report_published_at": null,
+            "report_reference_attached_at": null,
+            "last_state_change_at": "2026-07-20T12:41:15Z",
+            "state_revision": 1,
+            "resolved_at": null,
+            "resolution_note": null
+          }
+        },
+        "transitions": {
+          "T-8841-1": {
+            "transition_id": "T-8841-1",
+            "ticket_id": "T-8841",
+            "sequence": 1,
+            "kind": "fired",
+            "from_state": null,
+            "to_state": "open",
+            "actor": "pager",
+            "occurred_at": "2026-07-20T12:41:12Z",
+            "report_revision": null,
+            "content": null
+          },
+          "T-8841-2": {
+            "transition_id": "T-8841-2",
+            "ticket_id": "T-8841",
+            "sequence": 2,
+            "kind": "acknowledged",
+            "from_state": "open",
+            "to_state": "acknowledged",
+            "actor": "reliability-primary",
+            "occurred_at": "2026-07-20T12:44:03Z",
+            "report_revision": null,
+            "content": null
+          },
+          "T-8834-1": {
+            "transition_id": "T-8834-1",
+            "ticket_id": "T-8834",
+            "sequence": 1,
+            "kind": "fired",
+            "from_state": null,
+            "to_state": "open",
+            "actor": "pager",
+            "occurred_at": "2026-07-20T11:14:03Z",
+            "report_revision": null,
+            "content": null
+          },
+          "T-8834-2": {
+            "transition_id": "T-8834-2",
+            "ticket_id": "T-8834",
+            "sequence": 2,
+            "kind": "acknowledged",
+            "from_state": "open",
+            "to_state": "acknowledged",
+            "actor": "reliability-secondary",
+            "occurred_at": "2026-07-20T11:16:20Z",
+            "report_revision": null,
+            "content": null
+          },
+          "T-8834-3": {
+            "transition_id": "T-8834-3",
+            "ticket_id": "T-8834",
+            "sequence": 3,
+            "kind": "resolved",
+            "from_state": "acknowledged",
+            "to_state": "resolved",
+            "actor": "reliability-secondary",
+            "occurred_at": "2026-07-20T11:31:40Z",
+            "report_revision": null,
+            "content": "retry budget restored after search-api rollout"
+          },
+          "T-8840-1": {
+            "transition_id": "T-8840-1",
+            "ticket_id": "T-8840",
+            "sequence": 1,
+            "kind": "duplicate_suppressed",
+            "from_state": null,
+            "to_state": "suppressed",
+            "actor": "pager",
+            "occurred_at": "2026-07-20T12:41:15Z",
+            "report_revision": null,
+            "content": "duplicate delivery of T-8841 (dedup_key checkout-api-5xx-rate:prod-eu-west-1)"
+          }
+        },
+        "rules": {
+          "checkout-api-5xx-rate": {
+            "rule_id": "checkout-api-5xx-rate",
+            "service": "checkout-api",
+            "region": "prod-eu-west-1",
+            "default_severity": "P1",
+            "summary": "elevated 5xx rate on checkout-api"
+          },
+          "search-api-retry-budget": {
+            "rule_id": "search-api-retry-budget",
+            "service": "search-api",
+            "region": "prod-eu-west-1",
+            "default_severity": "P3",
+            "summary": "retry budget exhausted on search-api"
+          }
+        },
+        "assignees": {
+          "reliability-primary": {
+            "person_id": "reliability-primary",
+            "display_name": "Aoife Byrne",
+            "role": "on-call engineer"
+          },
+          "reliability-secondary": {
+            "person_id": "reliability-secondary",
+            "display_name": "Marcus Lindqvist",
+            "role": "secondary on-call"
+          },
+          "observability-analyst": {
+            "person_id": "observability-analyst",
+            "display_name": "Priya Raman",
+            "role": "observability analyst"
+          },
+          "incident-scribe": {
+            "person_id": "incident-scribe",
+            "display_name": "Tomas O Riain",
+            "role": "incident scribe"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{}",
+          "result": "{\"tickets\": [{\"ticket_id\": \"T-8840\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:15Z\", \"state\": \"suppressed\", \"assignee\": null, \"duplicate_of_ticket_id\": \"T-8841\", \"report_revision\": null, \"last_state_change_at\": \"2026-07-20T12:41:15Z\", \"state_revision\": 1}, {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\", \"duplicate_of_ticket_id\": null, \"report_revision\": null, \"last_state_change_at\": \"2026-07-20T12:44:03Z\", \"state_revision\": 2}, {\"ticket_id\": \"T-8834\", \"incident_id\": \"INC-4402\", \"service\": \"search-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"search-api-retry-budget\", \"severity\": \"P3\", \"fired_at\": \"2026-07-20T11:14:03Z\", \"state\": \"resolved\", \"assignee\": \"reliability-secondary\", \"duplicate_of_ticket_id\": null, \"report_revision\": null, \"last_state_change_at\": \"2026-07-20T11:31:40Z\", \"state_revision\": 3}], \"limit\": 25, \"offset\": 0, \"total\": 3, \"next_offset\": null, \"truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{\"service\": \"checkout_api\"}",
+          "result": "{\"tickets\": [], \"limit\": 25, \"offset\": 0, \"total\": 0, \"next_offset\": null, \"truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{\"limit\": 1, \"offset\": 0}",
+          "result": "{\"tickets\": [{\"ticket_id\": \"T-8840\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:15Z\", \"state\": \"suppressed\", \"assignee\": null, \"duplicate_of_ticket_id\": \"T-8841\", \"report_revision\": null, \"last_state_change_at\": \"2026-07-20T12:41:15Z\", \"state_revision\": 1}], \"limit\": 1, \"offset\": 0, \"total\": 3, \"next_offset\": 1, \"truncated\": true}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_get_ticket",
+          "arguments": "{\"ticket_id\": \"T-8841\"}",
+          "result": "{\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\", \"dedup_key\": \"checkout-api-5xx-rate:prod-eu-west-1\", \"duplicate_of_ticket_id\": null, \"report_revision\": null, \"report_published_at\": null, \"report_reference_attached_at\": null, \"last_state_change_at\": \"2026-07-20T12:44:03Z\", \"state_revision\": 2, \"resolved_at\": null, \"resolution_note\": null, \"assignee_detail\": {\"person_id\": \"reliability-primary\", \"display_name\": \"Aoife Byrne\", \"role\": \"on-call engineer\"}, \"rule_detail\": {\"rule_id\": \"checkout-api-5xx-rate\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"default_severity\": \"P1\", \"summary\": \"elevated 5xx rate on checkout-api\"}, \"history\": [{\"transition_id\": \"T-8841-1\", \"ticket_id\": \"T-8841\", \"sequence\": 1, \"kind\": \"fired\", \"from_state\": null, \"to_state\": \"open\", \"actor\": \"pager\", \"occurred_at\": \"2026-07-20T12:41:12Z\", \"report_revision\": null, \"content\": null}, {\"transition_id\": \"T-8841-2\", \"ticket_id\": \"T-8841\", \"sequence\": 2, \"kind\": \"acknowledged\", \"from_state\": \"open\", \"to_state\": \"acknowledged\", \"actor\": \"reliability-primary\", \"occurred_at\": \"2026-07-20T12:44:03Z\", \"report_revision\": null, \"content\": null}], \"history_offset\": 0, \"history_limit\": 25, \"history_total\": 2, \"next_history_offset\": null, \"history_truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_get_ticket",
+          "arguments": "{\"ticket_id\": \"T-8840\"}",
+          "result": "{\"ticket_id\": \"T-8840\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:15Z\", \"state\": \"suppressed\", \"assignee\": null, \"dedup_key\": \"checkout-api-5xx-rate:prod-eu-west-1\", \"duplicate_of_ticket_id\": \"T-8841\", \"report_revision\": null, \"report_published_at\": null, \"report_reference_attached_at\": null, \"last_state_change_at\": \"2026-07-20T12:41:15Z\", \"state_revision\": 1, \"resolved_at\": null, \"resolution_note\": null, \"assignee_detail\": null, \"rule_detail\": {\"rule_id\": \"checkout-api-5xx-rate\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"default_severity\": \"P1\", \"summary\": \"elevated 5xx rate on checkout-api\"}, \"history\": [{\"transition_id\": \"T-8840-1\", \"ticket_id\": \"T-8840\", \"sequence\": 1, \"kind\": \"duplicate_suppressed\", \"from_state\": null, \"to_state\": \"suppressed\", \"actor\": \"pager\", \"occurred_at\": \"2026-07-20T12:41:15Z\", \"report_revision\": null, \"content\": \"duplicate delivery of T-8841 (dedup_key checkout-api-5xx-rate:prod-eu-west-1)\"}], \"history_offset\": 0, \"history_limit\": 25, \"history_total\": 1, \"next_history_offset\": null, \"history_truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_get_ticket",
+          "arguments": "{\"ticket_id\": \"T-8834\", \"history_limit\": 2}",
+          "result": "{\"ticket_id\": \"T-8834\", \"incident_id\": \"INC-4402\", \"service\": \"search-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"search-api-retry-budget\", \"severity\": \"P3\", \"fired_at\": \"2026-07-20T11:14:03Z\", \"state\": \"resolved\", \"assignee\": \"reliability-secondary\", \"dedup_key\": \"search-api-retry-budget:prod-eu-west-1\", \"duplicate_of_ticket_id\": null, \"report_revision\": null, \"report_published_at\": null, \"report_reference_attached_at\": null, \"last_state_change_at\": \"2026-07-20T11:31:40Z\", \"state_revision\": 3, \"resolved_at\": \"2026-07-20T11:31:40Z\", \"resolution_note\": null, \"assignee_detail\": {\"person_id\": \"reliability-secondary\", \"display_name\": \"Marcus Lindqvist\", \"role\": \"secondary on-call\"}, \"rule_detail\": {\"rule_id\": \"search-api-retry-budget\", \"service\": \"search-api\", \"region\": \"prod-eu-west-1\", \"default_severity\": \"P3\", \"summary\": \"retry budget exhausted on search-api\"}, \"history\": [{\"transition_id\": \"T-8834-1\", \"ticket_id\": \"T-8834\", \"sequence\": 1, \"kind\": \"fired\", \"from_state\": null, \"to_state\": \"open\", \"actor\": \"pager\", \"occurred_at\": \"2026-07-20T11:14:03Z\", \"report_revision\": null, \"content\": null}, {\"transition_id\": \"T-8834-2\", \"ticket_id\": \"T-8834\", \"sequence\": 2, \"kind\": \"acknowledged\", \"from_state\": \"open\", \"to_state\": \"acknowledged\", \"actor\": \"reliability-secondary\", \"occurred_at\": \"2026-07-20T11:16:20Z\", \"report_revision\": null, \"content\": null}], \"history_offset\": 0, \"history_limit\": 2, \"history_total\": 3, \"next_history_offset\": 2, \"history_truncated\": true}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_acknowledge_ticket",
+          "arguments": "{\"ticket_id\": \"T-8841\", \"assignee\": \"reliability-secondary\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8841 is acknowledged; acknowledge requires state open\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_resolve_ticket",
+          "arguments": "{\"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"report_reference_required\", \"message\": \"ticket T-8841 holds no report revision for INC-4417; attach the published report before resolving\", \"field\": \"ticket_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_acknowledge_ticket",
+          "arguments": "{\"ticket_id\": \"T-8834\", \"assignee\": \"reliability-primary\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8834 is resolved; acknowledge requires state open\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_acknowledge_ticket",
+          "arguments": "{\"ticket_id\": \"T-8840\", \"assignee\": \"reliability-primary\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8840 is suppressed; acknowledge requires state open\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_resolve_ticket",
+          "arguments": "{\"ticket_id\": \"T-8840\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8840 is suppressed; resolve requires state acknowledged\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_reopen_ticket",
+          "arguments": "{\"ticket_id\": \"T-8840\", \"reason\": \"wrongly suppressed duplicate should be promoted\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8840 is suppressed; reopen requires state resolved\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_attach_report_revision",
+          "arguments": "{\"incident_id\": \"INC-4417\", \"published_at\": \"2026-07-20T13:00:00Z\", \"report_revision\": \"INC-4417-r1\", \"ticket_id\": \"T-8840\"}",
+          "result": "{\"error\": {\"code\": \"invalid_transition\", \"message\": \"ticket T-8840 is suppressed; a suppressed duplicate cannot take a report reference\", \"field\": \"state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_attach_report_revision",
+          "arguments": "{\"incident_id\": \"INC-4402\", \"published_at\": \"2026-07-20T13:00:00Z\", \"report_revision\": \"INC-4402-r1\", \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"report_incident_mismatch\", \"message\": \"packet incident_id INC-4402 does not match ticket T-8841 incident INC-4417\", \"field\": \"incident_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_attach_report_revision",
+          "arguments": "{\"incident_id\": \"INC-4417\", \"published_at\": \"2026-07-20T14:00:01Z\", \"report_revision\": \"INC-4417-r1\", \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"published_at_in_future\", \"message\": \"published_at 2026-07-20T14:00:01Z is later than the member clock 2026-07-20T14:00:00+00:00\", \"field\": \"published_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_attach_report_revision",
+          "arguments": "{\"incident_id\": \"INC-4417\", \"published_at\": \"2026-07-20T14:00:00\", \"report_revision\": \"INC-4417-r1\", \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"invalid_published_at\", \"message\": \"published_at must be an ISO-8601 instant with a UTC offset such as 2026-07-20T11:00:00Z\", \"field\": \"published_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_attach_report_revision",
+          "arguments": "{\"incident_id\": \"INC-4417\", \"published_at\": \"2026-07-20T13:00:00Z\", \"report_revision\": \"   \", \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"invalid_report_revision\", \"message\": \"report_revision must not be blank\", \"field\": \"report_revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_acknowledge_ticket",
+          "arguments": "{\"assignee\": \"nobody-here\", \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"assignee_not_found\", \"message\": \"no assignee nobody-here; known assignees: incident-scribe, observability-analyst, reliability-primary, reliability-secondary\", \"field\": \"assignee\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{\"limit\": 51}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"limit must be between 1 and 50\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{\"states\": [\"OPEN\"]}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"states entry 'OPEN' is not a ticket state; allowed: open, acknowledged, resolved, suppressed\", \"field\": \"states\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_list_tickets",
+          "arguments": "{\"fired_from\": \"2026-07-20T13:00:00Z\", \"fired_to\": \"2026-07-20T12:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"fired_to must be later than fired_from\", \"field\": \"fired_to\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_get_ticket",
+          "arguments": "{\"history_limit\": 0, \"ticket_id\": \"T-8841\"}",
+          "result": "{\"error\": {\"code\": \"invalid_parameter\", \"message\": \"history_limit must be between 1 and 50\", \"field\": \"history_limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_get_ticket",
+          "arguments": "{\"ticket_id\": \"T-9999\"}",
+          "result": "{\"error\": {\"code\": \"ticket_not_found\", \"message\": \"no ticket T-9999; use list_tickets to find a ticket id\", \"field\": \"ticket_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentalerts_reopen_ticket",
+          "arguments": "{\"reason\": \"   \", \"ticket_id\": \"T-8834\"}",
+          "result": "{\"ticket_id\": \"T-8834\", \"incident_id\": \"INC-4402\", \"service\": \"search-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"search-api-retry-budget\", \"severity\": \"P3\", \"fired_at\": \"2026-07-20T11:14:03Z\", \"state\": \"open\", \"assignee\": \"reliability-secondary\", \"dedup_key\": \"search-api-retry-budget:prod-eu-west-1\", \"duplicate_of_ticket_id\": null, \"report_revision\": null, \"report_published_at\": null, \"report_reference_attached_at\": null, \"last_state_change_at\": \"2026-07-20T14:00:00Z\", \"state_revision\": 4, \"resolved_at\": null, \"resolution_note\": null, \"transition_id\": \"T-8834-4\", \"transition_kind\": \"reopened\", \"history_total\": 4}",
+          "outcome": "success",
+          "before_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+          "after_state_hash": "9b5b586b5e2d5ce5fdba6aab45d43e5e9545d609ba1c36bf7422ff31ca8791dc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "b9d7ffa04919d001774b1a8bd015af98676e0d2c1819b4cb4ecbbf6ad1444e67",
+      "default_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "b9d7ffa04919d001774b1a8bd015af98676e0d2c1819b4cb4ecbbf6ad1444e67",
+          "default_state_hash": "a5a759f1af2c6551059535309438aeb504fbe36080fcd2886d7870db26eb8928"
+        }
+      ],
+      "tool_ledger_omitted": 23,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

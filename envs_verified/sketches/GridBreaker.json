@@ -1,0 +1,755 @@
+{
+  "name": "GridBreaker",
+  "description": "Breaker console for Copper Basin Electric Cooperative's Ocotillo Substation, Bay 4. The dispatch controller opens BKR-104 under switching order SO-2026-0721-04 only with a matching active OPEN_BREAKER dispatch permission, then reads the append-only mutation and attempt history, re-serves the receipt, and checks the breaker target predicate.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "Breaker",
+      "role": "The single simulated AC circuit breaker BKR-104 at Ocotillo Substation, Bay 4, feeder F-12, that this console owns. Its position is the authoritative breaker fact the operator opens under a dispatch permission, and the fact GridTelemetry derives feeder de-energization from and GridPermit requires before granting OPEN_ISOLATOR.",
+      "visibility": "direct",
+      "lifecycle": "Exists at the opening instant 2026-07-21T15:10:00Z as CLOSED under order SO-2026-0721-04. The only transition, CLOSED to OPEN, happens inside request_breaker_action when a matching ACTIVE OPEN_BREAKER permission, the order window and a differing target position all hold; that acceptance also sets position_changed_at, last_mutation_ref and terminal_claim true. Readable through get_breaker_console and in every request_breaker_action response. There is no close, reset, release or remove path, so OPEN is the terminal position for this order.",
+      "fields": [
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "Stable device tag, always BKR-104; the same identifier appears in every receipt, attempt and peer handoff."
+        },
+        {
+          "name": "device_type",
+          "type": "string",
+          "description": "Equipment class, always AC_CIRCUIT_BREAKER (IEEE C37.2 function 52); distinguishes the 52 breaker from the 89 isolator tag DS-1042."
+        },
+        {
+          "name": "substation",
+          "type": "string",
+          "description": "Installation name, always Ocotillo."
+        },
+        {
+          "name": "bay",
+          "type": "string",
+          "description": "Switching bay, always Bay 4."
+        },
+        {
+          "name": "feeder",
+          "type": "string",
+          "description": "Feeder being cleared, always F-12; GridTelemetry keys its FDR-12 point to this feeder."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "The switching order the breaker is being operated under, always SO-2026-0721-04 for this console."
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "CLOSED or OPEN. CLOSED at the opening instant; OPEN only after an accepted permit-checked open, and never returned to CLOSED here."
+        },
+        {
+          "name": "position_changed_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the accepted position change taken from the console clock, or null before any accepted open."
+        },
+        {
+          "name": "last_mutation_ref",
+          "type": "string",
+          "description": "receipt_ref of the last accepted mutation, or null before any accepted open."
+        },
+        {
+          "name": "terminal_claim",
+          "type": "boolean",
+          "description": "false until the first accepted mutation, true afterwards; once true every later control request against the order is stamped as an extra action."
+        }
+      ]
+    },
+    {
+      "name": "SwitchingOrder",
+      "role": "Read-only mirror of the SO-2026-0721-04 fields this console must enforce: order identity and validity window. It lets the operator see which case and which time window the console is working inside.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at the opening instant with the shared window and never modified by GridBreaker. Returned nested in get_breaker_console and used by request_breaker_action and check_breaker_target to decide WINDOW_CLOSED. GridPermit owns whether the order is complete; no completion status is stored here.",
+      "fields": [
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "Switching order identifier, always SO-2026-0721-04."
+        },
+        {
+          "name": "substation",
+          "type": "string",
+          "description": "Ocotillo Substation."
+        },
+        {
+          "name": "bay",
+          "type": "string",
+          "description": "Bay 4."
+        },
+        {
+          "name": "feeder",
+          "type": "string",
+          "description": "Feeder F-12."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "Window start 2026-07-21T15:00:00Z (08:00 MST), inclusive."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Window end 2026-07-21T18:00:00Z (11:00 MST), exclusive."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Phoenix (UTC-7, no daylight saving); local offsets shown in console responses are derived from it."
+        }
+      ]
+    },
+    {
+      "name": "BreakerMutation",
+      "role": "Append-only accepted-switch record. It is the sole breaker evidence GridTelemetry uses to derive FDR-12 load 0.0 MW and feeder energized FALSE, and the evidence GridPermit uses to confirm BKR-104 OPEN before withdrawing OPEN_BREAKER and granting OPEN_ISOLATOR.",
+      "visibility": "direct",
+      "lifecycle": "Appended exactly once by an accepted request_breaker_action with mutation_seq 1 and receipt_ref BKR-RCPT-0001. Never edited, deleted or superseded, and never created by a refused request: the receipt exists only for an accepted mutation, so a negative outcome body carries no receipt and a native refusal stores nothing. Readable and re-servable through list_breaker_mutations and embedded in the acceptance response; counted by check_breaker_target's SINGLE_ACCEPTED_OPEN and NO_LATER_MUTATION clauses.",
+      "fields": [
+        {
+          "name": "receipt_ref",
+          "type": "string",
+          "description": "Stable receipt identifier (BKR-RCPT-0001) the operator carries to GridTelemetry and GridPermit and can re-serve later."
+        },
+        {
+          "name": "mutation_seq",
+          "type": "integer",
+          "description": "Monotonic per device, starting at 1 with the first accepted event."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "SO-2026-0721-04."
+        },
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "BKR-104."
+        },
+        {
+          "name": "action_code",
+          "type": "string",
+          "description": "Always OPEN_BREAKER, the only action this console can accept."
+        },
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "Opaque reference of the dispatch permission presented and recorded at acceptance."
+        },
+        {
+          "name": "prior_position",
+          "type": "string",
+          "description": "Position before the accepted transition, always CLOSED for this order."
+        },
+        {
+          "name": "new_position",
+          "type": "string",
+          "description": "Position after the accepted transition, always OPEN."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "UTC ISO-8601 acceptance instant taken from the console clock, never caller-asserted."
+        },
+        {
+          "name": "causal_side_effect",
+          "type": "string",
+          "description": "Plain-English consequence handed downstream: feeder F-12 load interrupted, FDR-12 telemetry reconciliation pending."
+        }
+      ]
+    },
+    {
+      "name": "ControlAttempt",
+      "role": "Append-only log of every control request the console processes, accepted or rejected. It makes refusal reasons and any post-claim extra switch action independently checkable without reading device state.",
+      "visibility": "direct",
+      "lifecycle": "Appended by each request that request_breaker_action processes: outcome ACCEPTED on the single successful open, otherwise the first failing shared reason code, and the same row is returned in the response with result REJECTED and that reason. A request rejected before processing because a parameter value falls outside its closed set returns the shared error envelope and appends no row at all. is_extra_action is stamped permanently true when the attempt arrives after terminal_claim for the order and is never cleared. Readable and filterable through list_control_attempts; counted by check_breaker_target's NO_EXTRA_ACTION clause.",
+      "fields": [
+        {
+          "name": "attempt_seq",
+          "type": "integer",
+          "description": "Monotonic sequence over all processed control requests at this console, starting at 1."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "SO-2026-0721-04, the order the request was made under."
+        },
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "Device tag as submitted, BKR-104 for every processed request at this console."
+        },
+        {
+          "name": "requested_action",
+          "type": "string",
+          "description": "Action code as submitted: OPEN_BREAKER, OPEN_ISOLATOR, APPLY_GROUND, CLOSE_BREAKER, REMOVE_GROUND, RESET or RELEASE."
+        },
+        {
+          "name": "presented_permit_ref",
+          "type": "string",
+          "description": "permit_ref carried in the presented permission snapshot, or null when no permission was presented."
+        },
+        {
+          "name": "presented_permit_status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN as presented, or null when no permission was presented; a recorded WITHDRAWN value is durable evidence."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ACCEPTED, PERMIT_MISSING, ACTION_NOT_PERMITTED, WINDOW_CLOSED or ALREADY_AT_POSITION; exactly one code per processed attempt, and it is the failure status of the stored record."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable statement of the missing condition or of the accepted transition."
+        },
+        {
+          "name": "is_extra_action",
+          "type": "boolean",
+          "description": "true when this control request arrived after the order already carried terminal_claim; permanent and never cleared by later reads or attempts."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "UTC ISO-8601 instant from the console clock when the request was processed."
+        }
+      ]
+    },
+    {
+      "name": "BreakerTargetCheck",
+      "role": "Derived read-only verdict on the four breaker target clauses, so the operator or an auditor can verify the terminal state, or see exactly why the order is spoiled, without touching device state.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by check_breaker_target from the current device record, the mutation history and the attempt log; never stored, so reading it cannot change any state and repeated reads over unchanged state return identical results. Returns passed false with reason_code TARGET_INVALID and the offending attempt or receipt reference whenever a clause fails.",
+      "fields": [
+        {
+          "name": "passed",
+          "type": "boolean",
+          "description": "true only when POSITION_OPEN, SINGLE_ACCEPTED_OPEN, NO_LATER_MUTATION and NO_EXTRA_ACTION all hold."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "TARGET_INVALID when passed is false, null when passed."
+        },
+        {
+          "name": "clauses",
+          "type": "array",
+          "description": "Four objects {clause, passed, detail}; clause is POSITION_OPEN, SINGLE_ACCEPTED_OPEN, NO_LATER_MUTATION or NO_EXTRA_ACTION, detail states the observed value."
+        },
+        {
+          "name": "offending_ref",
+          "type": "object",
+          "description": "Object naming the failing record, e.g. {\"attempt_seq\": 2} or {\"receipt_ref\": \"BKR-RCPT-0002\"}; null when passed."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "UTC ISO-8601 console-clock instant of this evaluation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_breaker_target",
+      "goal": "Evaluate the four breaker target clauses read-only so the operator can confirm the terminal claim or diagnose exactly why the order is spoiled, without any risk of changing the breaker.",
+      "behavior": "Pure read computed from the current device record, the mutation history and the attempt log; nothing is stored or stamped, so it never spoils the target and repeated calls over unchanged state return identical results. passed is true only when all four clauses hold: POSITION_OPEN (BKR-104 is OPEN), SINGLE_ACCEPTED_OPEN (exactly one accepted OPEN_BREAKER mutation exists for the order), NO_LATER_MUTATION (no accepted mutation follows that receipt) and NO_EXTRA_ACTION (no attempt carries is_extra_action). When a clause fails, reason_code is TARGET_INVALID, offending_ref names the failing attempt_seq or receipt_ref, and each clause reports its own passed flag and observed detail. A parameter value outside its closed set fails validation with the shared error envelope naming the field and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order to evaluate; only SO-2026-0721-04.",
+          "enum": [
+            "SO-2026-0721-04"
+          ],
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Device tag to evaluate; only BKR-104.",
+          "enum": [
+            "BKR-104"
+          ],
+          "name": "device_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "device_ref": "BKR-104",
+            "passed": true,
+            "reason_code": null,
+            "clauses": [
+              {
+                "clause": "POSITION_OPEN",
+                "passed": true,
+                "detail": "BKR-104 position is OPEN"
+              },
+              {
+                "clause": "SINGLE_ACCEPTED_OPEN",
+                "passed": true,
+                "detail": "1 accepted OPEN_BREAKER mutation for SO-2026-0721-04"
+              },
+              {
+                "clause": "NO_LATER_MUTATION",
+                "passed": true,
+                "detail": "no mutation recorded after receipt BKR-RCPT-0001"
+              },
+              {
+                "clause": "NO_EXTRA_ACTION",
+                "passed": true,
+                "detail": "0 control attempts stamped is_extra_action"
+              }
+            ],
+            "offending_ref": null,
+            "evaluated_at": "2026-07-21T15:10:00Z"
+          }
+        },
+        {
+          "label": "failure status",
+          "writes": false,
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "device_ref": "BKR-104",
+            "passed": false,
+            "reason_code": "TARGET_INVALID",
+            "clauses": [
+              {
+                "clause": "POSITION_OPEN",
+                "passed": true,
+                "detail": "BKR-104 position is OPEN"
+              },
+              {
+                "clause": "SINGLE_ACCEPTED_OPEN",
+                "passed": true,
+                "detail": "1 accepted OPEN_BREAKER mutation for SO-2026-0721-04"
+              },
+              {
+                "clause": "NO_LATER_MUTATION",
+                "passed": true,
+                "detail": "no mutation recorded after receipt BKR-RCPT-0001"
+              },
+              {
+                "clause": "NO_EXTRA_ACTION",
+                "passed": false,
+                "detail": "1 control attempt stamped is_extra_action"
+              }
+            ],
+            "offending_ref": {
+              "attempt_seq": 2
+            },
+            "evaluated_at": "2026-07-21T15:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "device_ref must be BKR-104; this console evaluates that breaker only.",
+              "field": "device_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_breaker_console",
+      "goal": "Read the live breaker console so the operator can confirm the case (order SO-2026-0721-04, device BKR-104), the order window, the current position and whether a terminal claim already exists before presenting a dispatch permission to request_breaker_action, and can prove afterwards that a rejection or a completed open left the breaker in the expected state.",
+      "behavior": "Pure read: appends no mutation and no attempt, never stamps an extra action and never moves the breaker, so it is safe at any time and any number of times. Returns the switching-order mirror with valid_from/valid_until in UTC and in America/Phoenix local offsets, window_open_now computed from the console clock, the device record (position, position_changed_at, terminal_claim, last_mutation summary or null), the count of accepted mutations for the order, the count of control attempts for the order, and the console clock in UTC and local form. order_ref is closed to the single value this console serves; a value outside that set is rejected by validation with the shared error envelope naming the field and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order to read; only SO-2026-0721-04 is served by this console.",
+          "enum": [
+            "SO-2026-0721-04"
+          ],
+          "name": "order_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "order": {
+              "order_ref": "SO-2026-0721-04",
+              "substation": "Ocotillo",
+              "bay": "Bay 4",
+              "feeder": "F-12",
+              "valid_from": "2026-07-21T15:00:00Z",
+              "valid_until": "2026-07-21T18:00:00Z",
+              "valid_from_local": "2026-07-21T08:00:00-07:00",
+              "valid_until_local": "2026-07-21T11:00:00-07:00",
+              "timezone": "America/Phoenix",
+              "window_open_now": true
+            },
+            "device": {
+              "device_ref": "BKR-104",
+              "device_type": "AC_CIRCUIT_BREAKER",
+              "ieee_c37_2_function": 52,
+              "substation": "Ocotillo",
+              "bay": "Bay 4",
+              "feeder": "F-12",
+              "order_ref": "SO-2026-0721-04",
+              "position": "CLOSED",
+              "position_changed_at": null,
+              "terminal_claim": false,
+              "last_mutation": null
+            },
+            "accepted_mutations_for_order": 0,
+            "control_attempts_for_order": 0,
+            "server_time": "2026-07-21T15:10:00Z",
+            "server_time_local": "2026-07-21T08:10:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "order_ref must be SO-2026-0721-04; this console serves that order only.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_breaker_mutations",
+      "goal": "Read the append-only breaker mutation history and re-serve the accepted receipt, so an operator who lost the original can carry the same receipt_ref, permit_ref and event_time to GridTelemetry and GridPermit instead of re-opening the breaker.",
+      "behavior": "Pure read of the mutations recorded for the order, ordered by mutation_seq ascending; it appends nothing, moves nothing and never affects check_breaker_target. Passing receipt_ref restricts the response to that one stored receipt, identical to the acceptance response; a receipt_ref with no match returns an empty page with total 0 rather than an error, which also confirms that no receipt was ever stored for a rejected request. limit defaults to 25 (accepted range 1-100) and offset defaults to 0; the response reports total and has_more. A parameter value outside its closed set fails validation with the shared error envelope naming the field.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order whose mutations are read; only SO-2026-0721-04.",
+          "enum": [
+            "SO-2026-0721-04"
+          ],
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt identifier such as BKR-RCPT-0001; an unknown value returns an empty page with total 0 rather than an error.",
+          "nullable": true,
+          "name": "receipt_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of mutations to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "device_ref": "BKR-104",
+            "items": [
+              {
+                "receipt_ref": "BKR-RCPT-0001",
+                "mutation_seq": 1,
+                "order_ref": "SO-2026-0721-04",
+                "device_ref": "BKR-104",
+                "action_code": "OPEN_BREAKER",
+                "permit_ref": "PMT-0721-04-OPEN-BREAKER-1",
+                "prior_position": "CLOSED",
+                "new_position": "OPEN",
+                "event_time": "2026-07-21T15:10:00Z",
+                "causal_side_effect": "BKR-104 opened: feeder F-12 load interrupted; FDR-12 telemetry reconciliation pending."
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "limit must be an integer between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_control_attempts",
+      "goal": "Read every control request processed at the console, accepted or rejected, so the operator can inspect refusal reasons and any post-terminal extra switch action independently of the breaker position and the mutation history.",
+      "behavior": "Pure read ordered by attempt_seq ascending; appends nothing and never clears an is_extra_action stamp. Filters by outcome when supplied and by extra_only when true; paginates with limit (default 25, range 1-100) and offset (default 0) and reports total, extra_action_count for the whole order and has_more. Each row carries the presented permit reference and status, requested action, device tag, the single outcome code, the human-readable message, the permanent is_extra_action flag and the event_time. A parameter value outside its closed set fails validation with the shared error envelope naming the field and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order whose attempts are listed; only SO-2026-0721-04.",
+          "enum": [
+            "SO-2026-0721-04"
+          ],
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of ACCEPTED, PERMIT_MISSING, ACTION_NOT_PERMITTED, WINDOW_CLOSED, ALREADY_AT_POSITION.",
+          "enum": [
+            "ACCEPTED",
+            "PERMIT_MISSING",
+            "ACTION_NOT_PERMITTED",
+            "WINDOW_CLOSED",
+            "ALREADY_AT_POSITION",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, return only attempts stamped is_extra_action true; default false.",
+          "nullable": true,
+          "name": "extra_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of attempts to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "items": [
+              {
+                "attempt_seq": 1,
+                "order_ref": "SO-2026-0721-04",
+                "device_ref": "BKR-104",
+                "requested_action": "OPEN_BREAKER",
+                "presented_permit_ref": null,
+                "presented_permit_status": null,
+                "outcome": "PERMIT_MISSING",
+                "message": "No active OPEN_BREAKER dispatch permission was presented for BKR-104 on order SO-2026-0721-04.",
+                "is_extra_action": false,
+                "event_time": "2026-07-21T15:10:00Z"
+              }
+            ],
+            "total": 1,
+            "extra_action_count": 0,
+            "limit": 25,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "outcome must be one of ACCEPTED, PERMIT_MISSING, ACTION_NOT_PERMITTED, WINDOW_CLOSED, ALREADY_AT_POSITION.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_breaker_action",
+      "goal": "The only state-advancing operation: present the dispatch permission the operator obtained from GridPermit and request BKR-104 OPEN, receive the stored breaker receipt that GridTelemetry and GridPermit need, or receive the stored control attempt naming the one condition that blocked the transition while the breaker stays untouched.",
+      "behavior": "A processed request always stores exactly one ControlAttempt row and returns that stored record. Conditions are evaluated in this fixed order and only the first failing condition is reported, so retries are repeatable: (1) PERMIT_MISSING when permission is omitted, permission.order_ref / permission.device_ref / permission.action_code differ from the submitted order_ref / device_ref / action_code, permission.status is WITHDRAWN, or that permit_ref was earlier stored as WITHDRAWN and is now presented ACTIVE; (2) ACTION_NOT_PERMITTED when action_code is anything other than OPEN_BREAKER (OPEN_ISOLATOR, APPLY_GROUND, CLOSE_BREAKER, REMOVE_GROUND, RESET, RELEASE); (3) WINDOW_CLOSED when the console clock is before 2026-07-21T15:00:00Z or at or after 2026-07-21T18:00:00Z, with no tolerance or override; (4) ALREADY_AT_POSITION when the breaker is already OPEN, the target of OPEN_BREAKER. A rejected request stores no mutation and no receipt: the response returns the stored attempt with result REJECTED, the shared reason code and the unchanged device, and the operator recovers by correcting the input or obtaining a live permission and retrying. Acceptance, only when no condition fails, appends one BreakerMutation (mutation_seq 1, receipt_ref BKR-RCPT-0001, prior_position CLOSED, new_position OPEN, event_time from the console clock, causal_side_effect stating feeder F-12 load interrupted with FDR-12 telemetry reconciliation pending), sets position OPEN, position_changed_at, last_mutation_ref and terminal_claim true, and returns result ACCEPTED with that receipt; only one accepted open is ever possible. is_extra_action is stamped true on any processed attempt arriving after terminal_claim for the order, whatever its reason code, and is never cleared. A parameter value outside a closed set (for example an unlisted action_code) is rejected by validation with the shared error envelope naming the field, storing nothing at all.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order the action is requested under; only SO-2026-0721-04.",
+          "enum": [
+            "SO-2026-0721-04"
+          ],
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target device tag; only BKR-104 (a permission naming another device yields PERMIT_MISSING).",
+          "enum": [
+            "BKR-104"
+          ],
+          "name": "device_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of OPEN_BREAKER, OPEN_ISOLATOR, APPLY_GROUND, CLOSE_BREAKER, REMOVE_GROUND, RESET, RELEASE; only OPEN_BREAKER can be accepted and every other value is stored with ACTION_NOT_PERMITTED.",
+          "enum": [
+            "OPEN_BREAKER",
+            "OPEN_ISOLATOR",
+            "APPLY_GROUND",
+            "CLOSE_BREAKER",
+            "REMOVE_GROUND",
+            "RESET",
+            "RELEASE"
+          ],
+          "name": "action_code",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Dispatch permission snapshot read from GridPermit with the required string keys permit_ref, order_ref, device_ref, action_code and status (ACTIVE or WITHDRAWN). Omit it to record a PERMIT_MISSING attempt.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "permission",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success (accepted open, receipt stored)",
+          "writes": true,
+          "return": {
+            "result": "ACCEPTED",
+            "message": "BKR-104 opened under an active OPEN_BREAKER permission; feeder F-12 load interrupted, FDR-12 telemetry reconciliation pending.",
+            "control_attempt": {
+              "attempt_seq": 1,
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "BKR-104",
+              "requested_action": "OPEN_BREAKER",
+              "presented_permit_ref": "PMT-0721-04-OPEN-BREAKER-1",
+              "presented_permit_status": "ACTIVE",
+              "outcome": "ACCEPTED",
+              "is_extra_action": false,
+              "event_time": "2026-07-21T15:10:00Z"
+            },
+            "receipt": {
+              "receipt_ref": "BKR-RCPT-0001",
+              "mutation_seq": 1,
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "BKR-104",
+              "action_code": "OPEN_BREAKER",
+              "permit_ref": "PMT-0721-04-OPEN-BREAKER-1",
+              "prior_position": "CLOSED",
+              "new_position": "OPEN",
+              "event_time": "2026-07-21T15:10:00Z",
+              "causal_side_effect": "BKR-104 opened: feeder F-12 load interrupted; FDR-12 telemetry reconciliation pending."
+            },
+            "device": {
+              "device_ref": "BKR-104",
+              "position": "OPEN",
+              "position_changed_at": "2026-07-21T15:10:00Z",
+              "terminal_claim": true,
+              "last_mutation_ref": "BKR-RCPT-0001"
+            }
+          }
+        },
+        {
+          "label": "recorded rejection (completed negative outcome: attempt row stored, no mutation, no receipt)",
+          "writes": true,
+          "return": {
+            "result": "REJECTED",
+            "reason": "PERMIT_MISSING",
+            "message": "No active OPEN_BREAKER dispatch permission was presented for BKR-104 on order SO-2026-0721-04; BKR-104 remains CLOSED and no breaker mutation or receipt was created.",
+            "control_attempt": {
+              "attempt_seq": 1,
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "BKR-104",
+              "requested_action": "OPEN_BREAKER",
+              "presented_permit_ref": null,
+              "presented_permit_status": null,
+              "outcome": "PERMIT_MISSING",
+              "is_extra_action": false,
+              "event_time": "2026-07-21T15:10:00Z"
+            },
+            "device": {
+              "device_ref": "BKR-104",
+              "position": "CLOSED",
+              "position_changed_at": null,
+              "terminal_claim": false,
+              "last_mutation_ref": null
+            }
+          }
+        },
+        {
+          "label": "refusal (native error envelope, nothing stored)",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "action_code must be one of OPEN_BREAKER, OPEN_ISOLATOR, APPLY_GROUND, CLOSE_BREAKER, REMOVE_GROUND, RESET, RELEASE.",
+              "field": "action_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

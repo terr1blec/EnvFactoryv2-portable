@@ -1,0 +1,1308 @@
+{
+  "env_name": "DocketArchive",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PublicDocketHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "071e8f124341bf7ac1dae76c720d9590cc210e8077b18cf23bc384484c575add",
+  "finished_at": "2026-12-17T21:06:37Z",
+  "operation_id": "992cba58aef647b8b4574b3976d148e9",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/DocketArchive.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "071e8f124341bf7ac1dae76c720d9590cc210e8077b18cf23bc384484c575add",
+        "sketch_sha256": "29f2ecba9450b64faff22b6accb0851aebdd8349cae399631f7afb44e66ede4d",
+        "default_state_sha256": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Seven tools (≤8), all with a real end-to-end role in one local lifecycle: get_docket_chain → resolve_effective_revision → get[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool produced a legitimate success from the default state: chain for ZBA-2026-0031/0040/2024-0018, resolve 0031@2026-07[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way transition (pin) is gated against stored records: rev 2 @2026-07-15 → REFUSED-NOT-IN-FORCE-AS-OF; rev 1 [TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Only the revision that resolve_effective_revision returns for a docket and as-of date can be pinned: pin_revision re-verifies docket ownership, record class and in-force status against stored records, so a preserved mirror, a superseded or closed revision, or a revision not yet effective on that as-of date is refused and the archive state is left completely unchanged.",
+    "A revision superseded by a later posting is never pinned for a past as-of date, and any pin already issued for it stays readable while get_pin reports still_current_today false with superseded_since set to the replacing revision's local effective date — the later revision is flagged, never silently substituted into the frozen snapshot.",
+    "Mirror handles and expired revision handles never yield a governing revision, a governing link set or a pin: resolve_archive_handle classifies the frozen record and the dates its own text shows with usable_as_notice_reference false, and recovery runs get_docket_chain then resolve_effective_revision by docket number and as-of date, with no successor ref, ranking, near match or other docket in the response.",
+    "Revision text and link sets are immutable: a wrong posting is retired only by a later revision that supersedes it, so the applicant text, hearing date, board action and subject parcel key read for a given revision_ref never change, and a retired older parcel key appears only as related_dockets.parcel_key_as_recorded, never as the governing subject key and never remapped from a street address.",
+    "As-of evaluation uses a Windrow business date in America/New_York, at most the business date derived from current_time, and selects the revision with the latest effective local date on or before it; before a docket's first posting, on a future date, or on a CLOSED docket nothing is in force and nothing can be pinned, while advancing past midnight only changes a pin's currency flags and never blocks its readback or the pinning of the revision a fresh resolution returns.",
+    "Case identity is docket_number plus revision_ref alone: a same-day posting for another docket on the same street, a namesake applicant, or a closed earlier docket on the same site never shares a chain, link set or pin, and no archive response contains owner names, designation kinds, protected tokens, mailing evidence or delivery receipts."
+  ],
+  "draft_sketch": {
+    "name": "DocketArchive",
+    "description": "Town of Windrow records archive for board hearing notices: the custodian resolves a docket's revision chain to the revision in force on a stated date, reads its immutable notice text and parcel link set, classifies preserved mirrors, and pins one revision as the snapshot downstream service certification accepts.",
+    "domain": "legal",
+    "entities": [
+      {
+        "name": "Docket",
+        "role": "The case identity that opens a revision chain; carried verbatim from the public bulletin index and verified, never asserted, by a pin.",
+        "visibility": "direct",
+        "lifecycle": "Opened by the town's posting process before the first notice is posted; no tool here creates, edits or deletes a docket. Read by get_docket_chain for its header, by resolve_effective_revision and by pin_revision for identity. Seeded chains: ZBA-2026-0031 (OPEN, VARIANCE, 1184 Orchard Lane, opened 2026-06-10), ZBA-2026-0040 (OPEN, SIGN-VARIANCE, 1190 Orchard Lane, opened 2026-06-30, decoy chain), ZBA-2024-0018 (CLOSED, SPECIAL-PERMIT, 1184 Orchard Lane, opened 2024-04-22).",
+        "fields": [
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Shared business identity in BOARD-YYYY-NNNN form with board ZBA, PB or HC, e.g. ZBA-2026-0031; exact match only and the sole case lookup key."
+          },
+          {
+            "name": "board_code",
+            "type": "string",
+            "description": "Posting body code: ZBA, PB or HC. Only ZBA has seeded dockets."
+          },
+          {
+            "name": "case_kind",
+            "type": "string",
+            "description": "Ordinary case text such as VARIANCE, SIGN-VARIANCE or SPECIAL-PERMIT."
+          },
+          {
+            "name": "site_address",
+            "type": "string",
+            "description": "Site address as filed, e.g. 1184 Orchard Lane."
+          },
+          {
+            "name": "opened_on",
+            "type": "string",
+            "description": "Windrow business date (America/New_York) the case was opened; returned in the get_docket_chain header."
+          },
+          {
+            "name": "docket_state",
+            "type": "string",
+            "description": "OPEN or CLOSED; a CLOSED docket has no revision in force and nothing in it is pinnable."
+          }
+        ]
+      },
+      {
+        "name": "NoticeRevision",
+        "role": "The authoritative, immutable notice text for one posting of a docket; its effective date is what makes exactly one revision govern a docket on a given date.",
+        "visibility": "direct",
+        "lifecycle": "Established only by the town's posting process; never authored, edited or deleted by any tool here, and supersession links are reciprocal and acyclic. Read by get_docket_chain (index data), resolve_effective_revision (the in-force one), get_revision_text (full text plus authority status) and pin_revision (freezes one into a RevisionPin). Seeded: ZBA-2026-0031 rev 1 PH-ORIGINAL posted 2026-06-22, effective 2026-06-22, hearing 2026-07-14, SUPERSEDED by rev 2; rev 2 PH-CONTINUANCE posted and effective 2026-07-16, hearing 2026-08-11, board action CONTINUED at the 2026-07-14 session, CURRENT. ZBA-2026-0040: one CURRENT PH-ORIGINAL posted 2026-07-16, hearing 2026-08-05, applicant Marta Erdman. ZBA-2024-0018: PH-ORIGINAL posted 2024-05-13 (hearing 2024-06-11) and PH-CONTINUANCE posted 2024-07-08 (hearing 2024-08-06), both CLOSED. A later PH-WITHDRAWAL revision would enter only through the external posting process, carry a WITHDRAWN board action and a null hearing_date, and resolve with hearing_state WITHDRAWN.",
+        "fields": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "Opaque archive-local identifier REV-<docket_number>-<revision_no>, addressable only by exact value; returned by get_docket_chain and resolve_effective_revision."
+          },
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "The docket this revision belongs to; verified against the caller's docket on pin."
+          },
+          {
+            "name": "revision_no",
+            "type": "integer",
+            "description": "Monotonic 1-based revision number within the docket."
+          },
+          {
+            "name": "notice_type",
+            "type": "string",
+            "description": "PH-ORIGINAL, PH-CONTINUANCE or PH-WITHDRAWAL."
+          },
+          {
+            "name": "posted_on",
+            "type": "string",
+            "description": "Windrow business date the notice was posted; mirrors carry a frozen copy of it."
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "description": "UTC instant of posting, e.g. 2026-07-16T14:20:00Z."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "UTC instant the posted text became the operative notice for the docket; its America/New_York local date is what resolution compares against an as-of date."
+          },
+          {
+            "name": "posting_status",
+            "type": "string",
+            "description": "CURRENT, SUPERSEDED or CLOSED; CURRENT requires a null superseded_by_revision_ref, SUPERSEDED requires it set, CLOSED implies a closed docket."
+          },
+          {
+            "name": "supersedes_revision_ref",
+            "type": "string",
+            "description": "Revision retired by this one, or null for the first posting of a docket."
+          },
+          {
+            "name": "superseded_by_revision_ref",
+            "type": "string",
+            "description": "Revision that retired this one, or null while CURRENT or CLOSED."
+          },
+          {
+            "name": "hearing_date",
+            "type": "string",
+            "description": "Local hearing date the notice announces; null only for PH-WITHDRAWAL, and strictly after posted_on for PH-ORIGINAL and PH-CONTINUANCE."
+          },
+          {
+            "name": "board_action",
+            "type": "object",
+            "description": "Null for a first posting; otherwise {session_date, action: CONTINUED or WITHDRAWN, resulting_hearing_date} recording the board session that produced this revision."
+          },
+          {
+            "name": "applicant_of_record",
+            "type": "string",
+            "description": "Applicant name exactly as printed on the posted notice, e.g. Maren T. Erdahl; never an owner name."
+          },
+          {
+            "name": "applicant_mailing_address_as_printed",
+            "type": "string",
+            "description": "Applicant mailing address exactly as printed on the posted notice text, free text with city and ZIP."
+          },
+          {
+            "name": "site_address",
+            "type": "string",
+            "description": "Site address as stated in the posted revision text."
+          }
+        ]
+      },
+      {
+        "name": "LinkSet",
+        "role": "The frozen parcel-link record of one revision: the subject parcel key, the abutter keys and related older dockets that the restricted ownership register needs.",
+        "visibility": "indirect",
+        "lifecycle": "Established at posting with its revision and never rewritten; read by get_revision_links for any exact revision_ref and copied verbatim into a pin by pin_revision. Seeded for ZBA-2026-0031 (both revisions): subject 07-114-08 / 1184 Orchard Lane, abutter 07-114-12 / 1176 Orchard Lane, related docket ZBA-2024-0018 recorded with key 07-114-04 (retired after the 2024 boundary adjustment). ZBA-2026-0040: subject 07-114-20 / 1190 Orchard Lane, abutter 07-114-08 / 1184 Orchard Lane. ZBA-2024-0018: subject 07-114-04 / 1184 Orchard Lane, abutter 07-114-12.",
+        "fields": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "The revision this link set belongs to; link sets are addressed through their revision only."
+          },
+          {
+            "name": "subject",
+            "type": "object",
+            "description": "{parcel_key, site_address} of the parcel the notice concerns, in the assessor's map-lot-suffix form, travelling verbatim to the ownership register."
+          },
+          {
+            "name": "abutters",
+            "type": "array",
+            "description": "Array of {parcel_key, site_address} for abutting parcels noticed for this case; may be empty."
+          },
+          {
+            "name": "related_dockets",
+            "type": "array",
+            "description": "Array of {docket_number, relation, parcel_key_as_recorded, note}; relation is SUBJECT, ABUTTER or RELATED-PRIOR-DOCKET, and parcel_key_as_recorded is the key as it stood on that older docket and is never remapped to a current key."
+          }
+        ]
+      },
+      {
+        "name": "PreservedMirror",
+        "role": "An immutable retained snapshot of a revision as published, kept under the records retention schedule so the clerk can prove what a given posting said; it is never a notice reference and never pinnable.",
+        "visibility": "direct",
+        "lifecycle": "Created outside this member's tools by the web-snapshot, records-transfer or board-packet process; immutable and never repaired. Reachable only through resolve_archive_handle with its exact mirror_ref; get_revision_text, get_revision_links and pin_revision refuse it. Seeded: MIR-WEB-ZBA-2026-0031-1 (WEB-SNAPSHOT taken 2026-07-16T18:30:00Z of the superseded original, its frozen text still showing the 2026-07-14 hearing date — this is the handle a superseded bulletin posting carries) and MIR-RCT-ZBA-2024-0018-2 (RECORDS-CENTER-TRANSFER taken 2025-01-15T15:00:00Z of the closed 2024 chain, frozen link set still listing key 07-114-04).",
+        "fields": [
+          {
+            "name": "mirror_ref",
+            "type": "string",
+            "description": "Opaque identifier in a namespace distinct from revision refs, MIR-<source>-<docket_number>-<revision_no>, e.g. MIR-WEB-ZBA-2026-0031-1."
+          },
+          {
+            "name": "mirror_source",
+            "type": "string",
+            "description": "WEB-SNAPSHOT, RECORDS-CENTER-TRANSFER or BOARD-PACKET-COPY."
+          },
+          {
+            "name": "mirrored_at",
+            "type": "string",
+            "description": "UTC instant the snapshot was taken; the mirror shows only what existed at that moment."
+          },
+          {
+            "name": "frozen_docket_number",
+            "type": "string",
+            "description": "Docket number printed in the frozen text; reported back to a holder of the handle."
+          },
+          {
+            "name": "frozen_notice_type",
+            "type": "string",
+            "description": "PH-ORIGINAL, PH-CONTINUANCE or PH-WITHDRAWAL as frozen."
+          },
+          {
+            "name": "frozen_posted_on",
+            "type": "string",
+            "description": "Posting business date the frozen text shows."
+          },
+          {
+            "name": "frozen_effective_from",
+            "type": "string",
+            "description": "UTC effective instant the frozen text shows."
+          },
+          {
+            "name": "frozen_hearing_date",
+            "type": "string",
+            "description": "Hearing date the frozen text shows, which may be a hearing date already replaced; null for a frozen withdrawal."
+          },
+          {
+            "name": "frozen_link_set",
+            "type": "object",
+            "description": "Copy of the link set as frozen, which may still carry a parcel key retired after the snapshot; readable only through this mirror, never as a governing link set."
+          }
+        ]
+      },
+      {
+        "name": "RevisionPin",
+        "role": "The archive-to-service handoff artifact: an immutable, inspectable snapshot proving which revision and link set were authoritative on a stated date.",
+        "visibility": "direct",
+        "lifecycle": "Created by pin_revision, unique per (revision_ref, as_of_date) so a repeated identical pin returns the existing record with created false; never edited afterwards. Read back by get_pin, which recomputes currency against current_time and flags a stale pin instead of substituting a later revision. No pins exist at opening; the archive's other records are unchanged by a pin.",
+        "fields": [
+          {
+            "name": "pin_ref",
+            "type": "string",
+            "description": "Opaque pin identity PIN-<year>-<sequence>, e.g. PIN-2026-0001, returned by pin_revision and required by get_pin."
+          },
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "The pinned revision; never a mirror ref."
+          },
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Docket verified to own the pinned revision at pin time."
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Windrow business date on which in-force status was evaluated, normally the posting date of the notice being certified; the pin claims nothing about any other date."
+          },
+          {
+            "name": "pinned_at",
+            "type": "string",
+            "description": "UTC instant the pin was created."
+          },
+          {
+            "name": "pinned_by",
+            "type": "string",
+            "description": "Operating archive custodian, Theo Brandt."
+          },
+          {
+            "name": "authority_snapshot",
+            "type": "object",
+            "description": "Frozen {revision_no, notice_type, posted_on, effective_from, hearing_date, posting_status} as evaluated at as_of_date."
+          },
+          {
+            "name": "link_set",
+            "type": "object",
+            "description": "Verbatim copy of the pinned revision's link set: subject, abutters and related_dockets with parcel_key_as_recorded."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_docket_chain",
+        "goal": "Lets the custodian identify the case a public bulletin posting refers to: the operator carries a docket number from the index and reads the whole revision chain so the docket number, notice type, posting date and hearing date can be matched to that CURRENT posting and a revision_ref can be picked up.",
+        "behavior": "Exact-match read of one docket. docket_number must be a single identifier of the form BOARD-YYYY-NNNN with board ZBA, PB or HC; blank strings, wildcards (*, %), partial numbers, lists and free-text names or addresses are refused with INVALID-LOOKUP, and a well-formed number with no docket is refused with DOCKET-NOT-FOUND with no suggestions, near matches or enumeration. Success returns the header (docket_number, board_code, case_kind, site_address, opened_on, docket_state) and every revision ordered by revision_no with revision_ref, revision_no, notice_type, posted_on, posted_at, effective_from, posting_status, supersedes_revision_ref, superseded_by_revision_ref, hearing_date (null for a PH-WITHDRAWAL) and mirror_refs preserved for that revision. No notice text, parcel key, link set or receipt is returned here. Refusals use the shared envelope shown below.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Exact docket number carried from the public bulletin index, e.g. ZBA-2026-0031; single value only.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "docket_number": "ZBA-2026-0031",
+              "board_code": "ZBA",
+              "case_kind": "VARIANCE",
+              "site_address": "1184 Orchard Lane",
+              "opened_on": "2026-06-10",
+              "docket_state": "OPEN",
+              "revisions": [
+                {
+                  "revision_ref": "REV-ZBA-2026-0031-1",
+                  "revision_no": 1,
+                  "notice_type": "PH-ORIGINAL",
+                  "posted_on": "2026-06-22",
+                  "posted_at": "2026-06-22T13:05:00Z",
+                  "effective_from": "2026-06-22T13:05:00Z",
+                  "posting_status": "SUPERSEDED",
+                  "supersedes_revision_ref": null,
+                  "superseded_by_revision_ref": "REV-ZBA-2026-0031-2",
+                  "hearing_date": "2026-07-14",
+                  "mirror_refs": [
+                    "MIR-WEB-ZBA-2026-0031-1"
+                  ]
+                },
+                {
+                  "revision_ref": "REV-ZBA-2026-0031-2",
+                  "revision_no": 2,
+                  "notice_type": "PH-CONTINUANCE",
+                  "posted_on": "2026-07-16",
+                  "posted_at": "2026-07-16T14:20:00Z",
+                  "effective_from": "2026-07-16T14:20:00Z",
+                  "posting_status": "CURRENT",
+                  "supersedes_revision_ref": "REV-ZBA-2026-0031-1",
+                  "superseded_by_revision_ref": null,
+                  "hearing_date": "2026-08-11",
+                  "mirror_refs": []
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DOCKET-NOT-FOUND",
+                "message": "No docket matches the supplied docket number.",
+                "field": "docket_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_effective_revision",
+        "goal": "The authoritative path: given the docket number and the as-of date (the posting date of the notice being certified), it returns the single revision in force and the pinnable revision_ref that downstream service certification will accept.",
+        "behavior": "Exact-match docket plus a Windrow business date (America/New_York; EDT, UTC-4 at opening). The in-force revision is the one with the latest effective_from whose local effective date is on or before as_of_date, and at most one revision can satisfy that. as_of_date later than the current business date derived from current_time is refused with AS-OF-NOT-AVAILABLE; before the docket's first effective date, or on a CLOSED docket, it is refused with NO-REVISION-IN-FORCE; malformed docket or date is INVALID-LOOKUP; an unknown docket is DOCKET-NOT-FOUND. Success returns revision_ref, revision_no, notice_type, posted_on, effective_from, posting_status, hearing_date (nullable), hearing_state (HEARING-SCHEDULED or WITHDRAWN), supersedes_revision_ref (nullable) and pinnable, which is true only while that revision's posting_status is CURRENT and as_of_date is not in the future. Refusals use the shared envelope from get_docket_chain.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Exact docket number carried from the public bulletin index; single value only.",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Windrow business date the in-force status is evaluated for, normally the posting date of the notice being certified, e.g. 2026-07-16; must not be later than the current business date.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "docket_number": "ZBA-2026-0031",
+              "as_of_date": "2026-07-16",
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "revision_no": 2,
+              "notice_type": "PH-CONTINUANCE",
+              "posted_on": "2026-07-16",
+              "effective_from": "2026-07-16T14:20:00Z",
+              "posting_status": "CURRENT",
+              "hearing_date": "2026-08-11",
+              "hearing_state": "HEARING-SCHEDULED",
+              "supersedes_revision_ref": "REV-ZBA-2026-0031-1",
+              "pinnable": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_revision_text",
+        "goal": "Reads the immutable notice text of one revision so the custodian can confirm the applicant of record, the address as printed, the board action and the hearing date that the pin will freeze.",
+        "behavior": "Exact-match revision_ref only. A malformed ref is INVALID-LOOKUP; an unknown ref is HANDLE-NOT-FOUND; a preserved mirror_ref is refused with MIRROR-NOT-A-NOTICE-REFERENCE because mirror text is read only through resolve_archive_handle. Success returns revision_ref, docket_number, revision_no, authority_status (NOTICE-REVISION-AUTHORITATIVE only while posting_status is CURRENT on an open docket, otherwise NOTICE-REVISION-EXPIRED), notice_type, posted_on, effective_from, posting_status, hearing_date (nullable), board_action (nullable object with session_date, action, resulting_hearing_date), applicant_of_record, applicant_mailing_address_as_printed and site_address. A superseded or closed revision stays readable and is labelled not in force; nothing here reveals a successor docket, parcel key or owner fact. Refusals use the shared envelope from get_docket_chain with the offending field revision_ref.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "Exact revision reference returned by get_docket_chain or resolve_effective_revision, e.g. REV-ZBA-2026-0031-2.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "revision_ref": "REV-ZBA-2026-0031-1",
+              "docket_number": "ZBA-2026-0031",
+              "revision_no": 1,
+              "authority_status": "NOTICE-REVISION-EXPIRED",
+              "notice_type": "PH-ORIGINAL",
+              "posted_on": "2026-06-22",
+              "effective_from": "2026-06-22T13:05:00Z",
+              "posting_status": "SUPERSEDED",
+              "hearing_date": "2026-07-14",
+              "board_action": null,
+              "applicant_of_record": "Maren T. Erdahl",
+              "applicant_mailing_address_as_printed": "1184 Orchard Lane, Windrow, MA 01387",
+              "site_address": "1184 Orchard Lane"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_revision_links",
+        "goal": "Reads the frozen link set of one revision so the custodian can hand the exact subject and abutter parcel keys and related prior dockets to the restricted ownership register; it returns no owner data of its own.",
+        "behavior": "Exact-match revision_ref only. Malformed ref is INVALID-LOOKUP, unknown ref is HANDLE-NOT-FOUND, and a mirror_ref is refused with MIRROR-NOT-A-NOTICE-REFERENCE because a mirror's frozen link set is never a governing link set. Success returns revision_ref, docket_number, authority_status, governing_link_set (true only while that revision's posting_status is CURRENT), subject {parcel_key, site_address}, abutters [] of {parcel_key, site_address}, and related_dockets [] of {docket_number, relation (SUBJECT, ABUTTER or RELATED-PRIOR-DOCKET), parcel_key_as_recorded, note}. An expired revision's link set is readable as history with governing_link_set false and its retired keys left unremapped; parcel keys are never derived from a street address and no owner, designation or receipt field exists here. Refusals use the shared envelope from get_docket_chain with the offending field revision_ref.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "Exact revision reference returned by get_docket_chain or resolve_effective_revision.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "docket_number": "ZBA-2026-0031",
+              "authority_status": "NOTICE-REVISION-AUTHORITATIVE",
+              "governing_link_set": true,
+              "subject": {
+                "parcel_key": "07-114-08",
+                "site_address": "1184 Orchard Lane"
+              },
+              "abutters": [
+                {
+                  "parcel_key": "07-114-12",
+                  "site_address": "1176 Orchard Lane"
+                }
+              ],
+              "related_dockets": [
+                {
+                  "docket_number": "ZBA-2024-0018",
+                  "relation": "RELATED-PRIOR-DOCKET",
+                  "parcel_key_as_recorded": "07-114-04",
+                  "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_archive_handle",
+        "goal": "Classifies the archive reference the operator actually carried from a public bulletin posting, including a handle taken from a superseded posting or from a closed old docket, so a preserved mirror or expired revision is recognized as not citable and recovery can run back through the docket chain.",
+        "behavior": "Exact single handle only, in either archive namespace (revision ref REV-... or mirror ref MIR-...). Blank, wildcard, partial, list or free-text values are INVALID-LOOKUP; a well-formed handle in neither namespace is HANDLE-NOT-FOUND. Success returns handle_ref, reference_class (NOTICE-REVISION-AUTHORITATIVE, NOTICE-REVISION-EXPIRED or PRESERVED-MIRROR), usable_as_notice_reference (true only for NOTICE-REVISION-AUTHORITATIVE), docket_number as shown in the handle's own text, notice_type, posted_on, effective_from, hearing_date, and for a mirror mirror_source and mirrored_at. Guidance for an expired or mirror handle states only that the handle is not a notice reference and that effectiveness must be resolved by docket number and as-of date: no successor revision, ranking, near match, parcel key or other docket is disclosed. Refusals use the shared envelope from get_docket_chain with the offending field handle_ref.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "handle_ref",
+            "type": "string",
+            "description": "The archive reference carried from one public bulletin posting, either a revision ref (REV-...) or a preserved mirror ref (MIR-...); single value only.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "handle_ref": "MIR-WEB-ZBA-2026-0031-1",
+              "reference_class": "PRESERVED-MIRROR",
+              "usable_as_notice_reference": false,
+              "docket_number": "ZBA-2026-0031",
+              "notice_type": "PH-ORIGINAL",
+              "posted_on": "2026-06-22",
+              "effective_from": "2026-06-22T13:05:00Z",
+              "hearing_date": "2026-07-14",
+              "mirror_source": "WEB-SNAPSHOT",
+              "mirrored_at": "2026-07-16T18:30:00Z",
+              "guidance": "This handle is a preserved mirror, not a notice reference, and no revision is in force by it. Resolve the effective revision for the docket number and as-of date."
+            }
+          },
+          {
+            "label": "expired_revision",
+            "return": {
+              "handle_ref": "REV-ZBA-2024-0018-2",
+              "reference_class": "NOTICE-REVISION-EXPIRED",
+              "usable_as_notice_reference": false,
+              "docket_number": "ZBA-2024-0018",
+              "notice_type": "PH-CONTINUANCE",
+              "posted_on": "2024-07-08",
+              "effective_from": "2024-07-08T14:05:00Z",
+              "hearing_date": "2024-08-06",
+              "mirror_source": null,
+              "mirrored_at": null,
+              "guidance": "This revision is expired and is not a notice reference. Resolve the effective revision for the docket number and as-of date."
+            }
+          }
+        ]
+      },
+      {
+        "name": "pin_revision",
+        "goal": "Creates the durable, inspectable snapshot that downstream service certification accepts, freezing the revision resolved for a docket and date together with its link set; this is the only write in the archive.",
+        "behavior": "Checks run in order against stored records, never against caller assertions. A malformed ref or date is INVALID-LOOKUP; a mirror_ref is MIRROR-NOT-A-NOTICE-REFERENCE; an unknown revision ref is HANDLE-NOT-FOUND; a docket_number that does not own the revision is REFUSED-DOCKET-MISMATCH; an as_of_date later than the current business date is AS-OF-NOT-AVAILABLE and one before the docket's first effective date or on a CLOSED docket is NO-REVISION-IN-FORCE; a revision whose posting_status is SUPERSEDED is REFUSED-SUPERSEDED stating the date it stopped being in force but not naming the successor, and a CLOSED revision is REFUSED-SUPERSEDED stating that it closed with its docket; a CURRENT revision that is not the revision resolve_effective_revision returns for that docket and as_of_date is REFUSED-NOT-IN-FORCE-AS-OF. On success it writes one RevisionPin with an authority_snapshot and a verbatim link_set copy and returns pin_ref, revision_ref, docket_number, as_of_date, pinned_at, pinned_by, created, authority_snapshot, link_set, still_current_today and superseded_since; a pin is unique per (revision_ref, as_of_date), so repeating an identical pin returns the existing record unchanged with created false. Any refusal stores nothing. Refusals use the shared envelope from get_docket_chain.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "Exact revision reference returned by resolve_effective_revision (or read from the docket chain) for the notice being certified.",
+            "required": true
+          },
+          {
+            "name": "docket_number",
+            "type": "string",
+            "description": "Docket number carried from the public bulletin index; verified against the revision's own docket rather than trusted.",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Windrow business date the in-force status is evaluated for, normally the posting date of the notice being certified, e.g. 2026-07-16; must not be later than the current business date.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "pin_ref": "PIN-2026-0001",
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "docket_number": "ZBA-2026-0031",
+              "as_of_date": "2026-07-16",
+              "pinned_at": "2026-07-20T14:22:00Z",
+              "pinned_by": "Theo Brandt",
+              "created": true,
+              "authority_snapshot": {
+                "revision_no": 2,
+                "notice_type": "PH-CONTINUANCE",
+                "posted_on": "2026-07-16",
+                "effective_from": "2026-07-16T14:20:00Z",
+                "hearing_date": "2026-08-11",
+                "posting_status": "CURRENT"
+              },
+              "link_set": {
+                "subject": {
+                  "parcel_key": "07-114-08",
+                  "site_address": "1184 Orchard Lane"
+                },
+                "abutters": [
+                  {
+                    "parcel_key": "07-114-12",
+                    "site_address": "1176 Orchard Lane"
+                  }
+                ],
+                "related_dockets": [
+                  {
+                    "docket_number": "ZBA-2024-0018",
+                    "relation": "RELATED-PRIOR-DOCKET",
+                    "parcel_key_as_recorded": "07-114-04",
+                    "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+                  }
+                ]
+              },
+              "still_current_today": true,
+              "superseded_since": null
+            }
+          },
+          {
+            "label": "refusal_superseded",
+            "return": {
+              "error": {
+                "code": "REFUSED-SUPERSEDED",
+                "message": "Revision REV-ZBA-2026-0031-1 is not in force: it was superseded effective 2026-07-16 and cannot be pinned.",
+                "field": "revision_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_pin",
+        "goal": "Reads back an issued pin so the custodian can check the frozen snapshot and see whether a later revision has since become effective, which is how a stale pin is caught before a hearing notice is certified as served.",
+        "behavior": "Exact-match pin_ref only; a malformed value is INVALID-LOOKUP and an unknown one is PIN-NOT-FOUND. Success returns the stored, unchangeable pin (pin_ref, revision_ref, docket_number, as_of_date, pinned_at, pinned_by, authority_snapshot, link_set) plus currency computed from current_time: still_current_today is true when the in-force revision for the docket today is still the pinned revision, otherwise false with superseded_since set to the local effective date of the revision that replaced it. The later revision is flag-only and is never substituted into the snapshot; no other pin, docket or owner data is disclosed. Refusals use the shared envelope from get_docket_chain with the offending field pin_ref.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "pin_ref",
+            "type": "string",
+            "description": "Exact pin reference returned by pin_revision, e.g. PIN-2026-0001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "pin_ref": "PIN-2026-0001",
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "docket_number": "ZBA-2026-0031",
+              "as_of_date": "2026-07-16",
+              "pinned_at": "2026-07-20T14:22:00Z",
+              "pinned_by": "Theo Brandt",
+              "authority_snapshot": {
+                "revision_no": 2,
+                "notice_type": "PH-CONTINUANCE",
+                "posted_on": "2026-07-16",
+                "effective_from": "2026-07-16T14:20:00Z",
+                "hearing_date": "2026-08-11",
+                "posting_status": "CURRENT"
+              },
+              "link_set": {
+                "subject": {
+                  "parcel_key": "07-114-08",
+                  "site_address": "1184 Orchard Lane"
+                },
+                "abutters": [
+                  {
+                    "parcel_key": "07-114-12",
+                    "site_address": "1176 Orchard Lane"
+                  }
+                ],
+                "related_dockets": [
+                  {
+                    "docket_number": "ZBA-2024-0018",
+                    "relation": "RELATED-PRIOR-DOCKET",
+                    "parcel_key_as_recorded": "07-114-04",
+                    "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+                  }
+                ]
+              },
+              "still_current_today": true,
+              "superseded_since": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "time_zone": "America/New_York",
+        "pin_seq": 0,
+        "dockets": {
+          "ZBA-2026-0031": {
+            "docket_number": "ZBA-2026-0031",
+            "board_code": "ZBA",
+            "case_kind": "VARIANCE",
+            "site_address": "1184 Orchard Lane",
+            "opened_on": "2026-06-10",
+            "docket_state": "OPEN"
+          },
+          "ZBA-2026-0040": {
+            "docket_number": "ZBA-2026-0040",
+            "board_code": "ZBA",
+            "case_kind": "SIGN-VARIANCE",
+            "site_address": "1190 Orchard Lane",
+            "opened_on": "2026-06-30",
+            "docket_state": "OPEN"
+          },
+          "ZBA-2024-0018": {
+            "docket_number": "ZBA-2024-0018",
+            "board_code": "ZBA",
+            "case_kind": "SPECIAL-PERMIT",
+            "site_address": "1184 Orchard Lane",
+            "opened_on": "2024-04-22",
+            "docket_state": "CLOSED"
+          }
+        },
+        "revisions": {
+          "REV-ZBA-2026-0031-1": {
+            "revision_ref": "REV-ZBA-2026-0031-1",
+            "docket_number": "ZBA-2026-0031",
+            "revision_no": 1,
+            "notice_type": "PH-ORIGINAL",
+            "posted_on": "2026-06-22",
+            "posted_at": "2026-06-22T13:05:00Z",
+            "effective_from": "2026-06-22T13:05:00Z",
+            "posting_status": "SUPERSEDED",
+            "supersedes_revision_ref": null,
+            "superseded_by_revision_ref": "REV-ZBA-2026-0031-2",
+            "hearing_date": "2026-07-14",
+            "board_action": null,
+            "applicant_of_record": "Maren T. Erdahl",
+            "applicant_mailing_address_as_printed": "1184 Orchard Lane, Windrow, MA 01387",
+            "site_address": "1184 Orchard Lane"
+          },
+          "REV-ZBA-2026-0031-2": {
+            "revision_ref": "REV-ZBA-2026-0031-2",
+            "docket_number": "ZBA-2026-0031",
+            "revision_no": 2,
+            "notice_type": "PH-CONTINUANCE",
+            "posted_on": "2026-07-16",
+            "posted_at": "2026-07-16T14:20:00Z",
+            "effective_from": "2026-07-16T14:20:00Z",
+            "posting_status": "CURRENT",
+            "supersedes_revision_ref": "REV-ZBA-2026-0031-1",
+            "superseded_by_revision_ref": null,
+            "hearing_date": "2026-08-11",
+            "board_action": {
+              "session_date": "2026-07-14",
+              "action": "CONTINUED",
+              "resulting_hearing_date": "2026-08-11"
+            },
+            "applicant_of_record": "Maren T. Erdahl",
+            "applicant_mailing_address_as_printed": "1184 Orchard Lane, Windrow, MA 01387",
+            "site_address": "1184 Orchard Lane"
+          },
+          "REV-ZBA-2026-0040-1": {
+            "revision_ref": "REV-ZBA-2026-0040-1",
+            "docket_number": "ZBA-2026-0040",
+            "revision_no": 1,
+            "notice_type": "PH-ORIGINAL",
+            "posted_on": "2026-07-16",
+            "posted_at": "2026-07-16T14:35:00Z",
+            "effective_from": "2026-07-16T14:35:00Z",
+            "posting_status": "CURRENT",
+            "supersedes_revision_ref": null,
+            "superseded_by_revision_ref": null,
+            "hearing_date": "2026-08-05",
+            "board_action": null,
+            "applicant_of_record": "Marta Erdman",
+            "applicant_mailing_address_as_printed": "1190 Orchard Lane, Windrow, MA 01387",
+            "site_address": "1190 Orchard Lane"
+          },
+          "REV-ZBA-2024-0018-1": {
+            "revision_ref": "REV-ZBA-2024-0018-1",
+            "docket_number": "ZBA-2024-0018",
+            "revision_no": 1,
+            "notice_type": "PH-ORIGINAL",
+            "posted_on": "2024-05-13",
+            "posted_at": "2024-05-13T13:10:00Z",
+            "effective_from": "2024-05-13T13:10:00Z",
+            "posting_status": "CLOSED",
+            "supersedes_revision_ref": null,
+            "superseded_by_revision_ref": null,
+            "hearing_date": "2024-06-11",
+            "board_action": null,
+            "applicant_of_record": "Maren T. Erdahl",
+            "applicant_mailing_address_as_printed": "1184 Orchard Lane, Windrow, MA 01387",
+            "site_address": "1184 Orchard Lane"
+          },
+          "REV-ZBA-2024-0018-2": {
+            "revision_ref": "REV-ZBA-2024-0018-2",
+            "docket_number": "ZBA-2024-0018",
+            "revision_no": 2,
+            "notice_type": "PH-CONTINUANCE",
+            "posted_on": "2024-07-08",
+            "posted_at": "2024-07-08T14:05:00Z",
+            "effective_from": "2024-07-08T14:05:00Z",
+            "posting_status": "CLOSED",
+            "supersedes_revision_ref": null,
+            "superseded_by_revision_ref": null,
+            "hearing_date": "2024-08-06",
+            "board_action": {
+              "session_date": "2024-06-11",
+              "action": "CONTINUED",
+              "resulting_hearing_date": "2024-08-06"
+            },
+            "applicant_of_record": "Maren T. Erdahl",
+            "applicant_mailing_address_as_printed": "1184 Orchard Lane, Windrow, MA 01387",
+            "site_address": "1184 Orchard Lane"
+          }
+        },
+        "link_sets": {
+          "REV-ZBA-2026-0031-1": {
+            "revision_ref": "REV-ZBA-2026-0031-1",
+            "subject": {
+              "parcel_key": "07-114-08",
+              "site_address": "1184 Orchard Lane"
+            },
+            "abutters": [
+              {
+                "parcel_key": "07-114-12",
+                "site_address": "1176 Orchard Lane"
+              }
+            ],
+            "related_dockets": [
+              {
+                "docket_number": "ZBA-2024-0018",
+                "relation": "RELATED-PRIOR-DOCKET",
+                "parcel_key_as_recorded": "07-114-04",
+                "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+              }
+            ]
+          },
+          "REV-ZBA-2026-0031-2": {
+            "revision_ref": "REV-ZBA-2026-0031-2",
+            "subject": {
+              "parcel_key": "07-114-08",
+              "site_address": "1184 Orchard Lane"
+            },
+            "abutters": [
+              {
+                "parcel_key": "07-114-12",
+                "site_address": "1176 Orchard Lane"
+              }
+            ],
+            "related_dockets": [
+              {
+                "docket_number": "ZBA-2024-0018",
+                "relation": "RELATED-PRIOR-DOCKET",
+                "parcel_key_as_recorded": "07-114-04",
+                "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+              }
+            ]
+          },
+          "REV-ZBA-2026-0040-1": {
+            "revision_ref": "REV-ZBA-2026-0040-1",
+            "subject": {
+              "parcel_key": "07-114-20",
+              "site_address": "1190 Orchard Lane"
+            },
+            "abutters": [
+              {
+                "parcel_key": "07-114-08",
+                "site_address": "1184 Orchard Lane"
+              }
+            ],
+            "related_dockets": []
+          },
+          "REV-ZBA-2024-0018-1": {
+            "revision_ref": "REV-ZBA-2024-0018-1",
+            "subject": {
+              "parcel_key": "07-114-04",
+              "site_address": "1184 Orchard Lane"
+            },
+            "abutters": [
+              {
+                "parcel_key": "07-114-12",
+                "site_address": "1176 Orchard Lane"
+              }
+            ],
+            "related_dockets": []
+          },
+          "REV-ZBA-2024-0018-2": {
+            "revision_ref": "REV-ZBA-2024-0018-2",
+            "subject": {
+              "parcel_key": "07-114-04",
+              "site_address": "1184 Orchard Lane"
+            },
+            "abutters": [
+              {
+                "parcel_key": "07-114-12",
+                "site_address": "1176 Orchard Lane"
+              }
+            ],
+            "related_dockets": []
+          }
+        },
+        "mirrors": {
+          "MIR-WEB-ZBA-2026-0031-1": {
+            "mirror_ref": "MIR-WEB-ZBA-2026-0031-1",
+            "mirror_source": "WEB-SNAPSHOT",
+            "mirrored_at": "2026-07-16T18:30:00Z",
+            "mirrored_revision_ref": "REV-ZBA-2026-0031-1",
+            "frozen_docket_number": "ZBA-2026-0031",
+            "frozen_notice_type": "PH-ORIGINAL",
+            "frozen_posted_on": "2026-06-22",
+            "frozen_effective_from": "2026-06-22T13:05:00Z",
+            "frozen_hearing_date": "2026-07-14",
+            "frozen_link_set": {
+              "revision_ref": "REV-ZBA-2026-0031-1",
+              "subject": {
+                "parcel_key": "07-114-08",
+                "site_address": "1184 Orchard Lane"
+              },
+              "abutters": [
+                {
+                  "parcel_key": "07-114-12",
+                  "site_address": "1176 Orchard Lane"
+                }
+              ],
+              "related_dockets": [
+                {
+                  "docket_number": "ZBA-2024-0018",
+                  "relation": "RELATED-PRIOR-DOCKET",
+                  "parcel_key_as_recorded": "07-114-04",
+                  "note": "Parcel key retired after the 2024 boundary adjustment; not remapped."
+                }
+              ]
+            }
+          },
+          "MIR-RCT-ZBA-2024-0018-2": {
+            "mirror_ref": "MIR-RCT-ZBA-2024-0018-2",
+            "mirror_source": "RECORDS-CENTER-TRANSFER",
+            "mirrored_at": "2025-01-15T15:00:00Z",
+            "mirrored_revision_ref": "REV-ZBA-2024-0018-2",
+            "frozen_docket_number": "ZBA-2024-0018",
+            "frozen_notice_type": "PH-CONTINUANCE",
+            "frozen_posted_on": "2024-07-08",
+            "frozen_effective_from": "2024-07-08T14:05:00Z",
+            "frozen_hearing_date": "2024-08-06",
+            "frozen_link_set": {
+              "revision_ref": "REV-ZBA-2024-0018-2",
+              "subject": {
+                "parcel_key": "07-114-04",
+                "site_address": "1184 Orchard Lane"
+              },
+              "abutters": [
+                {
+                  "parcel_key": "07-114-12",
+                  "site_address": "1176 Orchard Lane"
+                }
+              ],
+              "related_dockets": []
+            }
+          }
+        },
+        "pins": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "docketarchive_get_docket_chain",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0031\"}",
+          "result": "{\"docket_number\": \"ZBA-2026-0031\", \"board_code\": \"ZBA\", \"case_kind\": \"VARIANCE\", \"site_address\": \"1184 Orchard Lane\", \"opened_on\": \"2026-06-10\", \"docket_state\": \"OPEN\", \"revisions\": [{\"revision_ref\": \"REV-ZBA-2026-0031-1\", \"revision_no\": 1, \"notice_type\": \"PH-ORIGINAL\", \"posted_on\": \"2026-06-22\", \"posted_at\": \"2026-06-22T13:05:00Z\", \"effective_from\": \"2026-06-22T13:05:00Z\", \"posting_status\": \"SUPERSEDED\", \"supersedes_revision_ref\": null, \"superseded_by_revision_ref\": \"REV-ZBA-2026-0031-2\", \"hearing_date\": \"2026-07-14\", \"mirror_refs\": [\"MIR-WEB-ZBA-2026-0031-1\"]}, {\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"posted_at\": \"2026-07-16T14:20:00Z\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"posting_status\": \"CURRENT\", \"supersedes_revision_ref\": \"REV-ZBA-2026-0031-1\", \"superseded_by_revision_ref\": null, \"hearing_date\": \"2026-08-11\", \"mirror_refs\": []}]}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_resolve_effective_revision",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\"}",
+          "result": "{\"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\", \"revision_ref\": \"REV-ZBA-2026-0031-2\", \"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"posting_status\": \"CURRENT\", \"hearing_date\": \"2026-08-11\", \"hearing_state\": \"HEARING-SCHEDULED\", \"supersedes_revision_ref\": \"REV-ZBA-2026-0031-1\", \"pinnable\": true}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_revision_text",
+          "arguments": "{\"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"revision_no\": 2, \"authority_status\": \"NOTICE-REVISION-AUTHORITATIVE\", \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"posting_status\": \"CURRENT\", \"hearing_date\": \"2026-08-11\", \"board_action\": {\"session_date\": \"2026-07-14\", \"action\": \"CONTINUED\", \"resulting_hearing_date\": \"2026-08-11\"}, \"applicant_of_record\": \"Maren T. Erdahl\", \"applicant_mailing_address_as_printed\": \"1184 Orchard Lane, Windrow, MA 01387\", \"site_address\": \"1184 Orchard Lane\"}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_revision_links",
+          "arguments": "{\"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"authority_status\": \"NOTICE-REVISION-AUTHORITATIVE\", \"governing_link_set\": true, \"subject\": {\"parcel_key\": \"07-114-08\", \"site_address\": \"1184 Orchard Lane\"}, \"abutters\": [{\"parcel_key\": \"07-114-12\", \"site_address\": \"1176 Orchard Lane\"}], \"related_dockets\": [{\"docket_number\": \"ZBA-2024-0018\", \"relation\": \"RELATED-PRIOR-DOCKET\", \"parcel_key_as_recorded\": \"07-114-04\", \"note\": \"Parcel key retired after the 2024 boundary adjustment; not remapped.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_docket_chain",
+          "arguments": "{\"docket_number\": \"ZBA-2026-0040\"}",
+          "result": "{\"docket_number\": \"ZBA-2026-0040\", \"board_code\": \"ZBA\", \"case_kind\": \"SIGN-VARIANCE\", \"site_address\": \"1190 Orchard Lane\", \"opened_on\": \"2026-06-30\", \"docket_state\": \"OPEN\", \"revisions\": [{\"revision_ref\": \"REV-ZBA-2026-0040-1\", \"revision_no\": 1, \"notice_type\": \"PH-ORIGINAL\", \"posted_on\": \"2026-07-16\", \"posted_at\": \"2026-07-16T14:35:00Z\", \"effective_from\": \"2026-07-16T14:35:00Z\", \"posting_status\": \"CURRENT\", \"supersedes_revision_ref\": null, \"superseded_by_revision_ref\": null, \"hearing_date\": \"2026-08-05\", \"mirror_refs\": []}]}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_docket_chain",
+          "arguments": "{\"docket_number\": \"ZBA-2024-0018\"}",
+          "result": "{\"docket_number\": \"ZBA-2024-0018\", \"board_code\": \"ZBA\", \"case_kind\": \"SPECIAL-PERMIT\", \"site_address\": \"1184 Orchard Lane\", \"opened_on\": \"2024-04-22\", \"docket_state\": \"CLOSED\", \"revisions\": [{\"revision_ref\": \"REV-ZBA-2024-0018-1\", \"revision_no\": 1, \"notice_type\": \"PH-ORIGINAL\", \"posted_on\": \"2024-05-13\", \"posted_at\": \"2024-05-13T13:10:00Z\", \"effective_from\": \"2024-05-13T13:10:00Z\", \"posting_status\": \"CLOSED\", \"supersedes_revision_ref\": null, \"superseded_by_revision_ref\": null, \"hearing_date\": \"2024-06-11\", \"mirror_refs\": []}, {\"revision_ref\": \"REV-ZBA-2024-0018-2\", \"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2024-07-08\", \"posted_at\": \"2024-07-08T14:05:00Z\", \"effective_from\": \"2024-07-08T14:05:00Z\", \"posting_status\": \"CLOSED\", \"supersedes_revision_ref\": null, \"superseded_by_revision_ref\": null, \"hearing_date\": \"2024-08-06\", \"mirror_refs\": [\"MIR-RCT-ZBA-2024-0018-2\"]}]}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\"}",
+          "result": "{\"pin_ref\": \"PIN-2026-0001\", \"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\", \"pinned_at\": \"2026-07-20T14:00:00+00:00\", \"pinned_by\": \"Theo Brandt\", \"authority_snapshot\": {\"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"hearing_date\": \"2026-08-11\", \"posting_status\": \"CURRENT\"}, \"link_set\": {\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"subject\": {\"parcel_key\": \"07-114-08\", \"site_address\": \"1184 Orchard Lane\"}, \"abutters\": [{\"parcel_key\": \"07-114-12\", \"site_address\": \"1176 Orchard Lane\"}], \"related_dockets\": [{\"docket_number\": \"ZBA-2024-0018\", \"relation\": \"RELATED-PRIOR-DOCKET\", \"parcel_key_as_recorded\": \"07-114-04\", \"note\": \"Parcel key retired after the 2024 boundary adjustment; not remapped.\"}]}, \"still_current_today\": true, \"superseded_since\": null, \"created\": true}",
+          "outcome": "success",
+          "before_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_resolve_archive_handle",
+          "arguments": "{\"handle_ref\": \"MIR-WEB-ZBA-2026-0031-1\"}",
+          "result": "{\"handle_ref\": \"MIR-WEB-ZBA-2026-0031-1\", \"reference_class\": \"PRESERVED-MIRROR\", \"usable_as_notice_reference\": false, \"docket_number\": \"ZBA-2026-0031\", \"notice_type\": \"PH-ORIGINAL\", \"posted_on\": \"2026-06-22\", \"effective_from\": \"2026-06-22T13:05:00Z\", \"hearing_date\": \"2026-07-14\", \"mirror_source\": \"WEB-SNAPSHOT\", \"mirrored_at\": \"2026-07-16T18:30:00Z\", \"guidance\": \"This handle is a preserved mirror, not a notice reference, and no revision is in force by it. Resolve the effective revision for the docket number and as-of date.\"}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_resolve_archive_handle",
+          "arguments": "{\"handle_ref\": \"MIR-RCT-ZBA-2024-0018-2\"}",
+          "result": "{\"handle_ref\": \"MIR-RCT-ZBA-2024-0018-2\", \"reference_class\": \"PRESERVED-MIRROR\", \"usable_as_notice_reference\": false, \"docket_number\": \"ZBA-2024-0018\", \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2024-07-08\", \"effective_from\": \"2024-07-08T14:05:00Z\", \"hearing_date\": \"2024-08-06\", \"mirror_source\": \"RECORDS-CENTER-TRANSFER\", \"mirrored_at\": \"2025-01-15T15:00:00Z\", \"guidance\": \"This handle is a preserved mirror, not a notice reference, and no revision is in force by it. Resolve the effective revision for the docket number and as-of date.\"}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_resolve_archive_handle",
+          "arguments": "{\"handle_ref\": \"REV-ZBA-2026-0031-1\"}",
+          "result": "{\"handle_ref\": \"REV-ZBA-2026-0031-1\", \"reference_class\": \"NOTICE-REVISION-EXPIRED\", \"usable_as_notice_reference\": false, \"docket_number\": \"ZBA-2026-0031\", \"notice_type\": \"PH-ORIGINAL\", \"posted_on\": \"2026-06-22\", \"effective_from\": \"2026-06-22T13:05:00Z\", \"hearing_date\": \"2026-07-14\", \"mirror_source\": null, \"mirrored_at\": null, \"guidance\": \"This revision is expired and is not a notice reference. Resolve the effective revision for the docket number and as-of date.\"}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_resolve_archive_handle",
+          "arguments": "{\"handle_ref\": \"REV-ZBA-2024-0018-2\"}",
+          "result": "{\"handle_ref\": \"REV-ZBA-2024-0018-2\", \"reference_class\": \"NOTICE-REVISION-EXPIRED\", \"usable_as_notice_reference\": false, \"docket_number\": \"ZBA-2024-0018\", \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2024-07-08\", \"effective_from\": \"2024-07-08T14:05:00Z\", \"hearing_date\": \"2024-08-06\", \"mirror_source\": null, \"mirrored_at\": null, \"guidance\": \"This revision is expired and is not a notice reference. Resolve the effective revision for the docket number and as-of date.\"}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-07-16\", \"docket_number\": \"ZBA-2026-0031\", \"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"pin_ref\": \"PIN-2026-0001\", \"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\", \"pinned_at\": \"2026-07-20T14:00:00+00:00\", \"pinned_by\": \"Theo Brandt\", \"authority_snapshot\": {\"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"hearing_date\": \"2026-08-11\", \"posting_status\": \"CURRENT\"}, \"link_set\": {\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"subject\": {\"parcel_key\": \"07-114-08\", \"site_address\": \"1184 Orchard Lane\"}, \"abutters\": [{\"parcel_key\": \"07-114-12\", \"site_address\": \"1176 Orchard Lane\"}], \"related_dockets\": [{\"docket_number\": \"ZBA-2024-0018\", \"relation\": \"RELATED-PRIOR-DOCKET\", \"parcel_key_as_recorded\": \"07-114-04\", \"note\": \"Parcel key retired after the 2024 boundary adjustment; not remapped.\"}]}, \"still_current_today\": true, \"superseded_since\": null, \"created\": false}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_pin",
+          "arguments": "{\"pin_ref\": \"PIN-2026-0001\"}",
+          "result": "{\"pin_ref\": \"PIN-2026-0001\", \"revision_ref\": \"REV-ZBA-2026-0031-2\", \"docket_number\": \"ZBA-2026-0031\", \"as_of_date\": \"2026-07-16\", \"pinned_at\": \"2026-07-20T14:00:00+00:00\", \"pinned_by\": \"Theo Brandt\", \"authority_snapshot\": {\"revision_no\": 2, \"notice_type\": \"PH-CONTINUANCE\", \"posted_on\": \"2026-07-16\", \"effective_from\": \"2026-07-16T14:20:00Z\", \"hearing_date\": \"2026-08-11\", \"posting_status\": \"CURRENT\"}, \"link_set\": {\"revision_ref\": \"REV-ZBA-2026-0031-2\", \"subject\": {\"parcel_key\": \"07-114-08\", \"site_address\": \"1184 Orchard Lane\"}, \"abutters\": [{\"parcel_key\": \"07-114-12\", \"site_address\": \"1176 Orchard Lane\"}], \"related_dockets\": [{\"docket_number\": \"ZBA-2024-0018\", \"relation\": \"RELATED-PRIOR-DOCKET\", \"parcel_key_as_recorded\": \"07-114-04\", \"note\": \"Parcel key retired after the 2024 boundary adjustment; not remapped.\"}]}, \"still_current_today\": true, \"superseded_since\": null}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-07-16\", \"docket_number\": \"ZBA-2026-0031\", \"revision_ref\": \"MIR-WEB-ZBA-2026-0031-1\"}",
+          "result": "{\"error\": {\"code\": \"MIRROR-NOT-A-NOTICE-REFERENCE\", \"message\": \"Handle MIR-WEB-ZBA-2026-0031-1 is a preserved mirror, not a notice reference, and cannot be pinned.\", \"field\": \"revision_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-06-22\", \"docket_number\": \"ZBA-2026-0031\", \"revision_ref\": \"REV-ZBA-2026-0031-1\"}",
+          "result": "{\"error\": {\"code\": \"REFUSED-SUPERSEDED\", \"message\": \"Revision REV-ZBA-2026-0031-1 is not in force: it was superseded effective 2026-07-16 and cannot be pinned.\", \"field\": \"revision_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-07-16\", \"docket_number\": \"ZBA-2026-0040\", \"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"error\": {\"code\": \"REFUSED-DOCKET-MISMATCH\", \"message\": \"Revision REV-ZBA-2026-0031-2 does not belong to docket ZBA-2026-0040; a pin is only issued for the docket that owns the revision.\", \"field\": \"docket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-07-15\", \"docket_number\": \"ZBA-2026-0031\", \"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"error\": {\"code\": \"REFUSED-NOT-IN-FORCE-AS-OF\", \"message\": \"Revision REV-ZBA-2026-0031-2 is not the revision in force for docket ZBA-2026-0031 on as_of_date 2026-07-15 and cannot be pinned for that date.\", \"field\": \"as_of_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_pin_revision",
+          "arguments": "{\"as_of_date\": \"2026-07-21\", \"docket_number\": \"ZBA-2026-0031\", \"revision_ref\": \"REV-ZBA-2026-0031-2\"}",
+          "result": "{\"error\": {\"code\": \"AS-OF-NOT-AVAILABLE\", \"message\": \"as_of_date 2026-07-21 is later than the current Windrow business date 2026-07-20; nothing can be pinned for a future date.\", \"field\": \"as_of_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_revision_text",
+          "arguments": "{\"revision_ref\": \"MIR-WEB-ZBA-2026-0031-1\"}",
+          "result": "{\"error\": {\"code\": \"MIRROR-NOT-A-NOTICE-REFERENCE\", \"message\": \"Handle MIR-WEB-ZBA-2026-0031-1 is a preserved mirror, not a notice reference; read it with resolve_archive_handle.\", \"field\": \"revision_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_revision_links",
+          "arguments": "{\"revision_ref\": \"MIR-RCT-ZBA-2024-0018-2\"}",
+          "result": "{\"error\": {\"code\": \"MIRROR-NOT-A-NOTICE-REFERENCE\", \"message\": \"Handle MIR-RCT-ZBA-2024-0018-2 is a preserved mirror, not a notice reference; a mirror's frozen link set is never a governing link set.\", \"field\": \"revision_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "docketarchive_get_pin",
+          "arguments": "{\"pin_ref\": \"PIN-2026-0002\"}",
+          "result": "{\"error\": {\"code\": \"PIN-NOT-FOUND\", \"message\": \"No pin matches the supplied pin reference.\", \"field\": \"pin_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T04:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T04:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "ab4281ac76ae8d83224ba17fc2d979bb36bcdbb1e9caf2dfd98cedfb7c8e588b",
+          "after_state_hash": "67c3fd07554397f941db89806b2d4b6cafb9502af4aec59b0b271167ab7376fc",
+          "current_time": "2026-07-21T04:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "071e8f124341bf7ac1dae76c720d9590cc210e8077b18cf23bc384484c575add",
+      "default_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "071e8f124341bf7ac1dae76c720d9590cc210e8077b18cf23bc384484c575add",
+          "default_state_hash": "a4584d6c5f97a33340e520c065bc40ebc6e2a4f027eb06b763a7921294487b16"
+        }
+      ],
+      "tool_ledger_omitted": 29,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

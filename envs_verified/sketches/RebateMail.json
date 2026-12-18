@@ -1,0 +1,618 @@
+{
+  "name": "RebateMail",
+  "description": "The vendor-communications mailbox of Halbrook Components' Q2 2026 rebate desk in Cedar Rapids, where the analyst reads the inbound Negley Industrial Supply and decoy NEG-F threads, composes the NRB-2026-Q2 statement as an editable draft, sends it as an immutable message, and reads recipients, subject, body and server send time back independently.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "Identifies the one signed-in desk mailbox and its running counts, so the From address of every statement comes from the system rather than a hardcoded string and the operator can see that only intended sends changed the mailbox.",
+      "visibility": "internal",
+      "lifecycle": "Created at the opening clock with the three seeded inbound messages and two threads; get_profile reads it. messages_total and threads_total advance when create_draft stores a new message (and a new thread when it does not join one) and stay unchanged when update_draft replaces a draft's text or when send_draft converts a draft message into a sent one. history_id advances on every mutation and is output-only.",
+      "fields": [
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "rebate.desk@halbrook-components.example, the authenticated account and the From of anything sent; read from get_profile, never supplied by the caller."
+        },
+        {
+          "name": "messages_total",
+          "type": "integer",
+          "description": "Count of every stored message (inbound, draft and sent); 3 at open, read back by get_profile."
+        },
+        {
+          "name": "threads_total",
+          "type": "integer",
+          "description": "Count of stored threads; 2 at open (NEG inbound thread and NEG-F decoy thread), read back by get_profile."
+        },
+        {
+          "name": "history_id",
+          "type": "string",
+          "description": "Opaque mailbox state marker, output-only, incremented by each create_draft, update_draft and send_draft."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "The stored email itself — seeded inbound correspondence, unsent drafts and immutable sent statements — carrying the recipients, subject, body and server send time that the controller reads back.",
+      "visibility": "direct",
+      "lifecycle": "Seeded messages 18f3b2d7a4c95e11, 18f4a9c1e07b6d22 (both in thread 18f3b2d7a4c95e10, from m.okafor@negley-industrial.example) and 18f2e5b9c3a04f31 (thread 18f2e5b9c3a04f30, from m.okafor@negley-fasteners.example) exist at open with INBOX labels and never change. create_draft stores a DRAFT-labelled message; update_draft discards it and stores a replacement under the same draft id; send_draft stores a new SENT-labelled message stamped with the mailbox clock. Read by get_message, list_messages, get_thread and the send_draft response. No operation edits, recalls, redirects, trashes or deletes a SENT message.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "16 lowercase hex characters, server-assigned and opaque; the only message key. Subjects, invoice numbers and addresses are never keys."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Server-assigned thread the message belongs to (wire threadId); the join key for conversations, never the subject."
+        },
+        {
+          "name": "label_ids",
+          "type": "array",
+          "description": "System labels (wire labelIds); values INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM. Seeded messages carry INBOX (M1 and M3 also UNREAD), drafts carry DRAFT and never SENT, and only send_draft produces SENT."
+        },
+        {
+          "name": "internal_date",
+          "type": "string",
+          "description": "Server-assigned milliseconds since epoch as a string (wire internalDate), output-only; the authoritative send time of a SENT message and the ordering key for list and supersession. The Date header is sender-supplied text and is never used as send time."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short server-derived excerpt of the body, present in list and get results and omitted from the send_draft response."
+        },
+        {
+          "name": "size_estimate",
+          "type": "integer",
+          "description": "Approximate stored size in bytes (wire sizeEstimate), output-only."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "MessagePart (wire payload): partId string, mimeType string (seeded and sent messages are text/plain; charset=\"UTF-8\"), headers array of {name, value} holding From, To, Cc, Subject, Date, Message-ID, MIME-Version and Content-Type, and body object {size integer, data base64url string present only for format=full}. Omitted from list results and from the send_draft response."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "Base64url of the exact RFC 5322 text that was stored, returned only with format=raw."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Groups messages into the two inbound conversations and any new statement conversation, giving list and readback a stable conversation identity independent of subject text.",
+      "visibility": "direct",
+      "lifecycle": "Two threads exist at open: 18f3b2d7a4c95e10 holding the two NEG inbound messages and 18f2e5b9c3a04f30 holding the NEG-F decoy message. create_draft with thread_id appends to that thread; without thread_id a new thread is created. get_thread reads a thread and its messages; list_messages returns threadId for every matching message. A thread's history_id advances when a message is added.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned thread identifier (wire threadId), 16 hex characters."
+        },
+        {
+          "name": "history_id",
+          "type": "string",
+          "description": "Opaque thread state marker, output-only."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Derived excerpt of the thread's most recent message."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "Message resources in the thread ordered by internal_date ascending; present when get_thread is called with a format that returns content."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "The only editable copy of an outgoing statement, letting the analyst compose, inspect and wholly replace recipients, subject and body before anything is sent or becomes evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft with a DRAFT-labelled message in a new or named thread; replaced in place by update_draft (same draft id, new message id, previous text discarded); consumed by send_draft, which returns a SENT message and removes the draft. A draft never carries SENT, is never sent implicitly, and advances no other record.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Draft identifier distinct from the message id (for example r-18f5c1e2a90d4b73); stable across update_draft and the handle send_draft requires."
+        },
+        {
+          "name": "message",
+          "type": "object",
+          "description": "The enclosed Message resource with labelIds [\"DRAFT\"], carrying the id used by get_message to read the unsent content back."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Compose the Q2 statement, or any other email, without sending it, so recipients, subject and body can be read back and replaced before anything becomes sent evidence.",
+      "behavior": "Decodes raw as a base64url RFC 5322 message (header block, blank line, body; MIME-Version 1.0 and Content-Type text/plain; charset=\"UTF-8\" are assumed when omitted), stores it byte-for-byte and returns HTTP-style 200 with a new draft id and a DRAFT-labelled message id. Nothing is sent and no other record changes. Only syntax is validated: undecodable raw, a missing header block, or no addr-spec in To/Cc is refused with 400 INVALID_ARGUMENT and stores nothing. Recipients, Subject and body are never checked against the vendor, program code, invoices, tier, rate or amount — m.okafor@negley-fasteners.example and a body that omits the total are both stored verbatim and never corrected. thread_id joins an existing thread and is refused with 404 when unknown; without it a new thread is created. The mailbox sets From from get_profile and ignores any caller From header value.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Base64url of the complete RFC 5322 message text, e.g. header lines To, Subject, Date, MIME-Version and Content-Type, a blank line, then the body text; To or Cc must hold at least one addr-spec.",
+          "name": "raw",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread to compose into, e.g. 18f3b2d7a4c95e10; omit to start a new thread for a fresh statement.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-18f5c1e2a90d4b73",
+            "message": {
+              "id": "18f5c1e2a90d4b73",
+              "threadId": "18f5c1e2a90d4b73",
+              "labelIds": [
+                "DRAFT"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid raw message: no recipient",
+              "status": "INVALID_ARGUMENT",
+              "errors": [
+                {
+                  "message": "Invalid raw message: no recipient",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Read one stored message back so the analyst and the controller can prove recipients, subject, body text and server send time independently of the fact that a send returned 200.",
+      "behavior": "Read-only. Returns id, threadId, labelIds, internalDate, snippet and sizeEstimate plus payload according to format: full (default) returns partId, mimeType, headers[] and body.data as base64url; metadata returns the header list limited to metadataHeaders when supplied and body.size without data; minimal returns identity and labels only; raw returns the stored RFC 5322 text base64url-encoded in raw. internalDate is milliseconds since epoch as a string and is the only legitimate send time; the Date header is sender text. An id that is not 16 hex characters is refused with 400 INVALID_ARGUMENT; a well-formed unknown id with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from send_draft, list_messages, get_thread or a Draft resource; 16 hex characters.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "full (default) returns headers plus base64url body data; metadata returns the header list and body size only; minimal returns ids and labels; raw returns the base64url stored message text.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw",
+            null
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format is metadata, e.g. To, Cc, Subject, Date, Message-ID; omit to keep all headers.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f3b2d7a4c95e11",
+            "threadId": "18f3b2d7a4c95e10",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internalDate": "1784215320000",
+            "snippet": "Hello Halbrook rebate desk, When will the NRB-2026-Q2 statement ...",
+            "sizeEstimate": 812,
+            "payload": {
+              "partId": "",
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Mariam Okafor <m.okafor@negley-industrial.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "Halbrook Rebate Desk <rebate.desk@halbrook-components.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "NRB-2026-Q2 statement timing and invoices INV-88120 / INV-88121"
+                },
+                {
+                  "name": "Date",
+                  "value": "Thu, 16 Jul 2026 10:22:00 -0500"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAFneg1q2w3e4r5@negley-industrial.example>"
+                }
+              ],
+              "body": {
+                "size": 372
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_profile",
+      "goal": "Read the signed-in desk mailbox so the analyst obtains the From address for the statement and a before/after count of messages and threads without hardcoding either.",
+      "behavior": "Takes no inputs and changes nothing. Returns the mailbox address rebate.desk@halbrook-components.example together with messagesTotal, threadsTotal and historyId. Counts include every stored message (inbound, draft and sent): 3 messages and 2 threads at the opening clock. Creating a draft raises messagesTotal (and threadsTotal when it opens a new thread); updating a draft leaves both unchanged; sending a draft leaves messagesTotal and threadsTotal unchanged because the draft message becomes the sent message. historyId is output-only and advances on each mutation.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "emailAddress": "rebate.desk@halbrook-components.example",
+            "messagesTotal": 3,
+            "threadsTotal": 2,
+            "historyId": "3418802"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 403,
+              "message": "The caller does not have permission",
+              "status": "PERMISSION_DENIED",
+              "errors": [
+                {
+                  "message": "The caller does not have permission",
+                  "domain": "global",
+                  "reason": "insufficientPermissions"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read a whole conversation in one call so the analyst can confirm which inbound messages belong together and which thread a later statement joined, using threadId rather than subject text.",
+      "behavior": "Read-only. Returns the thread id, historyId, snippet and messages[], each element a Message resource ordered by internalDate ascending, with the requested format applied to every message. Unknown thread id returns 404 NOT_FOUND; a malformed id returns 400 INVALID_ARGUMENT. Subjects never determine thread membership: the NEG thread 18f3b2d7a4c95e10 keeps its two messages even though the second carries a Re: subject, and the NEG-F thread 18f2e5b9c3a04f30 stays separate despite quoting the same invoice INV-88120.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id from list_messages, a Draft resource, or a send_draft response; 16 hex characters.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "full (default), metadata or minimal, applied to every message in messages[].",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            null
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep per message when format is metadata; ignored otherwise.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2e5b9c3a04f30",
+            "historyId": "3418115",
+            "snippet": "We have a question about INV-88120 on our fastener rebate",
+            "messages": [
+              {
+                "id": "18f2e5b9c3a04f31",
+                "threadId": "18f2e5b9c3a04f30",
+                "labelIds": [
+                  "INBOX",
+                  "UNREAD"
+                ],
+                "internalDate": "1784146200000",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "From",
+                      "value": "Mariam Okafor <m.okafor@negley-fasteners.example>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "Question about INV-88120 on our fastener rebate"
+                    }
+                  ],
+                  "body": {
+                    "size": 318
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Discover message and thread ids — the inbound NEG thread, the decoy NEG-F thread, any open draft and any statement already sent — because get_message and get_thread need an id that only this search returns.",
+      "behavior": "Read-only. Filters stored messages by label and by the q expression and returns only {id, threadId} pairs newest-first by internalDate plus an approximate resultSizeEstimate; headers and bodies are never returned here. q supports in:sent, in:draft, from:<addr>, to:<addr>, subject:<text> and rfc822msgid:<id>; any other term matches From, To, Subject and body text case-insensitively, so INV-88120 and Mariam Okafor each match both the NEG and the NEG-F thread while from:negley-industrial.example separates them. When nothing matches, the messages key is omitted and resultSizeEstimate is 0; at open in:sent subject:NRB-2026-Q2 returns resultSizeEstimate 0. maxResults above 500 is clamped to 500; nextPageToken is returned when more results remain and passed back as pageToken.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Search text; omit to list everything the label filter allows.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "System labels every returned message must carry: INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "label_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-500, values above 500 clamped to 500; defaults to 100.",
+          "nullable": true,
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextPageToken from a previous call; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether TRASH and SPAM messages are searchable; defaults to false.",
+          "nullable": true,
+          "name": "include_spam_trash",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "18f4a9c1e07b6d22",
+                "threadId": "18f3b2d7a4c95e10"
+              },
+              {
+                "id": "18f3b2d7a4c95e11",
+                "threadId": "18f3b2d7a4c95e10"
+              }
+            ],
+            "resultSizeEstimate": 2,
+            "nextPageToken": "opaque-token-when-more-rows-remain"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid page token",
+              "status": "INVALID_ARGUMENT",
+              "errors": [
+                {
+                  "message": "Invalid page token",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Send the composed statement so it becomes immutable sent evidence whose recipients, subject, body and server send time the controller can read back and hold against the reconciliation.",
+      "behavior": "The only operation that produces sent evidence. Loads the stored draft, assigns a new 16-hex message id, keeps the draft's threadId, sets labelIds to [SENT], stamps internalDate from the mailbox clock (the Date header is stored but never used as send time), removes the draft and returns 200 with the partial Message {id, threadId, labelIds, internalDate} — no payload, so get_message on the returned id is the only way to confirm To, Cc, Subject, body and exact send time. Every syntactically valid draft is sent as composed, including one addressed to m.okafor@negley-fasteners.example or quoting a stale total; the mailbox never edits, recalls, redirects or deletes it afterwards, so a correction is a further statement. An unknown or already-sent draft_id returns 404 NOT_FOUND and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft handle from create_draft or update_draft, e.g. r-18f5c1e2a90d4b73; it must still be an unsent draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f5d07b3c1e8f52",
+            "threadId": "18f5c1e2a90d4b73",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784557500000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Correct an unsent statement — wrong coordinator address, wrong subject, missing invoice numbers or a stale amount — before it is sent, without creating known-wrong sent evidence.",
+      "behavior": "Wholly replaces the content of an existing unsent draft: the returned draft id is unchanged, a new DRAFT-labelled message id is assigned, the threadId is preserved, the previous text is discarded and 200 returns the Draft resource. Composition and validation rules are those of create_draft — base64url RFC 5322 text, at least one addr-spec in To/Cc, everything else stored verbatim and never autocorrected. An unknown draft_id (including the id of a draft already sent, which no longer exists) returns 404 NOT_FOUND; invalid raw returns 400 INVALID_ARGUMENT and leaves the previous draft content in place.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft handle from create_draft, e.g. r-18f5c1e2a90d4b73; it must still be an unsent draft.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement base64url RFC 5322 message text; it replaces recipients, subject and body of the draft entirely.",
+          "name": "raw",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-18f5c1e2a90d4b73",
+            "message": {
+              "id": "18f5c9a44b2e6d01",
+              "threadId": "18f5c1e2a90d4b73",
+              "labelIds": [
+                "DRAFT"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

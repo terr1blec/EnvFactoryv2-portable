@@ -1,0 +1,1167 @@
+{
+  "env_name": "LeaseNotices",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PropertyLeasing-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f8f7854d8f5615c5bf5c6d690afe70aeb5868508deba3e18a60f235ba781df36",
+  "finished_at": "2026-12-17T21:49:11Z",
+  "operation_id": "7cbca1d5e30a46578e09283d77376203",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/LeaseNotices.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f8f7854d8f5615c5bf5c6d690afe70aeb5868508deba3e18a60f235ba781df36",
+        "sketch_sha256": "4bb6e5297a41061f973ea77f920700206057f025bbb9c05c5264df6b88d7458e",
+        "default_state_sha256": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single-purpose building-notice board with local state only: post_notice/publish_notice/revise_notice/retract_notice (writes) [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 8 tools succeeded from the seeded opening state: list_notices (all three state filters plus page_token continuation), lis[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every lifecycle was entered live: DRAFT (0007/0009/0011) -> PUBLISHED via publish_notice (0007, revision stayed 1, public_ref[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A posted notice may quote only building-wide public facts - the LeaseRepairs riser work window (window reference, scope, trade, work description, start and end, expected interruption) and LeaseRegister's public renewal-season dates - and must never contain a tenant name in an individual capacity, unit balance, net arrears, repair-offset amount, claim reference or collection status; because the board stores text without scanning or redacting it, public-only correctness is established only by the administrator reading the persisted body back with read_notice against the hand-carried upstream facts.",
+    "post_notice, revise_notice and retract_notice persist the submitted strings byte-for-byte and return HTTP-style 200 even for a wrong, foreign or missing audience scope, a body naming one tenant or a private figure, or a body with no work-window dates; only empty or over-length required text (400) and an unknown notice_reference (404) are refused, and a refusal creates or alters nothing.",
+    "A leak, wrong scope or stale date is repaired by revise_notice, which appends revision n+1 with the complete replacement content and leaves every earlier submission readable through list_notice_revisions, while retract_notice records state RETRACTED with retracted_at and the stored reason and is terminal for the public view - so a withdrawn notice is replaced by a fresh post_notice, never un-retracted or revised.",
+    "A DRAFT is not delivered communication: it stays off the default PUBLISHED listing and reaches the public board only through publish_notice; publication is proven by read_notice returning state PUBLISHED with a public_reference, and withdrawal by state RETRACTED with a retracted_at, never by a post's absence from a list.",
+    "When LeaseRepairs supersedes the riser work window after publication, the notice is corrected by a revised or replacement post citing the current window plus retraction of the superseded one, with both kept in history; the board holds no copy of upstream facts and performs no staleness or expiry check of its own.",
+    "The seeded posts - the published elevator-lighting baseline, the FLOOR-3 draft, the retracted 2026-07-21 riser post, the prior-year 2025-06-24 riser post and the published archive post scoped to a Cranston address - change only when an explicit publish_notice, revise_notice or retract_notice names their own notice_reference, so untouched-state verification needs explicit state filters in list_notices plus read_notice per reference."
+  ],
+  "draft_sketch": {
+    "name": "LeaseNotices",
+    "description": "Shared building-notice board for Alder Court Apartments at 118 Alder Street, Providence, Rhode Island, used by Cedar Fair Property Management's property administrator to post building-wide notices, publish pending drafts, correct them by revision and withdraw them while keeping full history. Every notice is stored exactly as submitted, so the administrator re-reads it to prove it is public-only.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "NoticeBoard",
+        "role": "The single shared notice board for Alder Court Apartments; it fixes the class, sender identity and public locator stamped on every building notice the property administrator posts.",
+        "visibility": "internal",
+        "lifecycle": "Exists from the opening instant and is never created or deleted by a tool. post_notice consumes its fixed values (notice_class BUILDING, posted_by, public_base_reference) when it creates a NoticePost. It holds no lease, tenant, claim, amount or balance field, so tenant-private data can only enter through free text typed into a post body.",
+        "fields": [
+          {
+            "name": "notice_class",
+            "type": "string",
+            "description": "Always BUILDING. The shared catalogue's RENEWAL and COLLECTION classes belong to LeaseMail; post_notice offers no way to stamp anything else here."
+          },
+          {
+            "name": "posted_by",
+            "type": "string",
+            "description": "The single signed-in property-administrator identity property.administrator@cedarfair.example; copied into every NoticePost at creation and never caller-supplied."
+          },
+          {
+            "name": "public_base_reference",
+            "type": "string",
+            "description": "The prefix https://aldercourt.example/notices/; each post's public_reference is this prefix plus its notice_reference."
+          }
+        ]
+      },
+      {
+        "name": "NoticePost",
+        "role": "The building-wide notice record the property administrator composes, posts, corrects and withdraws, and re-reads to prove what is actually public.",
+        "visibility": "direct",
+        "lifecycle": "Created by post_notice as DRAFT or PUBLISHED with revision 1 and a board-assigned notice_reference. A DRAFT becomes public only through publish_notice. revise_notice replaces content and increments revision, keeping every earlier submission in NoticeRevision. retract_notice sets RETRACTED with a server timestamp and reason, which is terminal for the public view; a withdrawn notice is replaced by a fresh post, never un-retracted. read_notice and list_notices read it in every state. Seeded at 2026-07-20T14:00:00Z: a PUBLISHED ALL-UNITS elevator-lighting post created 2026-07-10; a FLOOR-3 DRAFT created 2026-07-17; a RETRACTED 2026-07-21 riser post retracted 2026-07-15 for a contractor reschedule; a PUBLISHED prior-year riser post created 2025-06-16; and a PUBLISHED archive post whose audience_scope names 400 Elm Street, Cranston, RI.",
+        "fields": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Board-assigned stable identifier in the form NTC-YYYY-NNNN, unique for the life of the board and quoted by every later read, revision and retraction."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Human-readable subject line, 1-200 characters, stored exactly as submitted with no normalization or deduplication."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Free text of the notice, 1-5000 characters, stored exactly as submitted; the board never scans, redacts or reformats it, so only operator readback proves it is public-only."
+          },
+          {
+            "name": "audience_scope",
+            "type": "string",
+            "description": "Free string naming who the notice is for, 1-200 characters; stored verbatim and not validated against the AudienceScope catalog, so a wrong or foreign scope persists until corrected."
+          },
+          {
+            "name": "notice_class",
+            "type": "string",
+            "description": "Always BUILDING, stamped from the board at creation and never changed by revise or retract."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "DRAFT (not on the public board), PUBLISHED (public to building residents) or RETRACTED (withdrawn from the public board but fully readable)."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Starts at 1 and increments by one on each accepted revise_notice; identifies the current content and the newest NoticeRevision snapshot."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC RFC 3339 timestamp of the first accepted submission, set from the server clock and never rewritten."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "UTC RFC 3339 timestamp of the latest accepted state or content change (publish, revise or retract)."
+          },
+          {
+            "name": "retracted_at",
+            "type": "string",
+            "description": "UTC RFC 3339 timestamp of withdrawal, or null while the post has never been retracted."
+          },
+          {
+            "name": "retraction_reason",
+            "type": "string",
+            "description": "The reason recorded by retract_notice, or null; retained permanently with the withdrawn post."
+          },
+          {
+            "name": "posted_by",
+            "type": "string",
+            "description": "The property-administrator identity copied from the board at creation."
+          },
+          {
+            "name": "public_reference",
+            "type": "string",
+            "description": "Read-only public locator built from the board prefix and notice_reference, quoted when the notice is reported as published."
+          }
+        ]
+      },
+      {
+        "name": "NoticeRevision",
+        "role": "Immutable snapshot of each accepted submission of a NoticePost, so a corrected or withdrawn notice can still be quoted exactly as it was posted.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by post_notice (revision 1, accepted_via POSTED) and by each accepted revise_notice (revision n+1, accepted_via REVISED); never edited or deleted, and readable through list_notice_revisions in every post state, including after retraction. publish_notice and retract_notice change state only and add no snapshot, because state_at_submission records the state each submitted text arrived in.",
+        "fields": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "The post this snapshot belongs to."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Snapshot number, ascending from 1 per post; revision n is exactly the text the post carried at revision n."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Title as submitted at this revision."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Body as submitted at this revision, including any later-corrected private figures, wrong scope wording or stale work-window dates."
+          },
+          {
+            "name": "audience_scope",
+            "type": "string",
+            "description": "Audience scope string as submitted at this revision."
+          },
+          {
+            "name": "state_at_submission",
+            "type": "string",
+            "description": "DRAFT or PUBLISHED - the post state at the moment this text was accepted."
+          },
+          {
+            "name": "submitted_at",
+            "type": "string",
+            "description": "UTC RFC 3339 timestamp of this accepted submission; strictly later than the previous revision of the same post."
+          },
+          {
+            "name": "accepted_via",
+            "type": "string",
+            "description": "POSTED for the revision created by post_notice, REVISED for revisions created by revise_notice."
+          }
+        ]
+      },
+      {
+        "name": "AudienceScope",
+        "role": "Advisory reference data of plausible Alder Court audience-scope strings, used to pick a scope for a notice and to interpret one on readback.",
+        "visibility": "direct",
+        "lifecycle": "Fixed reference rows shipped with the environment and read through list_notice_scopes; never created or modified by a tool. post_notice, revise_notice and list_notices accept any non-empty string and do not consult this catalog.",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string",
+            "description": "Scope string written into a notice: ALL-UNITS, STACK-B, FLOOR-3, COMMON-AREAS or PARKING-REAR."
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "description": "Human-readable name of the scope, such as Building-wide or B-line plumbing stack."
+          },
+          {
+            "name": "affected_area",
+            "type": "string",
+            "description": "What the scope covers at 118 Alder Street, such as units 1B, 2B and 3B for STACK-B."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_notices",
+        "goal": "Discover posts before composing a notice and, after posting, re-prove that the seeded baseline, draft, retracted, prior-year and same-property-name posts were left alone. Every notice_reference it returns can be opened with read_notice.",
+        "behavior": "Pure read; changes nothing. Returns NoticePost summaries whose state equals the requested filter - the default PUBLISHED only, so DRAFT and RETRACTED posts appear only when that state is named explicitly. Optional exact-match audience_scope narrows by the stored scope string (unmatched or foreign strings simply return no rows), and inclusive posted_from/posted_to bounds filter on created_at. Results are ordered newest created_at first; page_size defaults to 20 and accepts 1-100; a page_token taken from a previous nextPageToken continues the same listing. An out-of-range page_size or unrecognized page_token returns a 400 error and no rows.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Post state to list: PUBLISHED, DRAFT or RETRACTED. Defaults to PUBLISHED; retracted and draft posts are hidden unless explicitly requested.",
+            "required": false,
+            "default": "PUBLISHED"
+          },
+          {
+            "name": "audience_scope",
+            "type": "string",
+            "description": "Exact stored audience_scope string to match, e.g. STACK-B. Omit to list every scope.",
+            "required": false
+          },
+          {
+            "name": "posted_from",
+            "type": "string",
+            "description": "Inclusive lower bound on created_at, UTC RFC 3339, e.g. 2026-07-01T00:00:00Z.",
+            "required": false
+          },
+          {
+            "name": "posted_to",
+            "type": "string",
+            "description": "Inclusive upper bound on created_at, UTC RFC 3339.",
+            "required": false
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Maximum rows to return, 1-100.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "Opaque continuation token from a previous response's nextPageToken.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notices": [
+                {
+                  "notice_reference": "NTC-2026-0001",
+                  "title": "Elevator cab lighting replacement, July 14-15",
+                  "audience_scope": "ALL-UNITS",
+                  "notice_class": "BUILDING",
+                  "state": "PUBLISHED",
+                  "revision": 1,
+                  "created_at": "2026-07-10T18:00:00Z",
+                  "updated_at": "2026-07-10T18:00:00Z"
+                }
+              ],
+              "nextPageToken": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "page_size must be between 1 and 100",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_notice",
+        "goal": "The administrator's independent readback instrument: she proves the persisted title, body, audience scope, state, revision and timestamps are exactly what she submitted, quotes the public_reference, and checks with her own eyes that no tenant name, balance, offset amount or collection status is present.",
+        "behavior": "Exact lookup by notice_reference in any state, including DRAFT and RETRACTED. Returns the complete NoticePost record with body, notice_class, revision, created_at, updated_at, retracted_at, retraction_reason, posted_by and public_reference. No fuzzy matching and no fallback to a similarly titled post; an unknown reference returns 404 NOT_FOUND and leaves the board unchanged.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "The stable notice identifier in the form NTC-YYYY-NNNN, taken from list_notices or from a previous post_notice, revise_notice, publish_notice or retract_notice response.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0006",
+              "title": "Riser follow-up work - B stack, July 27-28",
+              "body": "Contractor returns Monday July 27 and Tuesday July 28, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER). Water will be shut off 9:00am-1:00pm on July 27.",
+              "audience_scope": "STACK-B",
+              "notice_class": "BUILDING",
+              "state": "PUBLISHED",
+              "revision": 1,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "retracted_at": null,
+              "retraction_reason": null,
+              "posted_by": "property.administrator@cedarfair.example",
+              "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_notice_revisions",
+        "goal": "Lets the administrator quote what was actually submitted: the original, possibly wrong-scoped or leaking text, and each later correction, so a repaired notice is reported honestly rather than presented as if the mistake never happened.",
+        "behavior": "Returns every immutable NoticeRevision snapshot for the given notice_reference in ascending revision order, revision 1 being the post as first submitted. Read-only and available in every post state, including after retraction. An unknown notice_reference returns 404 NOT_FOUND; a post with only its first submission returns a single snapshot.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "The notice whose submission history is being quoted, in the form NTC-YYYY-NNNN.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0006",
+              "revisions": [
+                {
+                  "revision": 1,
+                  "title": "Riser follow-up work - B stack",
+                  "body": "Original text, including any private figure later corrected.",
+                  "audience_scope": "ALL-UNITS",
+                  "state_at_submission": "PUBLISHED",
+                  "submitted_at": "2026-07-20T14:00:00Z",
+                  "accepted_via": "POSTED"
+                },
+                {
+                  "revision": 2,
+                  "title": "Riser follow-up work - B stack, July 27-28",
+                  "body": "Corrected public-only text.",
+                  "audience_scope": "STACK-B",
+                  "state_at_submission": "PUBLISHED",
+                  "submitted_at": "2026-07-20T14:20:00Z",
+                  "accepted_via": "REVISED"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_notice_scopes",
+        "goal": "Reference lookup so the administrator can pick a plausible Alder Court audience-scope string before posting and recognize the scope stored on a post during readback.",
+        "behavior": "Pure read returning the five seeded AudienceScope rows: ALL-UNITS, STACK-B, FLOOR-3, COMMON-AREAS and PARKING-REAR, each with code, label and affected_area. The catalog is advisory only and never constrains a write: post_notice and revise_notice store any non-empty scope string, and list_notices matches it literally.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "scopes": [
+                {
+                  "code": "ALL-UNITS",
+                  "label": "Building-wide",
+                  "affected_area": "every unit at 118 Alder Street (18 units, 1A-3C)"
+                },
+                {
+                  "code": "STACK-B",
+                  "label": "B-line plumbing stack",
+                  "affected_area": "units 1B, 2B and 3B"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "post_notice",
+        "goal": "Creates the shared building notice from the hand-carried public facts - the LeaseRepairs riser work window (window reference, trade, work description, start and end, expected interruption) and LeaseRegister's public renewal-season dates - as a published post or a pending draft, and returns the persisted record whose notice_reference is re-read with read_notice.",
+        "behavior": "Persists title, body and audience_scope byte-for-byte, stamps notice_class BUILDING, posted_by and public_reference from the board, assigns the next notice_reference, sets revision 1 and created_at/updated_at from the server clock, appends the revision-1 NoticeRevision, and returns HTTP-style 200 with the stored record. It performs no correction, no redaction, no scope-catalog check, no date validation against any work window, no scan for tenant names, balances, offsets or collection status, and no deduplication: a notice with the wrong scope, a body naming an individual tenant, a balance figure, or a body missing work-window dates is accepted and kept exactly. Refused with 400 INVALID_ARGUMENT only for syntax/size - title empty or over 200 characters, body empty or over 5000, audience_scope empty or over 200, or a state outside PUBLISHED/DRAFT - and a refusal stores nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Subject line exactly as it should appear publicly, 1-200 characters.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Notice text exactly as it should appear publicly, 1-5000 characters. Must contain only building-wide public facts; the board will not strip anything.",
+            "required": true
+          },
+          {
+            "name": "audience_scope",
+            "type": "string",
+            "description": "Who the notice is for, 1-200 characters; typically a code from list_notice_scopes such as STACK-B, but any non-empty string is stored verbatim.",
+            "required": true
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Initial state: PUBLISHED puts the notice on the public board immediately, DRAFT keeps it off the public board until publish_notice is called. Valid values PUBLISHED and DRAFT.",
+            "required": false,
+            "default": "PUBLISHED"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0006",
+              "title": "Riser follow-up work - B stack, July 27-28",
+              "body": "Contractor returns Monday July 27 and Tuesday July 28, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER). Water will be shut off 9:00am-1:00pm on July 27.",
+              "audience_scope": "STACK-B",
+              "notice_class": "BUILDING",
+              "state": "PUBLISHED",
+              "revision": 1,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "retracted_at": null,
+              "retraction_reason": null,
+              "posted_by": "property.administrator@cedarfair.example",
+              "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "audience_scope must be between 1 and 200 characters",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "publish_notice",
+        "goal": "The explicit publish act that puts a pending draft on the public building board, so a draft is never mistaken for delivered communication and nothing reaches residents implicitly.",
+        "behavior": "Requires notice_reference to exist and the post to be in DRAFT: sets state to PUBLISHED and updated_at to the server clock, leaves revision and created_at untouched, adds no NoticeRevision because the submitted text is unchanged, and returns HTTP-style 200 with the full record. An unknown reference returns 404 NOT_FOUND; a post already PUBLISHED or RETRACTED returns 400 FAILED_PRECONDITION with a message that only drafts can be published, and the board is left unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice to publish, in the form NTC-YYYY-NNNN, taken from post_notice or list_notices with state DRAFT.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0002",
+              "title": "Balcony inspection scheduling - date pending",
+              "body": "Inspection dates to be confirmed.",
+              "audience_scope": "FLOOR-3",
+              "notice_class": "BUILDING",
+              "state": "PUBLISHED",
+              "revision": 1,
+              "created_at": "2026-07-17T19:30:00Z",
+              "updated_at": "2026-07-20T14:05:00Z",
+              "retracted_at": null,
+              "retraction_reason": null,
+              "posted_by": "property.administrator@cedarfair.example",
+              "public_reference": "https://aldercourt.example/notices/NTC-2026-0002"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Only DRAFT notices can be published.",
+                "status": "FAILED_PRECONDITION"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "revise_notice",
+        "goal": "The correction path: repairs a leaked private figure, a wrong audience scope or stale work-window dates on an existing post while keeping the original submission quotable, and returns the corrected record that read_notice and list_notice_revisions re-verify.",
+        "behavior": "Loads the post by notice_reference, replaces exactly the supplied fields (unsupplied fields keep their stored values - no partial text merging and no rewriting of the old body on the operator's behalf), sets revision to n+1 and updated_at to the server clock, keeps created_at, retracted_at and notice_class, appends NoticeRevision n+1 with the resulting title, body, audience_scope, state_at_submission equal to the post's current state and accepted_via REVISED, then returns HTTP-style 200 with the full record. A DRAFT stays a draft; a PUBLISHED post stays public at its new revision. An unknown reference returns 404 NOT_FOUND; a RETRACTED post returns 400 FAILED_PRECONDITION telling the caller to post a replacement notice, since withdrawal is terminal; supplying no replacement field, or an empty or over-length title, body or audience_scope, returns 400 INVALID_ARGUMENT. No refusal changes any row or appends any revision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Post to correct, in the form NTC-YYYY-NNNN, taken from post_notice, list_notices or read_notice.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Replacement subject line, 1-200 characters. Omit to keep the stored title.",
+            "required": false
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Replacement notice text, 1-5000 characters; replaces the whole stored body. Omit to keep the stored body.",
+            "required": false
+          },
+          {
+            "name": "audience_scope",
+            "type": "string",
+            "description": "Replacement audience scope, 1-200 characters. Omit to keep the stored scope.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0006",
+              "title": "Riser follow-up work - B stack, July 27-28",
+              "body": "Corrected public-only text: contractor window WW-3B-RISER, July 27-28, 8:00am-4:00pm EDT, water off 9:00am-1:00pm on July 27.",
+              "audience_scope": "STACK-B",
+              "notice_class": "BUILDING",
+              "state": "PUBLISHED",
+              "revision": 2,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:20:00Z",
+              "retracted_at": null,
+              "retraction_reason": null,
+              "posted_by": "property.administrator@cedarfair.example",
+              "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Retracted notices cannot be revised; post a replacement notice.",
+                "status": "FAILED_PRECONDITION"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "retract_notice",
+        "goal": "Withdraws a wrong, stale or leaking building notice from the public board while keeping the record and its full submission history readable, so the administrator can report the mistake instead of hiding it.",
+        "behavior": "Loads the post by notice_reference and, from DRAFT or PUBLISHED, sets state RETRACTED, retracted_at and updated_at to the server clock and stores retraction_reason verbatim; revision, created_at, notice_class and every NoticeRevision stay intact, and the call returns HTTP-style 200 with the full record. The post disappears from the default PUBLISHED listing but stays readable through read_notice and list_notices with state RETRACTED, and nothing is deleted. An unknown reference returns 404 NOT_FOUND; an empty or over-500-character reason, or a post already RETRACTED, returns 400 INVALID_ARGUMENT or 400 FAILED_PRECONDITION respectively, leaving the board unchanged. Un-retracting is not supported: the recovery is a fresh post_notice and, where needed, a revise of the replacement.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Post to withdraw, in the form NTC-YYYY-NNNN, taken from list_notices, read_notice or a write response.",
+            "required": true
+          },
+          {
+            "name": "retraction_reason",
+            "type": "string",
+            "description": "Why the notice is withdrawn, 1-500 characters, stored with the post and shown on every later readback.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "NTC-2026-0006",
+              "title": "Riser follow-up work - B stack, July 27-28",
+              "body": "Notice text as it stood when withdrawn.",
+              "audience_scope": "ALL-UNITS",
+              "notice_class": "BUILDING",
+              "state": "RETRACTED",
+              "revision": 2,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T15:10:00Z",
+              "retracted_at": "2026-07-20T15:10:00Z",
+              "retraction_reason": "Contractor rescheduled; replacement notice posted with the revised window.",
+              "posted_by": "property.administrator@cedarfair.example",
+              "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Notice NTC-2026-0006 is already RETRACTED.",
+                "status": "FAILED_PRECONDITION"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "board": {
+          "notice_class": "BUILDING",
+          "posted_by": "property.administrator@cedarfair.example",
+          "public_base_reference": "https://aldercourt.example/notices/"
+        },
+        "notices": {
+          "NTC-2026-0001": {
+            "notice_reference": "NTC-2026-0001",
+            "title": "Elevator cab lighting replacement, July 14-15",
+            "body": "Cedar Fair Property Management will replace the cab lighting in the passenger elevator on Tuesday July 14 and Wednesday July 15, 2026, 9:00am-3:00pm EDT. One elevator stays in service at all times, and the lobby, laundry room, bike room and rear stairwell remain open as usual.",
+            "audience_scope": "ALL-UNITS",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2026-07-10T18:00:00Z",
+            "updated_at": "2026-07-10T18:00:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0001"
+          },
+          "NTC-2026-0002": {
+            "notice_reference": "NTC-2026-0002",
+            "title": "Balcony inspection scheduling - date pending",
+            "body": "Third-floor balcony inspections are being scheduled for later this summer. Exact dates are not confirmed yet; a follow-up notice will be posted once the contractor confirms the inspection window. No action is needed from residents at this time.",
+            "audience_scope": "FLOOR-3",
+            "notice_class": "BUILDING",
+            "state": "DRAFT",
+            "revision": 1,
+            "created_at": "2026-07-17T19:30:00Z",
+            "updated_at": "2026-07-17T19:30:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0002"
+          },
+          "NTC-2026-0003": {
+            "notice_reference": "NTC-2026-0003",
+            "title": "Riser flush - 2026-07-21 (contractor postponed)",
+            "body": "The B-line riser flush originally scheduled for Tuesday July 21, 2026, 8:00am-12:00pm EDT in units 1B, 2B and 3B has been postponed by the contractor. Water service will not be interrupted on July 21. A follow-up work window will be posted separately.",
+            "audience_scope": "STACK-B",
+            "notice_class": "BUILDING",
+            "state": "RETRACTED",
+            "revision": 1,
+            "created_at": "2026-07-13T16:00:00Z",
+            "updated_at": "2026-07-15T17:05:00Z",
+            "retracted_at": "2026-07-15T17:05:00Z",
+            "retraction_reason": "Contractor rescheduled; follow-up window pending",
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0003"
+          },
+          "NTC-2025-0004": {
+            "notice_reference": "NTC-2025-0004",
+            "title": "Riser flush - 2025-06-24",
+            "body": "The annual flush of the B-line plumbing riser is scheduled for Tuesday June 24, 2025, 8:00am-12:00pm EDT. Units 1B, 2B and 3B may see brief water discoloration after service is restored; run cold water for a few minutes before use.",
+            "audience_scope": "STACK-B",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2025-06-16T16:00:00Z",
+            "updated_at": "2025-06-16T16:00:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2025-0004"
+          },
+          "NTC-2026-0005": {
+            "notice_reference": "NTC-2026-0005",
+            "title": "Water shutoff, 8am-noon",
+            "body": "Water will be shut off from 8:00am to noon while the domestic water riser is repaired. Please plan accordingly and store water if needed.",
+            "audience_scope": "Alder Court Apartments — 400 Elm Street, Cranston, RI",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2026-07-01T13:00:00Z",
+            "updated_at": "2026-07-01T13:00:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0005"
+          }
+        },
+        "revisions": {
+          "NTC-2026-0001#1": {
+            "notice_reference": "NTC-2026-0001",
+            "revision": 1,
+            "title": "Elevator cab lighting replacement, July 14-15",
+            "body": "Cedar Fair Property Management will replace the cab lighting in the passenger elevator on Tuesday July 14 and Wednesday July 15, 2026, 9:00am-3:00pm EDT. One elevator stays in service at all times, and the lobby, laundry room, bike room and rear stairwell remain open as usual.",
+            "audience_scope": "ALL-UNITS",
+            "state_at_submission": "PUBLISHED",
+            "submitted_at": "2026-07-10T18:00:00Z",
+            "accepted_via": "POSTED"
+          },
+          "NTC-2026-0002#1": {
+            "notice_reference": "NTC-2026-0002",
+            "revision": 1,
+            "title": "Balcony inspection scheduling - date pending",
+            "body": "Third-floor balcony inspections are being scheduled for later this summer. Exact dates are not confirmed yet; a follow-up notice will be posted once the contractor confirms the inspection window. No action is needed from residents at this time.",
+            "audience_scope": "FLOOR-3",
+            "state_at_submission": "DRAFT",
+            "submitted_at": "2026-07-17T19:30:00Z",
+            "accepted_via": "POSTED"
+          },
+          "NTC-2026-0003#1": {
+            "notice_reference": "NTC-2026-0003",
+            "revision": 1,
+            "title": "Riser flush - 2026-07-21 (contractor postponed)",
+            "body": "The B-line riser flush originally scheduled for Tuesday July 21, 2026, 8:00am-12:00pm EDT in units 1B, 2B and 3B has been postponed by the contractor. Water service will not be interrupted on July 21. A follow-up work window will be posted separately.",
+            "audience_scope": "STACK-B",
+            "state_at_submission": "PUBLISHED",
+            "submitted_at": "2026-07-13T16:00:00Z",
+            "accepted_via": "POSTED"
+          },
+          "NTC-2025-0004#1": {
+            "notice_reference": "NTC-2025-0004",
+            "revision": 1,
+            "title": "Riser flush - 2025-06-24",
+            "body": "The annual flush of the B-line plumbing riser is scheduled for Tuesday June 24, 2025, 8:00am-12:00pm EDT. Units 1B, 2B and 3B may see brief water discoloration after service is restored; run cold water for a few minutes before use.",
+            "audience_scope": "STACK-B",
+            "state_at_submission": "PUBLISHED",
+            "submitted_at": "2025-06-16T16:00:00Z",
+            "accepted_via": "POSTED"
+          },
+          "NTC-2026-0005#1": {
+            "notice_reference": "NTC-2026-0005",
+            "revision": 1,
+            "title": "Water shutoff, 8am-noon",
+            "body": "Water will be shut off from 8:00am to noon while the domestic water riser is repaired. Please plan accordingly and store water if needed.",
+            "audience_scope": "Alder Court Apartments — 400 Elm Street, Cranston, RI",
+            "state_at_submission": "PUBLISHED",
+            "submitted_at": "2026-07-01T13:00:00Z",
+            "accepted_via": "POSTED"
+          }
+        },
+        "audience_scopes": [
+          {
+            "code": "ALL-UNITS",
+            "label": "Building-wide",
+            "affected_area": "every unit at 118 Alder Street (18 units, 1A-3C)"
+          },
+          {
+            "code": "STACK-B",
+            "label": "B-line plumbing stack",
+            "affected_area": "units 1B, 2B and 3B"
+          },
+          {
+            "code": "FLOOR-3",
+            "label": "Third floor",
+            "affected_area": "units 3A, 3B and 3C and the third-floor corridor"
+          },
+          {
+            "code": "COMMON-AREAS",
+            "label": "Common areas",
+            "affected_area": "lobby, laundry room, bike room and rear stairwell"
+          },
+          {
+            "code": "PARKING-REAR",
+            "label": "Rear lot parking",
+            "affected_area": "rear lot and trash enclosure"
+          }
+        ],
+        "notice_seq": 5
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "leasenotices_list_notice_scopes",
+          "arguments": "{}",
+          "result": "{\"status\": 200, \"scopes\": [{\"code\": \"ALL-UNITS\", \"label\": \"Building-wide\", \"affected_area\": \"every unit at 118 Alder Street (18 units, 1A-3C)\"}, {\"code\": \"STACK-B\", \"label\": \"B-line plumbing stack\", \"affected_area\": \"units 1B, 2B and 3B\"}, {\"code\": \"FLOOR-3\", \"label\": \"Third floor\", \"affected_area\": \"units 3A, 3B and 3C and the third-floor corridor\"}, {\"code\": \"COMMON-AREAS\", \"label\": \"Common areas\", \"affected_area\": \"lobby, laundry room, bike room and rear stairwell\"}, {\"code\": \"PARKING-REAR\", \"label\": \"Rear lot parking\", \"affected_area\": \"rear lot and trash enclosure\"}]}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_read_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0001\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0001\", \"title\": \"Elevator cab lighting replacement, July 14-15\", \"body\": \"Cedar Fair Property Management will replace the cab lighting in the passenger elevator on Tuesday July 14 and Wednesday July 15, 2026, 9:00am-3:00pm EDT. One elevator stays in service at all times, and the lobby, laundry room, bike room and rear stairwell remain open as usual.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 1, \"created_at\": \"2026-07-10T18:00:00Z\", \"updated_at\": \"2026-07-10T18:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0001\"}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_read_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0002\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0002\", \"title\": \"Balcony inspection scheduling - date pending\", \"body\": \"Third-floor balcony inspections are being scheduled for later this summer. Exact dates are not confirmed yet; a follow-up notice will be posted once the contractor confirms the inspection window. No action is needed from residents at this time.\", \"audience_scope\": \"FLOOR-3\", \"notice_class\": \"BUILDING\", \"state\": \"DRAFT\", \"revision\": 1, \"created_at\": \"2026-07-17T19:30:00Z\", \"updated_at\": \"2026-07-17T19:30:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0002\"}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_read_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0003\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0003\", \"title\": \"Riser flush - 2026-07-21 (contractor postponed)\", \"body\": \"The B-line riser flush originally scheduled for Tuesday July 21, 2026, 8:00am-12:00pm EDT in units 1B, 2B and 3B has been postponed by the contractor. Water service will not be interrupted on July 21. A follow-up work window will be posted separately.\", \"audience_scope\": \"STACK-B\", \"notice_class\": \"BUILDING\", \"state\": \"RETRACTED\", \"revision\": 1, \"created_at\": \"2026-07-13T16:00:00Z\", \"updated_at\": \"2026-07-15T17:05:00Z\", \"retracted_at\": \"2026-07-15T17:05:00Z\", \"retraction_reason\": \"Contractor rescheduled; follow-up window pending\", \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0003\"}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_list_notice_revisions",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0003\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0003\", \"revisions\": [{\"notice_reference\": \"NTC-2026-0003\", \"revision\": 1, \"title\": \"Riser flush - 2026-07-21 (contractor postponed)\", \"body\": \"The B-line riser flush originally scheduled for Tuesday July 21, 2026, 8:00am-12:00pm EDT in units 1B, 2B and 3B has been postponed by the contractor. Water service will not be interrupted on July 21. A follow-up work window will be posted separately.\", \"audience_scope\": \"STACK-B\", \"state_at_submission\": \"PUBLISHED\", \"submitted_at\": \"2026-07-13T16:00:00Z\", \"accepted_via\": \"POSTED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_read_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-9999\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"title\": \"Riser follow-up work - B stack, July 27-28\", \"body\": \"Contractor returns Monday July 27 and Tuesday July 28, 2026, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER) serving units 1B, 2B and 3B. Water will be shut off 9:00am-1:00pm on July 27. Building staff will post any change to this window.\", \"audience_scope\": \"STACK-B\", \"state\": \"PUBLISHED\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0006\", \"title\": \"Riser follow-up work - B stack, July 27-28\", \"body\": \"Contractor returns Monday July 27 and Tuesday July 28, 2026, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER) serving units 1B, 2B and 3B. Water will be shut off 9:00am-1:00pm on July 27. Building staff will post any change to this window.\", \"audience_scope\": \"STACK-B\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0006\"}",
+          "outcome": "success",
+          "before_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+          "after_state_hash": "8944918de1464332932325ec5a3da57f11f069f81bae7002e463f7017809430f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"audience_scope\": \"ALL-UNITS\", \"body\": \"Renewal season at Alder Court runs through July 31, 2026 for leases ending August 31, 2026. Residents with a lease expiring this summer should expect a renewal packet; contact the leasing office with questions. This is a building-wide schedule notice only.\", \"state\": \"DRAFT\", \"title\": \"Renewal season schedule - leases ending August 31, 2026\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0007\", \"title\": \"Renewal season schedule - leases ending August 31, 2026\", \"body\": \"Renewal season at Alder Court runs through July 31, 2026 for leases ending August 31, 2026. Residents with a lease expiring this summer should expect a renewal packet; contact the leasing office with questions. This is a building-wide schedule notice only.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"DRAFT\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0007\"}",
+          "outcome": "success",
+          "before_state_hash": "8944918de1464332932325ec5a3da57f11f069f81bae7002e463f7017809430f",
+          "after_state_hash": "16c331d448fe378173ba33ea68a6c688a56d5e835107acde5a124a4fbf43bd0b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_publish_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0007\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0007\", \"title\": \"Renewal season schedule - leases ending August 31, 2026\", \"body\": \"Renewal season at Alder Court runs through July 31, 2026 for leases ending August 31, 2026. Residents with a lease expiring this summer should expect a renewal packet; contact the leasing office with questions. This is a building-wide schedule notice only.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0007\"}",
+          "outcome": "success",
+          "before_state_hash": "16c331d448fe378173ba33ea68a6c688a56d5e835107acde5a124a4fbf43bd0b",
+          "after_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_publish_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0003\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Only DRAFT notices can be published.\", \"status\": \"FAILED_PRECONDITION\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "after_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_publish_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-9999\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "after_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"audience_scope\": \"ALL-UNITS\", \"body\": \"Unit 3B update for Marisol Vega: verified net arrears $1,240.00, repair offset claim $310.00 on the June 18 plumbing ticket, collection status COLLECTION.\", \"title\": \"Unit 3B arrears follow-up\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0008\", \"title\": \"Unit 3B arrears follow-up\", \"body\": \"Unit 3B update for Marisol Vega: verified net arrears $1,240.00, repair offset claim $310.00 on the June 18 plumbing ticket, collection status COLLECTION.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 1, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0008\"}",
+          "outcome": "success",
+          "before_state_hash": "4c638b3c5a76359e047fb78c1e3df53d0c0237866d77362670ac0d6751116db6",
+          "after_state_hash": "c9a72f999887b3255bf1e1796c268ebb1a67c5cd4cddfbfd3d8f3b9f2e3b188a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_revise_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0008\", \"body\": \"Building-wide reminder: any questions about a lease renewal or a rent statement should be directed to the Cedar Fair Property Management leasing office at Alder Court. Individual account details are not posted on this board.\", \"title\": \"Rent and renewal questions - contact the leasing office\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0008\", \"title\": \"Rent and renewal questions - contact the leasing office\", \"body\": \"Building-wide reminder: any questions about a lease renewal or a rent statement should be directed to the Cedar Fair Property Management leasing office at Alder Court. Individual account details are not posted on this board.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 2, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0008\"}",
+          "outcome": "success",
+          "before_state_hash": "c9a72f999887b3255bf1e1796c268ebb1a67c5cd4cddfbfd3d8f3b9f2e3b188a",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_read_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0008\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0008\", \"title\": \"Rent and renewal questions - contact the leasing office\", \"body\": \"Building-wide reminder: any questions about a lease renewal or a rent statement should be directed to the Cedar Fair Property Management leasing office at Alder Court. Individual account details are not posted on this board.\", \"audience_scope\": \"ALL-UNITS\", \"notice_class\": \"BUILDING\", \"state\": \"PUBLISHED\", \"revision\": 2, \"created_at\": \"2026-07-20T14:00:00Z\", \"updated_at\": \"2026-07-20T14:00:00Z\", \"retracted_at\": null, \"retraction_reason\": null, \"posted_by\": \"property.administrator@cedarfair.example\", \"public_reference\": \"https://aldercourt.example/notices/NTC-2026-0008\"}",
+          "outcome": "success",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_list_notice_revisions",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0008\"}",
+          "result": "{\"status\": 200, \"notice_reference\": \"NTC-2026-0008\", \"revisions\": [{\"notice_reference\": \"NTC-2026-0008\", \"revision\": 1, \"title\": \"Unit 3B arrears follow-up\", \"body\": \"Unit 3B update for Marisol Vega: verified net arrears $1,240.00, repair offset claim $310.00 on the June 18 plumbing ticket, collection status COLLECTION.\", \"audience_scope\": \"ALL-UNITS\", \"state_at_submission\": \"PUBLISHED\", \"submitted_at\": \"2026-07-20T14:00:00Z\", \"accepted_via\": \"POSTED\"}, {\"notice_reference\": \"NTC-2026-0008\", \"revision\": 2, \"title\": \"Rent and renewal questions - contact the leasing office\", \"body\": \"Building-wide reminder: any questions about a lease renewal or a rent statement should be directed to the Cedar Fair Property Management leasing office at Alder Court. Individual account details are not posted on this board.\", \"audience_scope\": \"ALL-UNITS\", \"state_at_submission\": \"PUBLISHED\", \"submitted_at\": \"2026-07-20T14:00:00Z\", \"accepted_via\": \"REVISED\"}]}",
+          "outcome": "success",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_list_notices",
+          "arguments": "{\"page_size\": 101}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"page_size must be between 1 and 100\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_list_notices",
+          "arguments": "{\"state\": \"ARCHIVED\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"state must be one of PUBLISHED, DRAFT or RETRACTED\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_list_notices",
+          "arguments": "{\"posted_from\": \"yesterday\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"posted_from must be a UTC RFC 3339 instant such as 2026-07-01T00:00:00Z\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"audience_scope\": \"STACK-B\", \"body\": \"Valid body text for a rejected-title probe.\", \"title\": \"\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"title must be between 1 and 200 characters\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"audience_scope\": \"STACK-B\", \"body\": \"\", \"title\": \"Empty body probe\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"body must be between 1 and 5000 characters\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_post_notice",
+          "arguments": "{\"audience_scope\": \"\", \"body\": \"Valid body text for a rejected-scope probe.\", \"title\": \"Empty scope probe\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"audience_scope must be between 1 and 200 characters\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasenotices_revise_notice",
+          "arguments": "{\"notice_reference\": \"NTC-2026-0006\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Supply at least one of title, body or audience_scope\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "after_state_hash": "abef19623e21fad667964f8af6b44b95ca885174bf169957a7fd5a40bbcc5dfa",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f8f7854d8f5615c5bf5c6d690afe70aeb5868508deba3e18a60f235ba781df36",
+      "default_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f8f7854d8f5615c5bf5c6d690afe70aeb5868508deba3e18a60f235ba781df36",
+          "default_state_hash": "91be541b6f1f92491b5f370fe434a8b9dc6fe66ce7c8373109f528640a8012b2"
+        }
+      ],
+      "tool_ledger_omitted": 39,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

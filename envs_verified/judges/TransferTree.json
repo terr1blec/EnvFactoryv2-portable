@@ -1,0 +1,737 @@
+{
+  "env_name": "TransferTree",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-PeopleTransferHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "b2278753392ba4baca01143b93c83ef33f2577ba5bebff577dba55b131bfab87",
+  "finished_at": "2026-12-18T04:03:57Z",
+  "operation_id": "76f21494ce804af1a233ada48e958c94",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/TransferTree.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "b2278753392ba4baca01143b93c83ef33f2577ba5bebff577dba55b131bfab87",
+        "sketch_sha256": "16fddf1b50c8b83c12226bdeb85748a60d0c3f84383e20c2a3f77eebb6f40bff",
+        "default_state_sha256": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Two coherent read-only tools on one case-scoped folder state: open_case_folder returns folder_id/case_reference/root_path plu[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Both exposed member tools returned legitimate successes from the default opening state: open_case_folder('HR-TRF-26-0716-042'[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way path tested: obsolete lead Transfers/.../current/2026-06-18/transfer-slip.txt returned NO_ENTRY, then re[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Transfer authority in TransferTree is the one slip whose `status` is `CURRENT` under the `current` branch: reading the superseded slip returns its own `SUPERSEDED` status and its own older `effective_date` (2026-07-20) with no pointer to the replacement, so a caller that carried that stale staff-key-and-date pair downstream must recover by reopening the exact case folder index and re-reading the current path, and TransferTree never rewrites the caller's stale value.",
+    "`staff_key`, `staff_name`, `department` and `effective_date` appear only in a slip document returned by read_transfer_slip at its full exact path; the open_case_folder index and every refusal carry only folder, branch and dated-entry metadata and never these authority values.",
+    "Any template-valid path that resolves to no stored document — the obsolete `current/2026-06-18` lead, case-flipped or differently punctuated variants, or a path under an unknown case reference — returns the same `NO_ENTRY` refusal echoing only the requested path, with no sibling entries, replacement hint, redirect, count or suggestion, and identically whether or not a replacement exists.",
+    "Both the approved and the declined downstream outcomes leave TransferTree unchanged: no tool writes, and slip documents are immutable, so the current slip, the superseded slip and the absent obsolete path read back byte-identically before and after the approval and notice steps."
+  ],
+  "draft_sketch": {
+    "name": "TransferTree",
+    "description": "TransferTree is the HR records console for shared transfer case folders and their dated transfer slips. An HR records officer opens one exact case folder, sees which dated slip version is current and which is superseded, and reads a single slip to obtain the identity and effective date the personnel, approval and handover-notice steps need.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "CaseFolder",
+        "role": "Case-scoped root of the shared transfer drive: the addressable folder both tools resolve, and the branch index an HR records officer reopens when a correspondence path lead turns out to be stale.",
+        "visibility": "direct",
+        "lifecycle": "Exists only as the opening fixture for case `HR-TRF-26-0716-042` (folder `TRF-26-0716-042`, root `Transfers/2026/HR-TRF-26-0716-042`) at clock 2026-07-20T14:00:00Z, Europe/London. Opened by open_case_folder and re-validated as the path prefix of every read_transfer_slip request. No tool creates, renames or deletes a case folder, so the folder is identical before and after the downstream approval and notice steps, for both the approved and the declined outcome. No other case folder exists.",
+        "fields": [
+          {
+            "name": "folder_id",
+            "type": "string",
+            "description": "Exact folder identifier `TRF-YY-MMDD-NNN`, equal to the case reference with the leading `HR-` removed; opening value `TRF-26-0716-042`. Accepted by open_case_folder as an alternative to the case reference and returned in the index."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact case reference `HR-TRF-YY-MMDD-NNN`; opening value `HR-TRF-26-0716-042`. It is the cross-member join key (TransferInbox thread, TransferPersonnel, TransferApproval and TransferNotice all use this same literal for this case)."
+          },
+          {
+            "name": "root_path",
+            "type": "string",
+            "description": "`Transfers/<YYYY>/<case_reference>`; opening value `Transfers/2026/HR-TRF-26-0716-042`. Deepest addressable prefix: returned in the index and used by read_transfer_slip path validation, which refuses anything above it (`Transfers/`, `Transfers/2026/`)."
+          },
+          {
+            "name": "branches",
+            "type": "array",
+            "description": "Exactly two BranchFolder records, returned by open_case_folder in the order `current`, `superseded`. There are no other branches and no tool can add one."
+          }
+        ]
+      },
+      {
+        "name": "BranchFolder",
+        "role": "Carries a slip's authority: membership of `current` is the only operative version for the case, membership of `superseded` marks retained, replaced evidence that stays readable as the excluded version.",
+        "visibility": "indirect",
+        "lifecycle": "Fixture-created inside the one case folder and surfaced only as part of the open_case_folder index (name, path, dated entries); not addressable on its own. Membership never changes because no tool files, moves or re-statuses a slip, and the index therefore reads the same for the approved and declined outcomes.",
+        "fields": [
+          {
+            "name": "branch",
+            "type": "string",
+            "description": "Closed enum `current` | `superseded`; `current` holds the operative slip, `superseded` holds the replaced draft retained as readable evidence."
+          },
+          {
+            "name": "path",
+            "type": "string",
+            "description": "`Transfers/<YYYY>/<case_reference>/<branch>`; returned in the case index so the operator can address a dated entry without guessing a full file path."
+          },
+          {
+            "name": "entries",
+            "type": "array",
+            "description": "Dated slip entries present under this branch, ascending by slip_date, each `{entry_path, slip_date, status}` with status `CURRENT` or `SUPERSEDED`. Opening state: `current` has one entry `Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt` (2026-07-16, CURRENT); `superseded` has one entry `Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt` (2026-06-18, SUPERSEDED); there is deliberately no `current/2026-06-18` entry, so the stale lead resolves to nothing while the index still shows where the authority actually sits."
+          }
+        ]
+      },
+      {
+        "name": "TransferSlipDocument",
+        "role": "Immutable dated transfer slip — the authoritative document that alone reveals the staff key and effective date the personnel, approval and notice steps join on, and that supplies the selected-versus-excluded version evidence those steps read back.",
+        "visibility": "direct",
+        "lifecycle": "Filed before the opening clock: the 2026-06-18 draft was filed under `current` and then superseded by the 2026-07-16 slip, which now lives under `current` while the draft lives only under `superseded`. Read by read_transfer_slip at one exact case-sensitive path. No tool creates, edits, moves, re-statuses or deletes a document, and no read depends on the clock, so every slip body is byte-identical for the whole session and after both downstream outcomes.",
+        "fields": [
+          {
+            "name": "entry_path",
+            "type": "string",
+            "description": "Canonical case-sensitive path `Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt`; opening values are the `current/2026-07-16` and `superseded/2026-06-18` paths of case `HR-TRF-26-0716-042`. The `current/2026-06-18` variant has no document."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Case the slip belongs to; `HR-TRF-26-0716-042` on both stored slips, so the slip states its own case and can be matched to the folder without the operator re-typing it."
+          },
+          {
+            "name": "slip_date",
+            "type": "string",
+            "description": "ISO date `YYYY-MM-DD` of the dated slip folder and of signing: 2026-07-16 for the current slip, 2026-06-18 for the superseded draft. Not a timestamp and never derived from the clock."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Closed enum `CURRENT` | `SUPERSEDED`; `CURRENT` on the 2026-07-16 slip, `SUPERSEDED` on the 2026-06-18 draft. It is the only authority marker — no latest-wins or earliest-date inference exists."
+          },
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "`SN-#######`; `SN-2849176` on both slips (deliberately identical, so the key alone cannot distinguish versions and status, slip_date and effective_date must). First and only source of this value: it appears in no case index, no refusal and no public tool description."
+          },
+          {
+            "name": "staff_name",
+            "type": "string",
+            "description": "Name printed on the slip: `Priya Raman` on both versions. It is not a lookup key anywhere in this member."
+          },
+          {
+            "name": "post",
+            "type": "string",
+            "description": "Post printed on the slip: `Senior Physiotherapist`. Feeds the selective composite join (department + post + effective_date) that TransferPersonnel accepts."
+          },
+          {
+            "name": "department",
+            "type": "string",
+            "description": "Department printed on the slip: `Physiotherapy`. Part of the selective composite join passed to TransferPersonnel."
+          },
+          {
+            "name": "origin_site",
+            "type": "string",
+            "description": "Origin site printed on the slip: `North Quay` on both versions."
+          },
+          {
+            "name": "destination_site",
+            "type": "string",
+            "description": "Destination site printed on the slip: `Elmfield` on both versions."
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "ISO date the transfer takes effect: `2026-08-03` on the CURRENT slip, `2026-07-20` on the SUPERSEDED draft (plausible decoy because it equals the opening business date). The current value is the one TransferApproval and TransferNotice must bind."
+          },
+          {
+            "name": "document_type",
+            "type": "string",
+            "description": "Always `transfer-slip`; classifies the returned record."
+          },
+          {
+            "name": "content_type",
+            "type": "string",
+            "description": "Always `text/plain; charset=utf-8`; the body is plain text."
+          },
+          {
+            "name": "size_bytes",
+            "type": "integer",
+            "description": "UTF-8 byte length of `body`, computed at read time (the current slip body is 232 bytes); it is the consistency check that repeated reads return identical content."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Immutable plain-text slip. Current version layout, one field per line, trailing newline: `TRANSFER SLIP`, `Case: HR-TRF-26-0716-042`, `Staff key: SN-2849176`, `Name: Priya Raman`, `Post: Senior Physiotherapist`, `Department: Physiotherapy`, `Origin: North Quay`, `Destination: Elmfield`, `Effective date: 2026-08-03`, `Version: CURRENT - signed 2026-07-16`. The superseded draft uses the same layout with `Effective date: 2026-07-20` and `Version: SUPERSEDED - signed 2026-06-18`."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_case_folder",
+        "goal": "Open the exact case folder index so an HR records officer can see which dated slip versions exist for the case after a correspondence path lead fails, and so obtain the exact entry path that read_transfer_slip needs. Input comes from the case reference stated in the HR correspondence thread.",
+        "writes": false,
+        "behavior": "Preconditions: none beyond being signed in; reads only this member's own folder state. `case_key` must be one exact identifier: the case reference `HR-TRF-YY-MMDD-NNN` or the folder id `TRF-YY-MMDD-NNN` for the same case — both resolve to the same folder and return the identical index. Refuses with error code `INVALID_ARGUMENT` on `case_key` when the value is blank or whitespace-only, contains wildcard or regex characters (`*`, `?`, `%`) or path characters, is a path, path prefix, person name or staff key, or matches neither identifier format; the tool never normalizes, truncates or guesses a near-miss. A well-formed identifier with no folder returns `CASE_NOT_FOUND` with no candidate list, suggestion or count. A malformed case reference for an unknown case is refused the same way regardless of what exists. Effect: no state change, and no result depends on the clock. Result: the index object with `folder_id`, `case_reference`, `root_path`, and exactly the branches that exist in the order `current`, `superseded`, each with `branch`, `path` and its dated `entries` as `{entry_path, slip_date, status}` ascending by `slip_date`. The index deliberately omits `staff_key`, `staff_name`, `department`, `effective_date` and document bodies — those are only obtainable from read_transfer_slip at a full entry path — and it never returns entries of another case.",
+        "parameters": [
+          {
+            "name": "case_key",
+            "type": "string",
+            "description": "One exact case identifier: case reference `HR-TRF-YY-MMDD-NNN` or folder id `TRF-YY-MMDD-NNN` for the same case. Taken from the HR correspondence case reference. No wildcards, blanks, paths, names or staff keys.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "folder_id": "TRF-<YY-MMDD-NNN>",
+              "case_reference": "HR-TRF-<YY-MMDD-NNN>",
+              "root_path": "Transfers/<YYYY>/HR-TRF-<YY-MMDD-NNN>",
+              "branches": [
+                {
+                  "branch": "current",
+                  "path": "Transfers/<YYYY>/HR-TRF-<YY-MMDD-NNN>/current",
+                  "entries": [
+                    {
+                      "entry_path": "Transfers/<YYYY>/HR-TRF-<YY-MMDD-NNN>/current/<slip_date>/transfer-slip.txt",
+                      "slip_date": "<YYYY-MM-DD>",
+                      "status": "CURRENT"
+                    }
+                  ]
+                },
+                {
+                  "branch": "superseded",
+                  "path": "Transfers/<YYYY>/HR-TRF-<YY-MMDD-NNN>/superseded",
+                  "entries": [
+                    {
+                      "entry_path": "Transfers/<YYYY>/HR-TRF-<YY-MMDD-NNN>/superseded/<slip_date>/transfer-slip.txt",
+                      "slip_date": "<YYYY-MM-DD>",
+                      "status": "SUPERSEDED"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CASE_NOT_FOUND",
+                "message": "The specified case folder does not exist.",
+                "field": "case_key",
+                "value": "HR-TRF-26-0304-011"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_transfer_slip",
+        "goal": "Read the immutable transfer slip stored at one exact case-sensitive path so the operator obtains the staff key, post, department, sites, effective date and version status that TransferPersonnel, TransferApproval and TransferNotice join on, or observes that a version is superseded or that the path holds nothing.",
+        "writes": false,
+        "behavior": "Preconditions: `entry_path` must be the exact, case-sensitive path of one stored document under a case folder whose entry appears in the open_case_folder index (or the correspondence lead, which may be stale). Validate against the template `Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt` with `branch` in the closed enum `current` | `superseded` and `slip_date` a real ISO date. Refuses with `INVALID_PATH` on `entry_path` when the value is blank or whitespace-padded, contains wildcard or regex characters (`*`, `?`, `%`), contains `.` or `..` dot-segments, percent-encoded traversal, duplicate or trailing slashes, addresses a root, the case folder, a branch folder or a dated folder without the full `transfer-slip.txt` segment, names a branch outside the enum, carries an impossible calendar date, or reaches above the case folder; the refusal names the field and the requested value only. A template-valid path that resolves to no stored document returns `NO_ENTRY` with the fixed message `The specified entry does not exist.` and only the requested path echoed — this covers the stale `current`-branch lead whose slip now exists only under `superseded`, case-flipped or differently punctuated variants, and paths under an unknown case reference. No refusal ever carries sibling entries, a replacement path, a redirect, an existence count, a suggestion or a status such as a 410-style gone hint, and the same `NO_ENTRY` is returned whether or not a replacement exists anywhere. Effect: no state change and no clock dependence; slips are immutable, so repeated reads of the same path return identical field values and byte-identical body. Result: the slip record with `entry_path`, `case_reference`, `slip_date`, `status` (`CURRENT` or `SUPERSEDED`), `staff_key`, `staff_name`, `post`, `department`, `origin_site`, `destination_site`, `effective_date`, `document_type`, `content_type`, `size_bytes` and `body`. A `SUPERSEDED` result reports that version's own older `effective_date` and carries no pointer to the current path; the caller recovers by reopening the case folder index.",
+        "parameters": [
+          {
+            "name": "entry_path",
+            "type": "string",
+            "description": "One exact case-sensitive document path in the form `Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt`, taken either from the HR correspondence lead or from an `entries[].entry_path` of open_case_folder. No wildcards, blanks, prefixes, folder paths or traversal segments.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "entry_path": "Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt",
+              "case_reference": "<HR-TRF-YY-MMDD-NNN>",
+              "slip_date": "<YYYY-MM-DD>",
+              "status": "CURRENT",
+              "staff_key": "SN-#######",
+              "staff_name": "<name printed on the slip>",
+              "post": "<post printed on the slip>",
+              "department": "<department printed on the slip>",
+              "origin_site": "<origin site printed on the slip>",
+              "destination_site": "<destination site printed on the slip>",
+              "effective_date": "<YYYY-MM-DD>",
+              "document_type": "transfer-slip",
+              "content_type": "text/plain; charset=utf-8",
+              "size_bytes": 232,
+              "body": "TRANSFER SLIP\nCase: <case_reference>\nStaff key: SN-#######\n..."
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "NO_ENTRY",
+                "message": "The specified entry does not exist.",
+                "field": "entry_path",
+                "value": "Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "folders": {
+          "HR-TRF-26-0716-042": {
+            "folder_id": "TRF-26-0716-042",
+            "case_reference": "HR-TRF-26-0716-042",
+            "root_path": "Transfers/2026/HR-TRF-26-0716-042",
+            "branches": [
+              {
+                "branch": "current",
+                "path": "Transfers/2026/HR-TRF-26-0716-042/current",
+                "entries": [
+                  {
+                    "entry_path": "Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt",
+                    "slip_date": "2026-07-16",
+                    "status": "CURRENT"
+                  }
+                ]
+              },
+              {
+                "branch": "superseded",
+                "path": "Transfers/2026/HR-TRF-26-0716-042/superseded",
+                "entries": [
+                  {
+                    "entry_path": "Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt",
+                    "slip_date": "2026-06-18",
+                    "status": "SUPERSEDED"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "slips": {
+          "Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt": {
+            "entry_path": "Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt",
+            "case_reference": "HR-TRF-26-0716-042",
+            "slip_date": "2026-07-16",
+            "status": "CURRENT",
+            "staff_key": "SN-2849176",
+            "staff_name": "Priya Raman",
+            "post": "Senior Physiotherapist",
+            "department": "Physiotherapy",
+            "origin_site": "North Quay",
+            "destination_site": "Elmfield",
+            "effective_date": "2026-08-03",
+            "document_type": "transfer-slip",
+            "content_type": "text/plain; charset=utf-8",
+            "body": "TRANSFER SLIP\nCase: HR-TRF-26-0716-042\nStaff key: SN-2849176\nName: Priya Raman\nPost: Senior Physiotherapist\nDepartment: Physiotherapy\nOrigin: North Quay\nDestination: Elmfield\nEffective date: 2026-08-03\nVersion: CURRENT - signed 2026-07-16\n"
+          },
+          "Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt": {
+            "entry_path": "Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt",
+            "case_reference": "HR-TRF-26-0716-042",
+            "slip_date": "2026-06-18",
+            "status": "SUPERSEDED",
+            "staff_key": "SN-2849176",
+            "staff_name": "Priya Raman",
+            "post": "Senior Physiotherapist",
+            "department": "Physiotherapy",
+            "origin_site": "North Quay",
+            "destination_site": "Elmfield",
+            "effective_date": "2026-07-20",
+            "document_type": "transfer-slip",
+            "content_type": "text/plain; charset=utf-8",
+            "body": "TRANSFER SLIP\nCase: HR-TRF-26-0716-042\nStaff key: SN-2849176\nName: Priya Raman\nPost: Senior Physiotherapist\nDepartment: Physiotherapy\nOrigin: North Quay\nDestination: Elmfield\nEffective date: 2026-07-20\nVersion: SUPERSEDED - signed 2026-06-18\n"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"folder_id\": \"TRF-26-0716-042\", \"case_reference\": \"HR-TRF-26-0716-042\", \"root_path\": \"Transfers/2026/HR-TRF-26-0716-042\", \"branches\": [{\"branch\": \"current\", \"path\": \"Transfers/2026/HR-TRF-26-0716-042/current\", \"entries\": [{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"CURRENT\"}]}, {\"branch\": \"superseded\", \"path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded\", \"entries\": [{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"SUPERSEDED\"}]}]}",
+          "outcome": "success",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"TRF-26-0716-042\"}",
+          "result": "{\"folder_id\": \"TRF-26-0716-042\", \"case_reference\": \"HR-TRF-26-0716-042\", \"root_path\": \"Transfers/2026/HR-TRF-26-0716-042\", \"branches\": [{\"branch\": \"current\", \"path\": \"Transfers/2026/HR-TRF-26-0716-042/current\", \"entries\": [{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"CURRENT\"}]}, {\"branch\": \"superseded\", \"path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded\", \"entries\": [{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"SUPERSEDED\"}]}]}",
+          "outcome": "success",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NO_ENTRY\", \"message\": \"The specified entry does not exist.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\"}",
+          "result": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"case_reference\": \"HR-TRF-26-0716-042\", \"slip_date\": \"2026-06-18\", \"status\": \"SUPERSEDED\", \"staff_key\": \"SN-2849176\", \"staff_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"effective_date\": \"2026-07-20\", \"document_type\": \"transfer-slip\", \"content_type\": \"text/plain; charset=utf-8\", \"size_bytes\": 242, \"body\": \"TRANSFER SLIP\\nCase: HR-TRF-26-0716-042\\nStaff key: SN-2849176\\nName: Priya Raman\\nPost: Senior Physiotherapist\\nDepartment: Physiotherapy\\nOrigin: North Quay\\nDestination: Elmfield\\nEffective date: 2026-07-20\\nVersion: SUPERSEDED - signed 2026-06-18\\n\"}",
+          "outcome": "success",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"case_reference\": \"HR-TRF-26-0716-042\", \"slip_date\": \"2026-07-16\", \"status\": \"CURRENT\", \"staff_key\": \"SN-2849176\", \"staff_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"effective_date\": \"2026-08-03\", \"document_type\": \"transfer-slip\", \"content_type\": \"text/plain; charset=utf-8\", \"size_bytes\": 239, \"body\": \"TRANSFER SLIP\\nCase: HR-TRF-26-0716-042\\nStaff key: SN-2849176\\nName: Priya Raman\\nPost: Senior Physiotherapist\\nDepartment: Physiotherapy\\nOrigin: North Quay\\nDestination: Elmfield\\nEffective date: 2026-08-03\\nVersion: CURRENT - signed 2026-07-16\\n\"}",
+          "outcome": "success",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/hr-trf-26-0716-042/current/2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NO_ENTRY\", \"message\": \"The specified entry does not exist.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/hr-trf-26-0716-042/current/2026-07-16/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0304-011/current/2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NO_ENTRY\", \"message\": \"The specified entry does not exist.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0304-011/current/2026-07-16/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"HR-TRF-26-0304-011\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CASE_NOT_FOUND\", \"message\": \"The specified case folder does not exist.\", \"field\": \"case_key\", \"value\": \"HR-TRF-26-0304-011\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"HR-TRF-26-0716-*\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"HR-TRF-26-0716-*\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"Transfers/2026/HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"SN-2849176\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"SN-2849176\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \" HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \" HR-TRF-26-0716-042\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"HR-TRF-26-0216-042\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CASE_NOT_FOUND\", \"message\": \"The specified case folder does not exist.\", \"field\": \"case_key\", \"value\": \"HR-TRF-26-0216-042\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"TRF-26-0304-011\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CASE_NOT_FOUND\", \"message\": \"The specified case folder does not exist.\", \"field\": \"case_key\", \"value\": \"TRF-26-0304-011\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"123\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"123\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/../2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/../2026-07-16/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/*\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/*\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/draft/2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/draft/2026-07-16/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-02-30/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-02-30/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt/\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt/\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_read_transfer_slip",
+          "arguments": "{\"entry_path\": \"Transfers/2026/HR-TRF-26-0716-042//current/2026-07-16/transfer-slip.txt\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PATH\", \"message\": \"entry_path must be exactly 'Transfers/<YYYY>/<case_reference>/<branch>/<slip_date>/transfer-slip.txt' with branch 'current' or 'superseded' and a real ISO slip date: no blanks, wildcards, folder paths, prefixes, traversal or duplicate slashes.\", \"field\": \"entry_path\", \"value\": \"Transfers/2026/HR-TRF-26-0716-042//current/2026-07-16/transfer-slip.txt\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfertree_open_case_folder",
+          "arguments": "{\"case_key\": \"123\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"case_key must be one exact case reference 'HR-TRF-YY-MMDD-NNN' or folder id 'TRF-YY-MMDD-NNN': no blanks, wildcards, path separators, names or staff keys.\", \"field\": \"case_key\", \"value\": \"123\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "after_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "b2278753392ba4baca01143b93c83ef33f2577ba5bebff577dba55b131bfab87",
+      "default_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "b2278753392ba4baca01143b93c83ef33f2577ba5bebff577dba55b131bfab87",
+          "default_state_hash": "c0b0c73c36a711a5eeee3ec7bcad256f1dfb271d1edd58022ac6a36eaec7262c"
+        }
+      ],
+      "tool_ledger_omitted": 10,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

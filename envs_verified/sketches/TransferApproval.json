@@ -1,0 +1,229 @@
+{
+  "name": "TransferApproval",
+  "description": "Scoped approval console for the approving HR manager in the PeopleTransferHub shared service. The manager opens one transfer case scope from the exact case reference, staff key and effective date, records a single APPROVED or DECLINED decision with a reason code, and reads the immutable record by exact approval ID for handover relay.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ApprovalRecord",
+      "role": "Authorising-evidence record for one transfer case scope; it binds the exact case reference, staff key and effective date to one terminal approval or decline decision that the handover notice can relay.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at the opening clock 2026-07-20T14:00:00Z as APR-26-0716-042-01 with binding HR-TRF-26-0716-042 / SN-2849176 / 2026-08-03 and status PENDING. open_approval_scope exposes it only for that exact triple and is idempotent; record_approval_decision moves PENDING once to APPROVED or DECLINED with its reason and decision time; get_approval reads it by exact approval_id. No tool creates additional scopes, lists records, reopens a decision, or edits a decided record.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Exact simulator identifier in APR-YY-MMDD-NNN-NN form, derived from the case serial and one scope sequence; returned by open_approval_scope and used by record_approval_decision and get_approval."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Exact HR case reference in HR-TRF-YY-MMDD-NNN form; immutable one-third of the approval binding."
+        },
+        {
+          "name": "staff_key",
+          "type": "string",
+          "description": "Exact staff identity in SN-####### form from the nested current transfer slip; immutable one-third of the approval binding, with no name, post, department or site copied from TransferPersonnel."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO local date YYYY-MM-DD of the transfer; immutable one-third of the approval binding, legitimately future at the opening clock and never replaced by the decision time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum PENDING | APPROVED | DECLINED; starts PENDING and changes once to the decided outcome's status."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Closed enum APPROVED | DECLINED, or null while PENDING; copied verbatim from the accepted decision and used in the TransferNotice relay."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Closed enum DESTINATION_CONFIRMED | DESTINATION_NO_VACANCY | EFFECTIVE_DATE_CONFLICT, or null while PENDING; stored only with its compatible outcome."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant with Z; fixed at the opening seed 2026-07-20T14:00:00Z and never changed."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant with Z of the accepted decision call, or null while PENDING; taken from the environment current_time and never changed once set."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_approval",
+      "goal": "Read back the immutable approval record by exact approval ID so the coordinator can independently verify the binding and decision before and after relaying it to TransferNotice.",
+      "behavior": "Pure read by exact approval_id only. Returns the same flat ApprovalRecord with approval_id, case_reference, staff_key, effective_date, status, outcome, reason, created_at and decided_at, whether pending or decided. An unknown, blank, wildcard or non-exact approval_id returns NOT_FOUND with no suggested IDs. No list, search, status filter, date range, count or export is available.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact identifier in APR-YY-MMDD-NNN-NN form from open_approval_scope or an earlier decision response; no pattern, list or wildcard lookup.",
+          "name": "approval_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_id": "APR-26-0716-042-01",
+            "case_reference": "HR-TRF-26-0716-042",
+            "staff_key": "SN-2849176",
+            "effective_date": "2026-08-03",
+            "status": "APPROVED",
+            "outcome": "APPROVED",
+            "reason": "DESTINATION_CONFIRMED",
+            "created_at": "2026-07-20T14:00:00Z",
+            "decided_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No approval record exists for the supplied approval ID.",
+              "field": "approval_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_approval_scope",
+      "goal": "Recover the approval record for the exact case scope so the approving manager acts on the identity and effective date confirmed upstream and can obtain the approval ID; the exact triple is relayed from the current transfer slip and the personnel confirmation.",
+      "behavior": "Pure read with no persistent change. Requires case_reference, staff_key and effective_date together. If all three are supplied and exactly equal the stored binding, return the flat ApprovalRecord, including its approval_id and current status; reopening the same correct triple after a decision returns the same immutable record and ID. If all three are supplied but the triple does not exactly equal the stored binding, including a wrong case, the namesake staff key, the superseded effective date, a blank value or a wildcard, return SCOPE_MISMATCH with no expected values, no partial echo and no hint that the case exists; do not create, copy or alter any record. Missing required arguments return VALIDATION_ERROR naming only the caller's omitted argument(s). There is no list, search, count, status filter, date-range query or bulk export.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference in HR-TRF-YY-MMDD-NNN form, taken from the HR correspondence and the nested current transfer slip.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact staff identity in SN-####### form, revealed only by the nested current transfer slip; name-only, partial, blank or wildcard values are refused.",
+          "name": "staff_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact transfer effective date in YYYY-MM-DD form from the current slip; a superseded or unrelated date is refused.",
+          "name": "effective_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_id": "APR-26-0716-042-01",
+            "case_reference": "HR-TRF-26-0716-042",
+            "staff_key": "SN-2849176",
+            "effective_date": "2026-08-03",
+            "status": "PENDING",
+            "outcome": null,
+            "reason": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "decided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCOPE_MISMATCH",
+              "message": "The supplied case scope does not match the approval record.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_approval_decision",
+      "goal": "Record the approving manager's single terminal decision on the exact scoped approval so TransferNotice can relay a consistent approval ID, identity, effective date and outcome.",
+      "behavior": "Writes only when approval_id names an existing PENDING ApprovalRecord and outcome and reason are present and compatible. APPROVED is valid only with DESTINATION_CONFIRMED; DECLINED is valid only with DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT. On acceptance, set status to the outcome, store the outcome and reason, set decided_at from the environment current_time (never from a caller argument), leave case_reference, staff_key, effective_date and created_at unchanged, and return the decided record. Replaying the identical decision on the same record returns the unchanged record without a second state change. A different outcome or reason on an already decided record returns ALREADY_DECIDED and leaves the record unchanged. An unknown approval_id returns NOT_FOUND; an incompatible outcome/reason pair returns INVALID_REASON_FOR_OUTCOME with no state change; missing or unsupported enum values return VALIDATION_ERROR. There is no partial decision, reopen, bulk operation, status override or decision timestamp parameter.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact identifier in APR-YY-MMDD-NNN-NN form returned by open_approval_scope; no pattern, list or wildcard lookup.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED or DECLINED.",
+          "enum": [
+            "APPROVED",
+            "DECLINED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DESTINATION_CONFIRMED (APPROVED only), or DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT (DECLINED only).",
+          "enum": [
+            "DESTINATION_CONFIRMED",
+            "DESTINATION_NO_VACANCY",
+            "EFFECTIVE_DATE_CONFLICT"
+          ],
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_approved",
+          "return": {
+            "approval_id": "APR-26-0716-042-01",
+            "case_reference": "HR-TRF-26-0716-042",
+            "staff_key": "SN-2849176",
+            "effective_date": "2026-08-03",
+            "status": "APPROVED",
+            "outcome": "APPROVED",
+            "reason": "DESTINATION_CONFIRMED",
+            "created_at": "2026-07-20T14:00:00Z",
+            "decided_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "success_declined",
+          "return": {
+            "approval_id": "APR-26-0716-042-01",
+            "case_reference": "HR-TRF-26-0716-042",
+            "staff_key": "SN-2849176",
+            "effective_date": "2026-08-03",
+            "status": "DECLINED",
+            "outcome": "DECLINED",
+            "reason": "DESTINATION_NO_VACANCY",
+            "created_at": "2026-07-20T14:00:00Z",
+            "decided_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_DECIDED",
+              "message": "This approval record already has a terminal decision.",
+              "field": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

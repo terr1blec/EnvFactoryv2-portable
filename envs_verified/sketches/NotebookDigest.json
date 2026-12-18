@@ -1,0 +1,489 @@
+{
+  "name": "NotebookDigest",
+  "description": "NotebookDigest is the capped, revisioned project journal for Halcyon Coatings Lab's Amberline notebook. Notebook coordinator Talia Brandt measures a candidate, then appends, replaces the whole text or removes a literal block under a hard 2,500-Unicode-character limit, with atomic overflow rejection and immutable, readable revisions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Journal",
+      "role": "The single capped project journal for PRJ-AMBER: it holds the ACTIVE free-text note and the immutable 2,500-code-point capacity arithmetic that every read and every accepted write reports.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at opening as revision 14 (2,441 code points, accepted 2026-07-17T16:45:00Z, a simulator choice of last-edit time so that writes at the 2026-07-20T14:00:00Z clock are strictly later), then changed only by append_entry, replace_journal_text and remove_journal_block, each of which must name the active revision the operator read. Reads via get_active_journal; measurement via measure_candidate never changes it. It stores no parameter, lesson or review status and cannot assert that any cited fact is still valid.",
+      "fields": [
+        {
+          "name": "journal_id",
+          "type": "string",
+          "description": "Stable identifier JNL-PRJ-AMBER; part of the (journal_id, revision_number, content_sha256) identity a reviewer pins."
+        },
+        {
+          "name": "project_ref",
+          "type": "string",
+          "description": "Project identifier PRJ-AMBER; identification only, the digest performs no lookups against peer systems."
+        },
+        {
+          "name": "project_name",
+          "type": "string",
+          "description": "Human-readable project name, Amberline color-swatch family."
+        },
+        {
+          "name": "character_limit",
+          "type": "integer",
+          "description": "2500, immutable for the life of the journal; compared against len() of the exact stored string in Unicode code points (not bytes, UTF-16 units or grapheme clusters), with no Unicode normalization applied on write or count."
+        },
+        {
+          "name": "active_revision_number",
+          "type": "integer",
+          "description": "revision_number of the ACTIVE JournalRevision; 14 at opening, advanced by exactly 1 by each accepted write."
+        },
+        {
+          "name": "active_text",
+          "type": "string",
+          "description": "Exact stored text of the active revision, 2,441 code points at opening and made up of dated March-April prose about the abandoned FORM-AMBER-A line; peer codes such as FORM-AMBER-B, pigment_load_pct and LSN-2604-B-01 appear only as opaque characters."
+        },
+        {
+          "name": "used_characters",
+          "type": "integer",
+          "description": "len(active_text) in Unicode code points; 2,441 at opening, recomputed on every read and every accepted write."
+        },
+        {
+          "name": "remaining_characters",
+          "type": "integer",
+          "description": "character_limit minus used_characters; 59 at opening, 0 when the note exactly fits."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 of the UTF-8 bytes of active_text; changes only when a write is accepted."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "accepted_at of the ACTIVE revision as an ISO-8601 UTC instant; 2026-07-17T16:45:00Z at opening and advances only on an accepted write."
+        }
+      ]
+    },
+    {
+      "name": "JournalRevision",
+      "role": "Immutable per-write snapshot that keeps accepted history readable and lets any later reader re-verify the exact text behind a pinned revision number and content hash.",
+      "visibility": "direct",
+      "lifecycle": "Created only by an accepted append_entry, replace_journal_text or remove_journal_block, as exactly previous active + 1; the previous ACTIVE revision flips to SUPERSEDED and remains readable through get_journal_revision and the get_active_journal history summary. Never edited, deleted or renumbered, and a refused write creates none, so the chain has no numbering gaps; a mistaken accepted write is corrected only by a further accepted revision. Revision 14 is the seeded opening snapshot; revisions 1-13 predate the retained store and are not available (simulator choice).",
+      "fields": [
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic identity, always previous active + 1; 14 at opening and 15 for the first accepted write."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Exact text accepted at that revision, unchanged forever; a correction adds a higher revision instead of editing this one."
+        },
+        {
+          "name": "character_count",
+          "type": "integer",
+          "description": "len(text) in Unicode code points; at most 2500 because the cap is checked before acceptance."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 of the UTF-8 bytes of text; the exactness handle a reviewer compares against the pinned identity."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant taken from the environment clock when the write was accepted; strictly later than the previous revision's accepted_at."
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "Provenance only, one of SEED, REPLACE, APPEND, REMOVE_BLOCK."
+        },
+        {
+          "name": "revision_note",
+          "type": "string",
+          "description": "Optional operator-supplied reason of at most 200 code points, or null when omitted; never part of the capped text and never counted against character_limit."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "ACTIVE for exactly one revision, which is the current truth; SUPERSEDED for every earlier revision, which stays fully readable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_entry",
+      "goal": "Append text verbatim to the active journal as one new immutable revision, refusing atomically when the composed text would exceed the 2,500-Unicode-code-point cap or when the revision the operator read is stale.",
+      "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and text is a non-empty string. new_text = active_text + text, with no implicit separator, newline, trimming, whitespace collapsing or Unicode normalization — the caller includes any newline it wants. If len(new_text) exceeds 2500 the call is refused with CHARACTER_LIMIT_EXCEEDED and nothing is written: no revision, no consumed revision number, active_text, content_sha256 and updated_at unchanged; a composed length of exactly 2500 is accepted and leaves remaining_characters 0. On acceptance it creates JournalRevision previous+1 with operation APPEND, text new_text, character_count len(new_text), content_sha256 of new_text's UTF-8 bytes, accepted_at from the environment clock (strictly later than the previous accepted_at) and the optional revision_note; the previous revision flips to SUPERSEDED and the new one becomes ACTIVE. Returns the full new revision plus the recalculated capacity. Refusals, each leaving state byte-identical: EMPTY_INPUT (text empty), REVISION_CONFLICT (expected_revision is not the active revision, including non-positive values), CHARACTER_LIMIT_EXCEEDED (with character_limit, used_characters, would_be_characters and over_by), INVALID_ARGUMENT (revision_note longer than 200 code points).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The active_revision_number last read from get_active_journal or from a write response; the write applies only if it is still active.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal string appended immediately after the active text; must be non-empty and the composed note must stay within the cap.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reason stored on the new revision, at most 200 code points; not part of the note and not counted against the cap.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "journal_id": "JNL-PRJ-AMBER",
+            "operation": "APPEND",
+            "previous_revision_number": 14,
+            "character_limit": 2500,
+            "used_characters": 2450,
+            "remaining_characters": 50,
+            "updated_at": "2026-07-20T14:00:00Z",
+            "revision": {
+              "revision_number": 15,
+              "text": "…active text followed by the appended characters…",
+              "character_count": 2450,
+              "content_sha256": "5b0af1c93d67…",
+              "accepted_at": "2026-07-20T14:00:00Z",
+              "operation": "APPEND",
+              "revision_note": "Added 2026-07-17 trial close-out line",
+              "state": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CHARACTER_LIMIT_EXCEEDED",
+              "message": "Appending 60 characters to 2441 used characters would reach 2501, exceeding the 2500-character limit by 1.",
+              "field": "text",
+              "character_limit": 2500,
+              "used_characters": 2441,
+              "would_be_characters": 2501,
+              "over_by": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_active_journal",
+      "goal": "Give the operator the current truth of JNL-PRJ-AMBER — active text, revision number, content hash and capacity — plus a newest-first summary of superseded revisions, so an operator in a later session with no prior dialogue, or a reviewer pinning one exact revision, can read the journal independently.",
+      "behavior": "Pure read, no state change. Returns the single Journal record: journal_id JNL-PRJ-AMBER, project_ref, project_name, active_revision_number, the full active_text, character_limit 2500, used_characters = len(active_text) in Unicode code points, remaining_characters = character_limit - used_characters, the active revision's content_sha256 and updated_at, plus a newest-first history of SUPERSEDED revisions limited to history_limit rows with history_returned and history_truncated. History rows carry revision_number, character_count, accepted_at, operation and revision_note only; a superseded revision's full text is fetched with get_journal_revision. At opening this returns revision 14, 2441 used, 59 remaining, empty history. A history_limit outside 1-50 is refused with INVALID_ARGUMENT naming history_limit. The response says nothing about parameter validity, lesson retirement or review status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Maximum number of newest-first SUPERSEDED revision rows to include in the history summary; valid 1-50, defaults to 10. Each row carries revision_number, character_count, accepted_at, operation and revision_note only; fetch a row's full text with get_journal_revision.",
+          "name": "history_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "journal_id": "JNL-PRJ-AMBER",
+            "project_ref": "PRJ-AMBER",
+            "project_name": "Amberline color-swatch family",
+            "active_revision_number": 14,
+            "active_text": "2026-03-02 TRL-2603-A … (the full 2,441-code-point text is returned here)",
+            "character_limit": 2500,
+            "used_characters": 2441,
+            "remaining_characters": 59,
+            "content_sha256": "9d1f0c4ab7e2…",
+            "updated_at": "2026-07-17T16:45:00Z",
+            "history": [],
+            "history_returned": 0,
+            "history_truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "history_limit must be between 1 and 50.",
+              "field": "history_limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_journal_revision",
+      "goal": "Read one exact stored revision by number so a superseded snapshot such as revision 14 stays readable as history and a reviewer can re-verify the exact text behind a previously pinned revision number and content hash.",
+      "behavior": "Pure read, no state change. Returns the requested JournalRevision exactly as accepted: revision_number, text, character_count, content_sha256, accepted_at, operation, revision_note (null when omitted) and state, which is ACTIVE for the current revision and SUPERSEDED for every earlier one. The text and hash are never recomputed from later state, so the returned values are directly comparable with a pinned identity. Refuses with REVISION_NOT_FOUND and no state change for a number that was never accepted in the retained chain, including numbers below the seeded revision 14 and numbers above the active revision.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Revision to read, normally taken from get_active_journal's history summary or from a write response.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "journal_id": "JNL-PRJ-AMBER",
+            "revision_number": 14,
+            "text": "…the frozen 2,441-code-point text…",
+            "character_count": 2441,
+            "content_sha256": "9d1f0c4ab7e2…",
+            "accepted_at": "2026-07-17T16:45:00Z",
+            "operation": "SEED",
+            "revision_note": null,
+            "state": "SUPERSEDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVISION_NOT_FOUND",
+              "message": "Revision 13 is not in the retained revision chain.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_candidate",
+      "goal": "Measure a candidate replacement, append or block removal against the current active text and report whether the composed result fits the 2,500-code-point cap, before any write is attempted.",
+      "behavior": "Dry run: composes the candidate exactly as the corresponding write would, using the same counting and composition rules, and writes nothing — no revision, no reserved capacity, no stored draft. mode REPLACE measures text as the whole new body; mode APPEND composes active_text + text with no implicit newline, separator, trimming or normalization; mode REMOVE_BLOCK deletes the 1-based occurrence of exact_text (or, when occurrence is omitted, the single literal match and refuses AMBIGUOUS_BLOCK_MATCH if there is more than one). Returns active_revision_number measured against, candidate_character_count, character_limit, used_characters and remaining_characters of the current active journal, delta_characters (candidate minus active, negative for removal) and fits with over_by (0 when it fits; exact 2,500 is a fit). Refusals with no state change: EMPTY_INPUT when text is missing or empty for REPLACE/APPEND or exact_text is missing or empty for REMOVE_BLOCK, BLOCK_NOT_FOUND when the literal span does not occur, AMBIGUOUS_BLOCK_MATCH when occurrence is omitted and the span occurs more than once. Distinct failure codes/status structures: none beyond these. Because a later accepted write changes headroom, the authoritative check is repeated inside the write against the caller's expected_revision.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "REPLACE (text becomes the whole body), APPEND (text is appended verbatim with no separator, newline, trimming or normalization) or REMOVE_BLOCK (exact_text is deleted literally).",
+          "enum": [
+            "REPLACE",
+            "APPEND",
+            "REMOVE_BLOCK"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Candidate text for REPLACE or APPEND; unused for REMOVE_BLOCK.",
+          "nullable": true,
+          "name": "text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Literal, case- and whitespace-sensitive span to delete for REMOVE_BLOCK.",
+          "nullable": true,
+          "name": "exact_text",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based literal occurrence to delete for REMOVE_BLOCK; omit to require a unique match.",
+          "nullable": true,
+          "name": "occurrence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mode": "APPEND",
+            "active_revision_number": 14,
+            "candidate_character_count": 2501,
+            "character_limit": 2500,
+            "used_characters": 2441,
+            "remaining_characters": 59,
+            "delta_characters": 60,
+            "fits": false,
+            "over_by": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AMBIGUOUS_BLOCK_MATCH",
+              "message": "exact_text occurs 3 times in the active text; supply occurrence or a unique span.",
+              "field": "exact_text",
+              "match_count": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_journal_block",
+      "goal": "Delete one literal span from the active journal as one new immutable revision, letting the coordinator cut a stale paragraph without retyping the rest of the note and without index arithmetic that shifts after every edit.",
+      "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and exact_text is a non-empty literal span (matching is literal, case- and whitespace-sensitive, with no regex and no index addressing). With occurrence supplied, exactly that 1-based occurrence is deleted; without occurrence, exact_text must occur exactly once. Only that occurrence is removed and the surrounding text is preserved character for character, including whitespace and any newlines; the result becomes JournalRevision previous+1 with operation REMOVE_BLOCK, recalculated character_count and content_sha256, accepted_at from the environment clock, the previous revision SUPERSEDED, and the new one ACTIVE. Because removal only shortens the note, the cap cannot be exceeded by this operation, and used_characters and remaining_characters are recomputed in the response. Refusals, each leaving state byte-identical with no revision and no consumed number: BLOCK_NOT_FOUND (zero matches, or fewer than the requested occurrence), AMBIGUOUS_BLOCK_MATCH with match_count (more than one match and no occurrence), EMPTY_NOTE (the removal would leave an empty note), EMPTY_INPUT (exact_text empty or missing), REVISION_CONFLICT (stale expected_revision), INVALID_ARGUMENT (revision_note over 200 code points, or occurrence less than 1).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The active_revision_number last read; the removal applies only if it is still active.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The literal span to delete, copied from the active text; non-empty and matched exactly.",
+          "name": "exact_text",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based occurrence to delete when the span appears more than once; omit it to require a unique match.",
+          "nullable": true,
+          "name": "occurrence",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reason stored on the new revision, at most 200 code points; not counted against the cap.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "journal_id": "JNL-PRJ-AMBER",
+            "operation": "REMOVE_BLOCK",
+            "previous_revision_number": 15,
+            "character_limit": 2500,
+            "used_characters": 1890,
+            "remaining_characters": 610,
+            "updated_at": "2026-07-20T14:10:00Z",
+            "revision": {
+              "revision_number": 16,
+              "text": "…active text with the deleted span removed…",
+              "character_count": 1890,
+              "content_sha256": "08dd3a5f16b9…",
+              "accepted_at": "2026-07-20T14:10:00Z",
+              "operation": "REMOVE_BLOCK",
+              "revision_note": "Removed superseded FORM-AMBER-A paragraph",
+              "state": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "BLOCK_NOT_FOUND",
+              "message": "exact_text does not occur in the active text.",
+              "field": "exact_text",
+              "match_count": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_journal_text",
+      "goal": "Swap the whole active journal text for a complete compressed body as one new immutable revision, which is the path the coordinator uses to turn the measured 2,180-code-point compression candidate into revision 15.",
+      "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and text is a non-empty complete body. On acceptance the active text is replaced wholesale by text (stored verbatim, no normalization), the previous revision flips to SUPERSEDED and stays readable with its original text, count, hash and timestamp, and JournalRevision previous+1 is created with operation REPLACE, character_count len(text), content_sha256 of its UTF-8 bytes, accepted_at from the environment clock (strictly later than the previous accepted_at) and the optional revision_note; the response returns that full revision plus the recalculated used and remaining capacity. Refusals, each leaving the journal byte-identical with no revision and no consumed number: CHARACTER_LIMIT_EXCEEDED when len(text) exceeds 2500 (with character_limit, used_characters, would_be_characters, over_by), EMPTY_INPUT when text is empty or missing (the note is never allowed to become empty, because that would silently discard a six-month record), REVISION_CONFLICT when expected_revision is stale or non-positive, INVALID_ARGUMENT when revision_note exceeds 200 code points. An exact fit of 2500 is accepted with remaining_characters 0. Deliberately not provided: draft storage, partial or prefix writes, and any rewrite of an already accepted revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The active_revision_number last read; the replacement applies only if it is still active.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The complete new journal body, non-empty and at most 2,500 code points; peer codes and parameter values are carried as opaque characters.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reason stored on the new revision, at most 200 code points; not counted against the cap.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "journal_id": "JNL-PRJ-AMBER",
+            "operation": "REPLACE",
+            "previous_revision_number": 14,
+            "character_limit": 2500,
+            "used_characters": 2180,
+            "remaining_characters": 320,
+            "updated_at": "2026-07-20T14:00:00Z",
+            "revision": {
+              "revision_number": 15,
+              "text": "…the full accepted 2,180-code-point body…",
+              "character_count": 2180,
+              "content_sha256": "c41e77b0a9d2…",
+              "accepted_at": "2026-07-20T14:00:00Z",
+              "operation": "REPLACE",
+              "revision_note": "Compressed for the 2026-07-22 materials review",
+              "state": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVISION_CONFLICT",
+              "message": "expected_revision 14 is not the active revision; the journal is at revision 15.",
+              "field": "expected_revision",
+              "active_revision_number": 15
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

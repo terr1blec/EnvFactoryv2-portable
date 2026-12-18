@@ -1,0 +1,667 @@
+{
+  "name": "SupplyMail",
+  "description": "Manufacturer-mailbox desk at Kestrel Aerostructures in Wichita: a supplier-communications coordinator searches one supplier site's correspondence over a short window, reads suspension notices, bounce reports and manufacturer replies, checks delivery records and the address book, and can resend a notice that never reached its contact. It carries message content only and never reports acknowledgment status.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Message",
+      "role": "One piece of supplier correspondence in Kestrel's containment mailbox — an outbound suspension notice, the delivery-failure notification reporting a bounce, an inbound manufacturer reply, or unrelated supplier mail. It carries the headers, addressing, timestamps and verbatim body the coordinator reads, and it is the only place an acknowledgment's content exists; the mailbox stores no acknowledgment or case status.",
+      "visibility": "direct",
+      "lifecycle": "Created only as an opening record (seven messages whose transport instants fall between 2026-07-16 and 2026-07-18) or by resend_suspension_notice; never edited or deleted, because mail history is immutable. Read through search_site_correspondence (bounded summary rows), read_message (full headers and body), read_thread (one chain in order) and, for outbound_notice rows, read_delivery_record. Its body text is what the receipt desk transcribes into an acknowledgment record; no operation in this member writes such a record.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "RFC 5322 Message-ID including angle brackets, e.g. <20260718214000.7f31@apexheattreat.example>; unique, and the exact-match key read_message and read_thread accept."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Grouping key for one correspondence chain, e.g. th-S-30418-CASE-26-0074 for the first notice, its bounce report, its resend and the reply; every message in a chain carries the same value and read_thread groups on it."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Filing attribute: the supplier site the correspondent belongs to, format S-nnnnn, derived from the sender or recipient address plus the address book. It is the only key search_site_correspondence accepts and is never a copy of another desk's table."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "outbound for mail Kestrel sent; inbound for mail received."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "outbound_notice, inbound_reply, delivery_failure (the RFC 3464 bounce report, which is never acknowledgment evidence) or other_correspondence."
+        },
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "Suspension notice business reference, format SUP-YYYY-NNNN (opening values SUP-2026-0086, SUP-2026-0088, SUP-2026-0091, SUP-2026-0092); null for mail that names no notice, such as the namesake and plating messages."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Containment case the message names, format CASE-YYYY-NNNN (CASE-26-0074 for this case, CASE-26-0071 on the second-source decoy); null when the message names none."
+        },
+        {
+          "name": "supersedes_notice_ref",
+          "type": "string",
+          "description": "Set only on a resend created by resend_suspension_notice: the earlier undelivered notice reference it replaces. Null on every opening message, including the resends already on file."
+        },
+        {
+          "name": "from",
+          "type": "object",
+          "description": "{name, address}: the author, e.g. {name: 'Priya Raman', address: 'p.raman@apexheattreat.example'} for the inbound reply."
+        },
+        {
+          "name": "to",
+          "type": "array",
+          "description": "Recipients as [{name, address}, ...], read verbatim so mis-addressing stays inspectable: the reply is addressed to dana.whitfield@kestrelaero.example (case owner) rather than the shared containment@ mailbox."
+        },
+        {
+          "name": "cc",
+          "type": "array",
+          "description": "Carbon-copy recipients as [{name, address}, ...]; empty on the inbound reply, which is why the receipt desk never saw it."
+        },
+        {
+          "name": "reply_to",
+          "type": "string",
+          "description": "Reply-To address where one was set (the outbound notices carry the shared containment mailbox); null otherwise."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Subject line, which carries the notice and case references in the fixtures, e.g. 'RE: Containment suspension notice SUP-2026-0092 - case CASE-26-0074'; no text search is offered over subject or body."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "RFC 3339 instant in UTC with Z, taken from the Date header; the reply is 2026-07-18T21:40:00Z = 16:40 CDT on 2026-07-18."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Transport arrival instant in UTC with Z for inbound mail (the reply arrived 2026-07-18T21:40:00Z); null for outbound mail."
+        },
+        {
+          "name": "in_reply_to",
+          "type": "string",
+          "description": "Message-ID of the immediate parent; the reply's value is the delivered resend <20260717144000.2c9a@outbound.kestrelaero.example>, which is the check that it answers the delivered notice and not the bounced attempt. Null for a thread root."
+        },
+        {
+          "name": "references",
+          "type": "array",
+          "description": "Array of ancestor Message-IDs, parent first and in order, so a reply's chain runs <first notice>, <bounce report>, <delivered resend>; each message appends its parent's references plus the parent's Message-ID."
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Verbatim content. The reply states the acknowledgment date 2026-07-18, lot MC-24-0618 and serials 1042-1057 under SUP-2026-0092; a delivery_failure body carries its Reporting-MTA, Final-Recipient, Action, Status, Remote-MTA and Diagnostic-Code lines."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryAttempt",
+      "role": "Per-recipient transport outcome for an outbound notice, including the RFC 3464 failure facts that let the coordinator distinguish a suspension that reached the supplier from one that bounced off a stale contact address.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its notice: four opening rows (SUP-2026-0091 delivered, SUP-2026-0086 bounced with enhanced status 5.1.1, SUP-2026-0092 delivered, SUP-2026-0088 delivered) and one per resend_suspension_notice call. Never updated afterwards. Read through read_delivery_record and through the delivery summary in read_message; there is no tool that writes an attempt on its own.",
+      "fields": [
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "The outbound notice this attempt belongs to, e.g. SUP-2026-0086; the exact-match key read_delivery_record accepts."
+        },
+        {
+          "name": "notice_message_id",
+          "type": "string",
+          "description": "Message-ID of that outbound notice, linking the attempt to the readable message."
+        },
+        {
+          "name": "recipient_address",
+          "type": "string",
+          "description": "Envelope recipient actually tried, e.g. quality@apexheattreat.example (the inactive contact) or p.raman@apexheattreat.example (the current one)."
+        },
+        {
+          "name": "attempted_at",
+          "type": "string",
+          "description": "RFC 3339 instant in UTC with Z when the attempt was made; the bounced attempt is 2026-07-16T19:06:00Z and the delivered resend 2026-07-17T14:41:00Z."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "delivered or bounced. Only delivered supports a claim that the suspension was issued and received; bounced is evidence of non-delivery."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "RFC 3464 Action, 'failed' on the bounced attempt; null when the attempt succeeded."
+        },
+        {
+          "name": "enhanced_status",
+          "type": "string",
+          "description": "RFC 3463 enhanced status code, '5.1.1' on the bounced attempt (unknown recipient); null when delivered."
+        },
+        {
+          "name": "final_recipient",
+          "type": "string",
+          "description": "Final-Recipient field of the bounce, e.g. 'rfc822; quality@apexheattreat.example'; null when delivered."
+        },
+        {
+          "name": "remote_mta",
+          "type": "string",
+          "description": "Remote-MTA of the bounce, e.g. 'dns; mx.apexheattreat.example', which shows the address sits in the real Apex domain; null when delivered."
+        },
+        {
+          "name": "reporting_mta",
+          "type": "string",
+          "description": "Reporting-MTA that produced the bounce report, same domain as the failing recipient; null when delivered."
+        },
+        {
+          "name": "diagnostic_code",
+          "type": "string",
+          "description": "Diagnostic-Code of the bounce, e.g. 'smtp; 550 5.1.1 <quality@apexheattreat.example>: Recipient address rejected: User unknown'; null when delivered."
+        },
+        {
+          "name": "dsn_message_id",
+          "type": "string",
+          "description": "Message-ID of the delivery_failure message generated for this attempt (<20260716190600.3c03@mx.apexheattreat.example>), so the coordinator can open the report; null when delivered."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "Kestrel's own address-book entry for one correspondent at a supplier site. It makes a bounce explainable (the rejected address is marked inactive with a date) and gives the coordinator the current active address a resend may target.",
+      "visibility": "direct",
+      "lifecycle": "Opening reference rows dated by valid_from and valid_until; read by list_site_contacts and consulted by resend_suspension_notice, which accepts only an entry that is active for that site on the current Kansas date. No tool in this member adds, edits or retires an entry, so a rejection stays interpretable against the dated directory.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Supplier site the entry belongs to, format S-nnnnn, e.g. S-30418; the exact-match key list_site_contacts accepts."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Person or desk name, e.g. 'Priya Raman' or 'Meridian Castings LLC - Containment Desk'."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Business role at that site, e.g. 'Quality Manager', 'Supplier quality containment'."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "Address on file; the resend accepts it only when the row is active and valid on the current Kansas date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or inactive; the rejected Apex address quality@apexheattreat.example is inactive, which explains the bounce."
+        },
+        {
+          "name": "valid_from",
+          "type": "date",
+          "description": "Kansas local date from which the entry applies, e.g. 2026-07-06 for the replacement Apex contact."
+        },
+        {
+          "name": "valid_until",
+          "type": "date",
+          "description": "Kansas local date after which the entry no longer applies, 2026-06-30 on the retired Apex contact; null while open-ended."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short free text explaining a retirement, e.g. 'contact left the company'; null when there is nothing to explain."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_site_contacts",
+      "goal": "Read the address book for one exact supplier site so the coordinator can explain a bounce (the rejected address is retired with a date) and find the address that is currently valid there. Its result is what a resend may target.",
+      "behavior": "Preconditions: site_code must be trimmed and match ^S-[0-9]{5}$; blank, wildcard and partial forms are refused with invalid_site_code without revealing whether a similar code exists. A shape-valid code with no entries, including a namesake or unknown site, returns the same empty result {site_code, count: 0, contacts: []}. On success it returns site_code, count and contacts, an array of {contact_name, role, email_address, status, valid_from, valid_until, note} ordered by valid_from ascending, with retired entries retained so the bounce stays explainable. Opening state for S-30418 returns two rows: quality@apexheattreat.example, status inactive, valid_until 2026-06-30, note 'contact left the company'; and p.raman@apexheattreat.example, Priya Raman, Quality Manager, status active, valid_from 2026-07-06. S-10392 has one active containment desk entry valid from 2026-02-01; S-20771 has one active entry valid from 2026-06-30; S-11902 has one active admin entry valid from 2025-04-14; S-45011 has one active receiving entry valid from 2026-01-12. Nothing is mutated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact supplier site code, format S-nnnnn, as obtained from another desk's where-used set, certificate or a message's filing.",
+          "name": "site_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "S-30418",
+            "count": 2,
+            "contacts": [
+              {
+                "contact_name": "Apex Heat Treat Quality",
+                "role": "Supplier quality",
+                "email_address": "quality@apexheattreat.example",
+                "status": "inactive",
+                "valid_from": "2024-05-06",
+                "valid_until": "2026-06-30",
+                "note": "contact left the company"
+              },
+              {
+                "contact_name": "Priya Raman",
+                "role": "Quality Manager",
+                "email_address": "p.raman@apexheattreat.example",
+                "status": "active",
+                "valid_from": "2026-07-06",
+                "valid_until": null,
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_site_code",
+              "message": "site_code must be one exact supplier site code.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_delivery_record",
+      "goal": "Read every transport attempt recorded against one suspension notice reference, which is how the coordinator proves a notice was actually delivered to the supplier rather than bounced off a stale contact address. The delivered attempt is the evidence the receipt desk may rely on; a bounced one never is.",
+      "behavior": "Preconditions: notice_ref is the exact reference discovered in a message or a delivery summary, format SUP-YYYY-NNNN; a malformed value is refused with invalid_notice_ref. A reference with no outbound notice in this mailbox is refused with notice_not_found, identically whether or not a similar reference exists, and the refusal never names another reference. On success it returns notice_ref, notice_message_id, site_code, case_ref, delivery_status (delivered if any attempt was delivered, otherwise bounced) and attempts, an array of {recipient_address, attempted_at, status, action, enhanced_status, final_recipient, remote_mta, reporting_mta, diagnostic_code, dsn_message_id}. Opening state: SUP-2026-0086 returns delivery_status bounced with one attempt at quality@apexheattreat.example, attempted 2026-07-16T19:06:00Z, action failed, enhanced_status 5.1.1; SUP-2026-0092 returns delivery_status delivered with one attempt at p.raman@apexheattreat.example, attempted 2026-07-17T14:41:00Z and null failure fields; SUP-2026-0091 is delivered at containment@meridiancastings.example on 2026-07-17T15:14:00Z; SUP-2026-0088 is delivered to S-20771. Nothing is mutated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact suspension notice reference, SUP-YYYY-NNNN, as it appears in a message header, subject or delivery summary.",
+          "name": "notice_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_ref": "SUP-2026-0086",
+            "notice_message_id": "<20260716190500.2b02@outbound.kestrelaero.example>",
+            "site_code": "S-30418",
+            "case_ref": "CASE-26-0074",
+            "delivery_status": "bounced",
+            "attempts": [
+              {
+                "recipient_address": "quality@apexheattreat.example",
+                "attempted_at": "2026-07-16T19:06:00Z",
+                "status": "bounced",
+                "action": "failed",
+                "enhanced_status": "5.1.1",
+                "final_recipient": "rfc822; quality@apexheattreat.example",
+                "remote_mta": "dns; mx.apexheattreat.example",
+                "reporting_mta": "dns; mx.apexheattreat.example",
+                "diagnostic_code": "smtp; 550 5.1.1 <quality@apexheattreat.example>: Recipient address rejected: User unknown",
+                "dsn_message_id": "<20260716190600.3c03@mx.apexheattreat.example>"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "notice_not_found",
+              "message": "No delivery record exists for that notice reference.",
+              "field": "notice_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_message",
+      "goal": "Open one message in full by its exact Message-ID so the coordinator can read the headers, the verbatim body and, for an outbound notice, its delivery state — the step that shows what a manufacturer was told, where it was addressed, and what they wrote back.",
+      "behavior": "Preconditions: message_id must be the exact Message-ID a search or thread row returned, including the angle brackets; a value missing the angle brackets or the @-domain part is refused with invalid_message_id. An id that matches no message is refused with message_not_found, identically whether or not a near id exists, and the refusal names no other reference. On success it returns the whole message: message_id, thread_id, site_code, direction, kind, notice_ref, case_ref, supersedes_notice_ref, from, to, cc, reply_to, subject, sent_at, received_at, in_reply_to, references, body_text and delivery. delivery is null for inbound and other correspondence, and for an outbound_notice it is {notice_ref, delivery_status (delivered or bounced), attempted_at, recipient_address}. The reply at <20260718214000.7f31@apexheattreat.example> therefore shows kind inbound_reply, to dana.whitfield@kestrelaero.example with an empty cc, in_reply_to the delivered resend <20260717144000.2c9a@outbound.kestrelaero.example>, and a body quoting the acknowledgment date, lot and serials. Nothing is mutated.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact Message-ID including angle brackets, as returned by search_site_correspondence or read_thread.",
+          "name": "message_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_id": "<20260718214000.7f31@apexheattreat.example>",
+            "thread_id": "th-S-30418-CASE-26-0074",
+            "site_code": "S-30418",
+            "direction": "inbound",
+            "kind": "inbound_reply",
+            "notice_ref": "SUP-2026-0092",
+            "case_ref": "CASE-26-0074",
+            "supersedes_notice_ref": null,
+            "from": {
+              "name": "Priya Raman",
+              "address": "p.raman@apexheattreat.example"
+            },
+            "to": [
+              {
+                "name": "Dana Whitfield",
+                "address": "dana.whitfield@kestrelaero.example"
+              }
+            ],
+            "cc": [],
+            "reply_to": null,
+            "subject": "RE: Containment suspension notice SUP-2026-0092 - case CASE-26-0074",
+            "sent_at": "2026-07-18T21:40:00Z",
+            "received_at": "2026-07-18T21:40:00Z",
+            "in_reply_to": "<20260717144000.2c9a@outbound.kestrelaero.example>",
+            "references": [
+              "<20260716190500.2b02@outbound.kestrelaero.example>",
+              "<20260716190600.3c03@mx.apexheattreat.example>",
+              "<20260717144000.2c9a@outbound.kestrelaero.example>"
+            ],
+            "body_text": "Priya Raman, Apex Heat Treat quality. Acknowledged 2026-07-18: suspension under SUP-2026-0092 for lot MC-24-0618, serials 1042-1057, is in effect. Heat-treat certificate lot HT-26-0417 is on hold.",
+            "delivery": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "message_not_found",
+              "message": "No message exists with that Message-ID.",
+              "field": "message_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_thread",
+      "goal": "Read one correspondence chain in order, from the first notice through its bounce report, its resend and the manufacturer's reply, so the coordinator can check that a reply hangs off the delivered notice and not off the attempt that bounced.",
+      "behavior": "Preconditions: message_id is the exact Message-ID returned by a search or message read, angle brackets included; a malformed value is refused with invalid_message_id and one that matches no message with message_not_found, identically whether or not a near id exists. On success it returns thread_id, anchor_message_id, count and messages: the thread's messages ordered by transport instant ascending, each a summary with message_id, direction, kind, notice_ref, case_ref, subject, from, to, sent_at, received_at, in_reply_to and delivery_status (delivered or bounced for an outbound_notice, null otherwise). Opening state for any message of th-S-30418-CASE-26-0074 returns four rows: SUP-2026-0086 (bounced), the delivery_failure at 2026-07-16T19:06:00Z, SUP-2026-0092 (delivered), and the inbound reply at 2026-07-18T21:40:00Z whose in_reply_to is the SUP-2026-0092 Message-ID. A DSN or reply that is asked for by id returns the same chain. Nothing is mutated; the ordering is derived from stored instants and references are reported verbatim.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact Message-ID including angle brackets of any message in the chain, as returned by a search, a message read or a prior thread read.",
+          "name": "message_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread_id": "th-S-30418-CASE-26-0074",
+            "anchor_message_id": "<20260718214000.7f31@apexheattreat.example>",
+            "count": 4,
+            "messages": [
+              {
+                "message_id": "<20260716190500.2b02@outbound.kestrelaero.example>",
+                "direction": "outbound",
+                "kind": "outbound_notice",
+                "notice_ref": "SUP-2026-0086",
+                "case_ref": "CASE-26-0074",
+                "subject": "Containment suspension notice SUP-2026-0086 - case CASE-26-0074 - pin 2204-4412-03 Rev C lot MC-24-0618",
+                "from": {
+                  "name": "Kestrel Supplier Communications",
+                  "address": "supplier-communications@kestrelaero.example"
+                },
+                "to": [
+                  {
+                    "name": "Apex Heat Treat Quality",
+                    "address": "quality@apexheattreat.example"
+                  }
+                ],
+                "sent_at": "2026-07-16T19:05:00Z",
+                "received_at": null,
+                "in_reply_to": null,
+                "delivery_status": "bounced"
+              },
+              {
+                "message_id": "<20260716190600.3c03@mx.apexheattreat.example>",
+                "direction": "inbound",
+                "kind": "delivery_failure",
+                "notice_ref": "SUP-2026-0086",
+                "case_ref": "CASE-26-0074",
+                "subject": "Undelivered Mail Returned to Sender",
+                "from": {
+                  "name": "Mail Delivery System",
+                  "address": "mailer-daemon@mx.apexheattreat.example"
+                },
+                "to": [
+                  {
+                    "name": "Kestrel Supplier Communications",
+                    "address": "supplier-communications@kestrelaero.example"
+                  }
+                ],
+                "sent_at": "2026-07-16T19:06:00Z",
+                "received_at": "2026-07-16T19:06:00Z",
+                "in_reply_to": "<20260716190500.2b02@outbound.kestrelaero.example>",
+                "delivery_status": null
+              },
+              {
+                "message_id": "<20260717144000.2c9a@outbound.kestrelaero.example>",
+                "direction": "outbound",
+                "kind": "outbound_notice",
+                "notice_ref": "SUP-2026-0092",
+                "case_ref": "CASE-26-0074",
+                "subject": "Containment suspension notice SUP-2026-0092 - case CASE-26-0074 - pin 2204-4412-03 Rev C lot MC-24-0618",
+                "from": {
+                  "name": "Kestrel Supplier Communications",
+                  "address": "supplier-communications@kestrelaero.example"
+                },
+                "to": [
+                  {
+                    "name": "Priya Raman",
+                    "address": "p.raman@apexheattreat.example"
+                  }
+                ],
+                "sent_at": "2026-07-17T14:40:00Z",
+                "received_at": null,
+                "in_reply_to": "<20260716190600.3c03@mx.apexheattreat.example>",
+                "delivery_status": "delivered"
+              },
+              {
+                "message_id": "<20260718214000.7f31@apexheattreat.example>",
+                "direction": "inbound",
+                "kind": "inbound_reply",
+                "notice_ref": "SUP-2026-0092",
+                "case_ref": "CASE-26-0074",
+                "subject": "RE: Containment suspension notice SUP-2026-0092 - case CASE-26-0074",
+                "from": {
+                  "name": "Priya Raman",
+                  "address": "p.raman@apexheattreat.example"
+                },
+                "to": [
+                  {
+                    "name": "Dana Whitfield",
+                    "address": "dana.whitfield@kestrelaero.example"
+                  }
+                ],
+                "sent_at": "2026-07-18T21:40:00Z",
+                "received_at": "2026-07-18T21:40:00Z",
+                "in_reply_to": "<20260717144000.2c9a@outbound.kestrelaero.example>",
+                "delivery_status": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "message_not_found",
+              "message": "No message exists with that Message-ID.",
+              "field": "message_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resend_suspension_notice",
+      "goal": "Issue a replacement suspension notice when the earlier notice for the same case and site never reached the supplier, using an address that is active in that site's address book. This is the only write in the mailbox: it mints a new notice reference in the same thread and records its own delivery attempt, and it can never create or imply an acknowledgment.",
+      "behavior": "Preconditions, checked in order and refused atomically (nothing is written): case_ref must match ^CASE-[0-9]{4}-[0-9]{4}$, else invalid_case_ref; site_code must match ^S-[0-9]{5}$, else invalid_site_code; recipient_address must look like one address (non-empty local part, one @, non-empty domain), else invalid_address. The superseded notice must exist as an outbound_notice whose site_code and case_ref both equal the arguments, else notice_not_found — identical whether or not a similar reference exists, and the message names no other reference or site. If any attempt for that notice has status delivered the call is refused with notice_already_delivered, because the supplier already received it. The recipient must appear in list_site_contacts for that site with a case-insensitive matching email_address, status active, valid_from on or before the current Kansas date and valid_until null or on or after it; otherwise recipient_not_active, and an address absent from the directory is never accepted. On success it creates one outbound_notice with a new notice_ref (next integer after the highest SUP-YYYY-NNNN on file, so the opening state yields SUP-2026-0093), message_id formed as <YYYYMMDDHHMMSS.> plus that notice's numeric part plus @outbound.kestrelaero.example using the current UTC instant, the superseded notice's thread_id, supersedes_notice_ref set to the superseded notice, in_reply_to set to the superseded notice's Message-ID, references set to the superseded notice's references plus its Message-ID, from supplier-communications@kestrelaero.example, reply_to containment@kestrelaero.example, a body restating the case, lot MC-24-0618 and serials 1042-1057, sent_at at the current instant. It also records one DeliveryAttempt with status delivered at that same instant (simulator choice: transport is settled at hand-off, so no queued state exists) and returns the created message plus a delivery object. Existing messages, attempts and contacts are unchanged; the bounced notice and its DSN stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact containment case reference carried by the notice being replaced, as it appears in that message.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact supplier site code on the notice being replaced.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference of the earlier undelivered notice, SUP-YYYY-NNNN, whose delivery record shows no delivered attempt.",
+          "name": "superseded_notice_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One address from that site's address-book entries that is active and valid on the current Kansas date.",
+          "name": "recipient_address",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_id": "<20260720140000.0093@outbound.kestrelaero.example>",
+            "thread_id": "th-S-30418-CASE-26-0074",
+            "site_code": "S-30418",
+            "direction": "outbound",
+            "kind": "outbound_notice",
+            "notice_ref": "SUP-2026-0093",
+            "case_ref": "CASE-26-0074",
+            "supersedes_notice_ref": "SUP-2026-0086",
+            "subject": "Containment suspension notice SUP-2026-0093 - case CASE-26-0074 - pin 2204-4412-03 Rev C lot MC-24-0618",
+            "from": {
+              "name": "Kestrel Supplier Communications",
+              "address": "supplier-communications@kestrelaero.example"
+            },
+            "to": [
+              {
+                "name": "Priya Raman",
+                "address": "p.raman@apexheattreat.example"
+              }
+            ],
+            "sent_at": "2026-07-20T14:00:00Z",
+            "in_reply_to": "<20260716190500.2b02@outbound.kestrelaero.example>",
+            "references": [
+              "<20260716190500.2b02@outbound.kestrelaero.example>"
+            ],
+            "delivery": {
+              "notice_ref": "SUP-2026-0093",
+              "delivery_status": "delivered",
+              "attempted_at": "2026-07-20T14:00:00Z",
+              "recipient_address": "p.raman@apexheattreat.example"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "notice_already_delivered",
+              "message": "That notice already has a delivered attempt, so it cannot be superseded by a resend.",
+              "field": "superseded_notice_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_site_correspondence",
+      "goal": "List the mail filed under one exact supplier site code over a short date window, so the coordinator can find that site's suspension notices, bounce reports and replies after the restricted where-used registry names the affected sites. Returned message ids feed read_message, read_thread and read_delivery_record.",
+      "behavior": "Preconditions: site_code is required, is trimmed, and must match ^S-[0-9]{5}$; blank, wildcard, partial or list-all forms are refused with code invalid_site_code and no indication of whether a similar code exists. start_date and end_date are inclusive Kansas local calendar dates (YYYY-MM-DD); an unparseable value is refused with invalid_date, and an end before the start or a span of more than seven calendar dates is refused with invalid_date_window. A shape-valid code that is absent from the address book and a known code with no mail both return the identical empty result, so a namesake or near site cannot be probed. Matching: messages whose site_code equals the argument exactly and whose business date (the America/Chicago local date of received_at for inbound mail, sent_at for outbound mail) falls inside the window; results are ordered by that instant ascending, and no cross-site, substring, bulk or export form exists. Each row is a summary with message_id, direction, kind, notice_ref, case_ref, subject, from, to, sent_at, received_at and delivery_status (delivered or bounced for an outbound_notice, null for other kinds). Opening state, for site S-30418 over 2026-07-16..2026-07-20, returns four rows in this order: SUP-2026-0086 sent 2026-07-16T19:05:00Z with delivery_status bounced; the delivery_failure <20260716190600.3c03@mx.apexheattreat.example> received 2026-07-16T19:06:00Z; SUP-2026-0092 sent 2026-07-17T14:40:00Z with delivery_status delivered; and the inbound_reply <20260718214000.7f31@apexheattreat.example> received 2026-07-18T21:40:00Z. The same window for S-10392 returns the single delivered notice SUP-2026-0091; for S-20771 it returns the delivered notice SUP-2026-0088 on CASE-26-0071; for S-11902 and S-45011 it returns one other_correspondence each, with null notice_ref and case_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact supplier site code taken from another desk record (where-used set, process certificate or notice header). No blanks, wildcards, partials or bulk forms.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First Kansas local calendar date of the window, YYYY-MM-DD.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last Kansas local calendar date of the window, YYYY-MM-DD; inclusive, not before start_date, at most seven calendar dates.",
+          "name": "end_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "S-30418",
+            "start_date": "2026-07-17",
+            "end_date": "2026-07-17",
+            "count": 1,
+            "messages": [
+              {
+                "message_id": "<20260717144000.2c9a@outbound.kestrelaero.example>",
+                "direction": "outbound",
+                "kind": "outbound_notice",
+                "notice_ref": "SUP-2026-0092",
+                "case_ref": "CASE-26-0074",
+                "subject": "Containment suspension notice SUP-2026-0092 - case CASE-26-0074 - pin 2204-4412-03 Rev C lot MC-24-0618",
+                "from": {
+                  "name": "Kestrel Supplier Communications",
+                  "address": "supplier-communications@kestrelaero.example"
+                },
+                "to": [
+                  {
+                    "name": "Priya Raman",
+                    "address": "p.raman@apexheattreat.example"
+                  }
+                ],
+                "sent_at": "2026-07-17T14:40:00Z",
+                "received_at": null,
+                "delivery_status": "delivered"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_date_window",
+              "message": "The window may span at most seven calendar dates and must not run backwards.",
+              "field": "end_date"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

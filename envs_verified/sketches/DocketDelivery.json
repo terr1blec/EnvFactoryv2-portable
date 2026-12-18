@@ -1,0 +1,798 @@
+{
+  "name": "DocketDelivery",
+  "description": "Town of Windrow's mailing and receipts desk, run by service coordinator Luis Ortega: per-revision service records for zoning hearing notices, masked-token dispatch and acceptance evidence, bounded candidate scans with recorded exclusion reasons, and an issue-and-read service certificate for the board packet.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ServiceRecord"
+    },
+    {
+      "name": "ScannedWindow"
+    },
+    {
+      "name": "Recipient"
+    },
+    {
+      "name": "Dispatch"
+    },
+    {
+      "name": "ReceiptEvidence"
+    },
+    {
+      "name": "CandidateReceipt"
+    },
+    {
+      "name": "ExclusionDisposition"
+    },
+    {
+      "name": "ServiceCertificate"
+    },
+    {
+      "name": "ReceivedDesignationConfirmation"
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_recipient_from_confirmation",
+      "goal": "Attach an OWNER or ABUTTER recipient to this record from a live stored designation confirmation, deriving the role from the parcel key's position in the frozen link set so the paperwork, not the operator, fixes who is served and in what capacity.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record; confirmation_id names a confirmation received on this record (unknown ids are refused neutrally). Its status must be ISSUED; a SUPERSEDED confirmation is refused with the same neutral message used for an unknown designation, with no pointer to a live one. The role is derived, never supplied: subject parcel key gives OWNER, abutter parcel key gives ABUTTER. Duplicates: if a SELECTED recipient already exists for the same parcel key the call is refused, unless that recipient's source confirmation is now SUPERSEDED - then that recipient becomes REPLACED with superseded_by_recipient_ref set to the new one and the new SELECTED recipient is created from the live confirmation, so a retired confirmation is never edited in place. Adding the same live confirmation twice is refused. The new recipient carries designation_kind, designation_source = confirmation_id, display_name = owner_name (null for ACP), mailing_token_masked and as_of_date from the confirmation, and has no dispatch or evidence yet. There is no way to attach a recipient by typed name, street address or token.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record the recipient joins.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "confirmation_id previously accepted by receive_designation_confirmation on this same record.",
+          "name": "confirmation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipient": {
+              "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-02",
+              "role": "OWNER",
+              "designation_kind": "TRUSTEE-OF-RECORD",
+              "designation_source": "DC-ZBA-2026-0031-07161184",
+              "display_name": "Orchard Bend Trust, trustee of record Wexford Fiduciary Services",
+              "mailing_token_masked": "TOK-••••2D31",
+              "as_of_date": "2026-07-16",
+              "state": "SELECTED"
+            },
+            "replaced_recipient": null,
+            "selected_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFIRMATION_SUPERSEDED",
+              "message": "The designation confirmation is not a current source for a recipient.",
+              "field": "confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_service_certificate",
+      "goal": "Turn the record into the frozen service certificate the board packet needs, after proving that every scanned candidate is dispositioned and every selected recipient has dated evidence.",
+      "behavior": "Preconditions, checked against current stored state: pin_ref opens a record whose status is OPEN (CERTIFIED and SUPERSEDED are refused, so a record is never re-issued or certified after the archive replaced the revision); at least one ScannedWindow exists; every candidate on every stored window is SELECTED or EXCLUDED; at least one recipient is SELECTED; every SELECTED recipient has at least one ReceiptEvidence; and every SELECTED recipient's designation_source confirmation is still ISSUED, so a recipient resting on a superseded confirmation blocks issue until a replacement is added. Refusals name only the offending handles (candidate_refs or recipient_refs) and change nothing. Late evidence does not block: it is kept, flagged per item, and sets late_evidence on the certificate. Effect: status becomes CERTIFIED, certificate_ref is allocated as CERT-<docket>-R<n>-01, and the ServiceCertificate is frozen with the selected recipients and their evidence, the effective exclusions with reason codes and recording clerk, revoked recipients, all stored scan windows and selection_summary; outcome is HEARING-SERVED for a PH-CONTINUANCE hearing revision. Every mutating tool on that record is refused afterwards, and read_service_certificate returns the frozen result.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record to certify.",
+          "name": "pin_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_ref": "CERT-ZBA-2026-0031-R2-01",
+            "status": "CERTIFIED",
+            "outcome": "HEARING-SERVED",
+            "late_evidence": false,
+            "selection_summary": {
+              "selected_count": 3,
+              "excluded_count": 3,
+              "revoked_count": 0
+            },
+            "scanned_windows": [
+              {
+                "window_ref": "SW-SR-ZBA-2026-0031-R2-01",
+                "window_from": "2026-06-01",
+                "window_to": "2026-07-20",
+                "scanned_at": "2026-07-20T14:12:00Z",
+                "candidate_count": 4
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNDISPOSITIONED_CANDIDATES",
+              "message": "Every candidate from the stored scan windows needs a selection or an exclusion.",
+              "field": "candidates"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_candidate_receipts",
+      "goal": "Inspect a bounded postal window for mailings that could belong to this notice, so a short served set is diagnosed from evidence and every look-alike piece gets a recordable disposition; the call also stores the coverage window that certification is measured against.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record (SUPERSEDED and CERTIFIED refuse). window_from and window_to are business dates with window_from <= window_to, a span of at most 31 days, and window_to not after the current local date (America/New_York date of the clock, 2026-07-20 at opening). Ordered coverage: window_from must fall strictly after the window_to of the record's latest stored scan window, so windows accumulate without overlap; a first scan is unconstrained and a backwards, overlapping or repeated window is refused. On success the call appends exactly one ScannedWindow (scanned_at = current_time) and returns it, every window stored so far, and up to 50 candidates sorted by dispatched_on then dispatch_ref with truncated true when more existed. Candidates are the desk's dispatches inside the window whose docket_number equals the record's docket or whose destination routing lies in the same street segment as the notice site; another docket's piece is shown here but stays that docket's record. disposition is derived: SELECTED for a dispatch of a SELECTED recipient, EXCLUDED where an effective exclusion names it, otherwise UNDISPOSITIONED. Nothing else changes and tokens are masked only.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of an open record whose candidate coverage is being extended.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First business date of the window, inclusive, YYYY-MM-DD.",
+          "name": "window_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last business date of the window, inclusive, YYYY-MM-DD; at most 31 days after window_from and not after today's business date.",
+          "name": "window_to",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scanned_window": {
+              "window_ref": "SW-SR-ZBA-2026-0031-R2-01",
+              "window_from": "2026-06-01",
+              "window_to": "2026-07-20",
+              "scanned_at": "2026-07-20T14:12:00Z",
+              "candidate_count": 4
+            },
+            "scanned_windows": [
+              {
+                "window_ref": "SW-SR-ZBA-2026-0031-R2-01",
+                "window_from": "2026-06-01",
+                "window_to": "2026-07-20",
+                "scanned_at": "2026-07-20T14:12:00Z",
+                "candidate_count": 4
+              }
+            ],
+            "candidates": [
+              {
+                "candidate_ref": "CND-SW-SR-ZBA-2026-0031-R2-01-01",
+                "docket_number": "ZBA-2026-0031",
+                "role_as_mailed": "OWNER",
+                "dispatched_on": "2026-06-22",
+                "mail_class": "CERTIFIED",
+                "mailing_token_masked": "TOK-••••9F3C",
+                "latest_evidence_date": "2026-06-24",
+                "disposition": "UNDISPOSITIONED"
+              },
+              {
+                "candidate_ref": "CND-SW-SR-ZBA-2026-0031-R2-01-03",
+                "docket_number": "ZBA-2026-0040",
+                "role_as_mailed": "APPLICANT",
+                "dispatched_on": "2026-07-16",
+                "mail_class": "FIRST-CLASS",
+                "mailing_token_masked": "TOK-••••7B55",
+                "latest_evidence_date": "2026-07-17",
+                "disposition": "UNDISPOSITIONED"
+              }
+            ],
+            "returned_count": 2,
+            "truncated": false,
+            "candidate_limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_NOT_ORDERED",
+              "message": "The window must start after the last scanned window.",
+              "field": "window_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_service_record",
+      "goal": "Identify the same case downstream: resolve an archive pin to the desk's per-revision service record and read its frozen link set, recipients, dispatches, evidence, scan coverage, received confirmations, exclusions and certificate state before acting on it.",
+      "behavior": "Pure read. Check the exact dated archive pin against the frozen service revision. Superseded records remain read-only. Any other value - a MIRROR- handle, a bare REV- revision reference, a docket number, a street address, a blank or a wildcard - is refused with one neutral message that names neither the effective revision nor the right pin. The read flags read_only when status is SUPERSEDED or CERTIFIED so the operator knows every mutating call will be refused and recovery is upstream at the archive. Tokens are returned only in masked form.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin handle carried verbatim from the archive's effective-revision resolution; the desk checks the dated pin against the frozen revision.",
+          "name": "pin_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_record": {
+              "service_record_id": "SR-ZBA-2026-0031-R2",
+              "pin_ref": "PIN-2026-072016772813543974022741",
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "docket_number": "ZBA-2026-0031",
+              "notice_type": "PH-CONTINUANCE",
+              "posted_on": "2026-07-16",
+              "effective_from": "2026-07-16",
+              "hearing_date": "2026-08-11",
+              "superseded_by_revision_ref": null,
+              "subject_parcel_key": "07-xxx-xx",
+              "abutter_parcel_keys": [
+                "07-xxx-xx"
+              ],
+              "related_dockets": [
+                {
+                  "docket_number": "ZBA-2024-0018",
+                  "parcel_key": "07-xxx-xx",
+                  "retired": true
+                }
+              ],
+              "certification_due": "2026-07-23",
+              "status": "OPEN",
+              "certificate_ref": null
+            },
+            "read_only": false,
+            "scanned_windows": [
+              {
+                "window_ref": "SW-SR-ZBA-2026-0031-R2-01",
+                "window_from": "2026-06-01",
+                "window_to": "2026-07-20",
+                "scanned_at": "2026-07-20T14:12:00Z",
+                "candidate_count": 4
+              }
+            ],
+            "recipients": [
+              {
+                "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-01",
+                "role": "APPLICANT",
+                "designation_kind": "OWNER-OF-RECORD",
+                "designation_source": "NOTICE-TEXT",
+                "display_name": "Maren T. Erdahl",
+                "mailing_token_masked": "TOK-••••9F3C",
+                "as_of_date": "2026-07-16",
+                "state": "SELECTED",
+                "revoked_reason": null,
+                "superseded_by_recipient_ref": null
+              }
+            ],
+            "dispatches": [
+              {
+                "dispatch_ref": "DSP-SR-ZBA-2026-0031-R2-01",
+                "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-01",
+                "docket_number": "ZBA-2026-0031",
+                "dispatched_on": "2026-07-16",
+                "mail_class": "CERTIFIED",
+                "mailing_token_masked": "TOK-••••9F3C",
+                "tracking_number": "9407123456789012345678",
+                "evidence": [
+                  {
+                    "evidence_ref": "EVD-DSP-SR-ZBA-2026-0031-R2-01-01",
+                    "evidence_kind": "MAILROOM-ACCEPTANCE",
+                    "evidence_date": "2026-07-16",
+                    "is_late": false
+                  },
+                  {
+                    "evidence_ref": "EVD-DSP-SR-ZBA-2026-0031-R2-01-02",
+                    "evidence_kind": "RETURN-RECEIPT",
+                    "evidence_date": "2026-07-17",
+                    "is_late": false
+                  }
+                ]
+              }
+            ],
+            "designation_confirmations": [
+              {
+                "confirmation_id": "DC-ZBA-2026-0031-07161184",
+                "docket_number": "ZBA-2026-0031",
+                "parcel_key": "07-xxx-xx",
+                "linked_role": "OWNER",
+                "as_of_date": "2026-07-16",
+                "designation_kind": "TRUSTEE-OF-RECORD",
+                "owner_name": "Orchard Bend Trust, trustee of record Wexford Fiduciary Services",
+                "basis": "deed recorded 2026-06-30, effective 2026-07-01",
+                "status": "ISSUED",
+                "mailing_token_masked": "TOK-••••2D31",
+                "supersedes": null
+              }
+            ],
+            "exclusions": [
+              {
+                "exclusion_ref": "EXC-SR-ZBA-2026-0031-R2-01",
+                "candidate_ref": "CND-SW-SR-ZBA-2026-0031-R2-01-01",
+                "reason_codes": [
+                  "SUPERSEDED-REVISION",
+                  "PRIOR-OWNER"
+                ],
+                "note": null,
+                "recorded_by": "Luis Ortega",
+                "recorded_at": "2026-07-20T14:40:00Z",
+                "superseded_by_exclusion_ref": null
+              }
+            ],
+            "certificate": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PIN_NOT_RECOGNIZED",
+              "message": "The desk has no service record for that reference.",
+              "field": "pin_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_service_certificate",
+      "goal": "Read the frozen certificate back for the board packet and independently inspect that service records outside the certified docket were not touched.",
+      "behavior": "Pure read; nothing is issued, refreshed or expired by it. pin_ref must open a record that has been certified, otherwise the call is refused because nothing is fabricated. Returns the frozen certificate: pinned revision and docket, notice type, hearing date, certification_due, outcome, issue instant and issuing clerk, every selected recipient with role, designation kind and source, masked token and each dated evidence item with its is_late flag, every effective exclusion with reason codes, note and recording clerk, any revoked recipients, all stored scan windows and the selection counts. A read-time verification block summarizes the desk's other service records outside the certified docket with their status, recipient count, dispatch count and exclusion count, so the operator can confirm those records are unchanged. Tokens stay masked and no address is ever returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of a certified record; the certificate reference is read from the record itself.",
+          "name": "pin_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate": {
+              "certificate_ref": "CERT-ZBA-2026-0031-R2-01",
+              "pin_ref": "PIN-2026-072016772813543974022741",
+              "revision_ref": "REV-ZBA-2026-0031-2",
+              "docket_number": "ZBA-2026-0031",
+              "notice_type": "PH-CONTINUANCE",
+              "hearing_date": "2026-08-11",
+              "outcome": "HEARING-SERVED",
+              "certification_due": "2026-07-23",
+              "issued_at": "2026-07-20T15:05:00Z",
+              "issued_by": "Luis Ortega",
+              "late_evidence": false,
+              "selected_recipients": [
+                {
+                  "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-02",
+                  "role": "OWNER",
+                  "designation_kind": "TRUSTEE-OF-RECORD",
+                  "designation_source": "DC-ZBA-2026-0031-07161184",
+                  "display_name": "Orchard Bend Trust, trustee of record Wexford Fiduciary Services",
+                  "mailing_token_masked": "TOK-••••2D31",
+                  "evidence": [
+                    {
+                      "evidence_kind": "MAILROOM-ACCEPTANCE",
+                      "evidence_date": "2026-07-20",
+                      "is_late": false
+                    }
+                  ]
+                }
+              ],
+              "exclusions": [
+                {
+                  "exclusion_ref": "EXC-SR-ZBA-2026-0031-R2-03",
+                  "candidate_ref": "CND-SW-SR-ZBA-2026-0031-R2-01-02",
+                  "docket_number": "ZBA-2026-0031",
+                  "reason_codes": [
+                    "DESIGNATION-SUPERSEDED"
+                  ],
+                  "note": null,
+                  "recorded_by": "Luis Ortega",
+                  "recorded_at": "2026-07-20T14:46:00Z"
+                }
+              ],
+              "revoked_recipients": [],
+              "scanned_windows": [
+                {
+                  "window_ref": "SW-SR-ZBA-2026-0031-R2-01",
+                  "window_from": "2026-06-01",
+                  "window_to": "2026-07-20",
+                  "scanned_at": "2026-07-20T14:12:00Z",
+                  "candidate_count": 4
+                }
+              ],
+              "selection_summary": {
+                "selected_count": 3,
+                "excluded_count": 3,
+                "revoked_count": 0
+              }
+            },
+            "verification": {
+              "other_records": [
+                {
+                  "service_record_id": "SR-ZBA-2026-0040-R1",
+                  "docket_number": "ZBA-2026-0040",
+                  "status": "OPEN",
+                  "recipient_count": 1,
+                  "dispatch_count": 1,
+                  "exclusions_recorded": 0
+                },
+                {
+                  "service_record_id": "SR-ZBA-2026-0031-R1",
+                  "docket_number": "ZBA-2026-0031",
+                  "status": "SUPERSEDED",
+                  "recipient_count": 2,
+                  "dispatch_count": 2,
+                  "exclusions_recorded": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CERTIFICATE_NOT_ISSUED",
+              "message": "No service certificate has been issued for this record.",
+              "field": "pin_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_designation_confirmation",
+      "goal": "Accept an already obtained designation confirmation from the assessor's restricted register, validate it against this record's docket and frozen parcel link set, and store the local copy that is the only route to an OWNER or ABUTTER recipient.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record. docket_number must equal the record's docket. parcel_key must appear in the record's link set - the subject key derives linked_role OWNER, an abutter key derives ABUTTER; a key appearing only under related_dockets (the retired 2024 parcel) or nowhere is refused with the same neutral message and no pointer to the right key. as_of_date is a business date not after the current local date. designation_kind is OWNER-OF-RECORD, TRUSTEE-OF-RECORD or ACP; owner_name is required, must be null when the kind is ACP (an exempt designation carries no name) and non-null otherwise. mailing_token must match MT- or ACP- plus two four-digit groups or legacy TOK-XXXX-XXXX; the stored and returned form is masked to the last four characters, so the full token is never returned. status is ISSUED or SUPERSEDED. When supersedes is supplied it must name a confirmation already received on this record and that confirmation is marked SUPERSEDED. Re-receiving the same confirmation_id refreshes its owner, basis, token and status from the payload; the desk is a receiver and never invents a status. Effect: one ReceivedDesignationConfirmation is stored or refreshed; recipients, dispatches and exclusions are untouched, though a recipient whose source has just become SUPERSEDED is flagged on readback and blocks issue until replaced.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record the confirmation is bound to.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Register-issued confirmation identity, carried verbatim.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Docket the register bound the confirmation to; must match.",
+          "name": "docket_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Key taken verbatim from the link set this record returned.",
+          "name": "parcel_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date the register determined ownership as of, YYYY-MM-DD; not after today's business date.",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OWNER-OF-RECORD, TRUSTEE-OF-RECORD or ACP.",
+          "enum": [
+            "OWNER-OF-RECORD",
+            "TRUSTEE-OF-RECORD",
+            "ACP"
+          ],
+          "name": "designation_kind",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name served; must be null for an ACP designation.",
+          "nullable": true,
+          "name": "owner_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Register's basis text, such as recorded and effective deed dates.",
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED while the register holds it current, SUPERSEDED once replaced.",
+          "enum": [
+            "ISSUED",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Token the register issued, MT- or ACP- plus two four-digit groups, or legacy TOK-XXXX-XXXX; stored and returned masked to its last four characters.",
+          "name": "mailing_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "confirmation_id this confirmation replaces; omit when none.",
+          "nullable": true,
+          "name": "supersedes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "designation_confirmation": {
+              "confirmation_id": "DC-ZBA-2026-0031-07201176",
+              "service_record_id": "SR-ZBA-2026-0031-R2",
+              "docket_number": "ZBA-2026-0031",
+              "parcel_key": "07-xxx-xx",
+              "linked_role": "ABUTTER",
+              "as_of_date": "2026-07-16",
+              "designation_kind": "ACP",
+              "owner_name": null,
+              "basis": "ACP enrollment effective 2026-07-06",
+              "status": "ISSUED",
+              "mailing_token_masked": "TOK-••••C2E8",
+              "supersedes": null
+            },
+            "superseded_confirmation": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PARCEL_NOT_LINKED",
+              "message": "The confirmation does not correspond to a parcel linked to this notice revision.",
+              "field": "parcel_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dispatch",
+      "goal": "Record a corrective mailing to a selected recipient together with its mailroom acceptance, creating the dated evidence that makes that recipient served.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record; recipient_ref names a SELECTED recipient of that record (REVOKED and REPLACED recipients are refused, as is a recipient that already has a dispatch with evidence - no duplicate mailings). dispatched_on is a business date not before the record's posted_on and not after the current local date; accepted_on is a business date not before dispatched_on and not after the current local date, so future and post-dated acceptances refuse. mail_class is FIRST-CLASS or CERTIFIED; CERTIFIED requires a tracking_number of 20-22 digits and FIRST-CLASS accepts none. Effect: a Dispatch is created with docket_number equal to the record's docket, mailing_token_masked equal to the recipient's masked token, and dispatched_on, plus a MAILROOM-ACCEPTANCE ReceiptEvidence dated accepted_on whose is_late is computed against the record's certification_due. Other recipients, exclusions and stored scan windows are unchanged, and no address is ever stored or returned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record the mailing is recorded on.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Handle of a SELECTED recipient of that record.",
+          "name": "recipient_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date the piece entered the mail, YYYY-MM-DD.",
+          "name": "dispatched_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FIRST-CLASS or CERTIFIED.",
+          "enum": [
+            "FIRST-CLASS",
+            "CERTIFIED"
+          ],
+          "name": "mail_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date the mailroom accepted the piece, YYYY-MM-DD; not before dispatched_on and not after today's business date.",
+          "name": "accepted_on",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "USPS article number of 20 to 22 digits, required for CERTIFIED and omitted for FIRST-CLASS.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch": {
+              "dispatch_ref": "DSP-SR-ZBA-2026-0031-R2-02",
+              "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-02",
+              "docket_number": "ZBA-2026-0031",
+              "dispatched_on": "2026-07-20",
+              "mail_class": "FIRST-CLASS",
+              "mailing_token_masked": "TOK-••••2D31",
+              "tracking_number": null
+            },
+            "evidence": {
+              "evidence_ref": "EVD-DSP-SR-ZBA-2026-0031-R2-02-01",
+              "evidence_kind": "MAILROOM-ACCEPTANCE",
+              "evidence_date": "2026-07-20",
+              "is_late": false
+            },
+            "recipients_without_evidence": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECIPIENT_ALREADY_MAILED",
+              "message": "A mailing with evidence is already recorded for this recipient.",
+              "field": "recipient_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_exclusion",
+      "goal": "Record why a scanned candidate is not part of the served set, on this record only, so the final selection and its exclusions can be inspected together on the certificate.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record; candidate_ref must come from a scan window stored on this record (a handle from another record's scan or an unknown handle is refused). Refused when the candidate is the live dispatch of a SELECTED recipient, because that piece is in the served set by selection rather than by disposition. reason_codes holds one or two distinct codes from SUPERSEDED-REVISION, PRIOR-OWNER, OTHER-DOCKET, DESIGNATION-SUPERSEDED, primary reason first; note is optional, at most 500 characters, and must not contain a street address or mailing token. Effect: an ExclusionDisposition is written with recorded_by Luis Ortega and recorded_at equal to current_time; if an effective exclusion already names this candidate it becomes superseded (superseded_by_exclusion_ref set) and the new one is effective, both retained. Only the calling record changes: excluding a piece that served another docket leaves that docket's service record unchanged, and excluding a piece from a superseded revision leaves that revision's recipient and dispatch untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record the disposition is written on.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "candidate_ref returned by list_candidate_receipts for this record.",
+          "name": "candidate_ref",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or two distinct codes, primary first, from SUPERSEDED-REVISION, PRIOR-OWNER, OTHER-DOCKET, DESIGNATION-SUPERSEDED.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "SUPERSEDED-REVISION",
+              "PRIOR-OWNER",
+              "OTHER-DOCKET",
+              "DESIGNATION-SUPERSEDED"
+            ]
+          },
+          "name": "reason_codes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional explanation of at most 500 characters, printed on the certificate; omit it when nothing needs saying.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exclusion": {
+              "exclusion_ref": "EXC-SR-ZBA-2026-0031-R2-02",
+              "candidate_ref": "CND-SW-SR-ZBA-2026-0031-R2-01-03",
+              "reason_codes": [
+                "OTHER-DOCKET"
+              ],
+              "note": "same street, same mailing day, different case",
+              "recorded_by": "Luis Ortega",
+              "recorded_at": "2026-07-20T14:44:00Z",
+              "superseded_by_exclusion_ref": null
+            },
+            "superseded_exclusion_ref": null,
+            "candidate_disposition": "EXCLUDED",
+            "undispositioned_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CANDIDATE_IS_SELECTED",
+              "message": "That candidate is the recorded mailing of a selected recipient.",
+              "field": "candidate_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_recipient",
+      "goal": "Withdraw a recipient the operator added by mistake, or an unsent draft recipient, without deleting history, so a wrong add is corrected before any mailing goes out.",
+      "behavior": "Preconditions: pin_ref opens an OPEN record; recipient_ref names a SELECTED recipient of that record (an unknown or already-ended recipient is refused neutrally). Refused when any dispatch has been recorded for the recipient - a mailed recipient can only be superseded by a replacement recipient, never withdrawn - and refused once the record is CERTIFIED or SUPERSEDED. The call needs no prior confirmed value and does not require an attempted mailing first. Effect: state becomes REVOKED with revoked_reason stored; the recipient stays in the record readback and in the certificate's revoked_recipients list and no longer requires evidence. Nothing else changes, and the same confirmation_id may afterwards be added again, producing a fresh recipient_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pin of the open record holding the recipient.",
+          "name": "pin_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recipient handle from add_recipient_from_confirmation or open_service_record.",
+          "name": "recipient_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason, at most 500 characters, retained and printed on readbacks; it must not contain a street address or a mailing token.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipient": {
+              "recipient_ref": "RCP-SR-ZBA-2026-0031-R2-03",
+              "role": "ABUTTER",
+              "designation_source": "DC-ZBA-2026-0031-07201176",
+              "state": "REVOKED",
+              "revoked_reason": "confirmation attached to the wrong record"
+            },
+            "selected_count": 2,
+            "revoked_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECIPIENT_ALREADY_MAILED",
+              "message": "This recipient already has a recorded mailing and cannot be withdrawn.",
+              "field": "recipient_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

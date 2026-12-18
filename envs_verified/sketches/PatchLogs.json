@@ -1,0 +1,453 @@
+{
+  "name": "PatchLogs",
+  "description": "Append-only, tamper-evident execution-log archive for Halcyon Systems' CodePatchBench Python patch bench. The audit engineer ingests revision-bound run-log exports, reads bounded log pages and verifies the SHA-256 chain that the release manager cites as merge evidence.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "RunLogExport",
+      "role": "Immutable record of one run-log export the audit engineer ingests; it is the store's only writable record and the revision-bound evidence that PatchMerge resolves through a log_ref.",
+      "visibility": "direct",
+      "lifecycle": "Created only by ingest_log_export after every validation gate passes, in global ingest order (chain_index). Read back by get_log_export and list_log_exports, its lines through read_log_lines, its hashes recomputed by verify_log_chain. Never updated, deleted, dispositioned or re-pointed to another revision digest; corrections are new exports under a new export_id. The store opens empty at 2026-07-20T14:00:00Z, so exp-2041-001..003 exist only after their ingests.",
+      "fields": [
+        {
+          "name": "export_id",
+          "type": "string",
+          "description": "Producer identifier, unique forever in the store, form exp-<suffix> (e.g. exp-2041-003); its first occurrence allocates the log_ref and later occurrences are either idempotent replays or duplicate_conflict."
+        },
+        {
+          "name": "log_ref",
+          "type": "string",
+          "description": "Store-assigned stable reference derived once at first ingest by replacing the export_id's exp- prefix with log- (exp-2041-003 -> log-2041-003); the join key PatchMerge cites as evidence."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The PatchRepo run that produced the log (e.g. run-2041-003); stored as delivered, immutable."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "40 lowercase hex revision digest the log is bound to (3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034 for runs 001/002, b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14 for run 003); fixed at first ingest, never re-pointed."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Number of stored log lines, derived as len(lines) from the lines actually delivered, never from the producer's declared count; 42 for exp-2041-003."
+        },
+        {
+          "name": "export_sha256",
+          "type": "string",
+          "description": "Opaque 64 lowercase hex producer-declared integrity value; validated for shape only, used for duplicate comparison and as chain input, never recomputed over the lines."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "64 lowercase hex store-side SHA-256 over the canonical rendering \"{seq}\\t{level}\\t{text}\\n\" per line in seq order (UTF-8, LF); the byte-level tamper detector recomputed by verify_log_chain and returned with every line page."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC ingest timestamp ending in Z, taken from the member clock at append time (default 2026-07-20T14:00:00Z), monotonic non-decreasing along the chain, never caller-supplied."
+        },
+        {
+          "name": "chain_index",
+          "type": "integer",
+          "description": "1-based position of this export's hash-chain entry in global ingest order (ingest order, not run order)."
+        },
+        {
+          "name": "prev_entry_hash",
+          "type": "string",
+          "description": "64 lowercase hex hash of the previous chain entry, or 64 zeros for the first entry."
+        },
+        {
+          "name": "entry_hash",
+          "type": "string",
+          "description": "64 lowercase hex SHA-256 over prev_entry_hash|log_ref|run_id|revision_digest|export_sha256|line_count (UTF-8, decimal count); proves the metadata link and is the chain head when this export is last."
+        }
+      ]
+    },
+    {
+      "name": "LogLine",
+      "role": "One physical log line belonging to an export, served only in bounded pages so bulk log text never appears in tool descriptions or metadata returns.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its export once the ordering and vocabulary gates pass; readable only through read_log_lines as items[{seq, level, text}] in seq order; never edited, reordered or removed. Once an export is ingested its lines define content_sha256 permanently.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "1-based line sequence inside the export; ingest requires exactly 1..n ascending with no gaps or repeats, and it is the page-offset unit used by read_log_lines."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "Closed enum info|error only (no numeric severities or synonyms); any other value refuses the whole export."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "One physical line, 1-500 characters, containing no \\n or \\r; the audit engineer reads it but the store never interprets it as a pass/fail verdict."
+        }
+      ]
+    },
+    {
+      "name": "HashChain",
+      "role": "Internal single SHA-256 predecessor chain over global ingest order that makes deleted, inserted or rewritten entries detectable in an independent read-only check.",
+      "visibility": "internal",
+      "lifecycle": "Exactly one entry is appended atomically per accepted export; verify_log_chain recomputes every entry_hash and content_sha256 from genesis without writing. No public tool can alter or remove an entry, so the status broken with first_broken_chain_index is a real implemented branch that is not reachable through the public surface.",
+      "fields": [
+        {
+          "name": "genesis_prev_hash",
+          "type": "string",
+          "description": "Fixed 64-zero hex predecessor used by chain_index 1 (simulator choice)."
+        },
+        {
+          "name": "head_hash",
+          "type": "string",
+          "description": "entry_hash of the highest chain_index, or the genesis value when empty; returned by verify_log_chain and by the chain block of ingest and metadata readback."
+        },
+        {
+          "name": "entry_count",
+          "type": "integer",
+          "description": "Number of chained entries so far; verification reports it as entries_checked and entries_rehashed."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "Internal ordered list of {chain_index, log_ref, prev_entry_hash, entry_hash, content_sha256} links; recomputed rather than trusted by verify_log_chain."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_log_export",
+      "goal": "Reads one export's immutable metadata by log_ref so the audit engineer and the release manager can bind a log to a revision digest and check that entry's chain state without pulling log text.",
+      "behavior": "Looks up by exact log_ref. Returns identity, revision digest, counts, hashes, chain position, received_at and the recalculated chain status of the prefix through that entry (intact means the prefix rehashes from genesis to that entry_hash). An unknown log_ref is refused with unknown_log_ref and nothing changes. Line text is never returned here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable store reference such as ``log-2041-003``, returned by ingest_log_export or listed by list_log_exports.",
+          "name": "log_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_ref": "log-2041-003",
+            "export_id": "exp-2041-003",
+            "run_id": "run-2041-003",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "line_count": 42,
+            "export_sha256": "<64-hex>",
+            "content_sha256": "<64-hex>",
+            "received_at": "2026-07-20T15:05:00Z",
+            "chain_index": 3,
+            "prev_entry_hash": "<64-hex>",
+            "entry_hash": "<64-hex>",
+            "chain": {
+              "status": "intact",
+              "entries_checked": 3,
+              "chain_head": "<64-hex>"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_log_ref",
+              "message": "no stored export for log_ref log-2041-009",
+              "field": "log_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ingest_log_export",
+      "goal": "The audit engineer's only write path: turns one PatchRepo run-log export into immutable, revision-bound evidence and returns the stable log_ref that PatchMerge cites; get_log_export, read_log_lines and verify_log_chain confirm the result independently of this response.",
+      "behavior": "Validates in this order and writes nothing if any gate fails: (1) export_id matches ^exp-[A-Za-z0-9._-]+$ (else invalid_export_id), run_id non-empty (invalid_run_id), revision_digest 40 lowercase hex (invalid_digest), export_sha256 64 lowercase hex (invalid_sha256); (2) lines non-empty (empty_export) and at most 1000 items (export_too_large), every text 1-500 chars with no newline or carriage return (invalid_line_text); (3) line_count equals len(lines) (line_count_mismatch) - the declared count is never trusted; (4) seq values exactly 1..n ascending with no gaps or repeats (sequence_invalid); (5) level in {info, error} (invalid_level); (6) duplicate handling: if export_id already exists, an identical payload (same export_sha256, same recomputed content_sha256, same run_id and revision_digest) is an idempotent replay returning the stored record with appended=false and no new chain entry, while any differing sha, line content, run_id or revision_digest is refused as duplicate_conflict with nothing written. On success it derives log_ref by replacing the exp- prefix with log-, fixes log_ref -> revision_digest forever, derives line_count = len(lines), computes content_sha256 = sha256 of \"{seq}\\t{level}\\t{text}\\n\" per line in seq order (UTF-8, LF only; simulator choice), takes received_at from the member clock as ISO-8601 UTC with Z (never caller-supplied), appends chain entry chain_index = entry_count+1 with entry_hash = sha256 of prev_entry_hash|log_ref|run_id|revision_digest|export_sha256|decimal(line_count) in UTF-8 where the first entry's predecessor is 64 zeros, and returns the stored metadata plus the post-append chain status. The chain status is an integrity statement about stored bytes only and never states that a run passed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer identifier such as ``exp-2041-003``; must start with ``exp-`` and is unique forever because it allocates the log reference.",
+          "name": "export_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PatchRepo run that produced the log, e.g. ``run-2041-003``.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40 lowercase hex digest of the revision the log belongs to, e.g. ``b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14``; fixed forever.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Delivered log lines in run order; each item is {seq int 1..n, level \"info\"|\"error\", text 1-500 chars, single line}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Producer-declared line count; must equal ``len(lines)``, and the stored count is derived from the delivered lines.",
+          "name": "line_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "64 lowercase hex producer hash, shape-checked only and used as duplicate and chain input.",
+          "name": "export_sha256",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "log_ref": "log-2041-003",
+            "export_id": "exp-2041-003",
+            "run_id": "run-2041-003",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "line_count": 42,
+            "export_sha256": "<64-hex producer value>",
+            "content_sha256": "<64-hex recomputed from stored lines>",
+            "received_at": "2026-07-20T15:05:00Z",
+            "chain_index": 3,
+            "prev_entry_hash": "<64-hex>",
+            "entry_hash": "<64-hex>",
+            "appended": true,
+            "chain": {
+              "status": "intact",
+              "entries_checked": 3,
+              "chain_head": "<64-hex>"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_conflict",
+              "message": "exp-2041-003 is already stored with different content; ingest a new export_id",
+              "field": "export_sha256"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_log_exports",
+      "goal": "Discovery and independent readback of which exports the store holds, optionally for one revision digest, so the audit engineer can prove that a digest has no log instead of guessing a log_ref.",
+      "behavior": "Returns export metadata rows (no line text) in ascending chain_index. revision_digest is an optional exact 40-lowercase-hex filter: a malformed value is refused as invalid_digest, while a well-formed digest with no exports (for example the base 8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21, which has no run log) returns items=[], total=0, next_offset=null, truncated=false. offset default 0, limit default 50 with 1..50 enforced (invalid_argument on field limit when out of range). total counts all matching exports; truncated = (offset + len(items)) < total and next_offset = offset + len(items) when truncated else null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact 40 lowercase hex digest filter, e.g. ``b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14``; omit to list every export.",
+          "nullable": true,
+          "name": "revision_digest",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index of the first matching row to return; default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-50, default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "offset": 0,
+            "limit": 50,
+            "total": 1,
+            "items": [
+              {
+                "export_id": "exp-2041-003",
+                "log_ref": "log-2041-003",
+                "run_id": "run-2041-003",
+                "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                "line_count": 42,
+                "chain_index": 3,
+                "content_sha256": "<64-hex>",
+                "received_at": "2026-07-20T15:05:00Z"
+              }
+            ],
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "empty_page",
+          "return": {
+            "revision_digest": "8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21",
+            "offset": 0,
+            "limit": 50,
+            "total": 0,
+            "items": [],
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_digest",
+              "message": "revision_digest must be 40 lowercase hex characters",
+              "field": "revision_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_log_lines",
+      "goal": "Serves bounded pages of one export's stored lines so a 42-line log is read as small pages whose revision_digest and content_sha256 bind them to the evidence independently of the ingest that stored them.",
+      "behavior": "Preconditions: log_ref exists (else unknown_log_ref), offset is an integer >= 0 (default 0, negative refused as invalid_argument on field offset), limit is an integer 1..50 (default 50, outside the range refused as invalid_argument on field limit rather than silently clamped). Returns at most limit items ordered by seq starting at offset, plus total_lines, next_offset = offset + len(items) when truncated else null, truncated = (offset + len(items)) < total_lines, and the owning log_ref, revision_digest and content_sha256. An offset at or past the last line returns items=[] with next_offset null and truncated false, not an error. A 3-line page of log-2041-003 yields next_offset=3 and truncated=true.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable store reference such as ``log-2041-003``.",
+          "name": "log_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based line index to start at; default 0; an offset at or past the end returns an empty page rather than an error.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum lines to return, 1-50, default 50; values outside that bound are refused instead of silently clamped.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_ref": "log-2041-003",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "content_sha256": "<64-hex>",
+            "total_lines": 42,
+            "offset": 0,
+            "limit": 3,
+            "items": [
+              {
+                "seq": 1,
+                "level": "info",
+                "text": "pytest run-2041-003 revision b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14"
+              },
+              {
+                "seq": 2,
+                "level": "info",
+                "text": "collected 6 items"
+              },
+              {
+                "seq": 3,
+                "level": "info",
+                "text": "tests/test_discounts.py::test_flat_discount PASSED"
+              }
+            ],
+            "next_offset": 3,
+            "truncated": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "limit must be between 1 and 50",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_log_chain",
+      "goal": "Read-only independent coverage check of the store's tamper evidence that the release manager can cite after an apparent success, because it recomputes stored hashes from genesis instead of repeating an ingest response.",
+      "behavior": "With no log_ref it rehashes every stored entry in chain_index order from the 64-zero genesis, recomputing entry_hash from the stored metadata and content_sha256 from the stored lines and comparing both. With a log_ref it verifies only the prefix through that entry (entries_checked = that entry's chain_index, chain_head = that entry's entry_hash). Returns status intact|broken, entries_checked, chain_head, first_broken_chain_index (null when intact) and entries_rehashed. An empty store returns intact with entries_checked 0 and chain_head of 64 zeros. An unknown log_ref is refused with unknown_log_ref. Writes nothing, and never reads or interprets line text as a pass/fail verdict.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reference such as ``log-2041-003`` to verify only the prefix through that entry; omit to verify the whole store.",
+          "nullable": true,
+          "name": "log_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "intact",
+            "entries_checked": 3,
+            "chain_head": "<64-hex>",
+            "first_broken_chain_index": null,
+            "entries_rehashed": 3
+          }
+        },
+        {
+          "label": "empty_store",
+          "return": {
+            "status": "intact",
+            "entries_checked": 0,
+            "chain_head": "0000000000000000000000000000000000000000000000000000000000000000",
+            "first_broken_chain_index": null,
+            "entries_rehashed": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_log_ref",
+              "message": "no stored export for log_ref log-2041-009",
+              "field": "log_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1011 @@
+{
+  "env_name": "FamilyNotes",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PersonalConciergeMem-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "fbbd32612951aec22072fe5a2cd9e3035696c58266ef1eb74fc2d385ccb2eeb0",
+  "finished_at": "2026-12-17T19:55:41Z",
+  "operation_id": "3f2bc69ef87b482ba58ed3dcb37fbf53",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/FamilyNotes.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "fbbd32612951aec22072fe5a2cd9e3035696c58266ef1eb74fc2d385ccb2eeb0",
+        "sketch_sha256": "4436fc4b2ccd74bd31bd52c6ee9eb92fd23c85f854c6d91150149abf429ddc55",
+        "default_state_sha256": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six focused tools (read_active_book, list_revisions, read_revision, measure_candidate, append_text, replace_text) over one ho[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools succeeded live: read_active_book/list_revisions/read_revision/measure_candidate repeatedly; replace_text create[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "No dead ends: at 2,800/0 appends are impossible but correction stays open — an identical-text replace at the cap was accepted[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Capacity is the Unicode code-point count of the stored text exactly as submitted (no normalization, trimming or truncation): every accepted revision's code_point_count equals the code-point count of its text, the active revision's count equals the book's used_code_points with remaining_code_points = 2800 - used, and that reading is returned by read_active_book, list_revisions, read_revision, measure_candidate and every accepted write, and inside the error body of every capacity refusal.",
+    "A candidate of exactly 2,800 code points is accepted with 0 remaining, while 2,801 is refused whole, creating no revision and leaving the active text and count bit-identical, which a following read_active_book or read_revision of the surviving revision proves; recovery from overflow is always a measure-and-shrink replacement, never a repair write.",
+    "Every append_text and replace_text must name the base revision it was composed against; if the book has advanced, the write is refused as REVISION_CONFLICT with nothing written, so a blind retry can never duplicate an append and a stale 2,742-based replacement can never discard a newer accepted revision.",
+    "Accepted revisions are immutable and additive: a REPLACE removes displaced prose (revoked preferences, superseded travelogues, expired one-trip exceptions) from active retrieval while read_revision still returns the old revision with its original text, count, created_at and parent, rollback is a REPLACE of older text that produces a new revision number, and history is never edited, renumbered or deleted.",
+    "member_labels and basis_event_refs are caller-supplied provenance only; FamilyNotes never resolves names, birth dates or ACTIVE/SUPERSEDED/EXPIRED statuses, so correcting a misattributed member key or wrong wording is done by a REPLACE (identical text is legal and still creates a new revision) that leaves the mislabelled revision readable, and any consumer pinning the old active_revision_ref must re-check against the new one.",
+    "Revisions 1-7 are seed history with revision 7 active at 2,742 used / 58 remaining and created 2026-03-02T09:40:00-05:00, before both 2026 amendments and containing neither; revision 8 never exists until the editor's accepted REPLACE, and every accepted write stamps created_at from current_time in the America/Detroit offset later than its parent's."
+  ],
+  "draft_sketch": {
+    "name": "FamilyNotes",
+    "description": "Bounded household preference book for the preference-book editor at Marigold & Vine Personal Concierge: the Ellison family's active text under a hard 2,800 Unicode code-point cap, with atomic append and whole-text replacement, capacity reported on every read and write, and every accepted revision kept as immutable history distinct from current truth.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "PreferenceBook",
+        "role": "The single household preference book and its live capacity state: the only record that says what the Ellison household's preferences say right now and how much of the hard 2,800 code-point budget is left.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once with revision 7 active at the opening instant and thereafter changed only by append_text and replace_text, which insert an immutable BookRevision and move active_revision_number/used/remaining to it; read by read_active_book, list_revisions, read_revision and measure_candidate. Opening fixture: revision 7's text measures exactly 2,742 code points (used 2,742, remaining 58) and must contain (a) valid unchanged ROOM, DIET, SCHEDULE, ACTIVITY and TRANSFER paragraphs, (b) the 2023-06-14 Kathleen restriction sentence 'first-floor sleeping room and no stairs after 20:00' verbatim and contiguous, (c) the superseded 2025 fireworks-night travelogue paragraph mentioning the one-trip 22:30 curfew exception, and (d) the revoked Sandpiper Cottage paragraph; it carries created_at 2026-03-02T09:40:00-05:00 and contains neither 2026 amendment (whole-stay extension, Rob Jr. own bed). One neutral 'baseline notes' paragraph (bin day, key safe, nearest urgent care) is the only tunable wording an implementer may shorten or lengthen to hit exact fixture totals; the restriction sentence, the two stale paragraphs, the 2026 amendment sentences and the fixed facts are verbatim. Revisions 1-6 form the prior chain at 1,180 / 1,486 / 1,902 / 2,236 / 2,596 / 2,676 code points (SEED, APPEND, APPEND, REPLACE, APPEND, APPEND). Revision 8 is never seeded: it exists only after the editor's accepted replacement, whose text must measure exactly 2,800, keep the 2023 restriction verbatim, contain both 2026 amendments, and drop the Sandpiper and 2025 travelogue paragraphs.",
+        "fields": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Business join key of the household, fixed 'ELL-HH-014'; the only input needed to address the book from a fresh session, and the value every other member quotes."
+          },
+          {
+            "name": "household_name",
+            "type": "string",
+            "description": "Display name 'Ellison family'; never used for lookup."
+          },
+          {
+            "name": "cap_code_points",
+            "type": "integer",
+            "description": "Global constant 2800 Unicode code points, applied identically to every append and replacement; not configurable per write."
+          },
+          {
+            "name": "active_revision_number",
+            "type": "integer",
+            "description": "Number of the revision whose text is current truth: 7 at opening, incremented by one on every accepted append_text or replace_text."
+          },
+          {
+            "name": "active_revision_ref",
+            "type": "string",
+            "description": "Business reference of the active revision, format 'ELL-HH-014-REV-0007' (zero-padded revision number); pinned by the itinerary coordinator on a verdict and re-checked after any later replacement."
+          },
+          {
+            "name": "used_code_points",
+            "type": "integer",
+            "description": "Code-point count of the active revision's text; equal to the active revision's code_point_count and reported on every read and every write outcome, including refusals."
+          },
+          {
+            "name": "remaining_code_points",
+            "type": "integer",
+            "description": "cap_code_points minus used_code_points; 58 at opening, 0 after an exactly fitting replacement."
+          },
+          {
+            "name": "revision_count",
+            "type": "integer",
+            "description": "How many revisions exist, 7 at opening; grows by one per accepted write and never shrinks."
+          }
+        ]
+      },
+      {
+        "name": "BookRevision",
+        "role": "The immutable revision chain that keeps history distinct from current truth: every accepted state of the book's text, addressable by number, so removed or revoked prose stays auditable while active retrieval shows only the latest text.",
+        "visibility": "direct",
+        "lifecycle": "Created by the seed fixture (revisions 1-7, revision 7 active) and by accepted append_text and replace_text; never edited, relabelled, renumbered, rolled back or deleted. Read as metadata by list_revisions, as full text by read_revision, and as the active text by read_active_book. A rollback is a replace_text with older text, which produces a new revision number rather than restoring an old one.",
+        "fields": [
+          {
+            "name": "revision_ref",
+            "type": "string",
+            "description": "'ELL-HH-014-REV-000n' derived from the revision number; quoted downstream when an itinerary verdict pins a book revision."
+          },
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "Monotonic identity within the book, 1-7 seeded and 8 or later only after accepted writes; the argument read_revision, append_text and replace_text take."
+          },
+          {
+            "name": "parent_revision_number",
+            "type": "integer",
+            "description": "Revision this one displaced (null only for revision 1); makes the chain and replacement order verifiable."
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "description": "How the revision came to exist: SEED (pre-opening), APPEND or REPLACE; closed set, set by the tool that created it."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "The exact code-point sequence accepted, stored and returned verbatim: no trimming, no whitespace collapsing, no Unicode normalization, no truncation."
+          },
+          {
+            "name": "code_point_count",
+            "type": "integer",
+            "description": "Unicode code-point count of text, equal to the book's used_code_points while this revision is active; the number the 2,800 cap is checked against."
+          },
+          {
+            "name": "delta_vs_parent",
+            "type": "integer",
+            "description": "Signed difference between this code_point_count and the parent's, so 2,742 to 2,800 is visible as +58 without recounting."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "ISO-8601 timestamp with the desk's America/Detroit offset (e.g. '2026-07-20T10:12:00-04:00'), taken from current_time on acceptance and always later than the parent's; seeded revisions carry their historical offsets (e.g. '-05:00' in March)."
+          },
+          {
+            "name": "recorded_by",
+            "type": "string",
+            "description": "Desk actor label 'preference-book editor'; set by the system, never a caller parameter."
+          },
+          {
+            "name": "change_note",
+            "type": "string",
+            "description": "Optional caller-supplied note on what gave way in this revision ('dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim'); null when none was supplied, and readable in list_revisions and read_revision."
+          },
+          {
+            "name": "member_labels",
+            "type": "array",
+            "description": "Optional caller-supplied FamilyProfiles member keys (e.g. ['ELL-HH-014-M02']) naming which people this revision's text mentions; provenance only, never resolved, validated or corrected here."
+          },
+          {
+            "name": "basis_event_refs",
+            "type": "array",
+            "description": "Optional caller-supplied FamilyHistory event references the editor consulted before writing; stored as provenance only, with no status or expiry known to this member."
+          },
+          {
+            "name": "is_active",
+            "type": "boolean",
+            "description": "Derived flag returned by reads: true only for the revision equal to the book's active_revision_number, false for every historical revision."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_active_book",
+        "goal": "Gives the editor, or a later session with no prior dialogue, the household's current preference text and its exact capacity position, addressed by household_reference alone; this is the current truth the itinerary coordinator pins and the write tools' base revision comes from.",
+        "behavior": "Precondition: household_reference names an existing book (only 'ELL-HH-014' exists). Returns the active revision's text verbatim with active_revision_number, active_revision_ref, operation, created_at, change_note and the capacity reading (cap_code_points, used_code_points, remaining_code_points, revision_count). It never returns superseded, revoked or expired prose that a later replacement removed; that text is only reachable through read_revision. Unknown household is refused with HOUSEHOLD_NOT_FOUND on household_reference and creates no book. Read-only: repeated calls return identical text and identical counts.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014' for the Ellison family; the same value FamilyProfiles and FamilyHistory quote.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "household_name": "Ellison family",
+              "cap_code_points": 2800,
+              "active_revision_number": 8,
+              "active_revision_ref": "ELL-HH-014-REV-0008",
+              "active_operation": "REPLACE",
+              "active_created_at": "2026-07-20T10:12:00-04:00",
+              "active_change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "revision_count": 8,
+              "text": "<the exact stored code-point sequence, 2800 code points here, returned verbatim>"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "HOUSEHOLD_NOT_FOUND",
+                "message": "No preference book exists for household reference ELL-HH-999.",
+                "field": "household_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_revisions",
+        "goal": "Lets an operator prove the revision chain independently: that revision 7 still exists at 2,742 code points with its original timestamp while revision 8 is the active one, without paying for full text; used before and after writes and in later readback sessions.",
+        "behavior": "Precondition: household exists. Returns revision metadata newest first and never full text: revision_ref, revision_number, parent_revision_number, operation (SEED, APPEND or REPLACE), code_point_count, delta_vs_parent, created_at, recorded_by, change_note, member_labels, is_active; plus total_revisions, has_more and the current capacity reading. limit defaults to 20 and accepts 1-50; before_revision_number returns only revisions numbered below that value, so revision 7 and revision 8 can each be listed around the cut. Read-only; unknown household is refused with HOUSEHOLD_NOT_FOUND and nothing changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014'.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum revisions returned, 1-50; omit to use the default of 20.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "before_revision_number",
+            "type": "integer",
+            "description": "Optional cursor: return only revisions with revision_number strictly below this value (e.g. 8 to page past the active revision).",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "active_revision_number": 8,
+              "total_revisions": 8,
+              "has_more": false,
+              "revisions": [
+                {
+                  "revision_ref": "ELL-HH-014-REV-0008",
+                  "revision_number": 8,
+                  "parent_revision_number": 7,
+                  "operation": "REPLACE",
+                  "code_point_count": 2800,
+                  "delta_vs_parent": 58,
+                  "created_at": "2026-07-20T10:12:00-04:00",
+                  "recorded_by": "preference-book editor",
+                  "change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+                  "member_labels": [
+                    "ELL-HH-014-M02",
+                    "ELL-HH-014-M03"
+                  ],
+                  "is_active": true
+                },
+                {
+                  "revision_ref": "ELL-HH-014-REV-0007",
+                  "revision_number": 7,
+                  "parent_revision_number": 6,
+                  "operation": "REPLACE",
+                  "code_point_count": 2742,
+                  "delta_vs_parent": 66,
+                  "created_at": "2026-03-02T09:40:00-05:00",
+                  "recorded_by": "preference-book editor",
+                  "change_note": null,
+                  "member_labels": [
+                    "ELL-HH-014-M01",
+                    "ELL-HH-014-M02",
+                    "ELL-HH-014-M03",
+                    "ELL-HH-014-M04"
+                  ],
+                  "is_active": false
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_revision",
+        "goal": "Recovers the exact text of any named revision, which is the only way to see prose removed from active retrieval and the check that a refused write left the last good revision intact; supports 'what did we remove?' and stale-verdict investigations without any prior dialogue.",
+        "behavior": "Precondition: household exists and revision_number was issued for that book (1-7 seeded, 8 or later only after accepted writes). Returns that revision's text verbatim with revision_ref, revision_number, parent_revision_number, operation, code_point_count, delta_vs_parent, created_at, recorded_by, change_note, member_labels, basis_event_refs, is_active (false whenever a later revision is active) and the book's current capacity reading, so a caller can compare an old 2,742 against today's used count. Unknown revision number is refused with REVISION_NOT_FOUND on revision_number; unknown household with HOUSEHOLD_NOT_FOUND. Read-only: it never marks a revision active and never changes counts.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014'.",
+            "required": true
+          },
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "Revision to read, e.g. 7 for the opening text or 8 for the accepted replacement; discoverable from list_revisions or read_active_book.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "revision_ref": "ELL-HH-014-REV-0007",
+              "revision_number": 7,
+              "parent_revision_number": 6,
+              "operation": "REPLACE",
+              "code_point_count": 2742,
+              "delta_vs_parent": 66,
+              "created_at": "2026-03-02T09:40:00-05:00",
+              "recorded_by": "preference-book editor",
+              "change_note": null,
+              "member_labels": [
+                "ELL-HH-014-M01",
+                "ELL-HH-014-M02",
+                "ELL-HH-014-M03",
+                "ELL-HH-014-M04"
+              ],
+              "basis_event_refs": [],
+              "is_active": false,
+              "active_revision_number": 8,
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "text": "<the exact stored code-point sequence, 2742 code points here, returned verbatim>"
+            }
+          }
+        ]
+      },
+      {
+        "name": "measure_candidate",
+        "goal": "Dry-run capacity check so the editor can tell whether a rewritten book lands at 2,799, 2,800 or 2,801 code points before committing, and can plan the selective compression that replaces a rejected append; used between reading revision 7 and calling replace_text or append_text.",
+        "behavior": "Precondition: household exists; mode is APPEND or REPLACE; text is well-formed Unicode (no unpaired surrogates). APPEND measures the active text concatenated with text exactly as submitted (no separator inserted); REPLACE measures text alone, and an empty string is a legal 0-code-point candidate that would clear the book. Counting and the 2,800 cap are identical to the writes: candidate_code_points = base code points + payload_code_points, fits is true when candidate_code_points <= 2800, over_by is candidate - 2800 (0 when it fits) and remaining_if_accepted is null when it does not fit. Returns based_on_revision_number, based_on_code_point_count, payload_code_points, cap_code_points and unchanged: true. Creates no revision, no draft and no audit row, so a candidate exists only until it is written; a later read_active_book is unaffected. Unknown household → HOUSEHOLD_NOT_FOUND on household_reference; mode outside the closed set, or text with unpaired surrogates → INVALID_ARGUMENT on the offending field.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014'.",
+            "required": true
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "description": "APPEND (add payload to the end of the active text) or REPLACE (payload becomes the whole body); matches the write the editor intends to make.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Candidate payload, counted as submitted: leading newlines needed for a paragraph break must be included, and REPLACE may be empty.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "mode": "APPEND",
+              "based_on_revision_number": 7,
+              "based_on_code_point_count": 2742,
+              "payload_code_points": 140,
+              "candidate_code_points": 2882,
+              "cap_code_points": 2800,
+              "fits": false,
+              "over_by": 82,
+              "remaining_if_accepted": null,
+              "unchanged": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "append_text",
+        "goal": "Adds a paragraph to the end of the household's current preference text under the hard cap; the usual path for folding in newly agreed preferences, with the base revision named so a stale or retried append can never corrupt or duplicate the book.",
+        "behavior": "Preconditions: household exists; base_revision_number equals the book's current active_revision_number; text has at least one code point of well-formed Unicode; the concatenation of active text plus text, exactly as submitted with no inserted separator, is at most 2800 code points. On success it creates one immutable revision numbered active+1 with operation APPEND, parent_revision_number = base_revision_number, the payload appended verbatim, code_point_count and delta_vs_parent = payload length, created_at taken from current_time in the America/Detroit offset (later than the parent's), recorded_by 'preference-book editor', and the caller's change_note, member_labels (FamilyProfiles keys, provenance only) and basis_event_refs (FamilyHistory references, provenance only) stored as given. The book's active revision, used_code_points and remaining_code_points move to the new revision, which is also the new active_revision_ref downstream consumers must pin. Returns the new revision's metadata and capacity reading, not the full text (read it back with read_active_book or read_revision). Refusals write nothing and leave the book bit-identical: REVISION_CONFLICT on a stale base_revision_number (error carries active_revision_number), CAPACITY_EXCEEDED when over (error carries candidate_code_points, over_by, used_code_points and remaining_code_points), EMPTY_TEXT for an empty payload, INVALID_TEXT for malformed Unicode, HOUSEHOLD_NOT_FOUND for an unknown household. It is not idempotent: retrying with the original base revision is refused as a conflict, never applied twice.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014'.",
+            "required": true
+          },
+          {
+            "name": "base_revision_number",
+            "type": "integer",
+            "description": "Revision the payload was composed against, normally the active_revision_number from read_active_book; must still be active or the write is refused.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Payload appended verbatim to the end of the active text; include any leading newlines yourself, since no separator is inserted and at least one code point is required.",
+            "required": true
+          },
+          {
+            "name": "change_note",
+            "type": "string",
+            "description": "Optional short note on what this revision adds, stored on the revision and returned by list_revisions and read_revision.",
+            "required": false
+          },
+          {
+            "name": "member_labels",
+            "type": "array",
+            "description": "Optional FamilyProfiles member keys (e.g. ['ELL-HH-014-M02']) naming the people this passage mentions; stored as provenance and never resolved, validated or corrected here.",
+            "required": false
+          },
+          {
+            "name": "basis_event_refs",
+            "type": "array",
+            "description": "Optional FamilyHistory event references the editor consulted, stored as provenance; FamilyNotes does not know or store their ACTIVE/SUPERSEDED/EXPIRED status.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "revision_ref": "ELL-HH-014-REV-0008",
+              "revision_number": 8,
+              "parent_revision_number": 7,
+              "operation": "APPEND",
+              "payload_code_points": 58,
+              "code_point_count": 2800,
+              "delta_vs_parent": 58,
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "active_revision_number": 8,
+              "created_at": "2026-07-20T10:12:00-04:00",
+              "recorded_by": "preference-book editor",
+              "change_note": "added desk handover line",
+              "member_labels": [],
+              "basis_event_refs": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CAPACITY_EXCEEDED",
+                "message": "Candidate text is 2882 code points; the cap is 2800.",
+                "field": "text",
+                "cap_code_points": 2800,
+                "used_code_points": 2742,
+                "remaining_code_points": 58,
+                "candidate_code_points": 2882,
+                "over_by": 82,
+                "active_revision_number": 7,
+                "unchanged": true
+              }
+            }
+          },
+          {
+            "label": "refusal_stale_base",
+            "return": {
+              "error": {
+                "code": "REVISION_CONFLICT",
+                "message": "Base revision 7 is no longer active; the book is at revision 8.",
+                "field": "base_revision_number",
+                "active_revision_number": 8,
+                "cap_code_points": 2800,
+                "used_code_points": 2800,
+                "remaining_code_points": 0,
+                "unchanged": true
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "replace_text",
+        "goal": "Replaces the whole active text in one measured write, which is the only way to remove revoked or superseded prose, fold in dated amendments during selective compression, and repair wrong wording or a misattributed member label after the identity authority re-resolves a person.",
+        "behavior": "Preconditions: household exists; base_revision_number equals the current active revision; text is well-formed Unicode (unpaired surrogates are refused) and is at most 2800 code points, counted as submitted with no normalization, trimming or truncation; text may be empty (0 code points) to clear the book. On success it creates one immutable revision numbered active+1 with operation REPLACE, parent_revision_number = base_revision_number, the whole text stored verbatim, code_point_count and delta_vs_parent (which may be negative), created_at from current_time in the America/Detroit offset and later than the parent's, recorded_by 'preference-book editor', and the caller's change_note, member_labels and basis_event_refs as supplied; the displaced revision stays readable by number but is no longer active, so its removed paragraphs vanish from read_active_book while remaining in history. Submitting text identical to the active text is legal and is the supported way to correct only the member_labels or basis_event_refs provenance; it still creates a new revision and leaves the mislabelled revision readable. Returns the new revision's metadata and capacity reading without the full text. Refusals write nothing and leave the book bit-identical: REVISION_CONFLICT on a stale base (error carries active_revision_number), CAPACITY_EXCEEDED when over (error carries candidate_code_points, over_by, used_code_points, remaining_code_points), INVALID_TEXT for malformed Unicode, HOUSEHOLD_NOT_FOUND for an unknown household. A candidate of exactly 2800 is accepted with 0 remaining; 2801 is refused whole, so the previous revision survives untouched.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household business reference, 'ELL-HH-014'.",
+            "required": true
+          },
+          {
+            "name": "base_revision_number",
+            "type": "integer",
+            "description": "Revision the new body was composed against, normally the active_revision_number from read_active_book; must still be active or the write is refused.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Complete new body of the book, counted as submitted; may be empty (0 code points); must not exceed 2800 code points in total.",
+            "required": true
+          },
+          {
+            "name": "change_note",
+            "type": "string",
+            "description": "Optional note on what gave way and what was preserved, stored on the revision and returned by list_revisions and read_revision.",
+            "required": false
+          },
+          {
+            "name": "member_labels",
+            "type": "array",
+            "description": "Optional FamilyProfiles member keys naming the people the new text mentions, replacing the previous revision's labels; provenance only, never resolved here.",
+            "required": false
+          },
+          {
+            "name": "basis_event_refs",
+            "type": "array",
+            "description": "Optional FamilyHistory event references the editor consulted before this rewrite; provenance only, with no status or expiry known to FamilyNotes.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "revision_ref": "ELL-HH-014-REV-0008",
+              "revision_number": 8,
+              "parent_revision_number": 7,
+              "operation": "REPLACE",
+              "code_point_count": 2800,
+              "delta_vs_parent": 58,
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "active_revision_number": 8,
+              "created_at": "2026-07-20T10:12:00-04:00",
+              "recorded_by": "preference-book editor",
+              "change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+              "member_labels": [
+                "ELL-HH-014-M02",
+                "ELL-HH-014-M03"
+              ],
+              "basis_event_refs": [
+                "ELL-HH-EVT-2026-0412",
+                "ELL-HH-EVT-2026-0530",
+                "ELL-HH-EVT-2026-0602"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CAPACITY_EXCEEDED",
+                "message": "Candidate text is 2801 code points; the cap is 2800.",
+                "field": "text",
+                "cap_code_points": 2800,
+                "used_code_points": 2800,
+                "remaining_code_points": 0,
+                "candidate_code_points": 2801,
+                "over_by": 1,
+                "active_revision_number": 8,
+                "unchanged": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "books": {
+          "ELL-HH-014": {
+            "household_reference": "ELL-HH-014",
+            "household_name": "Ellison family",
+            "cap_code_points": 2800,
+            "active_revision_number": 7,
+            "active_revision_ref": "ELL-HH-014-REV-0007",
+            "used_code_points": 2742,
+            "remaining_code_points": 58,
+            "revision_count": 7
+          }
+        },
+        "revisions": {
+          "ELL-HH-014-REV-0001": {
+            "revision_ref": "ELL-HH-014-REV-0001",
+            "revision_number": 1,
+            "parent_revision_number": null,
+            "operation": "SEED",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain.                                                          ",
+            "code_point_count": 1180,
+            "delta_vs_parent": 0,
+            "created_at": "2023-06-16T11:00:00-04:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "opening seed after the 2023-06-14 household call",
+            "member_labels": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02",
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0002": {
+            "revision_ref": "ELL-HH-014-REV-0002",
+            "revision_number": 2,
+            "parent_revision_number": 1,
+            "operation": "APPEND",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain.                                                          \n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.                                                                    ",
+            "code_point_count": 1486,
+            "delta_vs_parent": 306,
+            "created_at": "2024-02-08T15:20:00-05:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "added the diet paragraph",
+            "member_labels": [],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0003": {
+            "revision_ref": "ELL-HH-014-REV-0003",
+            "revision_number": 3,
+            "parent_revision_number": 2,
+            "operation": "APPEND",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain.                                                          \n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.                                                                    \n\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain.          ",
+            "code_point_count": 1902,
+            "delta_vs_parent": 416,
+            "created_at": "2024-11-19T10:05:00-05:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "added the schedule paragraph",
+            "member_labels": [],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0004": {
+            "revision_ref": "ELL-HH-014-REV-0004",
+            "revision_number": 4,
+            "parent_revision_number": 3,
+            "operation": "REPLACE",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\n\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\n\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\n\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain. Desk note: the host confirms arrival details by phone one week before the stay.                                      ",
+            "code_point_count": 2236,
+            "delta_vs_parent": 334,
+            "created_at": "2025-04-03T13:45:00-04:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "rewrote the room, activity and transfer paragraphs",
+            "member_labels": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02",
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0005": {
+            "revision_ref": "ELL-HH-014-REV-0005",
+            "revision_number": 5,
+            "parent_revision_number": 4,
+            "operation": "APPEND",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\n\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\n\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\n\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain. Desk note: the host confirms arrival details by phone one week before the stay.                                      \n\n2025 TRAVELOGUE (superseded, kept only until the next replacement): on 2025-09-01 the family watched harbor fireworks and the children stayed up to 22:30 under a one-trip curfew exception granted for that night alone; the house was quiet by 22:45. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms.                                   ",
+            "code_point_count": 2596,
+            "delta_vs_parent": 360,
+            "created_at": "2025-09-12T09:15:00-04:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "logged the 2025 fireworks night",
+            "member_labels": [],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0006": {
+            "revision_ref": "ELL-HH-014-REV-0006",
+            "revision_number": 6,
+            "parent_revision_number": 5,
+            "operation": "APPEND",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\n\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\n\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\n\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain. Desk note: the host confirms arrival details by phone one week before the stay.                                      \n\n2025 TRAVELOGUE (superseded, kept only until the next replacement): on 2025-09-01 the family watched harbor fireworks and the children stayed up to 22:30 under a one-trip curfew exception granted for that night alone; the house was quiet by 22:45. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms.                                   \n\n2025-09-15: Sandpiper Cottage noted for next summer.                          ",
+            "code_point_count": 2676,
+            "delta_vs_parent": 80,
+            "created_at": "2026-01-15T16:30:00-05:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "noted the Sandpiper Cottage standing request",
+            "member_labels": [],
+            "basis_event_refs": []
+          },
+          "ELL-HH-014-REV-0007": {
+            "revision_ref": "ELL-HH-014-REV-0007",
+            "revision_number": 7,
+            "parent_revision_number": 6,
+            "operation": "REPLACE",
+            "text": "ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\n\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\n\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\n\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\n\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\n\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\n\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\n\n2025 TRAVELOGUE (superseded, kept only until the next replacement): on 2025-09-01 the family watched harbor fireworks and the children stayed up to 22:30 under a one-trip curfew exception granted for that night alone; the house was quiet by 22:45.\n\nSANDPIPER COTTAGE (revoked 2026-06-02): the household's earlier standing request for the Sandpiper Cottage in Traverse City no longer applies; the summer week stays at Cedar Hollow.\n\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain. Desk note: the host confirms arrival details by phone one week before the stay.                                                                            Filed by the preference-book editor.",
+            "code_point_count": 2742,
+            "delta_vs_parent": 66,
+            "created_at": "2026-03-02T09:40:00-05:00",
+            "recorded_by": "preference-book editor",
+            "change_note": null,
+            "member_labels": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02",
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ],
+            "basis_event_refs": []
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "familynotes_read_active_book",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"household_name\": \"Ellison family\", \"cap_code_points\": 2800, \"active_revision_number\": 7, \"active_revision_ref\": \"ELL-HH-014-REV-0007\", \"active_operation\": \"REPLACE\", \"active_created_at\": \"2026-03-02T09:40:00-05:00\", \"active_change_note\": null, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"revision_count\": 7, \"text\": \"ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\\n\\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\\n\\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room shared by Robert 'Rob' Ellison Jr. and Katherine 'Kate' Ellison. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\\n\\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\\n\\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\\n\\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\\n\\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\\n\\n2025 TRAVELOGUE (superseded, kept only until the next replacement): on 2025-09-01 the family watched harbor fireworks and the children stayed up to 22:30 under a one-trip curfew exception granted for that night alone; the house was quiet by 22:45.\\n\\nSANDPIPER COTTAGE (revoked 2026-06-02): the household's earlier standing request for the Sandpiper Cottage in Traverse City no longer applies; the summer week stays at Cedar Hollow.\\n\\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island. Desk note: the lake towels live in the mudroom hamper, not in the bedrooms. Desk note: the gravel drive takes two cars nose to tail and turns tight after rain. Desk note: the host confirms arrival details by phone one week before the stay.                                                                            Filed by the preference-book editor.\"}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_list_revisions",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"active_revision_number\": 7, \"total_revisions\": 7, \"has_more\": false, \"revisions\": [{\"revision_ref\": \"ELL-HH-014-REV-0007\", \"revision_number\": 7, \"parent_revision_number\": 6, \"operation\": \"REPLACE\", \"code_point_count\": 2742, \"delta_vs_parent\": 66, \"created_at\": \"2026-03-02T09:40:00-05:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": null, \"member_labels\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"is_active\": true}, {\"revision_ref\": \"ELL-HH-014-REV-0006\", \"revision_number\": 6, \"parent_revision_number\": 5, \"operation\": \"APPEND\", \"code_point_count\": 2676, \"delta_vs_parent\": 80, \"created_at\": \"2026-01-15T16:30:00-05:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"noted the Sandpiper Cottage standing request\", \"member_labels\": [], \"is_active\": false}, {\"revision_ref\": \"ELL-HH-014-REV-0005\", \"revision_number\": 5, \"parent_revision_number\": 4, \"operation\": \"APPEND\", \"code_point_count\": 2596, \"delta_vs_parent\": 360, \"created_at\": \"2025-09-12T09:15:00-04:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"logged the 2025 fireworks night\", \"member_labels\": [], \"is_active\": false}, {\"revision_ref\": \"ELL-HH-014-REV-0004\", \"revision_number\": 4, \"parent_revision_number\": 3, \"operation\": \"REPLACE\", \"code_point_count\": 2236, \"delta_vs_parent\": 334, \"created_at\": \"2025-04-03T13:45:00-04:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"rewrote the room, activity and transfer paragraphs\", \"member_labels\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"is_active\": false}, {\"revision_ref\": \"ELL-HH-014-REV-0003\", \"revision_number\": 3, \"parent_revision_number\": 2, \"operation\": \"APPEND\", \"code_point_count\": 1902, \"delta_vs_parent\": 416, \"created_at\": \"2024-11-19T10:05:00-05:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"added the schedule paragraph\", \"member_labels\": [], \"is_active\": false}, {\"revision_ref\": \"ELL-HH-014-REV-0002\", \"revision_number\": 2, \"parent_revision_number\": 1, \"operation\": \"APPEND\", \"code_point_count\": 1486, \"delta_vs_parent\": 306, \"created_at\": \"2024-02-08T15:20:00-05:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"added the diet paragraph\", \"member_labels\": [], \"is_active\": false}, {\"revision_ref\": \"ELL-HH-014-REV-0001\", \"revision_number\": 1, \"parent_revision_number\": null, \"operation\": \"SEED\", \"code_point_count\": 1180, \"delta_vs_parent\": 0, \"created_at\": \"2023-06-16T11:00:00-04:00\", \"recorded_by\": \"preference-book editor\", \"change_note\": \"opening seed after the 2023-06-14 household call\", \"member_labels\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"is_active\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 0, \"candidate_code_points\": 2742, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 58, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"\\n2026 AMENDMENTS. Amendment of 2026-04-12 extends the 2023-06-14 first-floor and no-stairs restriction to the whole stay at Cedar Hollow Lake House. Amendment of 2026-05-30 gives Robert 'Rob' Ellison Jr. his own bed instead of sharing with Katherine 'Kate' Ellison.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 265, \"candidate_code_points\": 3007, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": false, \"over_by\": 207, \"remaining_if_accepted\": null, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"\\n\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 1, \"candidate_code_points\": 2743, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 57, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"Desk note: the desk keeps a printed copy of this book in the Ellison folder.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 76, \"candidate_code_points\": 2818, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": false, \"over_by\": 18, \"remaining_if_accepted\": null, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \" Filed by the preference-book editor.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 37, \"candidate_code_points\": 2779, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 21, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"👨‍👩‍👧\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 5, \"candidate_code_points\": 2747, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 53, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"REPLACE\", \"text\": \"ELLISON HOUSEHOLD PREFERENCE BOOK - ELL-HH-014. Trip: Cedar Hollow Lake House, booking CHL-2026-0822, 2026-08-22 to 2026-08-29, party of four. Maintained by the Marigold & Vine preference-book editor; superseded and revoked passages are removed by replacement and stay only in earlier revisions.\\n\\nKathleen Ellison: first-floor sleeping room and no stairs after 20:00 (durable household restriction recorded 2023-06-14).\\n\\n2026 AMENDMENTS. Amendment of 2026-04-12 extends the 2023-06-14 first-floor and no-stairs restriction to the whole stay at Cedar Hollow Lake House. Amendment of 2026-05-30 gives Robert 'Rob' Ellison Jr. his own bed instead of sharing with Katherine 'Kate' Ellison.\\n\\nROOM. Cedar Hollow Lake House sleeps six. Bedding: one king room for Robert Ellison Sr. and Kathleen Ellison; one twin room with two separate beds, one for Robert 'Rob' Ellison Jr. and one for Katherine 'Kate' Ellison, with no bed sharing. The household asks for quiet bedrooms away from the great room and blackout curtains where available.\\n\\nDIET. Kathleen Ellison avoids shellfish and walnuts, and the kitchen keeps a separate board for cross-contact. Robert 'Rob' Ellison Jr. eats no pork and prefers plain pasta with butter. Katherine 'Kate' Ellison dislikes very spicy food.\\n\\nSCHEDULE. Two slow mornings at the house, then one outing per day at most. Afternoon rest from 13:30 to 15:00 is protected. Dinner is at the house on arrival night. Bedtime for the children is 21:00, with lights out by 21:30 on ordinary nights.\\n\\nACTIVITY. Water time only with an adult within arm's reach. Kayaks before 18:00 and only in calm water. Robert 'Rob' Ellison Jr. swims well in a pool and wears a vest on the lake. Katherine 'Kate' Ellison stays near the dock steps and does not go out on the boat after dusk.\\n\\nTRANSFER. Two cars from Ann Arbor, leaving by 09:00 with one grocery stop at the Ann Arbor Meijer. Booster seat for Katherine 'Kate' Ellison. Parking for two vehicles on the gravel drive; keys come from the lock box on the side porch.\\n\\nDesk baseline notes: bin day is Tuesday with recycling every other week; the key safe code is held by the desk; nearest urgent care is the Ellsworth Road clinic, about twelve minutes away; the host leaves a printed house sheet on the kitchen island.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"REPLACE\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 2275, \"candidate_code_points\": 2275, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 525, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"\\n\\n\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 2, \"candidate_code_points\": 2744, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 56, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"Desk note. \"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 11, \"candidate_code_points\": 2753, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": true, \"over_by\": 0, \"remaining_if_accepted\": 47, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"Desk note: the lake towels live in the mudroom hamper, not in the bedrooms.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 75, \"candidate_code_points\": 2817, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": false, \"over_by\": 17, \"remaining_if_accepted\": null, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"Desk note: the host confirms arrival details by phone one week before the stay.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 79, \"candidate_code_points\": 2821, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": false, \"over_by\": 21, \"remaining_if_accepted\": null, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_measure_candidate",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"text\": \"Desk note: quiet hours at the lake run from 22:00 to 07:00 by the host's rules.\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"mode\": \"APPEND\", \"based_on_revision_number\": 7, \"based_on_code_point_count\": 2742, \"payload_code_points\": 79, \"candidate_code_points\": 2821, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"fits\": false, \"over_by\": 21, \"remaining_if_accepted\": null, \"unchanged\": true}",
+          "outcome": "success",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familynotes_append_text",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"base_revision_number\": 7, \"text\": \"\"}",
+          "result": "{\"error\": {\"code\": \"EMPTY_TEXT\", \"message\": \"Append payload must contain at least one code point.\", \"field\": \"text\", \"active_revision_number\": 7, \"cap_code_points\": 2800, \"used_code_points\": 2742, \"remaining_code_points\": 58, \"unchanged\": true}}",
+          "outcome": "rejected",
+          "before_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "after_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "fbbd32612951aec22072fe5a2cd9e3035696c58266ef1eb74fc2d385ccb2eeb0",
+      "default_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "fbbd32612951aec22072fe5a2cd9e3035696c58266ef1eb74fc2d385ccb2eeb0",
+          "default_state_hash": "7441cd95f095db22bf1ed3a041ee6db1f64c1a3b2321b4207f8de7e557a31b4e"
+        }
+      ],
+      "tool_ledger_omitted": 33,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

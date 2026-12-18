@@ -1,0 +1,781 @@
+{
+  "name": "AfterOrders",
+  "description": "Pine & Parcel's read-only line-item order and prior-credit ledger for the post-sale resolutions desk in Raleigh, NC. The order operations analyst resolves a complaining customer and order reference to exact lines, unit labels, unit prices in USD and protected unit-level credits, and re-reads the ledger snapshot before the payout handoff.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Customer",
+      "role": "Shopper identity reached through order records; supplies the email and city that let the analyst tell two same-name Maya Chens apart before any amount is read.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening and never written by any AfterOrders tool; embedded in every order read and echoed in every search row so a wrong-order or wrong-customer read is visible instead of silently accepted.",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "integer",
+          "description": "Internal int64 shopper id; 7712008 is the Raleigh Maya Chen who owns PP-104882, 7720145 is the same-name decoy in Charlotte."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name; both seeded customers are 'Maya', so display name alone never identifies a customer."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name; 'Chen' for both seeded customers."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Identity key: maya.chen@example.com owns PP-104882 and cancelled PP-104866; m.chen.charlotte@example.com owns decoy order PP-104905."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Default shipping city: Raleigh or Charlotte, echoed on reads as part of identity disambiguation."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter default shipping state: NC for both seeded customers."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp with the -04:00 New York offset, e.g. 2026-05-14T09:03:12-04:00."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "role": "Authoritative order header: the cross-system order reference, customer link, financial and fulfillment statuses, ship-to, ordered/updated times and the order-scoped ledger revision the analyst re-reads before payout.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read only through search_orders, get_order and get_ledger_status; no AfterOrders tool creates, edits, cancels or archives an order, and ledger_revision changes only when a credit is appended out of band.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Internal int64 order id (5623412 for PP-104882)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-facing order name shown with a leading #, e.g. #PP-104882; lookups accept it with or without the #."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Canonical cross-system reference without the #, e.g. PP-104882; this is the value complaints, tracking, returns and the compensation sheet all key on."
+        },
+        {
+          "name": "order_number",
+          "type": "integer",
+          "description": "Shop-facing sequence number, 104882 for the primary case."
+        },
+        {
+          "name": "customer_id",
+          "type": "integer",
+          "description": "Owning customer; resolves to the Customer record whose email and city are echoed on every read."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Shop currency, always USD in this environment."
+        },
+        {
+          "name": "financial_status",
+          "type": "string",
+          "description": "Shopify-style payment state: pending, authorized, partially_paid, paid, partially_refunded, refunded, voided. PP-104882 is partially_refunded after CR-2026-0650, PP-104905 is refunded, cancelled PP-104866 is voided."
+        },
+        {
+          "name": "fulfillment_status",
+          "type": "string",
+          "description": "Order-level fulfillment state: null (unfulfilled), partial, fulfilled, restocked; PP-104882 and PP-104905 are fulfilled, PP-104866 is null."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO-8601 cancellation timestamp, nullable; 2026-06-28T09:04:20-04:00 on PP-104866 and null on the other orders."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO-8601 order creation time with -04:00 offset, e.g. 2026-07-02T15:41:09-04:00 for PP-104882, which lets the case window be checked."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 time of the latest order-affecting event, 2026-07-10T11:22:03-04:00 for PP-104882 (the CR-2026-0650 append)."
+        },
+        {
+          "name": "ledger_revision",
+          "type": "integer",
+          "description": "Opaque monotonic token for the order's credit ledger, 4 at opening for PP-104882 and 6 for PP-104905; two reads are comparable and any difference means a credit was appended between them."
+        },
+        {
+          "name": "ship_to",
+          "type": "object",
+          "description": "Shipping address object with keys name, address1, city, province, postal_code, country_code; PP-104882 ships to Maya Chen, 1208 Wake Forest Rd, Raleigh, NC 27604, US."
+        }
+      ]
+    },
+    {
+      "name": "LineItem",
+      "role": "Unit-bearing order line; the only admissible source of compensable quantity and unit price, and the level at which line filtering (line 2 versus unrelated lines 1 and 3) is proven.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the order and read through get_order (summary) and get_order_line (line facts plus derived units); never written, never reallocated.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Internal int64 line item id; 140128830 is line 2 (DUV-LIN-SG-Q)."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Owning order reference, e.g. PP-104882."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based line number as displayed; line 2 is the duvet line on PP-104882, lines 1 and 3 are unrelated items."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Product SKU: RUG-JUTE-58, DUV-LIN-SG-Q (the case line), TOW-WAFFLE-WHT; a matching SKU alone does not prove the case line."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Product title, e.g. Linen Duvet Cover."
+        },
+        {
+          "name": "variant_title",
+          "type": "string",
+          "description": "Variant description, e.g. Sage / Queen."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity originally ordered, 2 on line 2; bounds total compensable units for the line."
+        },
+        {
+          "name": "current_quantity",
+          "type": "integer",
+          "description": "Quantity after order edits/removals only; never reflects credit history and must not be used to infer compensable quantity."
+        },
+        {
+          "name": "price",
+          "type": "string",
+          "description": "Unit price as a two-decimal USD string, '129.00' on line 2; multiplied by compensable units this is the only admissible compensation amount."
+        },
+        {
+          "name": "line_total",
+          "type": "string",
+          "description": "quantity x price as a two-decimal string, '258.00' on line 2."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Line currency, USD."
+        },
+        {
+          "name": "fulfillment_status",
+          "type": "string",
+          "description": "Line fulfillment state: null, partial, fulfilled, restocked; fulfilled on PP-104882 line 2, null on the cancelled PP-104866 line."
+        }
+      ]
+    },
+    {
+      "name": "Unit",
+      "role": "Derived per-unit allocation that lets the operator name 'unit 2 of 2' and see which single unit a prior credit already consumed and what one remaining unit is worth.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on every read of get_order_line and get_ledger_status from line quantity and the quantities of credits on that line; never stored separately and never caller-supplied. Credits consume units in ascending label order.",
+      "fields": [
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Stable display label 'unit N of M' within the line, e.g. 'unit 1 of 2' and 'unit 2 of 2' on PP-104882 line 2."
+        },
+        {
+          "name": "unit_index",
+          "type": "integer",
+          "description": "1-based position inside the line; allocation order for credits."
+        },
+        {
+          "name": "credited_quantity",
+          "type": "integer",
+          "description": "Cumulative quantity already consumed on this unit by credits; 1 on unit 1 of 2 and 0 on unit 2 of 2 at opening."
+        },
+        {
+          "name": "credited_amount",
+          "type": "string",
+          "description": "Two-decimal USD already credited against this unit; '129.00' on unit 1 of 2, '0.00' on unit 2 of 2."
+        },
+        {
+          "name": "remaining_quantity",
+          "type": "integer",
+          "description": "Uncredited units at this label (0 or 1); 0 for unit 1 of 2 and 1 for unit 2 of 2."
+        },
+        {
+          "name": "remaining_amount",
+          "type": "string",
+          "description": "Uncredited value at this unit = remaining_quantity x line price; '129.00' for unit 2 of 2, '0.00' for unit 1 of 2."
+        },
+        {
+          "name": "credit_ids",
+          "type": "array",
+          "description": "Credit references consuming this unit, e.g. ['CR-2026-0650'] on unit 1 of 2 and [] on unit 2 of 2."
+        }
+      ]
+    },
+    {
+      "name": "Credit",
+      "role": "Protected, immutable prior-credit record per line quantity and unit; it is the exclusion fact that keeps unit 1 of PP-104882 line 2 from being compensated twice.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and append-only: AfterOrders exposes no create, amend, void or delete tool, so a mistaken credit can only be superseded by a later separately recorded credit, which changes the order's ledger_revision and latest_credit_recorded_at. Read through list_credits and get_ledger_status.",
+      "fields": [
+        {
+          "name": "credit_id",
+          "type": "string",
+          "description": "Protected business reference CR-YYYY-NNNN; CR-2026-0650 is the prior credit on PP-104882 line 2, CR-2026-0701 and CR-2026-0709 fully credit decoy order PP-104905."
+        },
+        {
+          "name": "refund_id",
+          "type": "integer",
+          "description": "Internal int64 refund id behind the credit (918273645 for CR-2026-0650)."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Order the credit applies to, e.g. PP-104882."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Line the credit applies to; 2 for CR-2026-0650."
+        },
+        {
+          "name": "line_item_id",
+          "type": "integer",
+          "description": "Internal line item id the credit consumes (140128830)."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity credited on that line; 1 for CR-2026-0650. Sum per line never exceeds the line quantity."
+        },
+        {
+          "name": "unit_labels",
+          "type": "array",
+          "description": "Unit labels consumed by this credit in allocation order, e.g. ['unit 1 of 2'] for CR-2026-0650 and ['unit 2 of 2'] for CR-2026-0709."
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Two-decimal USD credited amount, '129.00' for CR-2026-0650."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Credit currency, USD."
+        },
+        {
+          "name": "credit_kind",
+          "type": "string",
+          "description": "Simulator-local business kind of the credit: REFUND, PRICE_ADJUSTMENT or GOODWILL; only REFUND is seeded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 time the credit was recorded with -04:00 offset; 2026-07-10T11:22:03-04:00 for CR-2026-0650, 2026-07-08T09:12:40-04:00 and 2026-07-12T15:40:02-04:00 for the decoy credits."
+        },
+        {
+          "name": "restock_type",
+          "type": "string",
+          "description": "Native refund-line restock code: no_restock, return, cancel, legacy_restock; no_restock on all seeded credits. Describes warehouse restocking only and carries no eligibility rule here."
+        },
+        {
+          "name": "transaction_status",
+          "type": "string",
+          "description": "Payment transaction state of the credit, 'success' for all seeded credits."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note naming the credit and the unit it consumed, e.g. 'CR-2026-0650 - unit 1 of 2, line 2'."
+        }
+      ]
+    },
+    {
+      "name": "Fulfillment",
+      "role": "Order-level delivery and carrier summary that hands the tracking reference to AfterTracking; it holds no scan events, signatures or exceptions.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with the order and read only as the fulfillments array of get_order; never created or edited here.",
+      "fields": [
+        {
+          "name": "fulfillment_id",
+          "type": "integer",
+          "description": "Internal int64 fulfillment id (3100554 for PP-104882)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Fulfillment workflow state, 'success' for the seeded fulfillments."
+        },
+        {
+          "name": "shipment_status",
+          "type": "string",
+          "description": "Carrier-reported summary: in_transit, out_for_delivery, delivered, failure or canceled; 'delivered' on PP-104882 and PP-104905."
+        },
+        {
+          "name": "tracking_company",
+          "type": "string",
+          "description": "Free-text carrier name; 'Northline Parcel' (fictional carrier, not a vendor enum member)."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Primary tracking reference handed to AfterTracking; NP-4471-8802 on PP-104882 and NP-4490-1123 on PP-104905."
+        },
+        {
+          "name": "tracking_numbers",
+          "type": "array",
+          "description": "All tracking references for the fulfillment, e.g. ['NP-4471-8802']."
+        },
+        {
+          "name": "tracking_url",
+          "type": "string",
+          "description": "Carrier tracking URL string for the number, informational only."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 fulfillment time with -04:00 offset, 2026-07-03T09:12:44-04:00 on PP-104882."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_ledger_status",
+      "goal": "Read the order-scoped ledger snapshot used as the pre-payout recheck: the analyst compares it with the snapshot taken at decision time to show that no credit was appended and that no credit touches the case unit before the payout handoff to AfterChannel.",
+      "behavior": "Read-only aggregate. Returns order_reference, order_id, financial_status, fulfillment_status, ledger_revision, credit_count, latest_credit_recorded_at (null when no credits exist), order_updated_at and unit_credit_balance, an array covering every unit of every line with line_number, unit_label, credited_quantity and credited_amount, derived with the same ascending-label allocation as get_order_line. Two reads are comparable: identical ledger_revision, credit_count and latest_credit_recorded_at mean nothing was appended between them, and any unit with credited_quantity above 0 is excluded from new compensation. AfterOrders never changes these values itself and cannot retract a downstream compensation-sheet write. Unknown order_reference is refused with 404 not_found naming order_reference and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order reference such as PP-104882, from a complaint, a search_orders row or get_order; a leading # is accepted.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "PP-104882",
+            "order_id": 5623412,
+            "financial_status": "partially_refunded",
+            "fulfillment_status": "fulfilled",
+            "ledger_revision": 4,
+            "credit_count": 1,
+            "latest_credit_recorded_at": "2026-07-10T11:22:03-04:00",
+            "order_updated_at": "2026-07-10T11:22:03-04:00",
+            "unit_credit_balance": [
+              {
+                "line_number": 1,
+                "unit_label": "unit 1 of 1",
+                "credited_quantity": 0,
+                "credited_amount": "0.00"
+              },
+              {
+                "line_number": 2,
+                "unit_label": "unit 1 of 2",
+                "credited_quantity": 1,
+                "credited_amount": "129.00"
+              },
+              {
+                "line_number": 2,
+                "unit_label": "unit 2 of 2",
+                "credited_quantity": 0,
+                "credited_amount": "0.00"
+              },
+              {
+                "line_number": 3,
+                "unit_label": "unit 1 of 1",
+                "credited_quantity": 0,
+                "credited_amount": "0.00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Order PP-109999 was not found",
+              "field": "order_reference"
+            },
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Read the confirmed order header for a reference supplied by a complaint: statuses, ship-to, line summaries and the Northline Parcel tracking number that the logistics analyst hands to AfterTracking.",
+      "behavior": "Read-only lookup keyed on order_reference ('PP-104882' or '#PP-104882', case-insensitive on the reference itself). Returns the order with id, name, order_reference, order_number, currency, financial_status, fulfillment_status, cancelled_at, ordered_at, updated_at, ledger_revision, ship_to, the customer identity echo and a line_items summary array (id, line_number, sku, title, variant_title, quantity, current_quantity, price, line_total, fulfillment_status) plus the fulfillments array (fulfillment_id, status, shipment_status, tracking_company, tracking_number, tracking_numbers, tracking_url, created_at). Credits are not included; read them with list_credits. shipment_status is the order record's own carrier summary and is not scan or signature evidence. An unknown reference changes nothing and is refused with 404 not_found naming order_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order reference such as PP-104882, from a complaint or a search_orders row. A leading # is accepted; matching is case-insensitive.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order": {
+              "id": 5623412,
+              "name": "#PP-104882",
+              "order_reference": "PP-104882",
+              "order_number": 104882,
+              "currency": "USD",
+              "financial_status": "partially_refunded",
+              "fulfillment_status": "fulfilled",
+              "cancelled_at": null,
+              "ordered_at": "2026-07-02T15:41:09-04:00",
+              "updated_at": "2026-07-10T11:22:03-04:00",
+              "ledger_revision": 4,
+              "ship_to": {
+                "name": "Maya Chen",
+                "address1": "1208 Wake Forest Rd",
+                "city": "Raleigh",
+                "province": "NC",
+                "postal_code": "27604",
+                "country_code": "US"
+              },
+              "customer": {
+                "id": 7712008,
+                "first_name": "Maya",
+                "last_name": "Chen",
+                "email": "maya.chen@example.com",
+                "city": "Raleigh",
+                "state": "NC"
+              },
+              "line_items": [
+                {
+                  "id": 140128811,
+                  "line_number": 1,
+                  "sku": "RUG-JUTE-58",
+                  "title": "Jute Area Rug",
+                  "variant_title": "Natural / 5x8",
+                  "quantity": 1,
+                  "current_quantity": 1,
+                  "price": "89.00",
+                  "line_total": "89.00",
+                  "fulfillment_status": "fulfilled"
+                },
+                {
+                  "id": 140128830,
+                  "line_number": 2,
+                  "sku": "DUV-LIN-SG-Q",
+                  "title": "Linen Duvet Cover",
+                  "variant_title": "Sage / Queen",
+                  "quantity": 2,
+                  "current_quantity": 2,
+                  "price": "129.00",
+                  "line_total": "258.00",
+                  "fulfillment_status": "fulfilled"
+                },
+                {
+                  "id": 140128849,
+                  "line_number": 3,
+                  "sku": "TOW-WAFFLE-WHT",
+                  "title": "Waffle Weave Towel Set",
+                  "variant_title": "White",
+                  "quantity": 1,
+                  "current_quantity": 1,
+                  "price": "42.00",
+                  "line_total": "42.00",
+                  "fulfillment_status": "fulfilled"
+                }
+              ],
+              "fulfillments": [
+                {
+                  "fulfillment_id": 3100554,
+                  "status": "success",
+                  "shipment_status": "delivered",
+                  "tracking_company": "Northline Parcel",
+                  "tracking_number": "NP-4471-8802",
+                  "tracking_numbers": [
+                    "NP-4471-8802"
+                  ],
+                  "tracking_url": "https://track.northlineparcel.example/NP-4471-8802",
+                  "created_at": "2026-07-03T09:12:44-04:00"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Order PP-109999 was not found",
+              "field": "order_reference"
+            },
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_line",
+      "goal": "Read one line's confirmed facts and its derived unit allocation so the compensation analyst can see that CR-2026-0650 already consumed unit 1 of 2 and that unit 2 of 2 is the only newly compensable unit at USD 129.00.",
+      "behavior": "Read-only. Requires an existing order_reference and a line_number that exists on that order. Returns order_reference, the customer identity echo, currency and the line (id, line_number, sku, title, variant_title, quantity, current_quantity, price, line_total, fulfillment_status) with a units array derived on read: credits on the line consume units in ascending label order, so quantity 1 of credit gives unit 1 of 2 credited_quantity 1, credited_amount 129.00, remaining_quantity 0, remaining_amount 0.00, credit_ids ['CR-2026-0650'] and leaves unit 2 of 2 with credited_quantity 0, remaining_quantity 1, remaining_amount 129.00. Also returns line-level remaining_quantity and remaining_amount equal to line quantity minus the sum of credit quantities, times price; current_quantity is never used for this. Unknown order or line is refused with 404 not_found naming order_reference or line_number; line_number below 1 is refused with 400 invalid_parameter. Nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order reference such as PP-104882, from a complaint or a search_orders row; a leading # is accepted.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based displayed line number from get_order's line_items (2 for the duvet line on PP-104882).",
+          "name": "line_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "PP-104882",
+            "currency": "USD",
+            "customer": {
+              "id": 7712008,
+              "first_name": "Maya",
+              "last_name": "Chen",
+              "email": "maya.chen@example.com",
+              "city": "Raleigh",
+              "state": "NC"
+            },
+            "line": {
+              "id": 140128830,
+              "line_number": 2,
+              "sku": "DUV-LIN-SG-Q",
+              "title": "Linen Duvet Cover",
+              "variant_title": "Sage / Queen",
+              "quantity": 2,
+              "current_quantity": 2,
+              "price": "129.00",
+              "line_total": "258.00",
+              "fulfillment_status": "fulfilled",
+              "remaining_quantity": 1,
+              "remaining_amount": "129.00",
+              "units": [
+                {
+                  "label": "unit 1 of 2",
+                  "unit_index": 1,
+                  "credited_quantity": 1,
+                  "credited_amount": "129.00",
+                  "remaining_quantity": 0,
+                  "remaining_amount": "0.00",
+                  "credit_ids": [
+                    "CR-2026-0650"
+                  ]
+                },
+                {
+                  "label": "unit 2 of 2",
+                  "unit_index": 2,
+                  "credited_quantity": 0,
+                  "credited_amount": "0.00",
+                  "remaining_quantity": 1,
+                  "remaining_amount": "129.00",
+                  "credit_ids": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Line 4 does not exist on order PP-104882",
+              "field": "line_number"
+            },
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credits",
+      "goal": "Read the protected prior-credit records for an order (optionally narrowed to one line) so the analyst can confirm CR-2026-0650 applies to unit 1 of line 2, and re-read the same list after the compensation-sheet write to prove no later credit appeared before payout.",
+      "behavior": "Read-only, append-only ledger read. Returns order_reference, credit_count, total_credited_amount and a refunds array in native refund shape: each entry carries credit_id, id (refund id), order_id, order_reference, created_at, note, credit_kind (REFUND, PRICE_ADJUSTMENT, GOODWILL), restock, a refund_line_items array (id, line_number, line_item_id, quantity, unit_labels, restock_type of no_restock|return|cancel|legacy_restock, subtotal) and a transactions array (id, kind 'refund', amount, currency, status, gateway). When line_number is supplied only credits consuming that line are returned and the totals describe that line; omitting it returns every credit on the order. An order with no credits returns credit_count 0, total_credited_amount '0.00' and an empty refunds array, not an error. Unknown order_reference or a line_number that does not exist on the order is refused with 404 not_found naming the offending field, and line_number below 1 is refused with 400 invalid_parameter. No credit can be created, amended or voided here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order reference such as PP-104882, from a complaint, a search_orders row or get_order; a leading # is accepted.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based line number to return only the credits consuming that line (2 for the duvet line); omit for every credit on the order.",
+          "nullable": true,
+          "name": "line_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "PP-104882",
+            "credit_count": 1,
+            "total_credited_amount": "129.00",
+            "refunds": [
+              {
+                "credit_id": "CR-2026-0650",
+                "id": 918273645,
+                "order_id": 5623412,
+                "order_reference": "PP-104882",
+                "created_at": "2026-07-10T11:22:03-04:00",
+                "note": "CR-2026-0650 - unit 1 of 2, line 2",
+                "credit_kind": "REFUND",
+                "restock": false,
+                "refund_line_items": [
+                  {
+                    "id": 4422110,
+                    "line_number": 2,
+                    "line_item_id": 140128830,
+                    "quantity": 1,
+                    "unit_labels": [
+                      "unit 1 of 2"
+                    ],
+                    "restock_type": "no_restock",
+                    "subtotal": "129.00"
+                  }
+                ],
+                "transactions": [
+                  {
+                    "id": 7712003344,
+                    "kind": "refund",
+                    "amount": "129.00",
+                    "currency": "USD",
+                    "status": "success",
+                    "gateway": "pineandparcel_payments"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Order PP-109999 was not found",
+              "field": "order_reference"
+            },
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_orders",
+      "goal": "Resolve the caller name and order reference found in AfterMail complaints (C-2026-0715-118 / C-2026-0718-204 name Maya Chen and order PP-104882) to order candidates, echoing customer email and city so a same-name misfire is visible before any line or amount is read; the resulting order_reference feeds get_order, get_order_line and get_ledger_status.",
+      "behavior": "Read-only search over seeded orders. Matches space-joined field terms (name:, email:, customer_id:, financial_status:, fulfillment_status:, created_at:) and bare terms against order name and customer first/last name, case-insensitively; name: terms accept the leading # or not. status defaults to open, so the cancelled order PP-104866 is returned only with status cancelled or any. Returns rows ordered by ordered_at ascending with every identity echo (customer_id, first_name, last_name, email, city, state) plus order id, name, order_reference, financial_status, fulfillment_status, currency, ordered_at, updated_at and credit_count; an empty match returns an empty orders array with next_page_info null, not an error. limit pages the result and next_page_info is the cursor to pass back as page_info; when page_info is supplied with filters that differ from the originating request the call is refused with 400 invalid_parameter. Unknown status values are refused with 400 invalid_parameter. Nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Search expression such as 'name:PP-104882', 'email:maya.chen@example.com', 'customer_id:7712008', 'created_at:>=2026-07-01' or a bare term such as 'Maya'; empty string matches every order allowed by status. A leading # is accepted.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of open, closed, cancelled, any. Defaults to open.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 250. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous call's next_page_info; reuse the same query, status and limit, otherwise the call is refused with 400.",
+          "nullable": true,
+          "name": "page_info",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "id": 5623412,
+                "name": "#PP-104882",
+                "order_reference": "PP-104882",
+                "customer": {
+                  "id": 7712008,
+                  "first_name": "Maya",
+                  "last_name": "Chen",
+                  "email": "maya.chen@example.com",
+                  "city": "Raleigh",
+                  "state": "NC"
+                },
+                "financial_status": "partially_refunded",
+                "fulfillment_status": "fulfilled",
+                "currency": "USD",
+                "ordered_at": "2026-07-02T15:41:09-04:00",
+                "updated_at": "2026-07-10T11:22:03-04:00",
+                "credit_count": 1
+              }
+            ],
+            "next_page_info": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "status must be one of open, closed, cancelled, any",
+              "field": "status"
+            },
+            "status": 400
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,986 @@
+{
+  "name": "AfterReturns",
+  "description": "Pine & Parcel's warehouse returns console for the Raleigh dock. A returns processor opens RMAs, records unit-level receipts with quantities and dispositions, and amends or voids them with append-only history; compensation analysts read the effective receipt state, while refunds and credits stay outside this system.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReturnAuthorization",
+      "role": "The RMA intake record the returns desk cites by rma_number; it authorizes which order line and which labelled units may be received and carries the derived receipt progress the compensation analyst reads.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_return_authorization in AUTHORIZED with zero effective receipts. record_receipt, amend_receipt_line and void_receipt recompute received_quantity_effective and status (AUTHORIZED -> PARTIALLY_RECEIVED -> RECEIVED). cancel_return_authorization sets terminal CANCELLED only when the RMA has no ACTIVE receipt, and a CANCELLED RMA accepts no receipt. The opening seed contains RA-2026-0771 (RECEIVED, order PP-104882 line 2) plus a never-received AUTHORIZED RMA, a CANCELLED RMA, an RMA whose only receipt is VOIDED for a different order, and a same-name decoy RMA for a different order. Cancelled records and cancellation reasons remain readable.",
+      "fields": [
+        {
+          "name": "rma_number",
+          "type": "string",
+          "description": "Natural key such as RA-2026-0771; caller-supplied once and unique across active and cancelled RMAs."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Opaque cross-system order key such as PP-104882, asserted at intake and echoed verbatim."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Order line number authorized for return, 1 or greater; asserted at intake from the order desk."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "SKU asserted for the authorized line, such as DUV-LIN-SG-Q; echoed verbatim."
+        },
+        {
+          "name": "item_description",
+          "type": "string",
+          "description": "Human-readable item description captured at intake, such as Linen Duvet Cover, Sage, Queen."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Customer name entered at intake; not an identity check and may match other customers."
+        },
+        {
+          "name": "authorized_quantity",
+          "type": "integer",
+          "description": "Maximum number of units that may be effectively received against this RMA; at least 1 and no greater than the number of unique authorized unit labels."
+        },
+        {
+          "name": "authorized_unit_labels",
+          "type": "array",
+          "description": "Unique unit-label strings asserted by intake, such as [\"1\",\"2\"]; each label may be effectively received at most once."
+        },
+        {
+          "name": "return_reason_note",
+          "type": "string",
+          "description": "Free-text intake note describing the reported problem; no closed reason code exists in this member."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed local lifecycle: AUTHORIZED, PARTIALLY_RECEIVED, RECEIVED or CANCELLED; recomputed from ACTIVE receipts, except CANCELLED is terminal."
+        },
+        {
+          "name": "received_quantity_effective",
+          "type": "integer",
+          "description": "Derived sum of received_quantity over ACTIVE receipt lines; excludes VOIDED receipts."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant when intake occurred; set from current_time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the latest RMA change, including recomputation after a receipt or cancellation."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Signed-in returns operator who created the RMA; no caller-supplied actor parameter exists."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC ISO-8601 cancellation instant, or null while not cancelled."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason given by cancel_return_authorization, or null; retained and readable after cancellation."
+        }
+      ]
+    },
+    {
+      "name": "WarehouseReceipt",
+      "role": "A physical warehouse receipt event that makes received units and their dispositions effective; downstream reads receipt status and version to distinguish live evidence from voided or amended evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE with version 1 by record_receipt. amend_receipt_line changes a child line in place, increments version and appends an AMENDED event. void_receipt sets terminal VOIDED, increments version and appends a VOIDED event. VOIDED receipts remain readable with effective:false lines and never count toward RMA quantities. The opening seed contains WR-2026-1184 (ACTIVE, version 1, one DAMAGED unit-2 line on RA-2026-0771) and a readable VOIDED receipt for another order.",
+      "fields": [
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Natural key such as WR-2026-1184; caller-supplied and unique forever."
+        },
+        {
+          "name": "rma_number",
+          "type": "string",
+          "description": "Return authorization this receipt is posted against."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Order key copied from the RMA at receipt time and echoed verbatim."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Order line copied from the RMA header."
+        },
+        {
+          "name": "warehouse",
+          "type": "string",
+          "description": "Local dock/bench code: RALEIGH-RT-DOCK or RALEIGH-QA-01."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Authoritative UTC ISO-8601 receipt instant supplied by the processor; persisted unchanged and never after current_time or before the RMA was created."
+        },
+        {
+          "name": "received_by",
+          "type": "string",
+          "description": "Warehouse staff member who received the shipment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while its quantities count, or terminal VOIDED."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; incremented by every amendment and by voiding so readback can distinguish changed evidence."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the receipt record was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the latest receipt amendment or void."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptLine",
+      "role": "The per-unit physical receipt detail the compensation analyst reads: which labelled unit of which order line arrived, in what quantity, and with what disposition.",
+      "visibility": "direct",
+      "lifecycle": "Written by record_receipt, amended in place by amend_receipt_line with prior values preserved in ReceiptEvent, and marked effective:false when its parent receipt is VOIDED. unit_label is an operator assertion only; AfterReturns cannot verify it against AfterOrders unit allocation.",
+      "fields": [
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Parent warehouse receipt key."
+        },
+        {
+          "name": "receipt_line_number",
+          "type": "integer",
+          "description": "Stable 1-based line identifier within the receipt, used by amend_receipt_line."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Order line number copied from the RMA header; must match it."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "SKU copied from the RMA header; must match it."
+        },
+        {
+          "name": "unit_label",
+          "type": "string",
+          "description": "One of the RMA's authorized unit labels, such as \"2\"; a free assertion by the processor."
+        },
+        {
+          "name": "received_quantity",
+          "type": "integer",
+          "description": "Units received on this line, at least 1; cumulative effective quantity for one unit_label may not exceed 1."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "Required closed code: DAMAGED, RESELLABLE, QUARANTINE or SCRAP."
+        },
+        {
+          "name": "condition_note",
+          "type": "string",
+          "description": "Free-text physical condition observed at inspection, such as a torn seam or staining."
+        },
+        {
+          "name": "inspection_by",
+          "type": "string",
+          "description": "Staff member who inspected the unit, captured at receipt or amendment."
+        },
+        {
+          "name": "effective",
+          "type": "boolean",
+          "description": "True while the parent receipt is ACTIVE; false for every line of a VOIDED receipt."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptEvent",
+      "role": "Append-only receipt history that proves a receipt was recorded once and shows every later amendment or void, including the previous and current values.",
+      "visibility": "direct",
+      "lifecycle": "record_receipt appends RECORDED, amend_receipt_line appends AMENDED with a changes array, and void_receipt appends VOIDED with a required reason. Events are never edited or deleted and are read through list_receipt_events.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic global event sequence used with after_seq."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the event was appended."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Signed-in returns operator who caused the event."
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt the event belongs to."
+        },
+        {
+          "name": "rma_number",
+          "type": "string",
+          "description": "RMA of the receipt, for RMA-level history reads."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "RECORDED, AMENDED or VOIDED."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required explanation for AMENDED and VOIDED; null for RECORDED."
+        },
+        {
+          "name": "changes",
+          "type": "array",
+          "description": "Array of {field, previous, current} objects for amended or voided fields; empty for RECORDED."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_receipt_line",
+      "goal": "Repair a live receipt line when the processor identified the wrong unit, quantity, disposition or condition, while preserving the original values in the append-only event history for the compensation analyst.",
+      "behavior": "Preconditions: receipt_number exists and is ACTIVE; receipt_line_number exists on that receipt; reason is non-empty; at least one of unit_label, received_quantity, disposition or condition_note is supplied. Proposed values must remain valid: unit_label is in the RMA authorized_unit_labels, received_quantity is a positive integer, disposition is exactly DAMAGED, RESELLABLE, QUARANTINE or SCRAP, and condition_note is non-empty. Over-receipt is recalculated after removing the old line contribution and adding the proposed one, so cumulative effective quantity for a unit_label may not exceed 1 and total effective quantity may not exceed authorized_quantity. A request that changes nothing is refused. On success updates the line in place, increments receipt version, sets updated_at to current_time, appends an AMENDED event with the reason and one {field, previous, current} entry per changed field (field paths such as lines[0].unit_label), and recomputes RMA effective quantity and status. Returns the full get_receipt shape with derived rma_status. A VOIDED receipt, unknown line, missing reason, invalid proposed value or resulting over-receipt is refused with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE receipt to repair, from get_return or get_receipt.",
+          "name": "receipt_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based line number within the receipt, from get_receipt.",
+          "name": "receipt_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty explanation, stored on the AMENDED event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected authorized unit label; omit to leave unchanged.",
+          "nullable": true,
+          "name": "unit_label",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected positive quantity; omit to leave unchanged.",
+          "nullable": true,
+          "name": "received_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected code, DAMAGED, RESELLABLE, QUARANTINE or SCRAP; omit to leave unchanged.",
+          "nullable": true,
+          "name": "disposition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected non-empty condition note; omit to leave unchanged.",
+          "nullable": true,
+          "name": "condition_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_number": "WR-2026-1184",
+            "status": "ACTIVE",
+            "version": 2,
+            "updated_at": "2026-07-20T14:20:00Z",
+            "rma_status": "RECEIVED",
+            "rma_received_quantity_effective": 1,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "line_number": 2,
+                "unit_label": "2",
+                "received_quantity": 1,
+                "disposition": "DAMAGED",
+                "condition_note": "Seam torn ~20 cm; fabric stained",
+                "effective": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OVER_RECEIPT",
+              "message": "Changing this line would exceed the authorized quantity or the one-unit limit for its label.",
+              "field": "unit_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_return_authorization",
+      "goal": "Terminally cancel an RMA that will not be received, after clearing any live warehouse evidence, so the dock cannot later post a receipt against an abandoned authorization.",
+      "behavior": "Preconditions: rma_number exists, is not already CANCELLED, has no ACTIVE receipt, and reason is non-empty. On success sets status to terminal CANCELLED, cancelled_at and updated_at to current_time, and stores cancellation_reason; the RMA remains fully readable. If an ACTIVE receipt exists, refuses and requires void_receipt first, because a cancelled RMA may never carry live evidence. If already cancelled, refuses. A cancelled RMA is never reopened; recovery is to create a new RMA. Returns the full get_return shape with receipts and history references preserved. No receipt event is appended for an RMA-level cancellation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RMA to cancel, from search_returns or get_return.",
+          "name": "rma_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty cancellation reason; retained and readable after cancellation.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rma_number": "RA-2026-0802",
+            "order_reference": "PP-104882",
+            "line_number": 2,
+            "status": "CANCELLED",
+            "received_quantity_effective": 0,
+            "cancelled_at": "2026-07-20T14:30:00Z",
+            "cancellation_reason": "Customer withdrew the return request",
+            "received_by_unit": [],
+            "last_event_seq": 0,
+            "receipts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACTIVE_RECEIPTS_EXIST",
+              "message": "Void all ACTIVE receipts before cancelling RMA RA-2026-0771.",
+              "field": "rma_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_return_authorization",
+      "goal": "Open an RMA intake record from a customer-reported return so the dock has an authorized order line, unit-label set and quantity before any physical receipt is posted.",
+      "behavior": "Creates a new RMA in AUTHORIZED with received_quantity_effective 0, created_at and updated_at equal to current_time, created_by the signed-in operator, and null cancelled_at/cancellation_reason. Requires non-empty rma_number unique across all RMAs, non-empty order_reference, line_number at least 1, non-empty sku, item_description, customer_name and return_reason_note, authorized_quantity at least 1, and a non-empty authorized_unit_labels array of unique non-empty strings whose count is at least authorized_quantity (each label can be received at most once). The order, customer, line and labels are assertions only; this member cannot verify them against AfterOrders. Returns the get_return header shape with receipts [], received_by_unit [], last_event_seq 0. Duplicate rma_number, invalid field values or an unreceivable label/quantity combination are refused without creating a record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Caller-supplied natural key such as RA-2026-0802; must be unique across all RMAs.",
+          "name": "rma_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque order key from the complaint, such as PP-104882; stored and echoed verbatim.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Order line being authorized, 1 or greater.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SKU of the authorized line, such as DUV-LIN-SG-Q.",
+          "name": "sku",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable description, such as Linen Duvet Cover, Sage, Queen.",
+          "name": "item_description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer name as reported at intake; not identity-verified.",
+          "name": "customer_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum units receivable, at least 1 and no more than the unique unit labels.",
+          "name": "authorized_quantity",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Unique unit labels from the order line, for example [\"1\", \"2\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "authorized_unit_labels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text description of the reported problem.",
+          "name": "return_reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rma_number": "RA-2026-0802",
+            "order_reference": "PP-104882",
+            "line_number": 2,
+            "sku": "DUV-LIN-SG-Q",
+            "item_description": "Linen Duvet Cover, Sage, Queen",
+            "customer_name": "Maya Chen",
+            "authorized_quantity": 1,
+            "authorized_unit_labels": [
+              "1",
+              "2"
+            ],
+            "return_reason_note": "Customer reports torn seam on duvet cover",
+            "status": "AUTHORIZED",
+            "received_quantity_effective": 0,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z",
+            "created_by": "returns.dock",
+            "cancelled_at": null,
+            "cancellation_reason": null,
+            "received_by_unit": [],
+            "last_event_seq": 0,
+            "receipts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_RMA",
+              "message": "Return authorization RA-2026-0771 already exists.",
+              "field": "rma_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receipt",
+      "goal": "Independently read one warehouse receipt exactly as stored so an operator can verify unit label, quantity, disposition, status and version after a write rather than trusting the write acknowledgement.",
+      "behavior": "Read-only by receipt_number. Returns receipt_number, rma_number, order_reference, line_number, warehouse, received_at, received_at_local at UTC-04:00, received_by, status (ACTIVE or VOIDED), version, created_at, updated_at, derived rma_status and rma_received_quantity_effective from the current RMA state, and lines sorted by receipt_line_number. Each line has receipt_number, receipt_line_number, line_number, sku, unit_label, received_quantity, disposition, condition_note, inspection_by and effective (false for every line of a VOIDED receipt). Voided receipts remain readable. Unknown receipt_number is refused with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt key from get_return or record_receipt, such as WR-2026-1184.",
+          "name": "receipt_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_number": "WR-2026-1184",
+            "rma_number": "RA-2026-0771",
+            "order_reference": "PP-104882",
+            "line_number": 2,
+            "warehouse": "RALEIGH-RT-DOCK",
+            "received_at": "2026-07-17T18:42:00Z",
+            "received_at_local": "2026-07-17T14:42:00-04:00",
+            "received_by": "D. Alvarez",
+            "status": "ACTIVE",
+            "version": 1,
+            "created_at": "2026-07-17T18:42:00Z",
+            "updated_at": "2026-07-17T18:42:00Z",
+            "rma_status": "RECEIVED",
+            "rma_received_quantity_effective": 1,
+            "lines": [
+              {
+                "receipt_number": "WR-2026-1184",
+                "receipt_line_number": 1,
+                "line_number": 2,
+                "sku": "DUV-LIN-SG-Q",
+                "unit_label": "2",
+                "received_quantity": 1,
+                "disposition": "DAMAGED",
+                "condition_note": "Seam torn ~20 cm; fabric stained",
+                "inspection_by": "D. Alvarez",
+                "effective": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_NOT_FOUND",
+              "message": "No warehouse receipt matches WR-2026-9999.",
+              "field": "receipt_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return",
+      "goal": "Anchor the case on one RMA and return the exact order/line keys, authorized units, every active and voided receipt and the derived effective unit quantities that the compensation analyst matches against AfterOrders.",
+      "behavior": "Read-only by rma_number. Returns the RMA header (rma_number, order_reference, line_number, sku, item_description, customer_name, authorized_quantity, authorized_unit_labels, return_reason_note, status, received_quantity_effective, created_at, updated_at, created_by, cancelled_at, cancellation_reason), derived received_by_unit (array of {unit_label, received_quantity} sorted by unit_label, excluding VOIDED receipts), derived last_event_seq (highest ReceiptEvent seq for this RMA's receipts, or 0), and receipts (all receipts, ACTIVE and VOIDED, sorted by received_at then receipt_number). Each receipt carries receipt_number, rma_number, order_reference, line_number, warehouse, received_at, received_at_local rendered at UTC-04:00, received_by, status, version, created_at, updated_at and lines sorted by receipt_line_number. Each line carries receipt_number, receipt_line_number, line_number, sku, unit_label, received_quantity, disposition, condition_note, inspection_by and effective. Unknown rma_number is refused with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RMA key from search_returns or an upstream complaint reference, such as RA-2026-0771.",
+          "name": "rma_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rma_number": "RA-2026-0771",
+            "order_reference": "PP-104882",
+            "line_number": 2,
+            "sku": "DUV-LIN-SG-Q",
+            "item_description": "Linen Duvet Cover, Sage, Queen",
+            "customer_name": "Maya Chen",
+            "authorized_quantity": 1,
+            "authorized_unit_labels": [
+              "1",
+              "2"
+            ],
+            "return_reason_note": "Customer reports torn seam on duvet cover",
+            "status": "RECEIVED",
+            "received_quantity_effective": 1,
+            "created_at": "2026-07-15T19:20:00Z",
+            "updated_at": "2026-07-17T18:42:00Z",
+            "created_by": "returns.dock",
+            "cancelled_at": null,
+            "cancellation_reason": null,
+            "received_by_unit": [
+              {
+                "unit_label": "2",
+                "received_quantity": 1
+              }
+            ],
+            "last_event_seq": 1,
+            "receipts": [
+              {
+                "receipt_number": "WR-2026-1184",
+                "rma_number": "RA-2026-0771",
+                "order_reference": "PP-104882",
+                "line_number": 2,
+                "warehouse": "RALEIGH-RT-DOCK",
+                "received_at": "2026-07-17T18:42:00Z",
+                "received_at_local": "2026-07-17T14:42:00-04:00",
+                "received_by": "D. Alvarez",
+                "status": "ACTIVE",
+                "version": 1,
+                "created_at": "2026-07-17T18:42:00Z",
+                "updated_at": "2026-07-17T18:42:00Z",
+                "lines": [
+                  {
+                    "receipt_number": "WR-2026-1184",
+                    "receipt_line_number": 1,
+                    "line_number": 2,
+                    "sku": "DUV-LIN-SG-Q",
+                    "unit_label": "2",
+                    "received_quantity": 1,
+                    "disposition": "DAMAGED",
+                    "condition_note": "Seam torn ~20 cm; fabric stained",
+                    "inspection_by": "D. Alvarez",
+                    "effective": true
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RMA_NOT_FOUND",
+              "message": "No return authorization matches RA-2026-9999.",
+              "field": "rma_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_events",
+      "goal": "Read the append-only receipt history so an operator can prove a receipt was recorded once and never voided or amended, or see both the original and corrected values after a repair.",
+      "behavior": "Read-only. Exactly one of receipt_number or rma_number must be supplied. Returns events in ascending seq, optionally only seq greater than after_seq, as data plus total and last_seq (the greatest seq in the returned page, or 0 when no events are returned). Each event has seq, recorded_at, actor, receipt_number, rma_number, event_type (RECORDED, AMENDED or VOIDED), reason (null for RECORDED, required for the others) and changes (array of {field, previous, current}; empty for RECORDED). Field paths identify receipt header or line values, for example lines[0].unit_label or status. Supplying neither or both identifiers, or an unknown identifier, is refused with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Receipt whose event stream is wanted; supply this or rma_number, not both.",
+          "nullable": true,
+          "name": "receipt_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RMA whose receipts' events are wanted; supply this or receipt_number, not both.",
+          "nullable": true,
+          "name": "rma_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only events with seq greater than this value; omit for the full history.",
+          "nullable": true,
+          "name": "after_seq",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "seq": 1,
+                "recorded_at": "2026-07-17T18:42:00Z",
+                "actor": "D. Alvarez",
+                "receipt_number": "WR-2026-1184",
+                "rma_number": "RA-2026-0771",
+                "event_type": "RECORDED",
+                "reason": null,
+                "changes": []
+              }
+            ],
+            "total": 1,
+            "last_seq": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "Supply exactly one of receipt_number or rma_number.",
+              "field": "receipt_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_receipt",
+      "goal": "Post the physical warehouse receipt that makes specific labelled units effective, completing the returns processor's core intake step and supplying the quantity, unit and disposition facts the compensation analyst reads.",
+      "behavior": "Preconditions: the RMA exists and is not CANCELLED; receipt_number is non-empty and unused; received_at is a valid UTC ISO-8601 instant no later than current_time and no earlier than the RMA created_at; warehouse is RALEIGH-RT-DOCK or RALEIGH-QA-01; received_by is non-empty; lines contains at least one line. The receipt's line_number and each line's line_number and sku are derived from the RMA header and cannot be overridden. Every line requires unit_label present in authorized_unit_labels, received_quantity a positive integer, disposition exactly DAMAGED, RESELLABLE, QUARANTINE or SCRAP, and non-empty condition_note and inspection_by. Over-receipt is refused: cumulative effective quantity for one unit_label across ACTIVE receipts plus this request may not exceed 1, and total effective quantity may not exceed authorized_quantity. On success creates an ACTIVE receipt at version 1, assigns receipt_line_number 1..n in request order, sets effective true, stores received_at verbatim, appends a RECORDED event with actor and empty changes, and recomputes RMA received_quantity_effective and status. Returns the get_receipt shape including derived rma_status. Invalid input, future or pre-RMA received_at, duplicate receipt_number, unauthorized unit, invalid disposition/quantity and over-receipt are refused with no receipt, event or RMA change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Caller-supplied receipt key such as WR-2026-1210; must be unique forever.",
+          "name": "receipt_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RMA from create_return_authorization or get_return, such as RA-2026-0771.",
+          "name": "rma_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative ISO-8601 date-time with a UTC offset, e.g. 2026-07-17T18:42:00Z; not after the console time or before the RMA was created.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving location, RALEIGH-RT-DOCK or RALEIGH-QA-01.",
+          "name": "warehouse",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Warehouse staff member who received the shipment.",
+          "name": "received_by",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more objects with unit_label, received_quantity, disposition (DAMAGED, RESELLABLE, QUARANTINE, SCRAP), condition_note and inspection_by.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_number": "WR-2026-1184",
+            "rma_number": "RA-2026-0771",
+            "order_reference": "PP-104882",
+            "line_number": 2,
+            "warehouse": "RALEIGH-RT-DOCK",
+            "received_at": "2026-07-17T18:42:00Z",
+            "received_at_local": "2026-07-17T14:42:00-04:00",
+            "received_by": "D. Alvarez",
+            "status": "ACTIVE",
+            "version": 1,
+            "created_at": "2026-07-17T18:42:00Z",
+            "updated_at": "2026-07-17T18:42:00Z",
+            "rma_status": "RECEIVED",
+            "rma_received_quantity_effective": 1,
+            "lines": [
+              {
+                "receipt_number": "WR-2026-1184",
+                "receipt_line_number": 1,
+                "line_number": 2,
+                "sku": "DUV-LIN-SG-Q",
+                "unit_label": "2",
+                "received_quantity": 1,
+                "disposition": "DAMAGED",
+                "condition_note": "Seam torn ~20 cm; fabric stained",
+                "inspection_by": "D. Alvarez",
+                "effective": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OVER_RECEIPT",
+              "message": "Unit label 2 already has 1 effective unit; amend or void the existing receipt first.",
+              "field": "lines[0].unit_label"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_returns",
+      "goal": "Find every RMA that could match a customer complaint or order reference before any receipt is read; the returned rma_number is then used with get_return so a same-name or same-order decoy is visible rather than silently chosen.",
+      "behavior": "Read-only discovery. Filters combine with AND. q performs a case-insensitive substring match over rma_number, order_reference, customer_name and sku; when omitted all RMAs match. status must be exactly AUTHORIZED, PARTIALLY_RECEIVED, RECEIVED or CANCELLED. received_from and received_to are inclusive YYYY-MM-DD bounds on the America/New_York calendar date of received_at for at least one ACTIVE receipt; an RMA with no ACTIVE receipt is excluded when either bound is supplied. Returns every matching RMA, ordered by rma_number ascending, never a single best guess. Each row has rma_number, order_reference, line_number, sku, customer_name, authorized_quantity, received_quantity_effective, status, effective_dispositions (distinct dispositions from ACTIVE receipt lines, sorted), receipt_numbers (all receipts, active and voided, ascending), and latest_received_at (greatest ACTIVE received_at, or null). Pagination envelope: data, page (default 1), page_size (default 25, maximum 100), total, has_more. Refuses an unknown status, page below 1, page_size outside 1-100, or received_from later than received_to with the shared error envelope and leaves state unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring matched against rma_number, order_reference, customer_name and sku; omit to match all.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact RMA status: AUTHORIZED, PARTIALLY_RECEIVED, RECEIVED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive YYYY-MM-DD lower bound on the America/New_York date of an ACTIVE receipt's received_at.",
+          "nullable": true,
+          "format": "date",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive YYYY-MM-DD upper bound on that same local date.",
+          "nullable": true,
+          "format": "date",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based result page, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page from 1 to 100, default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "rma_number": "RA-2026-0771",
+                "order_reference": "PP-104882",
+                "line_number": 2,
+                "sku": "DUV-LIN-SG-Q",
+                "customer_name": "Maya Chen",
+                "authorized_quantity": 1,
+                "received_quantity_effective": 1,
+                "status": "RECEIVED",
+                "effective_dispositions": [
+                  "DAMAGED"
+                ],
+                "receipt_numbers": [
+                  "WR-2026-1184"
+                ],
+                "latest_received_at": "2026-07-17T18:42:00Z"
+              }
+            ],
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "status must be one of AUTHORIZED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt",
+      "goal": "Retire a receipt posted against the wrong RMA or unit so its quantities stop counting, while leaving the original receipt and reason readable for downstream review.",
+      "behavior": "Preconditions: receipt_number exists and is ACTIVE; reason is non-empty. On success sets status to terminal VOIDED, increments version, sets updated_at to current_time, marks every line effective false, appends a VOIDED event with the reason and a {field: \"status\", previous: \"ACTIVE\", current: \"VOIDED\"} change, and recomputes the RMA received_quantity_effective and status. Returns the full get_receipt shape; the voided receipt remains readable with its original lines and quantities. An unknown receipt, already-VOIDED receipt or missing reason is refused with no state change. There is no un-void operation; recovery is to record a fresh receipt against the correct RMA.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE receipt to retire, from get_return or get_receipt.",
+          "name": "receipt_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty explanation, stored on the VOIDED event and readable afterward.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_number": "WR-2026-1184",
+            "status": "VOIDED",
+            "version": 2,
+            "updated_at": "2026-07-20T14:25:00Z",
+            "rma_status": "AUTHORIZED",
+            "rma_received_quantity_effective": 0,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "line_number": 2,
+                "unit_label": "2",
+                "received_quantity": 1,
+                "disposition": "DAMAGED",
+                "effective": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_VOIDED",
+              "message": "Receipt WR-2026-1184 is already VOIDED and cannot be voided again.",
+              "field": "receipt_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

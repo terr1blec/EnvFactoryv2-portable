@@ -1,0 +1,1218 @@
+{
+  "name": "CareFollowup",
+  "description": "Fictional follow-up reconciliation console at Ridgeway Community Clinic. A follow-up reconciliation clerk reads the monthly visit records, prescription and allergy lines for Nora Whitfield's spring 2026 episode, marks each line Continued, Amended or Withdrawn against keyed facts supplied from CareFacts, flags stale printouts, and publishes an atomic dated reconciliation outcome that the summary coordinator cites. No medical advice.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Episode",
+      "role": "Cross-member chart reference for the single fictional case; carries the business identity (patient name, episode label, period) that every CareFollowup tool matches on because no internal IDs cross members.",
+      "visibility": "direct",
+      "lifecycle": "Fixed supplied opening reference returned by list_monthly_records for the matching patient_name and episode_label; read-only, with no tool that creates or edits it.",
+      "fields": [
+        {
+          "name": "patient_name",
+          "type": "string",
+          "description": "Patient display name, exactly \"Nora Whitfield\"; the shared cross-member key used by every tool."
+        },
+        {
+          "name": "episode_label",
+          "type": "string",
+          "description": "Episode label, exactly \"spring 2026 follow-up\"; combined with patient_name it identifies every record and reconciliation."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "First date of the episode, 2026-03-01 (Pacific local date); scope months must fall inside it."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Last date of the episode, 2026-07-15 (Pacific local date); no scope month may extend past it."
+        },
+        {
+          "name": "clinic_name",
+          "type": "string",
+          "description": "Recording clinic, \"Ridgeway Community Clinic\"."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Clinic time zone, \"America/Los_Angeles\"; record dates are Pacific local dates and instants are stored in UTC."
+        },
+        {
+          "name": "supplied_months",
+          "type": "array",
+          "description": "Month labels that actually have a supplied MonthlyFollowUp: 2026-04, 2026-05, 2026-06, 2026-07. 2026-03 lies inside the period but has no record and can never be scoped."
+        }
+      ]
+    },
+    {
+      "name": "MonthlyFollowUp",
+      "role": "One transcribed monthly visit record for the episode; supplies the visit outcome the clerk attests at confirmation and owns the prescription and allergy lines that get reconciled.",
+      "visibility": "direct",
+      "lifecycle": "Four supplied opening records (2026-04-08, 2026-05-06, 2026-06-10, 2026-07-08) read by list_monthly_records; the outcome is never edited - confirm_reconciliation stores a clerk attestation that must equal it, and any disagreement is refused with nothing written.",
+      "fields": [
+        {
+          "name": "month_label",
+          "type": "string",
+          "description": "Month of the visit as YYYY-MM (2026-04, 2026-05, 2026-06, 2026-07); the unit start_reconciliation scopes and confirm_reconciliation attests."
+        },
+        {
+          "name": "visit_date",
+          "type": "string",
+          "description": "Pacific local visit date (2026-04-08, 2026-05-06, 2026-06-10, 2026-07-08); publication may not precede the latest in-scope visit date."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Transcribed visit outcome, exactly one of Completed, Rescheduled, Not attended; all four supplied records are Completed and no tool edits this value."
+        },
+        {
+          "name": "source_document",
+          "type": "string",
+          "description": "Title of the document the outcome was transcribed from (\"April 2026 visit note\", \"June 2026 visit printout\", \"July 2026 visit note\"); the clerk must cite the same title at confirmation."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short transcribed note from the visit record; no advice, dose comparison verdict or interpretation is added."
+        }
+      ]
+    },
+    {
+      "name": "PrescriptionLine",
+      "role": "One medication line transcribed from a monthly record; the unit the clerk marks Continued, Amended or Withdrawn and the place a stale printed dose is surfaced.",
+      "visibility": "direct",
+      "lifecycle": "Supplied opening lines read by list_monthly_records; targeted by set_line_outcome and flag_variance through its line_ref; printed text is never changed by any tool.",
+      "fields": [
+        {
+          "name": "line_ref",
+          "type": "string",
+          "description": "Stable local line identifier month/line_type/label, e.g. 2026-06/prescription/amlodipine; returned by list_monthly_records and passed to set_line_outcome and flag_variance."
+        },
+        {
+          "name": "medication_label",
+          "type": "string",
+          "description": "Key label exactly as supplied upstream, e.g. metformin, amlodipine, omeprazole; matched to the key snapshot's key_label."
+        },
+        {
+          "name": "printed_dose_text",
+          "type": "string",
+          "description": "Dose text copied verbatim from the source document (\"5 mg daily\", \"10 mg daily\", \"500 mg twice daily\", \"20 mg daily\"); never calculated, converted, normalized or corrected."
+        },
+        {
+          "name": "printed_state_text",
+          "type": "string",
+          "description": "Optional state wording printed on the document, or null when the document shows none; transcription only."
+        },
+        {
+          "name": "source_document",
+          "type": "string",
+          "description": "Title of the capture or note the line was transcribed from, e.g. \"June 2026 visit printout\"."
+        }
+      ]
+    },
+    {
+      "name": "AllergyLine",
+      "role": "One allergy wording line transcribed from a monthly record, reconciled against the keyed allergy fact the same way as a prescription line.",
+      "visibility": "direct",
+      "lifecycle": "Supplied opening lines (prior wording in April, May and June 2026; reworded wording in July 2026) read by list_monthly_records; targeted by set_line_outcome through its line_ref; note text is never rewritten.",
+      "fields": [
+        {
+          "name": "line_ref",
+          "type": "string",
+          "description": "Stable local line identifier month/line_type/label, e.g. 2026-07/allergy/penicillin."
+        },
+        {
+          "name": "allergen_label",
+          "type": "string",
+          "description": "Key label of the allergy fact, \"penicillin\" on the supplied lines; matched to the key snapshot's key_label."
+        },
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Allergy wording copied verbatim from the document; earlier months carry the prior wording and July 2026 carries the reworded note effective 2026-07-08."
+        },
+        {
+          "name": "source_document",
+          "type": "string",
+          "description": "Title of the source document the wording was transcribed from."
+        }
+      ]
+    },
+    {
+      "name": "CapturedPrintout",
+      "role": "Immutable captured source evidence behind the June prescription lines; the stale printed dose lives here and is cited by variance flags instead of being edited.",
+      "visibility": "indirect",
+      "lifecycle": "Supplied opening evidence read inside list_monthly_records with the visit record that references it; no tool creates, edits or retires a capture, so a printed value that no longer matches the keyed value is surfaced through a stale_printout flag and a corrected reconciliation is issued as a new version rather than the printed text being rewritten.",
+      "fields": [
+        {
+          "name": "capture_id",
+          "type": "string",
+          "description": "Capture identifier, e.g. june-2026-visit-printout."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title shown to the clerk, \"June 2026 visit printout\"."
+        },
+        {
+          "name": "month_label",
+          "type": "string",
+          "description": "Month the capture belongs to, 2026-06."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Instant the document was captured, stored in UTC and displayed in clinic time; supplied fixture value 2026-06-10T17:20:00Z (10:20 Pacific)."
+        },
+        {
+          "name": "captured_lines",
+          "type": "array",
+          "description": "Verbatim printed lines, e.g. \"amlodipine 5 mg daily\"; the mismatch against the keyed 10 mg daily effective 2026-06-10 is what stale_printout flags cite."
+        }
+      ]
+    },
+    {
+      "name": "Reconciliation",
+      "role": "The member's own dated reconciliation aggregate: the supplied key snapshot, per-line outcomes, attested month outcomes, variance flags and publication status that the coordinator carries into CareDigest.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is seeded as the published April+May reconciliation (confirmed 2026-05-20T17:00:00Z, scope 2026-04 and 2026-05, all lines Continued). start_reconciliation opens version 2 as a draft, replace_key_snapshot replaces its snapshot, set_line_outcome plus flag_variance/document_flag fill it, and confirm_reconciliation publishes it atomically, marking a named predecessor superseded at that same moment; published and superseded versions are immutable and readable through get_reconciliation.",
+      "fields": [
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Per-episode sequence number, 1 for the seeded published April+May reconciliation and incremented for each new draft (the June+July draft is version 2)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, published or superseded; only a draft is mutable, and a published version becomes superseded only when its successor is confirmed."
+        },
+        {
+          "name": "scope_months",
+          "type": "array",
+          "description": "Month labels this version reconciles, e.g. [\"2026-06\",\"2026-07\"]; a new version may not overlap a published version's months unless it supersedes that version."
+        },
+        {
+          "name": "snapshot_version",
+          "type": "integer",
+          "description": "Sequence number of the currently supplied key snapshot inside this reconciliation, starting at 1 and incremented by replace_key_snapshot."
+        },
+        {
+          "name": "snapshot_read_at",
+          "type": "string",
+          "description": "Instant the current snapshot was supplied, taken from the environment clock; the freshness evidence read back later."
+        },
+        {
+          "name": "snapshot_replacement_reason",
+          "type": "string",
+          "description": "Reason given when the snapshot was replaced, or null for a first snapshot; retained so a later reader can see why the basis changed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft version was opened."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Publication instant taken from the environment clock, or null while the version is a draft."
+        },
+        {
+          "name": "confirmed_local_date",
+          "type": "string",
+          "description": "Pacific local date of confirmed_at, computed for display and never taken from caller input."
+        },
+        {
+          "name": "confirmed_by_role",
+          "type": "string",
+          "description": "\"follow-up reconciliation clerk\" once published, null before."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Published version this draft replaces, or null."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version that replaced this one, set when this version becomes superseded; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "KeySnapshotEntry",
+      "role": "One keyed allergy or medication fact as the operator transcribed it from CareFacts (label, state, verbatim value, effective date); the evidence every line outcome is judged against and never a source of authority over CareFacts.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by supplying key_snapshot in start_reconciliation or replace_key_snapshot, retained per snapshot_version, read back in get_reconciliation; earlier snapshot versions stay readable while only the newest governs new outcomes, and no tool writes back to CareFacts.",
+      "fields": [
+        {
+          "name": "snapshot_version",
+          "type": "integer",
+          "description": "Which supplied snapshot inside the reconciliation this entry belongs to; earlier versions are retained after a replacement."
+        },
+        {
+          "name": "key_type",
+          "type": "string",
+          "description": "medication or allergy; determines which line type the entry reconciles against."
+        },
+        {
+          "name": "key_label",
+          "type": "string",
+          "description": "Upstream key label as read from CareFacts, e.g. amlodipine, metformin, omeprazole, penicillin; matched to a record line's medication_label or allergen_label."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Active, Amended or Withdrawn as supplied; maps to the outcome Continued, Amended or Withdrawn respectively."
+        },
+        {
+          "name": "value_text",
+          "type": "string",
+          "description": "Verbatim keyed value, e.g. \"10 mg daily\" or the reworded penicillin note; compared with a printed dose to require a stale_printout flag and never rewritten here."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Pacific local date the keyed state took effect (amlodipine 2026-06-10, omeprazole 2026-07-02, penicillin note 2026-07-08); required for Amended and Withdrawn, optional for Active (used for a reinstatement date)."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the snapshot containing this entry was supplied, taken from the environment clock; identical for every entry of one snapshot_version."
+        }
+      ]
+    },
+    {
+      "name": "LineOutcome",
+      "role": "The clerk's per-line outcome word and effective date for one in-scope prescription or allergy line - the dated result the coordinator carries to CareDigest by key label, outcome and date.",
+      "visibility": "direct",
+      "lifecycle": "Written and rewritten only on an open draft by set_line_outcome, unset automatically (never rewritten) when a replacement snapshot no longer matches, frozen when the version is published, and read back through list_monthly_records and get_reconciliation.",
+      "fields": [
+        {
+          "name": "line_ref",
+          "type": "string",
+          "description": "The in-scope record line being reconciled, e.g. 2026-06/prescription/amlodipine; exactly one outcome per line per version."
+        },
+        {
+          "name": "key_label",
+          "type": "string",
+          "description": "Key label the line was matched to from the snapshot; the label CareDigest cites instead of any internal identifier."
+        },
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "prescription or allergy, taken from the record line."
+        },
+        {
+          "name": "source_month",
+          "type": "string",
+          "description": "Month label of the record the line came from, e.g. 2026-06; CareDigest cites this month with the outcome."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Exactly one of Continued, Amended, Withdrawn; it must match the snapshot mapping (Active to Continued, Amended to Amended, Withdrawn to Withdrawn)."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Pacific local effective date taken from the snapshot entry: required and equal to the entry's date for Amended and Withdrawn, optional and equal to the entry's date (or null) for Continued."
+        },
+        {
+          "name": "clerk_note",
+          "type": "string",
+          "description": "Optional short transcription note explaining what the dated line records (e.g. that a June line predates the change it reports); no advice or dose verdict."
+        }
+      ]
+    },
+    {
+      "name": "Flag",
+      "role": "A recorded variance on the draft (stale printout, unmatched or conflicting fact), the mechanism that surfaces discrepancies instead of editing source evidence or keyed facts.",
+      "visibility": "direct",
+      "lifecycle": "Raised by flag_variance on an open draft, documented with a required note by document_flag; open blocking flags stop confirmation, published flags are frozen and readable through get_reconciliation, and stale_printout flags may remain open in a published version because they document rather than obstruct.",
+      "fields": [
+        {
+          "name": "flag_id",
+          "type": "string",
+          "description": "Local identifier of the flag within its reconciliation version, e.g. f-2-1; returned by flag_variance and passed to document_flag."
+        },
+        {
+          "name": "flag_type",
+          "type": "string",
+          "description": "stale_printout, fact_not_in_records, record_not_in_facts, state_conflict or date_mismatch; the first four except stale_printout block confirmation while open."
+        },
+        {
+          "name": "line_ref",
+          "type": "string",
+          "description": "Line the flag is attached to, e.g. 2026-06/prescription/amlodipine, or null when the flag targets a month."
+        },
+        {
+          "name": "month_label",
+          "type": "string",
+          "description": "Month the flag targets when no single line is involved, or null."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Required free text citing the conflicting values and dates, e.g. the printed 5 mg daily versus the keyed 10 mg daily effective 2026-06-10."
+        },
+        {
+          "name": "raised_at",
+          "type": "string",
+          "description": "Instant the flag was raised, taken from the environment clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open or documented; only document_flag moves a flag to documented."
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "Required note recorded when the flag is documented, or null while open."
+        },
+        {
+          "name": "documented_at",
+          "type": "string",
+          "description": "Instant the flag was documented, or null while open."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "confirm_reconciliation",
+      "goal": "Publish the dated reconciliation outcome the coordinator carries to CareDigest: attest each in-scope month's visit outcome, freeze every line outcome, and release the version all-or-nothing so readers can cite per-line labels, outcome words, effective dates and source months.",
+      "behavior": "Atomic. Requires an open draft (code no_open_draft; a repeat call with no open draft whose month_confirmations exactly match the latest published version returns that version unchanged and writes nothing). Every in-scope month must appear exactly once in month_confirmations and no other month may be listed (codes month_confirmation_incomplete, month_not_in_scope); each asserted outcome must equal the transcribed record's outcome (code outcome_mismatch) and each source_document must equal the record's source_document (code source_document_mismatch). Every in-scope line must carry exactly one outcome unless a documented record_not_in_facts flag names it (code incomplete_lines), every fact in the newest snapshot must have at least one in-scope line with that key label unless a documented fact_not_in_records flag names the label (code unmatched_facts), and no flag of type state_conflict, date_mismatch, fact_not_in_records or record_not_in_facts may still be open (code open_blocking_flags). Each medication line whose snapshot state is Amended and whose printed_dose_text differs from the snapshot value_text must carry a stale_printout flag, open or documented, on that line_ref (code missing_stale_flag) - the June 2026 amlodipine 5 mg daily line against the keyed 10 mg daily. Publication time is taken from the environment clock and must not fall before the latest in-scope visit date (code confirmation_before_visit) or before any in-scope snapshot effective_date (code confirmation_before_effective_date). All outcomes are re-validated against the newest snapshot before publishing. On success the version becomes published with confirmed_at, confirmed_local_date (Pacific), confirmed_by_role \"follow-up reconciliation clerk\" and the attested month outcomes; if it names supersedes_version that predecessor becomes superseded with superseded_by_version set. On any failure nothing is written: the draft, its snapshot, outcomes, flags and every published version stay exactly as before, and the refusal lists every unmet requirement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per in-scope month covering every in-scope month exactly once: month_label (YYYY-MM), outcome (Completed|Rescheduled|Not attended, matching the transcribed record) and source_document (the document title you verified, e.g. \"June 2026 visit printout\").",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "month_confirmations",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "version": 2,
+              "status": "published",
+              "scope_months": [
+                "2026-06",
+                "2026-07"
+              ],
+              "created_at": "2026-07-20T14:12:00Z",
+              "confirmed_at": "2026-07-20T14:26:00Z",
+              "confirmed_local_date": "2026-07-20",
+              "confirmed_by_role": "follow-up reconciliation clerk",
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "month_confirmations": [
+                {
+                  "month_label": "2026-06",
+                  "visit_date": "2026-06-10",
+                  "outcome": "Completed",
+                  "source_document": "June 2026 visit printout",
+                  "confirmed_at": "2026-07-20T14:26:00Z"
+                }
+              ],
+              "line_outcomes": [
+                {
+                  "line_ref": "2026-06/prescription/amlodipine",
+                  "key_label": "amlodipine",
+                  "line_type": "prescription",
+                  "source_month": "2026-06",
+                  "outcome": "Amended",
+                  "effective_date": "2026-06-10"
+                }
+              ],
+              "flags": [
+                {
+                  "flag_id": "f-2-1",
+                  "flag_type": "stale_printout",
+                  "line_ref": "2026-06/prescription/amlodipine",
+                  "status": "documented"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "confirmation_refused",
+              "message": "Reconciliation version 2 was not published; 2 requirements remain unmet and nothing was saved.",
+              "errors": [
+                {
+                  "field": "line_outcomes",
+                  "code": "incomplete_lines",
+                  "message": "No outcome recorded for 2026-07/prescription/amlodipine."
+                },
+                {
+                  "field": "flags",
+                  "code": "missing_stale_flag",
+                  "message": "No stale_printout flag recorded for 2026-06/prescription/amlodipine (printed '5 mg daily' vs keyed '10 mg daily' effective 2026-06-10)."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "document_flag",
+      "goal": "Close out a variance the clerk has documented - for example a keyed fact that genuinely has no matching monthly line - so it no longer blocks confirmation, while the flag and its resolution note stay readable in the published outcome.",
+      "behavior": "Requires an open draft (code no_open_draft), an existing flag_id in that draft (code flag_not_found) and a non-blank resolution_note (code missing_resolution_note); a flag already documented refuses with code flag_not_open. Sets status documented, records resolution_note and documented_at from the environment clock, and returns the flag with the remaining open blocking flag count. Documenting a stale_printout flag is allowed but not required for confirmation; documenting a fact_not_in_records or record_not_in_facts flag exempts the named key label or line from the matching completeness check at confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Flag to document, e.g. \"f-2-1\", as returned by flag_variance or read from get_reconciliation.",
+          "name": "flag_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What you did or checked to account for the variance; kept with the flag for later readers.",
+          "name": "resolution_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flag": {
+              "flag_id": "f-2-1",
+              "flag_type": "stale_printout",
+              "line_ref": "2026-06/prescription/amlodipine",
+              "month_label": null,
+              "detail": "June 2026 visit printout records amlodipine 5 mg daily; keyed value is 10 mg daily effective 2026-06-10.",
+              "raised_at": "2026-07-20T14:15:00Z",
+              "status": "documented",
+              "resolution_note": "Printed sheet retained as captured evidence; dose change reported to the coordinating clinic on 2026-07-20.",
+              "documented_at": "2026-07-20T14:20:00Z"
+            },
+            "open_blocking_flags": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "flag_not_found",
+              "message": "No flag f-2-9 exists in draft version 2.",
+              "field": "flag_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "flag_variance",
+      "goal": "Record a variance the clerk observed on the open draft - most importantly that the June visit printout still shows amlodipine 5 mg daily while the keyed value is 10 mg daily effective 2026-06-10 - so the discrepancy is documented in the published outcome instead of the source text being edited.",
+      "behavior": "Requires an open draft (code no_open_draft). flag_type must be one of stale_printout, fact_not_in_records, record_not_in_facts, state_conflict, date_mismatch (code invalid_flag_type). detail is required and must be non-blank (code missing_detail). At least one target is required: line_ref must resolve to a line in an in-scope month (code line_not_in_scope) or month_label must be an in-scope month (code month_not_in_scope); supplying neither refuses with code missing_target. Creates a Flag with status open, a flag_id unique within the version, and raised_at from the environment clock, and returns it with the count of open blocking flags. stale_printout, state_conflict, date_mismatch, fact_not_in_records and record_not_in_facts flags raised this way never alter the snapshot, the record lines or any published version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of stale_printout, fact_not_in_records, record_not_in_facts, state_conflict, date_mismatch; all except stale_printout block confirmation while open.",
+          "enum": [
+            "stale_printout",
+            "fact_not_in_records",
+            "record_not_in_facts",
+            "state_conflict",
+            "date_mismatch"
+          ],
+          "name": "flag_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required free text citing the conflicting values and dates, e.g. \"June 2026 visit printout records amlodipine 5 mg daily; keyed value is 10 mg daily effective 2026-06-10.\"",
+          "name": "detail",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional line the variance is attached to, e.g. \"2026-06/prescription/amlodipine\"; required when no month_label is given.",
+          "nullable": true,
+          "name": "line_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional in-scope month label when the variance concerns the month rather than one line.",
+          "nullable": true,
+          "name": "month_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional keyed fact label a fact_not_in_records variance documents, so confirmation can exempt that fact from the completeness check once the flag is documented.",
+          "nullable": true,
+          "name": "key_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flag": {
+              "flag_id": "f-2-1",
+              "flag_type": "stale_printout",
+              "line_ref": "2026-06/prescription/amlodipine",
+              "month_label": null,
+              "detail": "June 2026 visit printout records amlodipine 5 mg daily; keyed value is 10 mg daily effective 2026-06-10.",
+              "raised_at": "2026-07-20T14:15:00Z",
+              "status": "open",
+              "resolution_note": null,
+              "documented_at": null
+            },
+            "open_blocking_flags": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "line_not_in_scope",
+              "message": "Line 2026-05/prescription/amlodipine is not in the draft's scope months (2026-06, 2026-07).",
+              "field": "line_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reconciliation",
+      "goal": "Independent cold readback with no prior dialogue: return one reconciliation version in full - its snapshot evidence, line outcomes, attested month outcomes, flags, publication facts - together with an index of every other version, so a later coordinator can cite the dated outcome into CareDigest and confirm that history stayed distinct from current truth.",
+      "behavior": "Matches the episode by patient_name and episode_label (code episode_not_found). Returns the requested version, or by default the open draft if one exists and otherwise the latest version (code version_not_found for an unknown number). Each response carries version, status (draft, published, superseded), scope_months, supersedes_version, superseded_by_version, created_at, confirmed_at, confirmed_local_date, confirmed_by_role, the newest snapshot (snapshot_version, read_at, replacement_reason, entries with key_type, key_label, state, value_text, effective_date, read_at) plus every earlier snapshot version retained in the same reconciliation, the line outcomes with key label, line type, source month, outcome and effective date, the attested month confirmations, the flags with status and resolution note, and a history index of all other versions (version, status, scope_months, confirmed_at, supersedes and superseded_by links). Read-only: it never publishes, expires, supersedes or edits anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version number to read, e.g. 1 for the seeded April+May publication; omit to read the open draft if one exists, otherwise the latest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "version": 2,
+              "status": "published",
+              "scope_months": [
+                "2026-06",
+                "2026-07"
+              ],
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "created_at": "2026-07-20T14:12:00Z",
+              "confirmed_at": "2026-07-20T14:26:00Z",
+              "confirmed_local_date": "2026-07-20",
+              "confirmed_by_role": "follow-up reconciliation clerk",
+              "snapshot": {
+                "snapshot_version": 1,
+                "read_at": "2026-07-20T14:12:00Z",
+                "replacement_reason": null,
+                "entries": [
+                  {
+                    "key_type": "medication",
+                    "key_label": "omeprazole",
+                    "state": "Withdrawn",
+                    "value_text": "20 mg daily",
+                    "effective_date": "2026-07-02",
+                    "read_at": "2026-07-20T14:12:00Z"
+                  }
+                ],
+                "earlier_snapshots": []
+              },
+              "line_outcomes": [
+                {
+                  "line_ref": "2026-06/prescription/omeprazole",
+                  "key_label": "omeprazole",
+                  "line_type": "prescription",
+                  "source_month": "2026-06",
+                  "outcome": "Withdrawn",
+                  "effective_date": "2026-07-02",
+                  "clerk_note": null
+                }
+              ],
+              "month_confirmations": [
+                {
+                  "month_label": "2026-07",
+                  "visit_date": "2026-07-08",
+                  "outcome": "Completed",
+                  "source_document": "July 2026 visit note",
+                  "confirmed_at": "2026-07-20T14:26:00Z"
+                }
+              ],
+              "flags": [
+                {
+                  "flag_id": "f-2-1",
+                  "flag_type": "stale_printout",
+                  "line_ref": "2026-06/prescription/amlodipine",
+                  "month_label": null,
+                  "detail": "June 2026 visit printout records amlodipine 5 mg daily; keyed value is 10 mg daily effective 2026-06-10.",
+                  "raised_at": "2026-07-20T14:15:00Z",
+                  "status": "documented",
+                  "resolution_note": "Printed sheet retained as captured evidence; dose change reported to the coordinating clinic on 2026-07-20.",
+                  "documented_at": "2026-07-20T14:20:00Z"
+                }
+              ]
+            },
+            "history": [
+              {
+                "version": 1,
+                "status": "published",
+                "scope_months": [
+                  "2026-04",
+                  "2026-05"
+                ],
+                "confirmed_at": "2026-05-20T17:00:00Z",
+                "supersedes_version": null,
+                "superseded_by_version": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_found",
+              "message": "Reconciliation version 7 does not exist for this episode; versions 1 and 2 are available.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_monthly_records",
+      "goal": "Cold-start discovery for a clerk with no prior session: match the episode by patient name and label, and read the four supplied monthly visit records with their verbatim prescription and allergy lines, captured printouts and each line's current reconciled state so the clerk can pick line_refs and compare them with the keyed facts just read in CareFacts.",
+      "behavior": "Matches patient_name and episode_label (trimmed, case-insensitive) against the single supplied episode; no match refuses with code episode_not_found and changes nothing. Returns the episode block (identity, period, clinic, time zone, supplied months, per-month reconciliation status, and any open draft version) and, for all supplied months or only the requested months, each visit record with outcome, visit date, source document, note, its prescription lines and allergy lines (verbatim printed text plus reconciled_outcome from the open draft or the currently published version covering that month, or null when unreconciled) and the captured printouts those lines reference. Requesting a month with no supplied record refuses with code month_not_supplied; an unknown month format refuses with code invalid_month. Read-only: it never creates, edits, expires or publishes anything, and it never reads CareFacts or CareDigest.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name as held by the episode, \"Nora Whitfield\"; matched trimmed and case-insensitively together with episode_label.",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional month labels in YYYY-MM form (2026-04, 2026-05, 2026-06, 2026-07) restricting the records returned; omit for all supplied months.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "months",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "episode": {
+              "patient_name": "Nora Whitfield",
+              "episode_label": "spring 2026 follow-up",
+              "period_start": "2026-03-01",
+              "period_end": "2026-07-15",
+              "clinic_name": "Ridgeway Community Clinic",
+              "time_zone": "America/Los_Angeles",
+              "supplied_months": [
+                "2026-04",
+                "2026-05",
+                "2026-06",
+                "2026-07"
+              ],
+              "reconciliation_status": [
+                {
+                  "months": [
+                    "2026-04",
+                    "2026-05"
+                  ],
+                  "state": "published",
+                  "version": 1,
+                  "confirmed_at": "2026-05-20T17:00:00Z"
+                },
+                {
+                  "months": [
+                    "2026-06",
+                    "2026-07"
+                  ],
+                  "state": "unreconciled",
+                  "version": null,
+                  "confirmed_at": null
+                }
+              ],
+              "open_draft_version": null
+            },
+            "records": [
+              {
+                "month_label": "2026-06",
+                "visit_date": "2026-06-10",
+                "outcome": "Completed",
+                "source_document": "June 2026 visit printout",
+                "note": "Monthly follow-up; printed medication list filed with the visit.",
+                "prescription_lines": [
+                  {
+                    "line_ref": "2026-06/prescription/amlodipine",
+                    "medication_label": "amlodipine",
+                    "printed_dose_text": "5 mg daily",
+                    "printed_state_text": null,
+                    "source_document": "June 2026 visit printout",
+                    "reconciled_outcome": null
+                  }
+                ],
+                "allergy_lines": [
+                  {
+                    "line_ref": "2026-06/allergy/penicillin",
+                    "allergen_label": "penicillin",
+                    "note_text": "penicillin - rash after a course of oral penicillin in 2019",
+                    "source_document": "June 2026 visit printout",
+                    "reconciled_outcome": null
+                  }
+                ],
+                "captured_printouts": [
+                  {
+                    "capture_id": "june-2026-visit-printout",
+                    "title": "June 2026 visit printout",
+                    "month_label": "2026-06",
+                    "captured_at": "2026-06-10T17:20:00Z",
+                    "captured_lines": [
+                      "amlodipine 5 mg daily",
+                      "omeprazole 20 mg daily",
+                      "metformin 500 mg twice daily"
+                    ]
+                  }
+                ]
+              },
+              {
+                "month_label": "2026-05",
+                "visit_date": "2026-05-06",
+                "outcome": "Completed",
+                "source_document": "May 2026 visit note",
+                "note": "Monthly follow-up.",
+                "prescription_lines": [
+                  {
+                    "line_ref": "2026-05/prescription/amlodipine",
+                    "medication_label": "amlodipine",
+                    "printed_dose_text": "5 mg daily",
+                    "printed_state_text": null,
+                    "source_document": "May 2026 visit note",
+                    "reconciled_outcome": {
+                      "version": 1,
+                      "status": "published",
+                      "outcome": "Continued",
+                      "effective_date": null
+                    }
+                  }
+                ],
+                "allergy_lines": [],
+                "captured_printouts": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "episode_not_found",
+              "message": "No episode matches patient_name 'Nora Whitfeld' with episode_label 'spring 2026 follow-up'.",
+              "field": "patient_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_key_snapshot",
+      "goal": "Re-supply the keyed snapshot after the CareFacts steward corrects or reinstates a fact, keeping the earlier snapshot readable as evidence while dependent line outcomes that no longer match are unset so a stale outcome can never be published.",
+      "behavior": "Requires an open draft for the episode (code no_open_draft) and a non-empty replacement_reason. Validates key_snapshot exactly as start_reconciliation does (empty_snapshot, duplicate_key, invalid_snapshot_entry, future_effective_date, invalid_effective_date). Stores it as the next snapshot_version with read_at taken from the environment clock and the reason recorded, then re-validates every existing line outcome against the newest entries by key_label and state mapping: a Continued whose label is now Amended or Withdrawn, or an Amended/Withdrawn whose effective date or state no longer matches, is unset (removed from the draft, not rewritten) and listed in unset_line_refs; outcomes for labels missing from the new snapshot are also unset. The earlier snapshot version stays readable in get_reconciliation so both a withdrawal date and a later reinstatement date remain visible. Returns the draft with the new snapshot and the remaining open_line_refs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete replacement set of keyed facts, same object shape as start_reconciliation (key_type, key_label, state, value_text, effective_date); it fully replaces the previous snapshot rather than merging with it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "key_snapshot",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the snapshot is being replaced, e.g. that CareFacts amended a dose or reinstated a withdrawn medication; kept with the snapshot version.",
+          "name": "replacement_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "version": 2,
+              "status": "draft",
+              "scope_months": [
+                "2026-06",
+                "2026-07"
+              ],
+              "snapshot": {
+                "snapshot_version": 2,
+                "read_at": "2026-07-20T14:18:00Z",
+                "replacement_reason": "CareFacts steward reinstated omeprazole as Active effective 2026-07-15.",
+                "entries": [
+                  {
+                    "key_type": "medication",
+                    "key_label": "omeprazole",
+                    "state": "Active",
+                    "value_text": "20 mg daily",
+                    "effective_date": "2026-07-15",
+                    "read_at": "2026-07-20T14:18:00Z"
+                  }
+                ]
+              }
+            },
+            "unset_line_refs": [
+              "2026-06/prescription/omeprazole"
+            ],
+            "open_line_refs": [
+              "2026-06/prescription/omeprazole"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "no_open_draft",
+              "message": "No draft is open for this episode; start a reconciliation first.",
+              "field": "patient_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_line_outcome",
+      "goal": "Mark one in-scope prescription or allergy line Continued, Amended or Withdrawn on the open draft, taking the state word and effective date only from the supplied keyed snapshot so the dated outcome the coordinator later carries to CareDigest is grounded in CareFacts rather than in the clerk's guess.",
+      "behavior": "Requires an open draft (code no_open_draft) and a line_ref returned by list_monthly_records whose month is in the draft's scope_months (code line_not_in_scope). Finds the newest snapshot entry with the line's key label; when the snapshot has no such label it refuses with code fact_not_in_records, so the clerk must re-supply the snapshot or raise and document a record_not_in_facts flag. Enforces the snapshot mapping: state Active requires outcome Continued, Amended requires Amended, Withdrawn requires Withdrawn (code state_conflict otherwise). Effective date: required and equal to the snapshot entry's effective_date for Amended and Withdrawn (code invalid_effective_date when absent, code date_mismatch when different); optional for Continued but, when supplied, must equal the entry's effective_date or null (code date_mismatch). Continued additionally requires every in-scope line with that key label to carry identical transcribed text (printed_dose_text for prescriptions, note_text for allergies); differing text refuses with code state_conflict, which is how a June 5 mg daily and a July 10 mg daily amlodipine line cannot both be Continued. Re-marking the same line replaces its draft outcome. On success writes one LineOutcome on the draft (instants from the environment clock) and returns it with the remaining open_line_refs; nothing is ever written to the record line, CareFacts or CareDigest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Line to reconcile exactly as returned by list_monthly_records, e.g. \"2026-06/prescription/amlodipine\"; its month must be in the draft scope.",
+          "name": "line_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of Continued, Amended, Withdrawn; it must match the supplied keyed fact state (Active to Continued, Amended to Amended, Withdrawn to Withdrawn).",
+          "enum": [
+            "Continued",
+            "Amended",
+            "Withdrawn"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific local effective date YYYY-MM-DD taken from the supplied keyed fact; required for Amended and Withdrawn, optional for Continued.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short transcription note about the dated line, or null; no advice or dose verdict.",
+          "nullable": true,
+          "name": "clerk_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_outcome": {
+              "line_ref": "2026-06/prescription/amlodipine",
+              "key_label": "amlodipine",
+              "line_type": "prescription",
+              "source_month": "2026-06",
+              "outcome": "Amended",
+              "effective_date": "2026-06-10",
+              "clerk_note": "June printout predates the 2026-06-10 amendment."
+            },
+            "open_line_refs": [
+              "2026-06/allergy/penicillin",
+              "2026-06/prescription/metformin",
+              "2026-06/prescription/omeprazole",
+              "2026-07/allergy/penicillin",
+              "2026-07/prescription/amlodipine",
+              "2026-07/prescription/metformin"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "state_conflict",
+              "message": "Continued is not allowed for amlodipine: in-scope lines carry differing text (2026-06 '5 mg daily', 2026-07 '10 mg daily') and the supplied snapshot state is Amended effective 2026-06-10.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_reconciliation",
+      "goal": "Open the reconciliation draft for a chosen set of supplied months and store the keyed allergy/medication snapshot the clerk just read in CareFacts, so each line can then be marked and later confirmed; also opens a replacement draft for an already published reconciliation that must be corrected.",
+      "behavior": "Requires the episode to match patient_name and episode_label (code episode_not_found otherwise). Validates scope_months: every label must be YYYY-MM inside the episode period 2026-03-01 to 2026-07-15 (code month_outside_period) and must have a supplied visit record (code month_not_supplied, e.g. 2026-03). Validates key_snapshot: non-empty (code empty_snapshot), no duplicate key_label (code duplicate_key), key_type in medication|allergy and state in Active|Amended|Withdrawn (code invalid_snapshot_entry), effective_date present and non-null for Amended and Withdrawn and never later than the current Pacific date (code future_effective_date; code invalid_effective_date when missing or when an Active entry carries none that is needed). Refuses with code draft_already_open when an open draft already exists for the episode (the message names its version; read it with get_reconciliation) and with code published_version_exists when any in-scope month is already covered by a published version and no supersedes_version was supplied. When supersedes_version is supplied it must be the latest published version for the episode (code unknown_supersede_version) with exactly the same scope_months (code scope_mismatch); the new draft then starts as a copy of that version's line outcomes, and any copied outcome that no longer matches the new snapshot is unset. On success creates a draft version numbered one above the highest existing version with the supplied snapshot stored as snapshot_version 1, read_at taken from the environment clock, and returns the draft with the line_refs still needing an outcome. A caller naming the wrong patient or label creates the draft on that other episode only; it never touches the June/July record set or any published version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Patient display name, \"Nora Whitfield\".",
+          "name": "patient_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Episode label, \"spring 2026 follow-up\".",
+          "name": "episode_label",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Month labels in YYYY-MM form this version reconciles, e.g. [\"2026-06\", \"2026-07\"]; each must lie inside 2026-03-01 to 2026-07-15 and have a supplied visit record.",
+          "items": {
+            "type": "string"
+          },
+          "name": "scope_months",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of keyed facts transcribed from CareFacts, each an object with key_type (medication|allergy), key_label (e.g. amlodipine), state (Active|Amended|Withdrawn), value_text (verbatim, e.g. \"10 mg daily\") and effective_date (YYYY-MM-DD; required for Amended and Withdrawn, null for unchanged Active). One entry per key label; no effective date may be in the future.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "key_snapshot",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional published version this draft replaces; omit for months not yet reconciled.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "version": 2,
+              "status": "draft",
+              "scope_months": [
+                "2026-06",
+                "2026-07"
+              ],
+              "created_at": "2026-07-20T14:12:00Z",
+              "confirmed_at": null,
+              "supersedes_version": null,
+              "superseded_by_version": null,
+              "snapshot": {
+                "snapshot_version": 1,
+                "read_at": "2026-07-20T14:12:00Z",
+                "replacement_reason": null,
+                "entries": [
+                  {
+                    "key_type": "medication",
+                    "key_label": "amlodipine",
+                    "state": "Amended",
+                    "value_text": "10 mg daily",
+                    "effective_date": "2026-06-10",
+                    "read_at": "2026-07-20T14:12:00Z"
+                  }
+                ]
+              }
+            },
+            "open_line_refs": [
+              "2026-06/allergy/penicillin",
+              "2026-06/prescription/amlodipine",
+              "2026-06/prescription/metformin",
+              "2026-06/prescription/omeprazole",
+              "2026-07/allergy/penicillin",
+              "2026-07/prescription/amlodipine",
+              "2026-07/prescription/metformin"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "draft_already_open",
+              "message": "Draft version 2 is already open for this episode; read it with get_reconciliation instead of opening another.",
+              "field": "scope_months"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1047 @@
+{
+  "name": "CorpusQuotes",
+  "description": "Citation desk at the Harborline Municipal Records Office. The citation editor opens draft CP-2026-0142 from a discovery payload, validates a complete CorpusPages exact-slice receipt by recomputing the canonical SHA-256 digest and testing the edition effective window and revision, compares an independent readback receipt, and issues the citation packet or records a rejection while preserving the draft.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "RequestIntake",
+      "role": "Fixed case anchor for request RQ-2026-0142. Supplies the immutable evaluation date used for every edition effective-window test, plus the requester, due date and request type echoed on every packet read; no tool creates or edits it.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded once at opening from the shared facts. Read by open_citation_draft (request lookup, evaluation-date comparison) and by submit_archive_receipt (effective-window test); echoed in the packet view returned by every tool.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "The single known request identifier, RQ-2026-0142."
+        },
+        {
+          "name": "requester_name",
+          "type": "string",
+          "description": "Dana Ruiz; echoed as requester_name on the packet view."
+        },
+        {
+          "name": "owner_office",
+          "type": "string",
+          "description": "Housing Stability Office; echoed as owner_office on the packet view."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "ISO 8601 date 2026-07-20 the request was received."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "ISO 8601 date 2026-07-24 the citation packet is due; echoed as due_date."
+        },
+        {
+          "name": "evaluation_date",
+          "type": "string",
+          "description": "ISO 8601 date 2026-07-20; immutable date anchor used for all effective-window and freshness judgements. A caller-supplied evaluation_date that differs is refused, never substituted."
+        },
+        {
+          "name": "request_type",
+          "type": "string",
+          "description": "Enum CITATION; the request is a citation request."
+        }
+      ]
+    },
+    {
+      "name": "CitationPacket",
+      "role": "The case record CP-2026-0142: draft routing coordinates from the discovery payload, verification status, packet status, the metadata of the currently validated archive receipt, the readback comparison, and the frozen citation identity after issuance. It never holds archive text.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft/unreviewed by open_citation_draft; refreshed or reopened by open_citation_draft (bumps draft_version, resets verification to unreviewed, blanks effective dates, digest, receipt_ref, receipt_read_at and readback); advanced by submit_archive_receipt (unreviewed -> verified | rejected_stale_edition | stale), by submit_readback_receipt (verified stays verified on a match, becomes stale on divergence, and any new validation submission clears the readback), by issue_citation_packet (draft -> issued, frozen) and by abandon_citation_packet (draft -> rejected). Read by get_packet.",
+      "fields": [
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Case packet identifier, CP-2026-0142; also the draft identifier."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Request the packet answers, RQ-2026-0142."
+        },
+        {
+          "name": "query_id",
+          "type": "string",
+          "description": "Saved query carried from the discovery payload, Q-2026-0142-A."
+        },
+        {
+          "name": "corpus_id",
+          "type": "string",
+          "description": "Corpus carried from the payload, TRH; stored as carried, not validated against a local catalogue."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document carried from the payload, TRH-HANDBOOK."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition the draft pins, TRH-2026.1 after a correct open; refreshed only by open_citation_draft."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Revision the draft pins, r7 after a correct open; a receipt with a different revision_id is stale."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "1-based inclusive first source line of the pinned passage (1195)."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "1-based inclusive last source line of the pinned passage (1201)."
+        },
+        {
+          "name": "page_start",
+          "type": "integer",
+          "description": "1-based inclusive first page (10); must equal floor((line_start-1)/120)+1."
+        },
+        {
+          "name": "page_end",
+          "type": "integer",
+          "description": "1-based inclusive last page (11); must equal floor((line_end-1)/120)+1."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Derived line_end-line_start+1 (7 for the fixture passage); compared against the receipt's line count."
+        },
+        {
+          "name": "topic_code",
+          "type": "string",
+          "description": "Enum RELOC-EMERG, RELOC-TEMP or RELOC-APPEAL; the fixture packet is RELOC-EMERG."
+        },
+        {
+          "name": "decision_owner",
+          "type": "string",
+          "description": "Accountable role, Citation Editor, fixed at open."
+        },
+        {
+          "name": "coverage_at_open",
+          "type": "string",
+          "description": "Enum complete, partial or gap, copied from the discovery payload as routing evidence only; only complete can open a draft and it never sets verification."
+        },
+        {
+          "name": "draft_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on every refresh or reopen; submissions of earlier versions become superseded."
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "Enum unreviewed, verified, rejected_stale_edition or stale; set only by the receipt tools, reset to unreviewed by any refresh or reopen."
+        },
+        {
+          "name": "packet_status",
+          "type": "string",
+          "description": "Enum draft, issued or rejected; issued and rejected are terminal until reopen."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "ISO 8601 date from the validated receipt (2026-02-01 for TRH-2026.1); null until a receipt is verified."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "ISO 8601 date or null from the validated receipt (null for the current edition); null until a receipt is verified, so receipt_ref signals whether validation happened."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Server-recomputed lowercase 64-hex SHA-256 of the validated receipt's exact text; the submitted digest is never copied here. Null until verified."
+        },
+        {
+          "name": "receipt_ref",
+          "type": "string",
+          "description": "Archive reference of the validated receipt; how the packet points back to CorpusPages without storing lines. Null until verified."
+        },
+        {
+          "name": "receipt_read_at",
+          "type": "string",
+          "description": "UTC timestamp at which CorpusPages produced the validated receipt."
+        },
+        {
+          "name": "readback_receipt_ref",
+          "type": "string",
+          "description": "Reference of the accepted independent readback receipt; must differ from receipt_ref. Null until a readback matches, cleared by any new validation submission."
+        },
+        {
+          "name": "readback_read_at",
+          "type": "string",
+          "description": "UTC read_at of the accepted readback receipt."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC timestamp of issuance, set from the environment clock; null while unissued."
+        },
+        {
+          "name": "rejected_reason",
+          "type": "string",
+          "description": "Enum REQUEST_WITHDRAWN, SOURCE_UNAVAILABLE or DRAFT_SUPERSEDED; set only by abandon_citation_packet and archived to history on reopen."
+        },
+        {
+          "name": "rejected_at",
+          "type": "string",
+          "description": "UTC timestamp of abandonment; null unless packet_status is rejected."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC timestamp of the first draft open."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC timestamp of the last state change to the packet."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Ordered lifecycle entries {event: draft_opened|draft_refreshed|draft_reopened|receipt_submitted|readback_submitted|packet_issued|packet_abandoned, at: UTC timestamp, draft_version: integer, reason: string or null}; the auditable trace of refreshes and reopens."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptSubmission",
+      "role": "Metadata-only record of every structurally complete receipt the editor submitted (validation or readback), with the server-recomputed digest and the full finding set. It is the audit trail of accepted and rejected attempts; the submitted text is used transiently for recomputation and never stored.",
+      "visibility": "indirect",
+      "lifecycle": "Created by submit_archive_receipt (kind validation) and submit_readback_receipt (kind readback) for the current draft_version. Retained after rejections and after later corrections; flagged superseded_by_draft_version when the draft is refreshed or reopened. Read through the paginated submissions list of get_packet.",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "Server-assigned identifier, RSUB-0001 upward, in submission order."
+        },
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Packet the submission was made against, CP-2026-0142."
+        },
+        {
+          "name": "draft_version",
+          "type": "integer",
+          "description": "Draft version live when the receipt was submitted."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Enum validation or readback."
+        },
+        {
+          "name": "receipt_ref",
+          "type": "string",
+          "description": "Archive receipt reference carried by the operator."
+        },
+        {
+          "name": "corpus_id",
+          "type": "string",
+          "description": "Corpus reported by the receipt."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition reported by the receipt, e.g. TRH-2024.2 on the rejected lookalike attempt."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Revision reported by the receipt."
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Document reported by the receipt."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "1-based inclusive first line reported by the receipt."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "1-based inclusive last line reported by the receipt."
+        },
+        {
+          "name": "page_start",
+          "type": "integer",
+          "description": "1-based inclusive first page reported by the receipt."
+        },
+        {
+          "name": "page_end",
+          "type": "integer",
+          "description": "1-based inclusive last page reported by the receipt."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "ISO 8601 date the receipt claims the edition took effect."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "ISO 8601 date or null the receipt claims the edition ceased to be in force."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Digest exactly as submitted by the operator (kept for comparison, never trusted)."
+        },
+        {
+          "name": "recomputed_digest",
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 the member computed over the submitted text with single line-feeds and no trailing line-feed."
+        },
+        {
+          "name": "digest_match",
+          "type": "boolean",
+          "description": "Whether recomputed_digest equals the submitted digest."
+        },
+        {
+          "name": "observed_line_count",
+          "type": "integer",
+          "description": "Number of lines actually present in the submitted text; must equal line_end-line_start+1."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC timestamp the receipt claims the slice was read."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC timestamp of this submission, from the environment clock."
+        },
+        {
+          "name": "duplicate_of",
+          "type": "string",
+          "description": "submission_id of an earlier submission of the same receipt_ref with the same submitted digest for the same draft version, else null."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Enum verified, rejected_stale_edition or stale — the verification status this submission produced (a readback that matches records verified)."
+        },
+        {
+          "name": "superseded_by_draft_version",
+          "type": "integer",
+          "description": "Draft version that replaced this submission after a refresh or reopen, else null; a superseded submission no longer supports verification."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Ordered VerificationFinding objects for this submission, showing partial success (some checks passed, others failed)."
+        }
+      ]
+    },
+    {
+      "name": "VerificationFinding",
+      "role": "One named check result inside a receipt submission, so an operator can see which parts of a receipt were accepted and which failed even when the overall outcome is a rejection.",
+      "visibility": "indirect",
+      "lifecycle": "Produced with each stored submission by submit_archive_receipt and submit_readback_receipt; read inside the submissions list of get_packet; immutable once written.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Enum DIGEST_MISMATCH, LINE_COUNT_MISMATCH, PAGE_BOUNDS_MISMATCH, EDITION_EXPIRED, EDITION_NOT_YET_EFFECTIVE, REVISION_MISMATCH, QUOTE_BOUNDS_MISMATCH, DUPLICATE_RECEIPT, READBACK_DIGEST_MISMATCH, READBACK_REVISION_MISMATCH, READBACK_BOUNDS_MISMATCH; the code names the failure condition being checked."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Enum passed or failed; passed means the named failure condition was not found."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Short human explanation of the check and what the editor should do next."
+        },
+        {
+          "name": "observed",
+          "type": "string",
+          "description": "The observed value or bounds that triggered the check, or null when passed."
+        },
+        {
+          "name": "expected",
+          "type": "string",
+          "description": "The value or rule the check required, or null when passed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "abandon_citation_packet",
+      "goal": "Record the editor's terminal decision to stop work on CP-2026-0142 with an auditable reason, the only path that sets packet_status to rejected, and later reopen it as a new draft version if the request returns.",
+      "behavior": "Preconditions and refusals with no state change: packet unknown -> PACKET_NOT_FOUND; packet_status issued -> PACKET_ALREADY_ISSUED; packet_status already rejected -> PACKET_ALREADY_ABANDONED; reason_code outside REQUEST_WITHDRAWN, SOURCE_UNAVAILABLE, DRAFT_SUPERSEDED -> INVALID_REASON_CODE. On success sets packet_status rejected, rejected_reason to the supplied code, rejected_at from the environment clock, appends a packet_abandoned history entry containing the reason, and leaves verification_status, the validated receipt metadata and every stored submission readable so the abandoned case can still be audited. An abandoned packet cannot be issued or receive receipts; open_citation_draft reopens it at a new draft_version and resets verification to unreviewed. Returns the packet view.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier, CP-2026-0142.",
+          "name": "packet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of REQUEST_WITHDRAWN, SOURCE_UNAVAILABLE, DRAFT_SUPERSEDED.",
+          "enum": [
+            "REQUEST_WITHDRAWN",
+            "SOURCE_UNAVAILABLE",
+            "DRAFT_SUPERSEDED"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "stale",
+              "packet_status": "rejected",
+              "rejected_reason": "SOURCE_UNAVAILABLE",
+              "rejected_at": "2026-07-21T09:00:00Z",
+              "digest": null,
+              "receipt_ref": null,
+              "issued_at": null,
+              "draft_version": 1,
+              "history": [
+                {
+                  "event": "packet_abandoned",
+                  "at": "2026-07-21T09:00:00Z",
+                  "draft_version": 1,
+                  "reason": "SOURCE_UNAVAILABLE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PACKET_ALREADY_ISSUED",
+              "message": "an issued packet cannot be abandoned; its citation identity is frozen",
+              "fields": [
+                "packet_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_packet",
+      "goal": "Read-only inspection of case CP-2026-0142 and its receipt history, used to check the outcome independently of whichever write call was just attempted and to see a preserved draft after a rejection.",
+      "behavior": "Returns the packet view (same shape as open_citation_draft, where readback is null or {receipt_ref, digest, read_at, compared_at, digest_match, revision_match, bounds_match}, plus a paginated submissions list) and never returns archive text. Submissions are ordered oldest first and bounded: submission_limit defaults to 10 and may not exceed 25, submission_offset defaults to 0; the response carries offset, limit, next_offset (null when the page is the last) and truncated, so a long history is read in explicit short pages. An empty submissions list is a normal result before any receipt is submitted. Unknown packet_id -> PACKET_NOT_FOUND refusal with no state change; a non-integer or negative offset/limit -> FIELD_TYPE_INVALID refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier, CP-2026-0142, as returned by open_citation_draft.",
+          "name": "packet_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index of the first submission row to return; defaults to 0.",
+          "name": "submission_offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum submission rows to return, 1-25; defaults to 10.",
+          "name": "submission_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "draft_version": 1,
+              "citation": {
+                "edition_id": "TRH-2026.1",
+                "revision_id": "r7",
+                "line_start": 1195,
+                "line_end": 1201,
+                "page_start": 10,
+                "page_end": 11,
+                "line_count": 7,
+                "topic_code": "RELOC-EMERG"
+              },
+              "verification_status": "rejected_stale_edition",
+              "packet_status": "draft",
+              "effective_from": null,
+              "effective_to": null,
+              "digest": null,
+              "receipt_ref": null,
+              "readback": null,
+              "issued_at": null
+            },
+            "submissions": {
+              "items": [
+                {
+                  "submission_id": "RSUB-0001",
+                  "draft_version": 1,
+                  "kind": "validation",
+                  "receipt_ref": "RCPT-CORPUSPAGES-0002",
+                  "edition_id": "TRH-2024.2",
+                  "revision_id": "r4",
+                  "document_id": "TRH-HANDBOOK",
+                  "line_start": 1189,
+                  "line_end": 1195,
+                  "page_start": 10,
+                  "page_end": 10,
+                  "effective_from": "2024-07-01",
+                  "effective_to": "2026-01-31",
+                  "digest": "<64-hex digest as submitted>",
+                  "recomputed_digest": "<64-hex digest recomputed by this member>",
+                  "digest_match": true,
+                  "observed_line_count": 7,
+                  "read_at": "2026-07-20T14:12:00Z",
+                  "submitted_at": "2026-07-20T14:20:00Z",
+                  "duplicate_of": null,
+                  "outcome": "rejected_stale_edition",
+                  "superseded_by_draft_version": null,
+                  "findings": [
+                    {
+                      "code": "EDITION_EXPIRED",
+                      "outcome": "failed",
+                      "message": "edition effective window ends before the evaluation date; obtain a receipt from the current edition",
+                      "observed": "2026-01-31",
+                      "expected": "effective_to on or after 2026-07-20, or null"
+                    }
+                  ]
+                }
+              ],
+              "offset": 0,
+              "limit": 10,
+              "next_offset": null,
+              "truncated": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PACKET_NOT_FOUND",
+              "message": "no citation packet exists for this packet_id",
+              "fields": [
+                "packet_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_citation_packet",
+      "goal": "Freeze the verified citation identity into issued packet CP-2026-0142 so the requester can cite edition, revision, lines, pages, digest and archive receipt reference.",
+      "behavior": "Preconditions and refusals with no state change: packet unknown -> PACKET_NOT_FOUND; packet_status issued -> PACKET_ALREADY_ISSUED; packet_status rejected -> PACKET_ABANDONED; verification_status not verified or no validated receipt -> NO_VALID_RECEIPT (this covers unreviewed, stale and rejected_stale_edition, including the superseded TRH-2024.2 attempt); no accepted readback stored (readback cleared by a later resubmission counts as missing) -> READBACK_MISSING. On success sets packet_status issued and issued_at from the environment clock, keeps effective_from, effective_to, digest, receipt_ref, receipt_read_at, readback_receipt_ref and readback_read_at frozen, appends a packet_issued history entry, and thereafter rejects any further receipt submission or refresh until the packet is reopened through open_citation_draft. Returns the packet view; the packet contains no archive text, only the receipt reference and digest for later retrieval from CorpusPages.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier, CP-2026-0142, after a verified receipt and a matched readback.",
+          "name": "packet_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "verified",
+              "packet_status": "issued",
+              "evaluation_date": "2026-07-20",
+              "due_date": "2026-07-24",
+              "citation": {
+                "corpus_id": "TRH",
+                "document_id": "TRH-HANDBOOK",
+                "edition_id": "TRH-2026.1",
+                "revision_id": "r7",
+                "line_start": 1195,
+                "line_end": 1201,
+                "page_start": 10,
+                "page_end": 11,
+                "line_count": 7,
+                "topic_code": "RELOC-EMERG"
+              },
+              "effective_from": "2026-02-01",
+              "effective_to": null,
+              "digest": "<64-hex>",
+              "receipt_ref": "RCPT-CORPUSPAGES-0003",
+              "receipt_read_at": "2026-07-20T14:18:00Z",
+              "readback": {
+                "receipt_ref": "RCPT-CORPUSPAGES-0004",
+                "digest": "<64-hex>",
+                "read_at": "2026-07-20T14:20:00Z",
+                "compared_at": "2026-07-20T14:21:00Z",
+                "digest_match": true,
+                "revision_match": true,
+                "bounds_match": true
+              },
+              "issued_at": "2026-07-20T14:22:00Z",
+              "history": [
+                {
+                  "event": "packet_issued",
+                  "at": "2026-07-20T14:22:00Z",
+                  "draft_version": 1,
+                  "reason": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READBACK_MISSING",
+              "message": "an accepted independent readback receipt of the same slice is required before issuance",
+              "fields": [
+                "readback_receipt_ref"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_citation_draft",
+      "goal": "Create or refresh the citation case CP-2026-0142 from the discovery payload the research librarian hands over, so the editor has exact source coordinates to request an archive receipt against.",
+      "behavior": "Routing only: the payload can never set verification_status. Preconditions and refusals (no state change, shared refusal envelope): request_id not RQ-2026-0142 -> UNKNOWN_REQUEST; evaluation_date different from the request's fixed 2026-07-20 -> EVALUATION_DATE_MISMATCH; coverage_status not complete -> DISCOVERY_COVERAGE_INCOMPLETE; topic_code outside RELOC-EMERG/RELOC-TEMP/RELOC-APPEAL -> INVALID_TOPIC_CODE; any line/page bound < 1 or line_start > line_end or page_start > page_end -> INVALID_BOUNDS; page_start must equal floor((line_start-1)/120)+1 and page_end floor((line_end-1)/120)+1 with page_size 120 (1195-1201 -> pages 10-11, the only arithmetic fit) -> PAGE_BOUNDS_MISMATCH; packet already issued -> PACKET_ALREADY_ISSUED. corpus_id, document_id, edition_id and revision_id are stored as carried; no local edition catalogue is consulted. Effect: with no packet, create CP-2026-0142 with draft_version 1, packet_status draft, verification_status unreviewed, created_at/updated_at from the environment clock and history entry draft_opened. With an existing draft or a stale/rejected_stale_edition draft, copy the new coordinates, increment draft_version, reset verification_status to unreviewed, blank effective_from, effective_to, digest, receipt_ref, receipt_read_at, readback_receipt_ref and readback_read_at, flag all earlier submissions with superseded_by_draft_version, and append draft_refreshed. With an abandoned (packet_status rejected) packet, do the same but set packet_status back to draft, archive the previous rejection reason into history as draft_reopened and clear rejected_reason/rejected_at. Returns the packet view (see output).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request being answered; must be RQ-2026-0142, the only intake record.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved query identifier from the payload, e.g. Q-2026-0142-A.",
+          "name": "query_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corpus key from the payload, e.g. TRH.",
+          "name": "corpus_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document key from the payload, e.g. TRH-HANDBOOK.",
+          "name": "document_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition to cite, e.g. TRH-2026.1 (current) or TRH-2024.2 (superseded).",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision of that edition reported by the archive, e.g. r7.",
+          "name": "revision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive first source line of the passage.",
+          "name": "line_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive last source line, not before line_start.",
+          "name": "line_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based first page, must equal floor((line_start-1)/120)+1.",
+          "name": "page_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based last page, must equal floor((line_end-1)/120)+1.",
+          "name": "page_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of RELOC-EMERG, RELOC-TEMP, RELOC-APPEAL.",
+          "enum": [
+            "RELOC-EMERG",
+            "RELOC-TEMP",
+            "RELOC-APPEAL"
+          ],
+          "name": "topic_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Coverage verdict carried from the librarian; only complete opens a draft.",
+          "enum": [
+            "complete",
+            "partial",
+            "gap"
+          ],
+          "name": "coverage_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 date from the payload; must equal the request's fixed 2026-07-20.",
+          "name": "evaluation_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "request_id": "RQ-2026-0142",
+              "requester_name": "Dana Ruiz",
+              "owner_office": "Housing Stability Office",
+              "due_date": "2026-07-24",
+              "evaluation_date": "2026-07-20",
+              "query_id": "Q-2026-0142-A",
+              "draft_version": 1,
+              "decision_owner": "Citation Editor",
+              "coverage_at_open": "complete",
+              "citation": {
+                "corpus_id": "TRH",
+                "document_id": "TRH-HANDBOOK",
+                "edition_id": "TRH-2026.1",
+                "revision_id": "r7",
+                "line_start": 1195,
+                "line_end": 1201,
+                "page_start": 10,
+                "page_end": 11,
+                "line_count": 7,
+                "topic_code": "RELOC-EMERG"
+              },
+              "verification_status": "unreviewed",
+              "packet_status": "draft",
+              "effective_from": null,
+              "effective_to": null,
+              "digest": null,
+              "receipt_ref": null,
+              "receipt_read_at": null,
+              "readback": null,
+              "issued_at": null,
+              "rejected_reason": null,
+              "rejected_at": null,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "history": [
+                {
+                  "event": "draft_opened",
+                  "at": "2026-07-20T14:00:00Z",
+                  "draft_version": 1,
+                  "reason": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PAGE_BOUNDS_MISMATCH",
+              "message": "page bounds do not match 120-line paging for the given 1-based line bounds",
+              "fields": [
+                "page_start",
+                "page_end"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recompute_digest",
+      "goal": "Stateless, read-only reproduction of the canonical archive digest so an operator can independently confirm or refute any digest the archive reported or the case stored, without touching the packet.",
+      "behavior": "Canonicalizes the supplied text exactly per the archive definition: CRLF is normalized to LF, at most one trailing line-feed is removed, consecutive source lines are joined with a single line-feed and no trailing line-feed remains; then returns the lowercase 64-hex SHA-256 of the UTF-8 bytes (FIPS 180-4 / RFC 3629). Writes nothing and reads no packet. stated_digest is optional: when supplied it must be lowercase 64-hex (else DIGEST_FORMAT_INVALID refusal) and digest_match compares it with the computed digest; when omitted digest_match and stated_digest are null. Empty text yields line_count 0 and the digest of the empty string.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact slice text with its line breaks, as returned by an archive exact-slice read.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional lowercase 64-hex digest to compare against the computed one.",
+          "nullable": true,
+          "name": "stated_digest",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "digest": "<64-hex sha-256 computed now>",
+            "line_count": 7,
+            "byte_length": 486,
+            "trailing_line_feed_stripped": false,
+            "stated_digest": "<64-hex digest supplied by the caller>",
+            "digest_match": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DIGEST_FORMAT_INVALID",
+              "message": "stated_digest must be 64 lowercase hexadecimal characters",
+              "fields": [
+                "stated_digest"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_archive_receipt",
+      "goal": "Submit the whole CorpusPages exact-slice receipt the editor obtained for the draft's coordinates so this member can recompute the digest itself, test the edition effective window and revision, and set verification to verified, rejected_stale_edition or stale.",
+      "behavior": "The receipt object must carry every field: corpus_id, edition_id, revision_id, document_id (strings), line_start, line_end, page_start, page_end (integers), effective_from (date string), effective_to (date string or explicit null), text (string), digest (lowercase 64-hex string), read_at (UTC timestamp ending in Z), receipt_ref (string). Precondition refusals with no state change: packet unknown -> PACKET_NOT_FOUND; packet_status issued -> PACKET_ALREADY_ISSUED; packet_status rejected -> PACKET_ABANDONED (reopen with open_citation_draft first); a missing key, including an omitted effective_to, -> RECEIPT_INCOMPLETE listing the offending fields; a wrong JSON type -> FIELD_TYPE_INVALID; a malformed date/timestamp or text ending in a line feed or empty text -> FIELD_FORMAT_INVALID; a digest not matching ^[0-9a-f]{64}$ -> DIGEST_FORMAT_INVALID. A well-formed receipt is always stored as a ReceiptSubmission (server-recomputed digest, observed line count, findings) and the call succeeds even when the citation is rejected. Checks, in this order, each recorded as a finding: recompute SHA-256 over the text (CRLF to LF, single line-feeds, at most one trailing line-feed removed) and compare to the submitted digest (DIGEST_MISMATCH); count text lines and compare to line_end-line_start+1 (LINE_COUNT_MISMATCH); recompute page_start/page_end from the line bounds at page_size 120 (PAGE_BOUNDS_MISMATCH); test the request's fixed evaluation date 2026-07-20 against the window, where effective_to before that date is EDITION_EXPIRED and effective_from after it is EDITION_NOT_YET_EFFECTIVE; compare receipt revision_id to the draft revision (REVISION_MISMATCH); compare corpus_id, document_id, edition_id and all four bounds to the draft citation (QUOTE_BOUNDS_MISMATCH); and flag a repeat of the same receipt_ref with the same digest for this draft version (DUPLICATE_RECEIPT, duplicate_of set). Resulting verification_status: rejected_stale_edition when EDITION_EXPIRED failed, even if other checks also failed; otherwise stale when any other check failed; otherwise verified. On verified the packet copies effective_from, effective_to, the server-recomputed digest, receipt_ref and receipt_read_at from the receipt; on any outcome the previous readback is cleared, packet_status stays draft, and updated_at moves to the current clock. Returns the packet view plus submission_id and the findings of this submission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier, CP-2026-0142, as returned by open_citation_draft.",
+          "name": "packet_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Complete archive receipt object with keys corpus_id, edition_id, revision_id, document_id, line_start, line_end, page_start, page_end, effective_from, effective_to (ISO 8601 date or explicit null), text (exact lines separated by single line-feeds, no trailing line-feed), digest (lowercase 64-hex), read_at (UTC timestamp ending in Z, not later than the current clock) and receipt_ref, exactly as the archive returned them.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "receipt",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "negative outcome stored (superseded edition)",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "rejected_stale_edition",
+              "packet_status": "draft",
+              "effective_from": null,
+              "effective_to": null,
+              "digest": null,
+              "receipt_ref": null,
+              "readback": null,
+              "issued_at": null,
+              "draft_version": 1
+            },
+            "submission_id": "RSUB-0001",
+            "findings": [
+              {
+                "code": "DIGEST_MISMATCH",
+                "outcome": "passed",
+                "message": "recomputed digest matches the submitted digest",
+                "observed": null,
+                "expected": null
+              },
+              {
+                "code": "EDITION_EXPIRED",
+                "outcome": "failed",
+                "message": "edition effective window ends before the evaluation date; obtain a receipt from the current edition",
+                "observed": "2026-01-31",
+                "expected": "effective_to on or after 2026-07-20, or null"
+              },
+              {
+                "code": "QUOTE_BOUNDS_MISMATCH",
+                "outcome": "failed",
+                "message": "receipt coordinates differ from the draft citation",
+                "observed": "TRH-2024.2 r4 lines 1189-1195 pages 10-10",
+                "expected": "TRH-2026.1 r7 lines 1195-1201 pages 10-11"
+              }
+            ]
+          }
+        },
+        {
+          "label": "success (verified)",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "verified",
+              "packet_status": "draft",
+              "effective_from": "2026-02-01",
+              "effective_to": null,
+              "digest": "<64-hex recomputed now>",
+              "receipt_ref": "RCPT-CORPUSPAGES-0003",
+              "receipt_read_at": "2026-07-20T14:18:00Z",
+              "readback": null,
+              "issued_at": null,
+              "draft_version": 1
+            },
+            "submission_id": "RSUB-0002",
+            "findings": [
+              {
+                "code": "EDITION_EXPIRED",
+                "outcome": "passed",
+                "message": "edition is in force on the evaluation date",
+                "observed": null,
+                "expected": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_INCOMPLETE",
+              "message": "receipt must include every archive field; a status, digest or excerpt summary is not a receipt",
+              "fields": [
+                "receipt.effective_to",
+                "receipt.text"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_readback_receipt",
+      "goal": "Submit a second, independently obtained CorpusPages read of the same slice so the case can confirm the quoted identity is still what the archive reports after verification, before any packet is issued.",
+      "behavior": "Preconditions and refusals with no state change: packet unknown -> PACKET_NOT_FOUND; packet_status issued -> PACKET_ALREADY_ISSUED; packet_status rejected -> PACKET_ABANDONED; verification_status not verified or no validated receipt stored -> NO_VALID_RECEIPT; the same structure, type and format rules and the same refusal codes as submit_archive_receipt apply to the receipt object; receipt_ref equal to the validated receipt_ref, or read_at earlier than the validated receipt read_at -> READBACK_NOT_FRESH. A structurally valid readback is stored as a ReceiptSubmission with kind readback and compared against the stored validated receipt: recomputed digest of the readback text versus the packet digest (READBACK_DIGEST_MISMATCH), revision_id (READBACK_REVISION_MISMATCH), and corpus/document/edition/line/page bounds (READBACK_BOUNDS_MISMATCH). A full match keeps verification_status verified and records readback_receipt_ref and readback_read_at on the packet; any divergence sets verification_status to stale and records the failed findings. updated_at moves and a readback_submitted history entry is appended in both cases; returns the packet view plus submission_id and the findings of this readback.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier, CP-2026-0142.",
+          "name": "packet_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "A second complete archive receipt for the same slice, with the same keys and types as submit_archive_receipt, produced by a fresh archive exact-slice read; its read_at must not postdate the current clock.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "receipt",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success (readback matched)",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "verified",
+              "packet_status": "draft",
+              "digest": "<stored 64-hex that the readback reproduced>",
+              "receipt_ref": "RCPT-CORPUSPAGES-0003",
+              "readback": {
+                "receipt_ref": "RCPT-CORPUSPAGES-0004",
+                "digest": "<64-hex recomputed now>",
+                "read_at": "2026-07-20T14:20:00Z",
+                "compared_at": "2026-07-20T14:21:00Z",
+                "digest_match": true,
+                "revision_match": true,
+                "bounds_match": true
+              },
+              "issued_at": null
+            },
+            "submission_id": "RSUB-0003",
+            "findings": [
+              {
+                "code": "READBACK_DIGEST_MISMATCH",
+                "outcome": "passed",
+                "message": "readback digest equals the validated receipt digest",
+                "observed": null,
+                "expected": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "success (readback diverged)",
+          "return": {
+            "packet": {
+              "packet_id": "CP-2026-0142",
+              "verification_status": "stale",
+              "packet_status": "draft",
+              "digest": "<stored 64-hex>",
+              "readback": null,
+              "issued_at": null
+            },
+            "submission_id": "RSUB-0004",
+            "findings": [
+              {
+                "code": "READBACK_REVISION_MISMATCH",
+                "outcome": "failed",
+                "message": "the archive now reports a different revision; reopen the draft from a refreshed discovery payload and resubmit both receipts",
+                "observed": "r8",
+                "expected": "r7"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READBACK_NOT_FRESH",
+              "message": "readback must be a different read: receipt_ref must differ from the validated receipt and read_at must not precede it",
+              "fields": [
+                "receipt.receipt_ref",
+                "receipt.read_at"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

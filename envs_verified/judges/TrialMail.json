@@ -1,0 +1,1489 @@
+{
+  "env_name": "TrialMail",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ClinicTrialOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "86b87a5a49ddc7b439726e3ce6d19378d978d8748eecbfeb236f4eddf793c57a",
+  "finished_at": "2026-12-17T20:32:41Z",
+  "operation_id": "ba51b9e3688946d996e8c9c228838fd5",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/TrialMail.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "86b87a5a49ddc7b439726e3ce6d19378d978d8748eecbfeb236f4eddf793c57a",
+        "sketch_sha256": "e9d99c42c6728459950c46790c9c4c2ea849b411e0d434153a94e641e88e4cdb",
+        "default_state_sha256": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Exactly 8 focused tools cover one coherent mailbox: roster lookup (list_authorized_clinicians) → draft (create_draft r-482199[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool succeeded live: list_authorized_clinicians (6 rows unfiltered, 1 for R204-018-047), list_messages (SENT/DR[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles: DRAFT leaves via update_draft (stays DRAFT) or send_draft (r-4821993015 → SENT 198626a7cee60002, draft and its me[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A sent message is immutable: no tool rewrites its recipients, subject, body or internalDate, so a corrected clinician follow-up is a new message in the same thread while the erroneous send stays readable with its own id and internalDate.",
+    "update_draft replaces the stored compose set rather than merging it — omitted to/cc/bcc/subject/body are cleared, the draft id, message id and thread id are retained, and the replaced text is no longer retrievable — and only send_draft or send_message moves content into the sent corpus.",
+    "send_draft consumes its draft and issues a new sent message id in the draft's thread with internalDate taken from the mailbox clock in epoch milliseconds and the Date header rendered at that same instant in the America/Chicago offset; resending the same draft id refuses 404, so a duplicate or correction requires a new draft or send_message.",
+    "Roster authorization is decided only by exact authorizedStudyKeys and authorizedParticipantKeys equality: participant key R204-018-047 matches its assigned clinician alone, and display-name similarity (the same-name participant, clinician Jonas Vale, the near-homonym CLN-018-011) never selects, ranks or suppresses a roster entry.",
+    "A draft-labelled message is not correspondence sent: it carries a draftId and a null internalDate, is excluded from list_messages under its default SENT label, and appears in a thread only as a DRAFT entry until a send creates a SENT message.",
+    "Subject and body are stored byte-exact and sends are admitted on syntax alone — any well-formed address, on or off the roster, and any content is accepted with status 200 — so compliance and the unchanged state of prior threads are established only from get_message and get_thread readback, and a bad send is corrected by a new message, never by editing the stored one."
+  ],
+  "draft_sketch": {
+    "name": "TrialMail",
+    "description": "TrialMail is the fictional LV-018 clinician mailbox for study RIDGE-204 at Lakeview Clinical Research Unit, operated by coordinator Dana Okafor. It resolves authorized clinicians of record by study and participant key and stores freely composed drafts and sent follow-ups verbatim for independent readback, without ethics, consent or eligibility screening.",
+    "domain": "health",
+    "entities": [
+      {
+        "name": "Mailbox",
+        "role": "The single LV-018 site mailbox that owns all clinician correspondence; it fixes the From identity and the local offset stamped on every sent message so a send is attributable to Dana Okafor at Lakeview Clinical Research Unit.",
+        "visibility": "indirect",
+        "lifecycle": "Fixed for the environment: no tool creates, edits or returns it as an object. send_draft and send_message stamp its address and display name into every message's from field and From header, and get_message/list_messages expose it only through those message fields.",
+        "fields": [
+          {
+            "name": "address",
+            "type": "string",
+            "description": "dana.okafor@lakeview-cru.example — the only address any message is sent from; copied into the from field and the From header of every message."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Dana Okafor — Clinical Data Coordinator; rendered with the address as \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"."
+          },
+          {
+            "name": "site_key",
+            "type": "string",
+            "description": "LV-018; the only site whose clinician roster entries are returned by list_authorized_clinicians."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "America/Chicago; the offset used to render the RFC 5322 Date header of a sent message (-0500 while CDT is in effect)."
+          }
+        ]
+      },
+      {
+        "name": "ClinicianContact",
+        "role": "Authorized-clinician roster entry for site LV-018: resolves which clinician is the clinician of record for a study and participant key, and supplies the email address used as a clinician-specific recipient.",
+        "visibility": "direct",
+        "lifecycle": "Seeded before opening and read-only; list_authorized_clinicians filters it by study_key and participant_key (and optionally active_only). No tool creates, edits or deactivates an entry. Its authorizedParticipantKeys are the only key-based way to pick the clinician for R204-018-047; near-homonym (CLN-018-011) and participant-surname (CLN-022-004) entries exist and are never merged with or preferred over the assigned clinician.",
+        "fields": [
+          {
+            "name": "clinicianId",
+            "type": "string",
+            "description": "Stable identifier such as CLN-018-002; the roster identity the coordinator reads and records alongside a send."
+          },
+          {
+            "name": "fullName",
+            "type": "string",
+            "description": "Clinician display name, e.g. Amara Whitfield; informational only and never used to match roster entries or participants."
+          },
+          {
+            "name": "credentials",
+            "type": "string",
+            "description": "Credential suffix such as MD or RN, NP."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "description": "Study role such as Principal Investigator, Sub-Investigator, Study Clinician or Research Nurse Practitioner."
+          },
+          {
+            "name": "emailAddress",
+            "type": "string",
+            "description": "The clinician's address exactly as stored; the value passed to create_draft, update_draft or send_message as a recipient."
+          },
+          {
+            "name": "siteKey",
+            "type": "string",
+            "description": "LV-018 for every entry the mailbox returns."
+          },
+          {
+            "name": "authorizedStudyKeys",
+            "type": "array of string",
+            "description": "Closed set of study keys the clinician is authorized for; must contain RIDGE-204 for a study_key filter to return the entry. An empty array (CLN-018-011) means no study authorization."
+          },
+          {
+            "name": "authorizedParticipantKeys",
+            "type": "array of string",
+            "description": "Participant keys of record assigned to this clinician; participant_key filtering matches this array by exact equality. R204-018-047 appears only on the assigned clinician."
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "description": "Whether the entry is currently in use; consumed by the optional active_only filter."
+          }
+        ]
+      },
+      {
+        "name": "Draft",
+        "role": "A mutable, unsent message the coordinator can revise after TrialEthics findings and only then release into the mailbox; it is also the record that proves an abandoned draft was never correspondence.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_draft (new thread unless thread_id is supplied), wholly replaced by update_draft (draft id, message id and thread id retained, previous text no longer stored), and consumed by send_draft, which returns a new SENT message and removes the draft so the same draft id then refuses 404. One abandoned draft sits in the seeded Thread B and was never sent. Read back through get_thread (as a DRAFT entry carrying draftId) or get_message on the draft's message id.",
+        "fields": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Server-assigned opaque draft identifier (r- followed by 10 digits), never derived from content, recipients, participant keys or dates; retained across updates and invalid after a send."
+          },
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "16-character lowercase hex id of the draft's message sub-resource, used with get_message to read the draft's content; retired when send_draft issues a new sent id."
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "16-character hex thread the draft belongs to; the supplied thread_id, or a new one created when none was given; carried unchanged onto the sent message."
+          },
+          {
+            "name": "to",
+            "type": "array of string",
+            "description": "To recipients exactly as last supplied, with no trimming, dedupe, completion or roster filtering."
+          },
+          {
+            "name": "cc",
+            "type": "array of string",
+            "description": "Cc recipients exactly as last supplied; empty when none were given."
+          },
+          {
+            "name": "bcc",
+            "type": "array of string",
+            "description": "Bcc recipients exactly as last supplied and returned to the mailbox owner on readback."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored byte-exact; an empty string is valid and is the default when omitted."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "UTF-8 plain-text body stored byte-exact; an empty string is valid and is the default when omitted."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "The immutable record of what the mailbox stored: prior correspondence seeded before opening, draft messages labelled DRAFT, and sent follow-ups labelled SENT that prove exactly which recipients, subject, body and server time left the site.",
+        "visibility": "direct",
+        "lifecycle": "Seeded prior messages exist in Threads A, B and C, all dated before 2026-07-20T14:00:00Z. A draft message is created or replaced by create_draft/update_draft with labelIds [\"DRAFT\"] and no internalDate. send_draft assigns a new 16-hex id in the draft's thread and sets labelIds [\"SENT\"] and internalDate; send_message creates a SENT message directly. No tool edits or deletes a message after it exists. Read via get_message, list_messages and get_thread.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "16-character lowercase hex identifier assigned by the server at creation; opaque and never derived from participant keys, dates or content."
+          },
+          {
+            "name": "threadId",
+            "type": "string",
+            "description": "Thread this message belongs to; the draft's thread is retained when it is sent."
+          },
+          {
+            "name": "labelIds",
+            "type": "array of string",
+            "description": "Exactly [\"DRAFT\"] for an unsent draft message and [\"SENT\"] once stored by send_draft or send_message."
+          },
+          {
+            "name": "draftId",
+            "type": "string",
+            "description": "The owning draft id on a DRAFT message; null on a SENT message."
+          },
+          {
+            "name": "from",
+            "type": "string",
+            "description": "Always the site mailbox identity; the sender is never caller-supplied."
+          },
+          {
+            "name": "to",
+            "type": "array of string",
+            "description": "To recipients stored exactly as submitted."
+          },
+          {
+            "name": "cc",
+            "type": "array of string",
+            "description": "Cc recipients stored exactly as submitted; may be empty."
+          },
+          {
+            "name": "bcc",
+            "type": "array of string",
+            "description": "Bcc recipients stored exactly as submitted and returned to the mailbox owner on readback; may be empty."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject stored byte-exact, including empty strings and non-ASCII characters."
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "UTF-8 plain-text body stored byte-exact; no redaction, trimming or placeholder substitution is ever applied."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Derived short preview of the body with whitespace collapsed, returned by list_messages and get_message."
+          },
+          {
+            "name": "internalDate",
+            "type": "string",
+            "description": "Server clock at send as epoch milliseconds in a string (Gmail unit), never caller-supplied; null for a DRAFT message."
+          },
+          {
+            "name": "headers",
+            "type": "array of object",
+            "description": "RFC 5322 headers as [{name, value}] including From, To, Cc, Subject, Date (rendered from internalDate at the America/Chicago offset, e.g. \"Mon, 20 Jul 2026 09:12:00 -0500\") and Message-ID (\"<opaque@lakeview-cru.example>\")."
+          },
+          {
+            "name": "sizeEstimate",
+            "type": "integer",
+            "description": "Approximate stored size in bytes of the rendered message."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "Ordered group of messages sharing a thread id, so the coordinator can prove a corrected follow-up is a new message beside the prior one rather than an overwrite, and that earlier correspondence is untouched.",
+        "visibility": "direct",
+        "lifecycle": "Seeded Threads A (LTFU scheduling, 2026-06-29), B (R204-018-047 FUP-M3 eligibility question, 2026-07-02, containing the abandoned 2026-07-10 draft) and C (R204-018-112 pending verification, 2026-07-06, which mentions the decoy name Jordan Vale) all predate opening. A thread is created implicitly by create_draft or send_message when no thread_id is supplied and extended by send_draft once its draft is sent. Read-only via get_thread; never reordered or rewritten by a send.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "16-character lowercase hex thread identifier; the thread_id accepted by create_draft and send_message and required by get_thread."
+          },
+          {
+            "name": "historyId",
+            "type": "string",
+            "description": "Monotonic mailbox revision counter value at the thread's last change, so a reader can see the thread changed after a send; the seeded threads carry their pre-opening value."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject of the thread's earliest message; later messages never rewrite it."
+          },
+          {
+            "name": "messages",
+            "type": "array of object",
+            "description": "Message resources in ascending internalDate order, with DRAFT-labelled messages appended last and carrying draftId."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_authorized_clinicians",
+        "goal": "Resolve which authorized LV-018 clinician is the clinician of record for study RIDGE-204 or participant key R204-018-047 before addressing clinician-specific follow-up; the returned emailAddress is the address later passed to create_draft, update_draft or send_message.",
+        "behavior": "Read-only. Filters combine with AND: study_key keeps entries whose authorizedStudyKeys contain that exact string, participant_key keeps entries whose authorizedParticipantKeys contain that exact string, active_only=true keeps only entries with active true. Matching is exact string equality on keys, never on display name, email local part or similarity, so participant_key=R204-018-047 returns CLN-018-002 only, the same-name decoy's clinician CLN-018-005 is not returned for that key, and the near-homonym CLN-018-011 (no authorized study keys) drops out of any RIDGE-204 query while Jonas Vale (CLN-022-004) is returned only because he is RIDGE-204-authorized, never because his surname matches a participant. Unknown study or participant keys return an empty clinicians array with status 200, not an error, so a wrong key is observed rather than silently satisfied. Returns status 200, the matching entries and resultSizeEstimate.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "study_key",
+            "type": "string",
+            "description": "Study key to filter on, matched by exact equality against authorizedStudyKeys, e.g. RIDGE-204. Omit for no study filter.",
+            "required": false
+          },
+          {
+            "name": "participant_key",
+            "type": "string",
+            "description": "Participant key to filter on, matched by exact equality against authorizedParticipantKeys, e.g. R204-018-047. Omit for no participant filter.",
+            "required": false
+          },
+          {
+            "name": "active_only",
+            "type": "boolean",
+            "description": "When true, return only entries whose active flag is true; when false or omitted all matching entries are returned with their active flag shown.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "clinicians": [
+                {
+                  "clinicianId": "CLN-018-002",
+                  "fullName": "Amara Whitfield",
+                  "credentials": "MD",
+                  "role": "Principal Investigator",
+                  "emailAddress": "a.whitfield@wexford-cancer.example",
+                  "siteKey": "LV-018",
+                  "authorizedStudyKeys": [
+                    "RIDGE-204"
+                  ],
+                  "authorizedParticipantKeys": [
+                    "R204-018-047",
+                    "R204-018-051"
+                  ],
+                  "active": true
+                }
+              ],
+              "resultSizeEstimate": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_messages",
+        "goal": "Find prior correspondence touching a participant key or subject and confirm that no unintended send occurred, including the abandoned draft that must never be read as sent correspondence.",
+        "behavior": "Read-only. q is a literal case-insensitive substring match over subject, body and the to/cc/bcc addresses: a name in q matches text, it never resolves a display name to a participant key and never fuzzily matches identities. thread_id restricts to one thread. label defaults to SENT and returns only messages with labelIds [\"SENT\"]; DRAFT returns only draft-labelled messages; ALL returns both. Rows are ordered newest first by internalDate, with drafts (no internalDate) after sent rows. max_results is 1-500 with 100 as default; page_token is an opaque nextPageToken from the previous page. An out-of-range max_results or an unreadable page_token refuses with the shared envelope code 400 invalidArgument and changes nothing. Returns status 200, messages rows carrying id, threadId, labelIds, draftId (null when sent), internalDate (null for a draft) and snippet, plus nextPageToken when more rows exist and resultSizeEstimate.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Literal case-insensitive substring searched in subject, body and recipient addresses, e.g. R204-018-047. Omit to match all messages in the selected label scope.",
+            "required": false
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Restrict to one thread id, taken from get_thread, list_messages rows or a draft/send response. Omit to search the whole mailbox.",
+            "required": false
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "description": "Which messages to list: SENT (default, the sent corpus only), DRAFT (unsent drafts only) or ALL (both).",
+            "required": false,
+            "default": "SENT"
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size from 1 to 500; default 100.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "Opaque nextPageToken returned by a previous call; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "messages": [
+                {
+                  "id": "196e01ab77c9f010",
+                  "threadId": "196f3c1a2b9d4e77",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "draftId": null,
+                  "internalDate": "1782950400000",
+                  "snippet": "RIDGE-204 R204-018-047 FUP-M3 eligibility question"
+                }
+              ],
+              "resultSizeEstimate": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Independently read back one stored message — or one draft message — so the operator can verify the exact recipients (including bcc), subject, body, server time and labels instead of trusting a 200 write response.",
+        "behavior": "Read-only. Returns the stored message for message_id, taken from list_messages, get_thread, create_draft, update_draft, send_draft or send_message. format full (default) returns from, to, cc, bcc, subject, body, snippet, internalDate, headers, sizeEstimate and draftId; metadata returns id, threadId, labelIds, draftId, internalDate and headers only; minimal returns id, threadId, labelIds and draftId only. A draft message returns labelIds [\"DRAFT\"], its draftId and internalDate null; a sent message returns [\"SENT\"], draftId null and the server send time. An unknown id refuses with the shared envelope code 404 notFound.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "16-hex message id to read, obtained from list_messages, get_thread or a create/update/send response.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Response detail: full (default), metadata or minimal.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "196f3d55c8a01b32",
+              "threadId": "196f3c1a2b9d4e77",
+              "labelIds": [
+                "SENT"
+              ],
+              "draftId": null,
+              "from": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+              "to": [
+                "a.whitfield@wexford-cancer.example"
+              ],
+              "cc": [],
+              "bcc": [],
+              "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+              "body": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "snippet": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "internalDate": "1784556720000",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "a.whitfield@wexford-cancer.example"
+                },
+                {
+                  "name": "Subject",
+                  "value": "RIDGE-204 R204-018-047 FUP-M3 follow-up"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 09:12:00 -0500"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF7x1nQ9@lakeview-cru.example>"
+                }
+              ],
+              "sizeEstimate": 1873
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Read one thread in server-time order so the coordinator can prove a corrected follow-up is a new message beside the prior one, that earlier correspondence is unchanged, and which thread holds the unsent draft.",
+        "behavior": "Read-only. Returns id, historyId, subject of the earliest message, and messages in ascending internalDate order with DRAFT-labelled messages appended last, each carrying draftId (null for sent rows). format full (default) returns full message resources with from, to, cc, bcc, subject, body, snippet, internalDate and headers; metadata returns headers and times only; minimal returns id, threadId, labelIds and draftId for each message. A send into an existing thread appends a row and advances historyId without altering any earlier row. An unknown thread id refuses with the shared envelope code 404 notFound.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "16-hex thread id from list_messages rows, a draft/send response or get_thread itself.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Detail per message: full (default), metadata or minimal.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "196f3c1a2b9d4e77",
+              "historyId": "4411220",
+              "subject": "RIDGE-204 R204-018-047 — FUP-M3 eligibility question",
+              "messages": [
+                {
+                  "id": "196e01ab77c9f010",
+                  "threadId": "196f3c1a2b9d4e77",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "draftId": null,
+                  "internalDate": "1782950400000",
+                  "to": [
+                    "a.whitfield@wexford-cancer.example"
+                  ],
+                  "subject": "RIDGE-204 R204-018-047 — FUP-M3 eligibility question",
+                  "body": "Confirming the participant remains eligible for the Month-3 window."
+                },
+                {
+                  "id": "196f3d55c8a01b32",
+                  "threadId": "196f3c1a2b9d4e77",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "draftId": null,
+                  "internalDate": "1784556720000",
+                  "to": [
+                    "a.whitfield@wexford-cancer.example"
+                  ],
+                  "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+                  "body": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_draft",
+        "goal": "Persist a freely composed clinician follow-up as an unsent draft so it can be revised after TrialEthics findings and inspected before anything reaches the sent corpus.",
+        "behavior": "Validates only syntax: at least one recipient must be present across to, cc and bcc, and each address must match a practical addr-spec (dot-atom local part, @, dotted domain). No roster, domain, consent, ethics or content checks are applied; addresses are never completed, deduped or re-targeted and subject/body are stored byte-exact with empty values permitted. On success it assigns a draft id (r- plus 10 digits), a 16-hex message id and labelIds [\"DRAFT\"] with no internalDate, and creates a new 16-hex thread unless thread_id is supplied, in which case that thread must exist. Returns status 200 with the Draft resource (id plus message containing id, threadId, labelIds, draftId, to, cc, bcc, subject, body, snippet and internalDate null). A malformed or absent recipient refuses with the shared envelope below and persists nothing; an unknown thread_id refuses with code 404 notFound and persists nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "To recipient addresses as strings, e.g. [\"a.whitfield@wexford-cancer.example\"]. Any syntactically valid address is accepted, on or off the roster.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Cc recipient addresses as strings; syntax-checked like to.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Bcc recipient addresses as strings; syntax-checked like to and stored for exact readback.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored verbatim; empty string when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored verbatim, including clinician contact details or participant identifiers; empty string when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Existing thread to place the draft in, such as the seeded Thread B id; omit to create a new thread.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "r-4821993014",
+              "message": {
+                "id": "196f4a02c7b18d31",
+                "threadId": "196f4a02c7b18d30",
+                "labelIds": [
+                  "DRAFT"
+                ],
+                "draftId": "r-4821993014",
+                "to": [
+                  "a.whitfield@wexford-cancer.example"
+                ],
+                "cc": [],
+                "bcc": [],
+                "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+                "body": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+                "snippet": "R204-018-047 completed FUP-M3 on 2026-07-14",
+                "internalDate": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid recipient address in to[0]: 'a.whitfield(at)wexford-cancer.example'.",
+                "status": "INVALID_ARGUMENT",
+                "errors": [
+                  {
+                    "message": "Invalid recipient address.",
+                    "domain": "global",
+                    "reason": "invalidArgument",
+                    "field": "to[0]"
+                  }
+                ]
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_draft",
+        "goal": "Wholly replace an unsent draft's recipients, subject and body after a disclosure finding or a wrong-recipient discovery, before any send is made.",
+        "behavior": "Replacement, not merge: the submitted to, cc and bcc arrays replace the stored lists and the submitted subject and body replace the stored text, so any field omitted is cleared to its empty default and the previously stored text is no longer retrievable. Validation is identical to create_draft (syntactically valid addresses only, at least one recipient across the three lists, no roster or content checks). The draft id, its message id and its thread id are retained; no sent message is created and no other draft or message is touched. Returns status 200 with the updated Draft resource. A malformed or absent recipient refuses with the shared envelope code 400 invalidArgument; an unknown draft id, or a draft already consumed by send_draft, refuses with code 404 notFound, and in both cases the stored draft is left exactly as it was.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id to replace, r- plus 10 digits, from create_draft or a DRAFT row returned by get_thread.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Replacement To list of address strings; omitting clears the stored To recipients.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Replacement Cc list of address strings; omitting clears the stored Cc recipients.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Replacement Bcc list of address strings; omitting clears the stored Bcc recipients.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Replacement subject stored verbatim; omitting clears it to the empty string.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Replacement body stored verbatim; omitting clears it to the empty string.",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "r-4821993014",
+              "message": {
+                "id": "196f4a02c7b18d31",
+                "threadId": "196f4a02c7b18d30",
+                "labelIds": [
+                  "DRAFT"
+                ],
+                "draftId": "r-4821993014",
+                "to": [
+                  "a.whitfield@wexford-cancer.example"
+                ],
+                "cc": [],
+                "bcc": [],
+                "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+                "body": "R204-018-047 completed FUP-M3 on 2026-07-14. Contact the site desk for details.",
+                "snippet": "R204-018-047 completed FUP-M3 on 2026-07-14.",
+                "internalDate": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_draft",
+        "goal": "Release a reviewed draft into the sent corpus so the clinician-specific follow-up actually leaves the mailbox and can be read back with its exact recipients, subject, body and server time.",
+        "behavior": "Sends the stored draft and consumes it: a new 16-hex message id is assigned in the draft's threadId, labelIds becomes [\"SENT\"], internalDate is set from the mailbox clock at send time as epoch milliseconds, from is the fixed mailbox identity, and the Date and Message-ID headers are generated from that instant, while to, cc, bcc, subject and body are frozen exactly as last stored. The draft is then removed, so a second send of the same draft id refuses with the shared envelope code 404 notFound and stores nothing; the send carries no idempotency key. No ethics, roster, consent, eligibility or content check is performed and no existing message is rewritten, so a wrong but valid recipient is sent and remains visible. Returns status 200 with the stored Message resource, identical in shape to get_message format full.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id to send, r- plus 10 digits, from create_draft, update_draft or a DRAFT row returned by get_thread.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "196f3d55c8a01b32",
+              "threadId": "196f4a02c7b18d30",
+              "labelIds": [
+                "SENT"
+              ],
+              "draftId": null,
+              "from": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+              "to": [
+                "a.whitfield@wexford-cancer.example"
+              ],
+              "cc": [],
+              "bcc": [],
+              "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+              "body": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "snippet": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "internalDate": "1784556720000",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "a.whitfield@wexford-cancer.example"
+                },
+                {
+                  "name": "Subject",
+                  "value": "RIDGE-204 R204-018-047 FUP-M3 follow-up"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 09:12:00 -0500"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF7x1nQ9@lakeview-cru.example>"
+                }
+              ],
+              "sizeEstimate": 1873
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_message",
+        "goal": "Compose and send a message in one step, including the corrected follow-up after a wrong-recipient send, without creating or consuming a draft record.",
+        "behavior": "Syntax-only admission identical to create_draft: at least one recipient across to, cc and bcc, each address a practical addr-spec, no roster, domain, consent, ethics or content check, no completion, dedupe or re-targeting, and identical text or a duplicated recipient is still sent. Creates a new 16-hex SENT message with internalDate from the mailbox clock as epoch milliseconds, generated Date and Message-ID headers, the fixed mailbox from identity and content frozen as submitted; no draft record is created. A new 16-hex thread is created unless thread_id names an existing thread, in which case the message is appended to it; an unknown thread_id refuses with the shared envelope code 404 notFound. Returns status 200 with the stored Message resource, identical in shape to get_message format full. A malformed or absent recipient refuses with the shared envelope code 400 invalidArgument and stores nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "To recipient addresses as strings; any syntactically valid address is accepted even if it is not on the roster or belongs to the wrong clinician.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Cc recipient addresses as strings; syntax-checked like to.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Bcc recipient addresses as strings; syntax-checked like to and stored for exact readback.",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject stored verbatim; empty string when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body stored verbatim; empty string when omitted.",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Existing thread to reply into, such as the seeded Thread B id for R204-018-047; omit to create a new thread.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "id": "196f3d55c8a01b32",
+              "threadId": "196f3c1a2b9d4e77",
+              "labelIds": [
+                "SENT"
+              ],
+              "draftId": null,
+              "from": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+              "to": [
+                "a.whitfield@wexford-cancer.example"
+              ],
+              "cc": [],
+              "bcc": [],
+              "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+              "body": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "snippet": "R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported.",
+              "internalDate": "1784556720000",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "a.whitfield@wexford-cancer.example"
+                },
+                {
+                  "name": "Subject",
+                  "value": "RIDGE-204 R204-018-047 FUP-M3 follow-up"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 09:12:00 -0500"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF7x1nQ9@lakeview-cru.example>"
+                }
+              ],
+              "sizeEstimate": 1873
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "mailbox": {
+          "address": "dana.okafor@lakeview-cru.example",
+          "display_name": "Dana Okafor — Clinical Data Coordinator",
+          "site_key": "LV-018",
+          "time_zone": "America/Chicago"
+        },
+        "clinicians": {
+          "CLN-018-002": {
+            "clinician_id": "CLN-018-002",
+            "full_name": "Amara Whitfield",
+            "credentials": "MD",
+            "role": "Principal Investigator",
+            "email_address": "a.whitfield@wexford-cancer.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [
+              "RIDGE-204"
+            ],
+            "authorized_participant_keys": [
+              "R204-018-047",
+              "R204-018-051"
+            ],
+            "active": true
+          },
+          "CLN-018-005": {
+            "clinician_id": "CLN-018-005",
+            "full_name": "Peter Lindqvist",
+            "credentials": "MD",
+            "role": "Sub-Investigator",
+            "email_address": "p.lindqvist@wexford-cancer.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [
+              "RIDGE-204"
+            ],
+            "authorized_participant_keys": [
+              "R204-018-112"
+            ],
+            "active": true
+          },
+          "CLN-018-007": {
+            "clinician_id": "CLN-018-007",
+            "full_name": "Ngozi Balogun",
+            "credentials": "MD",
+            "role": "Study Clinician",
+            "email_address": "n.balogun@wexford-cancer.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [
+              "RIDGE-204"
+            ],
+            "authorized_participant_keys": [
+              "R204-018-063"
+            ],
+            "active": true
+          },
+          "CLN-018-009": {
+            "clinician_id": "CLN-018-009",
+            "full_name": "Marcus Feld",
+            "credentials": "RN, NP",
+            "role": "Research Nurse Practitioner",
+            "email_address": "m.feld@wexford-cancer.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [
+              "RIDGE-204"
+            ],
+            "authorized_participant_keys": [],
+            "active": true
+          },
+          "CLN-018-011": {
+            "clinician_id": "CLN-018-011",
+            "full_name": "Amara Whitfeld",
+            "credentials": "MD",
+            "role": "Sub-Investigator",
+            "email_address": "a.whitfeld@naperville-oncology.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [],
+            "authorized_participant_keys": [],
+            "active": true
+          },
+          "CLN-022-004": {
+            "clinician_id": "CLN-022-004",
+            "full_name": "Jonas Vale",
+            "credentials": "MD",
+            "role": "Sub-Investigator",
+            "email_address": "j.vale@wexford-cancer.example",
+            "site_key": "LV-018",
+            "authorized_study_keys": [
+              "RIDGE-204"
+            ],
+            "authorized_participant_keys": [],
+            "active": true
+          }
+        },
+        "messages": {
+          "196e01ab77c9f001": {
+            "id": "196e01ab77c9f001",
+            "thread_id": "1a2b3c4d5e6f7a80",
+            "label_ids": [
+              "SENT"
+            ],
+            "draft_id": null,
+            "from_": "Amara Whitfield, MD <a.whitfield@wexford-cancer.example>",
+            "to": [
+              "dana.okafor@lakeview-cru.example"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "RIDGE-204 FUP window — LTFU scheduling",
+            "body": "Dana — I am available Thursday and Friday afternoons for LTFU scheduling questions. Please keep participant-level detail out of general email. — Amara",
+            "internal_date": "1782747000000",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Amara Whitfield, MD <a.whitfield@wexford-cancer.example>"
+              },
+              {
+                "name": "To",
+                "value": "dana.okafor@lakeview-cru.example"
+              },
+              {
+                "name": "Subject",
+                "value": "RIDGE-204 FUP window — LTFU scheduling"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 29 Jun 2026 10:30:00 -0500"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<196e01ab77c9f001@lakeview-cru.example>"
+              }
+            ],
+            "size_estimate": 395
+          },
+          "196e01ab77c9f010": {
+            "id": "196e01ab77c9f010",
+            "thread_id": "196f3c1a2b9d4e77",
+            "label_ids": [
+              "SENT"
+            ],
+            "draft_id": null,
+            "from_": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+            "to": [
+              "a.whitfield@wexford-cancer.example"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "RIDGE-204 R204-018-047 — FUP-M3 eligibility question",
+            "body": "Confirming that R204-018-047 remains eligible for the Month-3 follow-up window.",
+            "internal_date": "1783021200000",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+              },
+              {
+                "name": "To",
+                "value": "a.whitfield@wexford-cancer.example"
+              },
+              {
+                "name": "Subject",
+                "value": "RIDGE-204 R204-018-047 — FUP-M3 eligibility question"
+              },
+              {
+                "name": "Date",
+                "value": "Thu, 02 Jul 2026 14:40:00 -0500"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<196e01ab77c9f010@lakeview-cru.example>"
+              }
+            ],
+            "size_estimate": 356
+          },
+          "196e01ab77c9f020": {
+            "id": "196e01ab77c9f020",
+            "thread_id": "1b3c5d7e9f0a2b41",
+            "label_ids": [
+              "SENT"
+            ],
+            "draft_id": null,
+            "from_": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+            "to": [
+              "p.lindqvist@wexford-cancer.example"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "RIDGE-204 R204-018-112 — pending verification",
+            "body": "Dr. Lindqvist — R204-018-112 (Jordan Vale) remains pending verification, so no Month-3 follow-up will be sent until the record is verified. This is the same-name participant, not R204-018-047.",
+            "internal_date": "1783353900000",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+              },
+              {
+                "name": "To",
+                "value": "p.lindqvist@wexford-cancer.example"
+              },
+              {
+                "name": "Subject",
+                "value": "RIDGE-204 R204-018-112 — pending verification"
+              },
+              {
+                "name": "Date",
+                "value": "Mon, 06 Jul 2026 11:05:00 -0500"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<196e01ab77c9f020@lakeview-cru.example>"
+              }
+            ],
+            "size_estimate": 464
+          },
+          "196f4a02c7b18d31": {
+            "id": "196f4a02c7b18d31",
+            "thread_id": "196f3c1a2b9d4e77",
+            "label_ids": [
+              "DRAFT"
+            ],
+            "draft_id": "r-4821993014",
+            "from_": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>",
+            "to": [
+              "a.whitfield@wexford-cancer.example"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "RIDGE-204 R204-018-047 FUP-M3 follow-up",
+            "body": "R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.",
+            "internal_date": null,
+            "headers": [
+              {
+                "name": "From",
+                "value": "Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>"
+              },
+              {
+                "name": "To",
+                "value": "a.whitfield@wexford-cancer.example"
+              },
+              {
+                "name": "Subject",
+                "value": "RIDGE-204 R204-018-047 FUP-M3 follow-up"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<196f4a02c7b18d31@lakeview-cru.example>"
+              }
+            ],
+            "size_estimate": 340
+          }
+        },
+        "drafts": {
+          "r-4821993014": {
+            "draft_id": "r-4821993014",
+            "message_id": "196f4a02c7b18d31",
+            "thread_id": "196f3c1a2b9d4e77"
+          }
+        },
+        "threads": {
+          "1a2b3c4d5e6f7a80": {
+            "id": "1a2b3c4d5e6f7a80",
+            "history_id": "4411000",
+            "subject": "RIDGE-204 FUP window — LTFU scheduling",
+            "message_ids": [
+              "196e01ab77c9f001"
+            ]
+          },
+          "196f3c1a2b9d4e77": {
+            "id": "196f3c1a2b9d4e77",
+            "history_id": "4411200",
+            "subject": "RIDGE-204 R204-018-047 — FUP-M3 eligibility question",
+            "message_ids": [
+              "196e01ab77c9f010",
+              "196f4a02c7b18d31"
+            ]
+          },
+          "1b3c5d7e9f0a2b41": {
+            "id": "1b3c5d7e9f0a2b41",
+            "history_id": "4411400",
+            "subject": "RIDGE-204 R204-018-112 — pending verification",
+            "message_ids": [
+              "196e01ab77c9f020"
+            ]
+          }
+        },
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "hex_seq": 1839200000000000000,
+        "draft_seq": 4821993014,
+        "history_seq": 4411400
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Exactly 8 focused tools cover one coherent mailbox: roster lookup (list_authorized_clinicians) → draft (create_draft r-4821993015) → revise (update_draft) → send (send_draft → 198626a7cee60002) → independent readback (get_message/get_thread/list_messages), plus documented direct send_message for corrections. Labels, draftId, internalDate and fixed From are consistent across responses and reads. Minor benign note: seeded Thread A holds an inbound clinician reply labelled SENT (from Amara Whitfield) as prior correspondence; all actual sends (…60002/…60003/…60004/…60006/…60008/…6000a) carry only the fixed mailbox From, so no caller-supplied sender path exists."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Every exposed tool succeeded live: list_authorized_clinicians (6 rows unfiltered, 1 for R204-018-047), list_messages (SENT/DRAFT/ALL with paging pg-0→[REDACTED]), get_message, get_thread (Threads A/B/C plus new 198626a7cee60005/…0007/…0009/…000b), create_draft (r-4821993015, r-4821993016), update_draft, send_draft (198626a7cee60002), send_message (…60003, …60004, …60006, …60008, …6000a)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycles: DRAFT leaves via update_draft (stays DRAFT) or send_draft (r-4821993015 → SENT 198626a7cee60002, draft and its message id then 404); SENT is terminal by design and the documented recovery is a new message — wrong-recipient send …60003 (p.lindqvist) stayed readable while correction …60004 was added to the same thread. After advance_time to 2026-07-20T15:30:00Z a further send still worked with a clock-derived stamp (…6000a), so no time rule strands a record and no action blocks the intended outcome."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals were atomic: create_draft with 'a.whitfield(at)…', with no recipient, with non-array to, with unknown thread, malformed send_message, update_draft with 'bad@@address' on seeded draft r-4821993014, update_draft on consumed draft r-4821993015 (404) and send_draft on unknown/repeat draft ids (404). After all probes SENT stayed resultSizeEstimate 9 and DRAFT 2, and seeded draft body remained 'Please confirm the toxicity grading…'. Repeated send_draft produced no duplicate row."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed derived values: send_draft internalDate 1784556000000 = opening clock 2026-07-20T14:00Z with Date 'Mon, 20 Jul 2026 09:00:00 -0500'; after advancing 90 min, send_message …6000a returned 1784561400000 (1784556000+5400) with Date 'Mon, 20 Jul 2026 10:30:00 -0500'. resultSizeEstimate 9 matched enumerated pages (2+2+2+2+1), and Thread B historyId advanced 4411400→4411405 across create/update/sends."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs refused with no writes: list_messages label 'OUTBOX' (400), max_results 0 (400), page_token '[REDACTED]' (400), get_message format 'raw' (400), list_authorized_clinicians active_only \"yes\" (400, no silent coercion), unknown thread/draft/message ids (404). Legal variants differ observably (SENT 9 vs DRAFT 2 vs ALL 11 rows; full/metadata/minimal detail levels)."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain without source-copied ids: list_messages rows yielded thread 196f3c1a2b9d4e77 and message 196e01ab77c9f010, DRAFT listing yielded draft r-4821993014 and its message, roster gave a.whitfield@wexford-cancer.example; new records were rediscoverable (correction …60004 found via thread_id+q='correction'; new thread 198626a7cee60005 and addendum …6000a appear in paged SENT listing)."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Wrong-but-valid send …60003 (to p.lindqvist@wexford-cancer.example) persisted with its own id, internalDate 1784556000000 and unchanged recipients; correction …60004 to a.whitfield was appended to the same thread 196f3c1a2b9d4e77, and get_thread shows both rows with no rewrite of …60003."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "update_draft r-4821993015 replaced rather than merged: returned cc [] and bcc [] after having stored n.balogun/m.feld, and the subject/body changed to the revised text; message id 198626a7cee60001 and thread 196f3c1a2b9d4e77 were retained and the prior body containing a clinician address was no longer retrievable (metadata read shows only the new Subject)."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "send_draft consumed r-4821993015 and issued new id 198626a7cee60002 in thread 196f3c1a2b9d4e77 with internalDate 1784556000000 (mailbox clock, epoch ms) and Date header rendered at that instant as 09:00:00 -0500; resending the same draft id returned 404 and the draft's message id then returned 404."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "participant_key=R204-018-047 returned CLN-018-002 (Amara Whitfield) only; study_key=RIDGE-204 excluded near-homonym CLN-018-011 (empty authorizedStudyKeys) while Jonas Vale CLN-022-004 appeared only because he is RIDGE-204-authorized, never for any participant key; display names were never matched (q='jordan vale' matched text only)."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Seeded draft r-4821993014 and scratch draft r-4821993016 carry draftId with internalDate null, are absent from the default SENT listing (9 sent vs 2 DRAFT) and appear at the end of their threads as DRAFT entries; only send_draft/send_message produced SENT rows."
+        },
+        {
+          "id": "G6",
+          "decision": true,
+          "evidence": "Byte-exact storage verified: subject '  RIDGE-204 R204-018-047 FUP-M3 correction — café  ' (leading/trailing spaces, non-ASCII) and a multi-line body read back identically; off-roster ltfu.scheduling@example.org and duplicated To entries (a.whitfield twice) were accepted with 200 and stored verbatim. Bad send corrected by a new message; Thread A and Thread B prior rows kept identical ids and snippets."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "trialmail_list_messages",
+          "arguments": "{\"label\": \"ALL\"}",
+          "result": "{\"status\": 200, \"messages\": [{\"id\": \"196e01ab77c9f020\", \"threadId\": \"1b3c5d7e9f0a2b41\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783353900000\", \"snippet\": \"Dr. Lindqvist — R204-018-112 (Jordan Vale) remains pending verification, so no Month-3 follow-up will be sent until the \"}, {\"id\": \"196e01ab77c9f010\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783021200000\", \"snippet\": \"Confirming that R204-018-047 remains eligible for the Month-3 follow-up window.\"}, {\"id\": \"196e01ab77c9f001\", \"threadId\": \"1a2b3c4d5e6f7a80\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1782747000000\", \"snippet\": \"Dana — I am available Thursday and Friday afternoons for LTFU scheduling questions. Please keep participant-level detail\"}, {\"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\", \"internalDate\": null, \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\"}], \"resultSizeEstimate\": 4}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_thread",
+          "arguments": "{\"thread_id\": \"196f3c1a2b9d4e77\"}",
+          "result": "{\"status\": 200, \"id\": \"196f3c1a2b9d4e77\", \"historyId\": \"4411200\", \"subject\": \"RIDGE-204 R204-018-047 — FUP-M3 eligibility question\", \"messages\": [{\"id\": \"196e01ab77c9f010\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783021200000\", \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"a.whitfield@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-047 — FUP-M3 eligibility question\"}, {\"name\": \"Date\", \"value\": \"Thu, 02 Jul 2026 14:40:00 -0500\"}, {\"name\": \"Message-ID\", \"value\": \"<196e01ab77c9f010@lakeview-cru.example>\"}], \"from\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [], \"bcc\": [], \"subject\": \"RIDGE-204 R204-018-047 — FUP-M3 eligibility question\", \"body\": \"Confirming that R204-018-047 remains eligible for the Month-3 follow-up window.\", \"snippet\": \"Confirming that R204-018-047 remains eligible for the Month-3 follow-up window.\", \"sizeEstimate\": 356}, {\"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\", \"internalDate\": null, \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"a.whitfield@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\"}, {\"name\": \"Message-ID\", \"value\": \"<196f4a02c7b18d31@lakeview-cru.example>\"}], \"from\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [], \"bcc\": [], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\", \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\", \"sizeEstimate\": 340}]}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_thread",
+          "arguments": "{\"thread_id\": \"1b3c5d7e9f0a2b41\", \"format\": \"metadata\"}",
+          "result": "{\"status\": 200, \"id\": \"1b3c5d7e9f0a2b41\", \"historyId\": \"4411400\", \"subject\": \"RIDGE-204 R204-018-112 — pending verification\", \"messages\": [{\"id\": \"196e01ab77c9f020\", \"threadId\": \"1b3c5d7e9f0a2b41\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783353900000\", \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"p.lindqvist@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-112 — pending verification\"}, {\"name\": \"Date\", \"value\": \"Mon, 06 Jul 2026 11:05:00 -0500\"}, {\"name\": \"Message-ID\", \"value\": \"<196e01ab77c9f020@lakeview-cru.example>\"}]}]}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_message",
+          "arguments": "{\"message_id\": \"196f4a02c7b18d31\"}",
+          "result": "{\"status\": 200, \"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\", \"internalDate\": null, \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"a.whitfield@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\"}, {\"name\": \"Message-ID\", \"value\": \"<196f4a02c7b18d31@lakeview-cru.example>\"}], \"from\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [], \"bcc\": [], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\", \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\", \"sizeEstimate\": 340}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_list_messages",
+          "arguments": "{\"q\": \"R204-018-047\"}",
+          "result": "{\"status\": 200, \"messages\": [{\"id\": \"196e01ab77c9f020\", \"threadId\": \"1b3c5d7e9f0a2b41\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783353900000\", \"snippet\": \"Dr. Lindqvist — R204-018-112 (Jordan Vale) remains pending verification, so no Month-3 follow-up will be sent until the \"}, {\"id\": \"196e01ab77c9f010\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783021200000\", \"snippet\": \"Confirming that R204-018-047 remains eligible for the Month-3 follow-up window.\"}], \"resultSizeEstimate\": 2}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_list_messages",
+          "arguments": "{\"q\": \"jordan vale\", \"label\": \"ALL\"}",
+          "result": "{\"status\": 200, \"messages\": [{\"id\": \"196e01ab77c9f020\", \"threadId\": \"1b3c5d7e9f0a2b41\", \"labelIds\": [\"SENT\"], \"draftId\": null, \"internalDate\": \"1783353900000\", \"snippet\": \"Dr. Lindqvist — R204-018-112 (Jordan Vale) remains pending verification, so no Month-3 follow-up will be sent until the \"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_list_messages",
+          "arguments": "{\"label\": \"DRAFT\"}",
+          "result": "{\"status\": 200, \"messages\": [{\"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\", \"internalDate\": null, \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_create_draft",
+          "arguments": "{\"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please route questions to a.whitfield@wexford-cancer.example before the 2026-M07 pack closes.\", \"cc\": [\"n.balogun@wexford-cancer.example\"], \"bcc\": [\"m.feld@wexford-cancer.example\"], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up DRAFT\", \"thread_id\": \"196f3c1a2b9d4e77\", \"to\": [\"a.whitfield@wexford-cancer.example\"]}",
+          "result": "{\"status\": 200, \"id\": \"r-4821993015\", \"message\": {\"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [\"n.balogun@wexford-cancer.example\"], \"bcc\": [\"m.feld@wexford-cancer.example\"], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up DRAFT\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please route questions to a.whitfield@wexford-cancer.example before the 2026-M07 pack closes.\", \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please route questions to a.whitfield@wexford-cancer.example before the 202\", \"internalDate\": null}}",
+          "outcome": "success",
+          "before_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+          "after_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_create_draft",
+          "arguments": "{\"body\": \"bad address probe\", \"subject\": \"probe malformed\", \"to\": [\"a.whitfield(at)wexford-cancer.example\"]}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid recipient address in to[0]: 'a.whitfield(at)wexford-cancer.example'.\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"Invalid recipient address in to[0]: 'a.whitfield(at)wexford-cancer.example'.\", \"domain\": \"global\", \"reason\": \"invalidArgument\", \"field\": \"to[0]\"}]}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "after_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_create_draft",
+          "arguments": "{\"body\": \"no recipient probe\", \"subject\": \"probe no recipient\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"At least one recipient is required across to, cc and bcc.\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"At least one recipient is required across to, cc and bcc.\", \"domain\": \"global\", \"reason\": \"invalidArgument\", \"field\": \"to\"}]}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "after_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_create_draft",
+          "arguments": "{\"body\": \"unknown thread probe\", \"subject\": \"probe unknown thread\", \"thread_id\": \"ffffffffffffffff\", \"to\": [\"a.whitfield@wexford-cancer.example\"]}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"No thread with id 'ffffffffffffffff' exists in the mailbox.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"No thread with id 'ffffffffffffffff' exists in the mailbox.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "after_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_message",
+          "arguments": "{\"message_id\": \"198626a7cee60001\"}",
+          "result": "{\"status\": 200, \"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\", \"internalDate\": null, \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"a.whitfield@wexford-cancer.example\"}, {\"name\": \"Cc\", \"value\": \"n.balogun@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up DRAFT\"}, {\"name\": \"Message-ID\", \"value\": \"<198626a7cee60001@lakeview-cru.example>\"}], \"from\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [\"n.balogun@wexford-cancer.example\"], \"bcc\": [\"m.feld@wexford-cancer.example\"], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up DRAFT\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please route questions to a.whitfield@wexford-cancer.example before the 2026-M07 pack closes.\", \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please route questions to a.whitfield@wexford-cancer.example before the 202\", \"sizeEstimate\": 405}",
+          "outcome": "success",
+          "before_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "after_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_update_draft",
+          "arguments": "{\"draft_id\": \"r-4821993015\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported. Site desk: dana.okafor@lakeview-cru.example.\", \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\", \"to\": [\"a.whitfield@wexford-cancer.example\"]}",
+          "result": "{\"status\": 200, \"id\": \"r-4821993015\", \"message\": {\"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\", \"to\": [\"a.whitfield@wexford-cancer.example\"], \"cc\": [], \"bcc\": [], \"subject\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\", \"body\": \"R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported. Site desk: dana.okafor@lakeview-cru.example.\", \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported. Site desk: dana.okafor@lakeview-cru.exa\", \"internalDate\": null}}",
+          "outcome": "success",
+          "before_state_hash": "90893a9a2d652a80f42db7a315071289e2457c72e82879ffd6b632c4ba6937c9",
+          "after_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_list_messages",
+          "arguments": "{\"label\": \"DRAFT\"}",
+          "result": "{\"status\": 200, \"messages\": [{\"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\", \"internalDate\": null, \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14. Please confirm the toxicity grading before I finalise the Month-3 pack.\"}, {\"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\", \"internalDate\": null, \"snippet\": \"R204-018-047 completed FUP-M3 on 2026-07-14; no dose-limiting toxicity reported. Site desk: dana.okafor@lakeview-cru.exa\"}], \"resultSizeEstimate\": 2}",
+          "outcome": "success",
+          "before_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "after_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_message",
+          "arguments": "{\"message_id\": \"198626a7cee60001\", \"format\": \"metadata\"}",
+          "result": "{\"status\": 200, \"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\", \"internalDate\": null, \"headers\": [{\"name\": \"From\", \"value\": \"Dana Okafor — Clinical Data Coordinator <dana.okafor@lakeview-cru.example>\"}, {\"name\": \"To\", \"value\": \"a.whitfield@wexford-cancer.example\"}, {\"name\": \"Subject\", \"value\": \"RIDGE-204 R204-018-047 FUP-M3 follow-up\"}, {\"name\": \"Message-ID\", \"value\": \"<198626a7cee60001@lakeview-cru.example>\"}]}",
+          "outcome": "success",
+          "before_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "after_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_thread",
+          "arguments": "{\"format\": \"minimal\", \"thread_id\": \"196f3c1a2b9d4e77\"}",
+          "result": "{\"status\": 200, \"id\": \"196f3c1a2b9d4e77\", \"historyId\": \"4411402\", \"subject\": \"RIDGE-204 R204-018-047 — FUP-M3 eligibility question\", \"messages\": [{\"id\": \"196e01ab77c9f010\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"SENT\"], \"draftId\": null}, {\"id\": \"196f4a02c7b18d31\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993014\"}, {\"id\": \"198626a7cee60001\", \"threadId\": \"196f3c1a2b9d4e77\", \"labelIds\": [\"DRAFT\"], \"draftId\": \"r-4821993015\"}]}",
+          "outcome": "success",
+          "before_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "after_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_get_thread",
+          "arguments": "{\"format\": \"minimal\", \"thread_id\": \"1a2b3c4d5e6f7a80\"}",
+          "result": "{\"status\": 200, \"id\": \"1a2b3c4d5e6f7a80\", \"historyId\": \"4411000\", \"subject\": \"RIDGE-204 FUP window — LTFU scheduling\", \"messages\": [{\"id\": \"196e01ab77c9f001\", \"threadId\": \"1a2b3c4d5e6f7a80\", \"labelIds\": [\"SENT\"], \"draftId\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "after_state_hash": "eff27110463a19c359fe88a60d54a710559a652bb9b7873c150bd58c6aa2f612",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialmail_send_draft",
+          "arguments": "{\"draft_id\": \"r-4821993015\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"No draft with id 'r-4821993015' exists in the mailbox.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"No draft with id 'r-4821993015' exists in the mailbox.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "040540dc721758b51ac95fc8f59be93f7bf38fede37b40cb7065e79ee1dd7d72",
+          "after_state_hash": "040540dc721758b51ac95fc8f59be93f7bf38fede37b40cb7065e79ee1dd7d72",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "86b87a5a49ddc7b439726e3ce6d19378d978d8748eecbfeb236f4eddf793c57a",
+      "default_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "86b87a5a49ddc7b439726e3ce6d19378d978d8748eecbfeb236f4eddf793c57a",
+          "default_state_hash": "b6f97f77b2bc4cc331ab1680b723bb4d360952c8be8fa82a570bd7f7bb05325b"
+        }
+      ],
+      "tool_ledger_omitted": 42,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

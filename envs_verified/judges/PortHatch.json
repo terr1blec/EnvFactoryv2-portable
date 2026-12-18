@@ -1,0 +1,1723 @@
+{
+  "env_name": "PortHatch",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-DronePortControl-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "65c5e08d2f8a6a483064f9a592cd29bd792c0fac6d0e03845d9807c559a1361d",
+  "finished_at": "2026-12-17T21:38:26Z",
+  "operation_id": "626e11a5ba0d442aaaa3e56cf9ee2022",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/PortHatch.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "65c5e08d2f8a6a483064f9a592cd29bd792c0fac6d0e03845d9807c559a1361d",
+        "sketch_sha256": "f12f4d8ebf9f976584532e796500e4e019c0e48fa5e9b581b16e9e29e35c05df",
+        "default_state_sha256": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One signed-in operator (Teo Ramírez) and eight local tools; dock/vehicle/case identifiers and units agree with the contract ([TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All eight tools were exercised successfully in one chain: get_hatch_state (B2/B1), list_telemetry (paged and cursor-paged), s[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every status has an exit: LATCHED→OPEN only via open_hatch (14:00 applied after pin pull), OPEN→LATCHED only via close_hatch [TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "One ACTIVE hatch-open evidence reference exists per dock at a time: open_hatch mints it and reports outcome REFUSED with ALREADY_OPEN until close_hatch retires it, and every consumer resolving that reference through get_hatch_evidence or check_hatch_predicate treats WITHDRAWN as invalid at every instant (withdrawal beats window logic) while window expiry is derived at the caller's instant and never rewrites status or appends an entry.",
+    "close_hatch is the only hatch-side way to retire evidence: it sets LATCHED, marks the active reference WITHDRAWN with reason HATCH_CLOSED, and appends both a HATCH_CLOSED and an EVIDENCE_WITHDRAWN entry, while the withdrawn record and its original HATCH_OPENED entry stay readable forever so a downstream desk's mirrored reference is observably dead rather than erased.",
+    "An interlock failure is a completed negative outcome recorded in the ledger, not a rejected request: the mutating tools return outcome REFUSED with state_changed false, the refusal code, the missing condition and byte-identical latch, pin and evidence values, and append exactly one REFUSED entry, whereas only an out-of-scope or unknown dock returns the error envelope and stores nothing, keeping the DOCK-B1 ledger empty.",
+    "Every applied change and every recorded refusal carries a per-dock monotonic seq; list_latch_events with the flight-control target instant classifies entries strictly after it into post_target mutations and attempts, so a close-then-reopen after the verdict leaves both entries visible and fails the audit, while mast telemetry arriving after the cutoff never enters that ledger and read-only calls append nothing.",
+    "check_hatch_predicate derives each coupled flag at the supplied instant from stored records only: READY needs latch_open, safety_pin_removed, evidence_present, evidence_active_at_instant, evidence_within_window, evidence_binding_matches and case_open, LOCKED needs latch_latched, safety_pin_installed and evidence_retired, so a later close, pin change or window crossing flips satisfied without any caller-supplied flag.",
+    "Instants are causal and untoleranced: opened_at is the clock instant of the applied open, valid_until is opened_at plus 240 minutes, a boundary instant is inside the window and the next second is not, and a case still running past valid_until must be closed and reopened to mint a fresh reference, which simultaneously invalidates the mirrored old one downstream."
+  ],
+  "draft_sketch": {
+    "name": "PortHatch",
+    "description": "Dock technician Teo Ramírez's latch console for rooftop dock DOCK-B2 at Marlowe Ridge Geomatics' Felton Yard, Spokane. It owns the hatch and safety-pin state, mast and hinge telemetry, mints the opaque hatch-open evidence reference the charging desk must present, withdraws that evidence by closing the latch, and keeps an append-only event ledger for post-target audit.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Dock",
+        "role": "Physical dock record that fixes this console's write scope (DOCK-B2 only) and supplies the berth vehicle and rated gust limit the hatch-open interlock applies; DOCK-B1 is the untouched read-only neighbour used for unaffected-state checks.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at the opening instant and never created, updated or deleted by any tool. get_hatch_state reads it for both docks; open_hatch consumes berth_vehicle_id and rated_gust_limit_mps; every mutating tool refuses any dock_id other than DOCK-B2 with the error envelope and leaves all state unchanged.",
+        "fields": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 is the only writable dock on this console; DOCK-B1 is the read-only reference berth for UAV-06."
+          },
+          {
+            "name": "site",
+            "type": "string",
+            "description": "Felton Yard, Spokane, Washington, USA, for both docks."
+          },
+          {
+            "name": "position",
+            "type": "string",
+            "description": "rooftop for both docks."
+          },
+          {
+            "name": "berth_vehicle_id",
+            "type": "string",
+            "description": "Vehicle physically on the berth: UAV-07 on DOCK-B2, UAV-06 on DOCK-B1; open_hatch refuses VEHICLE_MISMATCH unless the requested vehicle equals both this value and the case vehicle."
+          },
+          {
+            "name": "rated_gust_limit_mps",
+            "type": "number",
+            "description": "Gust ceiling in metres per second, 12.0 on DOCK-B2 (simulator adaptation of the vendor 12 m/s dock wind rating); a newest-sample gust above it refuses the open with WIND_ABOVE_LIMIT."
+          },
+          {
+            "name": "writable",
+            "type": "boolean",
+            "description": "Derived true only for DOCK-B2 and false for DOCK-B1, which no tool may change."
+          }
+        ]
+      },
+      {
+        "name": "Vehicle",
+        "role": "Read-only aircraft identity so the console can prove the berth and case binding and show the technician which airframe is on the berth.",
+        "visibility": "direct",
+        "lifecycle": "Seeded, never mutated by any tool; read by get_hatch_state and compared against the dock berth and the case vehicle by open_hatch's VEHICLE_MISMATCH check.",
+        "fields": [
+          {
+            "name": "vehicle_id",
+            "type": "string",
+            "description": "UAV-07 on DOCK-B2, UAV-06 on the DOCK-B1 reference berth."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Sanderling for UAV-07; UAV-06 carries no nickname on this console."
+          },
+          {
+            "name": "current_dock_id",
+            "type": "string",
+            "description": "DOCK-B2 or DOCK-B1, matching the dock berth that holds the airframe."
+          }
+        ]
+      },
+      {
+        "name": "PreparationCase",
+        "role": "PortHatch's read-only projection of PortFlight's dock-readiness case PREP-2026-0720-B2, carrying the dock, vehicle, mission and volume binding every write re-checks and the requested target the operator verifies against.",
+        "visibility": "indirect",
+        "lifecycle": "Owned by PortFlight; seeded open at 2026-07-20T13:40:00Z with target READY and never written by this console. get_hatch_state reads the projection; open_hatch and close_hatch bind to case_id plus dock and vehicle; the target read here tells the operator whether to verify the READY or the LOCKED predicate in check_hatch_predicate.",
+        "fields": [
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "PREP-2026-0720-B2; any other value on open_hatch or close_hatch is refused with UNKNOWN_CASE."
+          },
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2, the case dock."
+          },
+          {
+            "name": "vehicle_id",
+            "type": "string",
+            "description": "UAV-07, the case vehicle."
+          },
+          {
+            "name": "mission_id",
+            "type": "string",
+            "description": "MSN-2026-0720-11."
+          },
+          {
+            "name": "volume_id",
+            "type": "string",
+            "description": "VOL-WESTBLUFF, the survey volume that PortPermit scopes permissions to; displayed here for binding proof only."
+          },
+          {
+            "name": "target",
+            "type": "string",
+            "description": "READY or LOCKED, requested by the case owner; READY at opening and observed only by this console."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "2026-07-20T13:40:00Z, which is 06:40 PDT."
+          }
+        ]
+      },
+      {
+        "name": "HatchState",
+        "role": "The console's owned latch record for one dock: the physical interlock the whole dock-preparation chain starts from, and the source of the READY and LOCKED hatch flags.",
+        "visibility": "direct",
+        "lifecycle": "Seeded LATCHED with the safety pin installed and no active evidence at 2026-07-20T14:00:00Z. open_hatch moves LATCHED to OPEN and points active_evidence_ref at a newly minted HatchOpenEvidence; close_hatch moves OPEN back to LATCHED and clears the pointer after withdrawing that evidence; set_safety_pin flips the pin flag without moving the latch. Refused attempts leave every field untouched.",
+        "fields": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 or DOCK-B1, one record per dock."
+          },
+          {
+            "name": "latch_state",
+            "type": "string",
+            "description": "LATCHED or OPEN, the shared hatch closed set; drives the READY flag latch_open, the LOCKED flag latch_latched, hinge telemetry and the ALREADY_OPEN and ALREADY_LATCHED refusals."
+          },
+          {
+            "name": "safety_pin_installed",
+            "type": "boolean",
+            "description": "true at opening; must be false before the latch may open (else PIN_INSTALLED) and must be true for the LOCKED predicate; changed only by set_safety_pin."
+          },
+          {
+            "name": "last_latch_event_at",
+            "type": "string",
+            "description": "UTC instant of the last applied open or close; 2026-07-18T01:10:00Z (2026-07-17 18:10 PDT) at opening, which is before the case opened; pin changes never move it."
+          },
+          {
+            "name": "changed_at",
+            "type": "string",
+            "description": "UTC instant at which any field of this record last changed."
+          },
+          {
+            "name": "active_evidence_ref",
+            "type": "string",
+            "description": "Nullable evidence_ref minted by the last applied open while that evidence remains ACTIVE; null at opening and null again after a close withdraws it."
+          }
+        ]
+      },
+      {
+        "name": "HatchOpenEvidence",
+        "role": "The opaque bearer-style proof that DOCK-B2 was legitimately opened for one dock, vehicle and case, which the charging desk must present before clearing the cable and the pilot re-validates at registration and unlock.",
+        "visibility": "direct",
+        "lifecycle": "Minted by a successful open_hatch as ACTIVE with opened_at equal to the applied instant and valid_until equal to opened_at plus 240 minutes (simulator window, chosen so the documented 10:05 to 11:15 PDT airspace recovery stays reachable without an extra close and reopen). close_hatch sets status WITHDRAWN with withdrawn_at and withdrawal_reason HATCH_CLOSED. Window expiry is derived at the caller's instant by get_hatch_evidence and check_hatch_predicate and never rewrites status or appends an event, and a WITHDRAWN record plus its original HATCH_OPENED event stay readable forever.",
+        "fields": [
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Opaque token minted per successful open, for example HOE-20260720-4F2C9A; consumers resolve it rather than parse it."
+          },
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2, the dock that was opened."
+          },
+          {
+            "name": "vehicle_id",
+            "type": "string",
+            "description": "UAV-07, the airframe the open was bound to."
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "PREP-2026-0720-B2, the preparation case the open was bound to."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "UTC instant the open was applied at the console clock."
+          },
+          {
+            "name": "valid_until",
+            "type": "string",
+            "description": "UTC instant opened_at plus 240 minutes; a consumer instant at or before it is inside the window, the next microsecond is not."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE or WITHDRAWN, the local evidence closed set; only close_hatch moves ACTIVE to WITHDRAWN."
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "Nullable UTC instant of the close that withdrew this reference."
+          },
+          {
+            "name": "withdrawal_reason",
+            "type": "string",
+            "description": "Nullable, HATCH_CLOSED is the only code today, set together with withdrawn_at."
+          },
+          {
+            "name": "created_by",
+            "type": "string",
+            "description": "Teo Ramírez, dock technician, the sole signed-in operator of this console."
+          }
+        ]
+      },
+      {
+        "name": "LatchEvent",
+        "role": "Append-only per-dock ledger of every applied hatch or pin change and every refused attempt, so the operator and the readiness owner can prove nothing moved after the frozen target instant.",
+        "visibility": "direct",
+        "lifecycle": "Only open_hatch, close_hatch and set_safety_pin append entries; nothing updates or deletes one. Each entry carries its per-dock monotonic seq, the identifier triple, state before and after, and either the minted or withdrawn evidence_ref or the refusal code. list_latch_events reads it ascending with paging and, given the target instant the pilot prints, classifies entries strictly after that instant as post_target mutations or attempts. DOCK-B1 keeps an empty ledger because no write is ever accepted there.",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "integer",
+            "description": "Monotonic per-dock sequence starting at 1; the paging cursor and the identity used to detect a later undo."
+          },
+          {
+            "name": "event_id",
+            "type": "string",
+            "description": "Readable identifier derived from the day and seq, for example LE-2026-0720-0001."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "UTC instant of the attempt, taken from the console clock at the call."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "HATCH_OPENED, HATCH_CLOSED, SAFETY_PIN_INSTALLED, SAFETY_PIN_REMOVED, EVIDENCE_WITHDRAWN, OPEN_REFUSED, CLOSE_REFUSED or PIN_CHANGE_REFUSED."
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "APPLIED or REFUSED; only APPLIED entries are state-changing mutations."
+          },
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 for every entry in this simulator."
+          },
+          {
+            "name": "vehicle_id",
+            "type": "string",
+            "description": "Vehicle the attempt named or the berth vehicle when the tool takes no vehicle argument."
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Case the attempt named, echoed verbatim even when it is refused as unknown."
+          },
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "Nullable; the reference minted by HATCH_OPENED or retired by EVIDENCE_WITHDRAWN."
+          },
+          {
+            "name": "latch_state_before",
+            "type": "string",
+            "description": "LATCHED or OPEN before the attempt; equals latch_state_after on every refusal."
+          },
+          {
+            "name": "latch_state_after",
+            "type": "string",
+            "description": "LATCHED or OPEN after the attempt."
+          },
+          {
+            "name": "safety_pin_before",
+            "type": "boolean",
+            "description": "Pin flag before the attempt."
+          },
+          {
+            "name": "safety_pin_after",
+            "type": "boolean",
+            "description": "Pin flag after the attempt; unchanged except on applied pin changes."
+          },
+          {
+            "name": "refusal_code",
+            "type": "string",
+            "description": "Nullable on APPLIED entries; PIN_INSTALLED, VEHICLE_MISMATCH, WIND_ABOVE_LIMIT, ALREADY_OPEN, ALREADY_LATCHED, UNKNOWN_CASE or PIN_UNCHANGED on REFUSED ones."
+          },
+          {
+            "name": "missing_condition",
+            "type": "string",
+            "description": "Nullable on APPLIED entries; plain-English statement of the unmet condition on refusals, naming the recovering action."
+          },
+          {
+            "name": "wind_gust_mps",
+            "type": "number",
+            "description": "Nullable; gust of the newest mast sample used when the attempt evaluated the wind interlock."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "Teo Ramírez, dock technician."
+          }
+        ]
+      },
+      {
+        "name": "TelemetrySample",
+        "role": "Append-only mast and hinge feed that supplies the gust reading the hatch-open interlock evaluates and shows the physical hinge position the technician verifies.",
+        "visibility": "direct",
+        "lifecycle": "Seeded simulator feed on a 60-second grid anchored at 2026-07-20T13:45:00Z; the runtime clock advance materialises a sample for every whole UTC minute slot that has passed. Wind follows a fixed repeating ten-slot cycle from that anchor: gust 5.9, 6.7, 7.4, 8.2, 6.2, 9.1, 10.4, 6.7, 13.6, 7.1 m/s and average 3.6, 4.4, 5.1, 5.6, 3.9, 6.3, 6.8, 4.1, 8.9, 4.6 m/s, so slot 8 of the cycle (13:53Z, 14:03Z, 14:13Z and so on) sits above the 12.0 m/s rated limit while the opening minute 14:00Z reads 6.3 over 9.1. A successful open or close also appends one sample at the applied instant, carrying the newest gust and hinge travel 100 or 0. Reads never append, and mast samples never enter the LatchEvent ledger, so telemetry arriving after a frozen target cannot register as a mutation.",
+        "fields": [
+          {
+            "name": "sampled_at",
+            "type": "string",
+            "description": "UTC instant of the sample; the newest sample is the one the wind interlock evaluates."
+          },
+          {
+            "name": "wind_avg_mps",
+            "type": "number",
+            "description": "Mast average wind in metres per second, recorded for the technician and never gating."
+          },
+          {
+            "name": "wind_gust_mps",
+            "type": "number",
+            "description": "Mast gust in metres per second; above the dock rated_gust_limit_mps it produces the WIND_ABOVE_LIMIT refusal."
+          },
+          {
+            "name": "wind_direction_deg",
+            "type": "number",
+            "description": "Mast wind direction in degrees from the same fixed seed, 245 at the opening minute; displayed only."
+          },
+          {
+            "name": "ambient_temp_c",
+            "type": "number",
+            "description": "Ambient temperature in degrees Celsius from the same fixed seed, 24.2 at the opening minute; displayed only."
+          },
+          {
+            "name": "hinge_travel_pct",
+            "type": "number",
+            "description": "Hinge position from 0 fully latched to 100 fully open, taken from the latch state at the sample instant."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_hatch_state",
+        "goal": "Show the technician DOCK-B2's latch, pin, newest mast and hinge sample, active evidence and case binding in one read, with the actions that are legal right now and the codes blocking the rest, so the next mutating call is chosen from observed state rather than a guess; also serves the untouched DOCK-B1 reference read.",
+        "behavior": "Read-only: appends nothing to the LatchEvent ledger, creates no telemetry and changes no record, so it is safe to repeat after the verdict. Evaluated at the environment clock, which starts at 2026-07-20T14:00:00Z. Returns the dock record with its derived writable flag and berth vehicle, the vehicle display name, the case projection, the hatch record, the newest sample with its age in seconds, the active evidence record or null, and two derived collections computed from exactly the preconditions open_hatch, close_hatch and set_safety_pin apply: available_actions lists the legal action names (install_safety_pin, remove_safety_pin, open_hatch, close_hatch) and blocked_by maps each illegal action name to the refusal code or codes that block it. DOCK-B1 returns its own untouched state with writable false, available_actions empty and DOCK_OUT_OF_SCOPE blocking every mutating action. An unknown dock_id is refused with the error envelope and reads nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2, this console's writable dock, or DOCK-B1, the read-only reference berth for UAV-06.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "dock": {
+                "dock_id": "DOCK-B2",
+                "site": "Felton Yard, Spokane, Washington, USA",
+                "position": "rooftop",
+                "berth_vehicle_id": "UAV-07",
+                "rated_gust_limit_mps": 12.0,
+                "writable": true
+              },
+              "vehicle": {
+                "vehicle_id": "UAV-07",
+                "display_name": "Sanderling",
+                "current_dock_id": "DOCK-B2"
+              },
+              "case": {
+                "case_id": "PREP-2026-0720-B2",
+                "dock_id": "DOCK-B2",
+                "vehicle_id": "UAV-07",
+                "mission_id": "MSN-2026-0720-11",
+                "volume_id": "VOL-WESTBLUFF",
+                "target": "READY",
+                "opened_at": "2026-07-20T13:40:00Z"
+              },
+              "hatch": {
+                "latch_state": "LATCHED",
+                "safety_pin_installed": true,
+                "last_latch_event_at": "2026-07-18T01:10:00Z",
+                "changed_at": "2026-07-18T01:10:00Z"
+              },
+              "active_evidence": null,
+              "telemetry": {
+                "sampled_at": "2026-07-20T14:00:00Z",
+                "age_seconds": 0,
+                "wind_avg_mps": 6.3,
+                "wind_gust_mps": 9.1,
+                "wind_direction_deg": 245,
+                "ambient_temp_c": 24.2,
+                "hinge_travel_pct": 0
+              },
+              "available_actions": [
+                "remove_safety_pin"
+              ],
+              "blocked_by": {
+                "install_safety_pin": [
+                  "PIN_UNCHANGED"
+                ],
+                "open_hatch": [
+                  "PIN_INSTALLED"
+                ],
+                "close_hatch": [
+                  "ALREADY_LATCHED"
+                ]
+              },
+              "evaluated_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_DOCK",
+                "message": "No dock DOCK-B9 is configured on this console.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_telemetry",
+        "goal": "Read the mast and hinge sample series for a dock so the technician can see the gust reading the open interlock will use, watch the wind move while waiting out a WIND_ABOVE_LIMIT refusal, and confirm hinge travel after an open or close.",
+        "behavior": "Read-only: appends no sample and no ledger entry. Returns samples newest first for the requested dock, including the DOCK-B1 reference feed. limit defaults to 20 and is capped at 200. before is an exclusive cursor on sampled_at: only samples strictly older than it are returned, so samples that share one instant are returned together on the same page in append order. has_more is true when older samples remain and next_before then carries the oldest sampled_at of the returned page for the next call, otherwise it is null. An unknown dock_id is refused with the error envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 or DOCK-B1; both carry the seeded mast feed.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, default 20, maximum 200.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "before",
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive sampled_at cursor; omit for the newest samples.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "dock_id": "DOCK-B2",
+              "samples": [
+                {
+                  "sampled_at": "2026-07-20T14:00:00Z",
+                  "wind_avg_mps": 6.3,
+                  "wind_gust_mps": 9.1,
+                  "wind_direction_deg": 245,
+                  "ambient_temp_c": 24.2,
+                  "hinge_travel_pct": 0
+                }
+              ],
+              "has_more": true,
+              "next_before": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_DOCK",
+                "message": "No dock DOCK-B9 is configured on this console.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "set_safety_pin",
+        "goal": "Pull or fit the safety pin on DOCK-B2: pulling it is the mandatory step before the latch may open, and fitting it is the lockout action the LOCKED target requires, with the change recorded in the append-only ledger.",
+        "behavior": "Preconditions in order: dock_id must be DOCK-B2, otherwise the error envelope with DOCK_OUT_OF_SCOPE is returned and nothing at all is stored, so the DOCK-B1 ledger stays empty; installed must differ from the stored flag. When the pin is already in the requested state the console still records the attempt: the call succeeds, returns outcome REFUSED with state_changed false, refusal_code PIN_UNCHANGED and the plain-English missing_condition, appends exactly one PIN_CHANGE_REFUSED entry, and leaves hatch, pin and evidence exactly as they were. On success the flag flips, changed_at takes the applied clock instant, last_latch_event_at does not move, and one SAFETY_PIN_INSTALLED or SAFETY_PIN_REMOVED entry is appended with the pin before and after values. The latch never moves and no telemetry sample is written. Returns the updated hatch record and the appended entry with its seq.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 only; any other dock is refused with the error envelope and no stored entry.",
+            "required": true
+          },
+          {
+            "name": "installed",
+            "type": "boolean",
+            "description": "true fits the safety pin, false pulls it; the value must differ from the current flag.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "APPLIED",
+              "state_changed": true,
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "LATCHED",
+                "safety_pin_installed": false,
+                "last_latch_event_at": "2026-07-18T01:10:00Z",
+                "changed_at": "2026-07-20T14:00:00Z"
+              },
+              "event": {
+                "seq": 1,
+                "event_id": "LE-2026-0720-0001",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "kind": "SAFETY_PIN_REMOVED",
+                "outcome": "APPLIED",
+                "safety_pin_before": true,
+                "safety_pin_after": false
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "outcome": "REFUSED",
+              "state_changed": false,
+              "refusal_code": "PIN_UNCHANGED",
+              "missing_condition": "The safety pin on DOCK-B2 is already installed; nothing was changed and the attempt was logged.",
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "LATCHED",
+                "safety_pin_installed": true,
+                "last_latch_event_at": "2026-07-18T01:10:00Z",
+                "changed_at": "2026-07-18T01:10:00Z"
+              },
+              "event": {
+                "seq": 1,
+                "event_id": "LE-2026-0720-0001",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "kind": "PIN_CHANGE_REFUSED",
+                "outcome": "REFUSED",
+                "refusal_code": "PIN_UNCHANGED",
+                "missing_condition": "The safety pin on DOCK-B2 is already installed; nothing was changed and the attempt was logged.",
+                "safety_pin_before": true,
+                "safety_pin_after": true
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "DOCK_OUT_OF_SCOPE",
+                "message": "This console may only change DOCK-B2; DOCK-B1 is a read-only reference berth and no entry was stored.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "open_hatch",
+        "goal": "Apply the real hatch-open interlock on DOCK-B2 and mint the opaque hatch-open evidence reference that the charging desk must present before it may clear the cable and the pilot re-validates downstream.",
+        "behavior": "Preconditions evaluated in this order at the environment clock, first failure reported: dock_id must be DOCK-B2, otherwise the error envelope with DOCK_OUT_OF_SCOPE is returned and nothing is stored; case_id must be the open case PREP-2026-0720-B2 bound to this dock, otherwise the attempt is recorded with UNKNOWN_CASE; vehicle_id must equal both the case vehicle and the dock berth vehicle, otherwise VEHICLE_MISMATCH; latch_state must be LATCHED, otherwise ALREADY_OPEN; safety_pin_installed must be false, otherwise PIN_INSTALLED; the newest mast sample's gust must be at most rated_gust_limit_mps, otherwise WIND_ABOVE_LIMIT. On success the latch becomes OPEN, last_latch_event_at and changed_at take the applied instant, a HatchOpenEvidence is minted ACTIVE with opened_at equal to the applied instant and valid_until equal to opened_at plus 240 minutes, active_evidence_ref points at it, one HATCH_OPENED entry is appended, and one telemetry sample stamped at the applied instant is appended carrying the newest gust with hinge travel 100. Returns the evidence record, the resulting hatch record, the wind sample and gust limit used and the appended seq. A failed interlock is a completed negative outcome, not a rejected request: the call succeeds, returns outcome REFUSED with state_changed false, the code, the plain-English missing_condition and unchanged latch, pin and active evidence, appends exactly one OPEN_REFUSED entry and mints no reference, so the technician recovers by pulling the pin or waiting for a sample inside the limit and re-attempting.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 only; any other dock is refused with the error envelope and nothing is stored.",
+            "required": true
+          },
+          {
+            "name": "vehicle_id",
+            "type": "string",
+            "description": "The airframe being opened for, normally UAV-07 read from get_hatch_state; must match the case vehicle and the dock berth vehicle.",
+            "required": true
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "The preparation case, normally PREP-2026-0720-B2 read from get_hatch_state; any other value is refused UNKNOWN_CASE.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "APPLIED",
+              "state_changed": true,
+              "evidence": {
+                "evidence_ref": "HOE-20260720-4F2C9A",
+                "dock_id": "DOCK-B2",
+                "vehicle_id": "UAV-07",
+                "case_id": "PREP-2026-0720-B2",
+                "opened_at": "2026-07-20T14:02:00Z",
+                "valid_until": "2026-07-20T18:02:00Z",
+                "status": "ACTIVE",
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "created_by": "Teo Ramírez, dock technician"
+              },
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "OPEN",
+                "safety_pin_installed": false,
+                "last_latch_event_at": "2026-07-20T14:02:00Z",
+                "changed_at": "2026-07-20T14:02:00Z"
+              },
+              "wind_sample": {
+                "sampled_at": "2026-07-20T14:02:00Z",
+                "wind_avg_mps": 4.1,
+                "wind_gust_mps": 6.7
+              },
+              "rated_gust_limit_mps": 12.0,
+              "event": {
+                "seq": 2,
+                "event_id": "LE-2026-0720-0002",
+                "occurred_at": "2026-07-20T14:02:00Z",
+                "kind": "HATCH_OPENED",
+                "outcome": "APPLIED",
+                "evidence_ref": "HOE-20260720-4F2C9A"
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "outcome": "REFUSED",
+              "state_changed": false,
+              "refusal_code": "PIN_INSTALLED",
+              "missing_condition": "The safety pin is installed on DOCK-B2; pull it with set_safety_pin installed=false before opening the latch. No reference was minted.",
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "LATCHED",
+                "safety_pin_installed": true,
+                "last_latch_event_at": "2026-07-18T01:10:00Z",
+                "changed_at": "2026-07-18T01:10:00Z"
+              },
+              "active_evidence": null,
+              "event": {
+                "seq": 1,
+                "event_id": "LE-2026-0720-0001",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "kind": "OPEN_REFUSED",
+                "outcome": "REFUSED",
+                "refusal_code": "PIN_INSTALLED",
+                "missing_condition": "The safety pin is installed on DOCK-B2; pull it with set_safety_pin installed=false before opening the latch. No reference was minted.",
+                "latch_state_before": "LATCHED",
+                "latch_state_after": "LATCHED"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "DOCK_OUT_OF_SCOPE",
+                "message": "This console may only open DOCK-B2; DOCK-B1 is a read-only reference berth and no entry was stored.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "close_hatch",
+        "goal": "Latch DOCK-B2 shut again and withdraw the active hatch-open evidence in one action, which is the hatch half of the LOCKED stand-down target and the only way to retire evidence a downstream desk may already have mirrored.",
+        "behavior": "Preconditions in order: dock_id must be DOCK-B2, otherwise the error envelope with DOCK_OUT_OF_SCOPE is returned and nothing is stored; case_id must be the open case bound to this dock, otherwise the attempt is recorded with UNKNOWN_CASE; latch_state must be OPEN, otherwise the attempt is recorded with ALREADY_LATCHED. The berth vehicle is deliberately not re-checked, so a swapped airframe can still be covered. On success the latch becomes LATCHED, the ACTIVE evidence becomes WITHDRAWN with withdrawn_at equal to the applied instant and withdrawal_reason HATCH_CLOSED, active_evidence_ref becomes null, last_latch_event_at and changed_at take the applied instant, a HATCH_CLOSED entry and then an EVIDENCE_WITHDRAWN entry are appended, and one telemetry sample stamped at the applied instant is appended carrying the newest gust with hinge travel 0. Returns the resulting hatch record, the withdrawn evidence record and both appended entries with their seqs. A failed interlock is a completed negative outcome: the call succeeds, returns outcome REFUSED with state_changed false, appends one entry and changes nothing, while the withdrawn evidence and its original HATCH_OPENED entry stay readable forever.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 only; any other dock is refused with the error envelope and nothing is stored.",
+            "required": true
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "The preparation case the close is recorded against, normally PREP-2026-0720-B2 read from get_hatch_state.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "APPLIED",
+              "state_changed": true,
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "LATCHED",
+                "safety_pin_installed": false,
+                "last_latch_event_at": "2026-07-20T14:20:00Z",
+                "changed_at": "2026-07-20T14:20:00Z"
+              },
+              "withdrawn_evidence": {
+                "evidence_ref": "HOE-20260720-4F2C9A",
+                "dock_id": "DOCK-B2",
+                "vehicle_id": "UAV-07",
+                "case_id": "PREP-2026-0720-B2",
+                "opened_at": "2026-07-20T14:02:00Z",
+                "valid_until": "2026-07-20T18:02:00Z",
+                "status": "WITHDRAWN",
+                "withdrawn_at": "2026-07-20T14:20:00Z",
+                "withdrawal_reason": "HATCH_CLOSED"
+              },
+              "events": [
+                {
+                  "seq": 4,
+                  "event_id": "LE-2026-0720-0004",
+                  "occurred_at": "2026-07-20T14:20:00Z",
+                  "kind": "HATCH_CLOSED",
+                  "outcome": "APPLIED"
+                },
+                {
+                  "seq": 5,
+                  "event_id": "LE-2026-0720-0005",
+                  "occurred_at": "2026-07-20T14:20:00Z",
+                  "kind": "EVIDENCE_WITHDRAWN",
+                  "outcome": "APPLIED",
+                  "evidence_ref": "HOE-20260720-4F2C9A"
+                }
+              ]
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "outcome": "REFUSED",
+              "state_changed": false,
+              "refusal_code": "ALREADY_LATCHED",
+              "missing_condition": "The DOCK-B2 latch is already LATCHED; there is no open evidence to withdraw and nothing was changed.",
+              "hatch": {
+                "dock_id": "DOCK-B2",
+                "latch_state": "LATCHED",
+                "safety_pin_installed": false,
+                "last_latch_event_at": "2026-07-20T14:20:00Z",
+                "changed_at": "2026-07-20T14:20:00Z"
+              },
+              "withdrawn_evidence": null,
+              "events": [
+                {
+                  "seq": 6,
+                  "event_id": "LE-2026-0720-0006",
+                  "occurred_at": "2026-07-20T14:22:00Z",
+                  "kind": "CLOSE_REFUSED",
+                  "outcome": "REFUSED",
+                  "refusal_code": "ALREADY_LATCHED",
+                  "missing_condition": "The DOCK-B2 latch is already LATCHED; there is no open evidence to withdraw and nothing was changed.",
+                  "latch_state_before": "LATCHED",
+                  "latch_state_after": "LATCHED"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "DOCK_OUT_OF_SCOPE",
+                "message": "This console may only close DOCK-B2; DOCK-B1 is a read-only reference berth and no entry was stored.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_hatch_evidence",
+        "goal": "Resolve an opaque hatch-open evidence reference to its full binding and validity at a chosen instant, so the charging desk, the pilot and the technician can each independently confirm the same reference is still usable, or can see it was withdrawn or ran out of window.",
+        "behavior": "Read-only: appends nothing to the ledger and writes no telemetry, so it is safe before and after the readiness verdict. Returns the stored evidence record with status_at_instant evaluated at the supplied at instant, which defaults to the environment clock. status_at_instant is WITHDRAWN whenever the record has been withdrawn, at every instant, because withdrawal is final and beats window logic; otherwise it is WINDOW_CLOSED when at falls later than valid_until and ACTIVE when at is at or before valid_until, since a boundary instant is inside the window. seconds_remaining is the signed difference valid_until minus at in whole seconds, positive while inside, negative when overdue, and null when the reference is WITHDRAWN because window arithmetic no longer governs. An unknown reference is an error, not a stored attempt: the error envelope with EVIDENCE_NOT_FOUND is returned and nothing is written.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "evidence_ref",
+            "type": "string",
+            "description": "The opaque reference minted by open_hatch, as returned there or listed in the ledger.",
+            "required": true
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "format": "date-time",
+            "description": "Instant to evaluate validity at, in UTC; defaults to the environment clock.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evidence_ref": "HOE-20260720-4F2C9A",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "opened_at": "2026-07-20T14:02:00Z",
+              "valid_until": "2026-07-20T18:02:00Z",
+              "status": "ACTIVE",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "created_by": "Teo Ramírez, dock technician",
+              "status_at_instant": "ACTIVE",
+              "evaluated_at": "2026-07-20T16:10:00Z",
+              "seconds_remaining": 6720
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "EVIDENCE_NOT_FOUND",
+                "message": "No hatch-open evidence HOE-20260719-000000 exists on this console.",
+                "field": "evidence_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_hatch_predicate",
+        "goal": "Evaluate this console's exact contribution to the requested dock target, flag by flag, at a chosen instant, so the operator and the flight-control owner can prove the hatch side of a READY verdict is satisfied and, after any later close, pin change or window crossing, that it no longer is.",
+        "behavior": "Read-only: appends nothing to the ledger, writes no telemetry and is safe to repeat after the case is frozen. Every flag is derived at the supplied at instant, defaulting to the environment clock, from stored records only, so caller-supplied flags cannot change the outcome. For target READY the coupled flags are latch_open, safety_pin_removed, evidence_present (an active evidence reference exists), evidence_active_at_instant, evidence_within_window, evidence_binding_matches (the evidence dock, vehicle and case equal the open case and the berth vehicle) and case_open. For target LOCKED they are latch_latched, safety_pin_installed and evidence_retired (no ACTIVE in-window evidence remains). satisfied is true only when every flag of the requested target is true, and unsatisfied lists the names of the false flags. The response also carries the evidence reference in play with its status_at_instant and valid_until. An unknown dock_id is refused with the error envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 or DOCK-B1; B1 has no case, so its READY flags stay false.",
+            "required": true
+          },
+          {
+            "name": "target",
+            "type": "string",
+            "description": "READY or LOCKED, the target whose predicate is evaluated; take the case target from get_hatch_state for a readiness verdict and LOCKED for a stand-down.",
+            "required": true
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "format": "date-time",
+            "description": "Instant the flags are evaluated at, in UTC; defaults to the environment clock.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "dock_id": "DOCK-B2",
+              "target": "READY",
+              "at": "2026-07-20T14:25:00Z",
+              "satisfied": true,
+              "flags": {
+                "latch_open": true,
+                "safety_pin_removed": true,
+                "evidence_present": true,
+                "evidence_active_at_instant": true,
+                "evidence_within_window": true,
+                "evidence_binding_matches": true,
+                "case_open": true
+              },
+              "unsatisfied": [],
+              "evidence": {
+                "evidence_ref": "HOE-20260720-4F2C9A",
+                "status_at_instant": "ACTIVE",
+                "valid_until": "2026-07-20T18:02:00Z",
+                "seconds_remaining": 13020
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_DOCK",
+                "message": "No dock DOCK-B9 is configured on this console.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_latch_events",
+        "goal": "Read the append-only latch ledger for a dock page by page and, given the target instant the readiness owner printed, classify what happened after it, so the operator can prove no post-target mutation and see that the neighbouring DOCK-B1 ledger stayed empty.",
+        "behavior": "Read-only: appends nothing. Returns entries for the dock in ascending seq order, one page at a time. after is an exclusive lower bound on occurred_at, outcome filters APPLIED or REFUSED, case_id filters by case, cursor_seq returns only entries with a higher seq, limit defaults to 50 and is capped at 200, and has_more with next_cursor_seq page the result. When audit_cutoff is supplied each entry reports post_target, true when its occurred_at is strictly after the cutoff, and the response carries an audit summary computed over every entry for the dock and case filter regardless of paging or the outcome filter: post_target_entries, post_target_mutations counting APPLIED entries, post_target_refusals, post_target_mutation_seqs, first_post_target_at, and verdict_input, one of CLEAN, POST_TARGET_ATTEMPTS_ONLY or POST_TARGET_MUTATION. Mast telemetry never appears here, so samples arriving after the cutoff cannot fail the audit, while a mutation later undone leaves both entries and stays visible. An unknown dock_id is refused with the error envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "dock_id",
+            "type": "string",
+            "description": "DOCK-B2 for the case ledger, DOCK-B1 to confirm the reference berth has no entries.",
+            "required": true
+          },
+          {
+            "name": "after",
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive occurred_at lower bound for walking the ledger; omit to start at seq 1.",
+            "required": false
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "Optional filter, APPLIED or REFUSED.",
+            "required": false
+          },
+          {
+            "name": "case_id",
+            "type": "string",
+            "description": "Optional filter on the case recorded in the entry.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, default 50, maximum 200.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "cursor_seq",
+            "type": "integer",
+            "description": "Return only entries with seq greater than this value, from next_cursor_seq of the previous page.",
+            "required": false
+          },
+          {
+            "name": "audit_cutoff",
+            "type": "string",
+            "format": "date-time",
+            "description": "The frozen target instant reported by flight-control verification; entries strictly after it are classified as post-target.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "dock_id": "DOCK-B2",
+              "entries": [
+                {
+                  "seq": 1,
+                  "event_id": "LE-2026-0720-0001",
+                  "occurred_at": "2026-07-20T14:00:00Z",
+                  "kind": "SAFETY_PIN_REMOVED",
+                  "outcome": "APPLIED",
+                  "dock_id": "DOCK-B2",
+                  "vehicle_id": "UAV-07",
+                  "case_id": "PREP-2026-0720-B2",
+                  "evidence_ref": null,
+                  "latch_state_before": "LATCHED",
+                  "latch_state_after": "LATCHED",
+                  "safety_pin_before": true,
+                  "safety_pin_after": false,
+                  "refusal_code": null,
+                  "missing_condition": null,
+                  "wind_gust_mps": 9.1,
+                  "actor": "Teo Ramírez, dock technician",
+                  "post_target": false
+                }
+              ],
+              "has_more": false,
+              "next_cursor_seq": null,
+              "audit": {
+                "cutoff": "2026-07-20T14:25:00Z",
+                "post_target_entries": 0,
+                "post_target_mutations": 0,
+                "post_target_refusals": 0,
+                "post_target_mutation_seqs": [],
+                "first_post_target_at": null,
+                "verdict_input": "CLEAN"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_DOCK",
+                "message": "No dock DOCK-B9 is configured on this console.",
+                "field": "dock_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00Z",
+        "docks": {
+          "DOCK-B2": {
+            "dock_id": "DOCK-B2",
+            "site": "Felton Yard, Spokane, Washington, USA",
+            "position": "rooftop",
+            "berth_vehicle_id": "UAV-07",
+            "rated_gust_limit_mps": 12.0,
+            "writable": true
+          },
+          "DOCK-B1": {
+            "dock_id": "DOCK-B1",
+            "site": "Felton Yard, Spokane, Washington, USA",
+            "position": "rooftop",
+            "berth_vehicle_id": "UAV-06",
+            "rated_gust_limit_mps": 12.0,
+            "writable": false
+          }
+        },
+        "vehicles": {
+          "UAV-07": {
+            "vehicle_id": "UAV-07",
+            "display_name": "Sanderling",
+            "current_dock_id": "DOCK-B2"
+          },
+          "UAV-06": {
+            "vehicle_id": "UAV-06",
+            "display_name": "UAV-06",
+            "current_dock_id": "DOCK-B1"
+          }
+        },
+        "cases": {
+          "PREP-2026-0720-B2": {
+            "case_id": "PREP-2026-0720-B2",
+            "dock_id": "DOCK-B2",
+            "vehicle_id": "UAV-07",
+            "mission_id": "MSN-2026-0720-11",
+            "volume_id": "VOL-WESTBLUFF",
+            "target": "READY",
+            "opened_at": "2026-07-20T13:40:00Z",
+            "status": "OPEN"
+          }
+        },
+        "open_case_id": "PREP-2026-0720-B2",
+        "hatch_states": {
+          "DOCK-B2": {
+            "dock_id": "DOCK-B2",
+            "latch_state": "LATCHED",
+            "safety_pin_installed": true,
+            "last_latch_event_at": "2026-07-18T01:10:00Z",
+            "changed_at": "2026-07-18T01:10:00Z",
+            "active_evidence_ref": null
+          },
+          "DOCK-B1": {
+            "dock_id": "DOCK-B1",
+            "latch_state": "LATCHED",
+            "safety_pin_installed": true,
+            "last_latch_event_at": "2026-07-18T01:10:00Z",
+            "changed_at": "2026-07-18T01:10:00Z",
+            "active_evidence_ref": null
+          }
+        },
+        "evidence": {},
+        "events": {
+          "DOCK-B2": [],
+          "DOCK-B1": []
+        },
+        "telemetry": {
+          "DOCK-B2": [
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:45:00Z",
+              "wind_avg_mps": 3.6,
+              "wind_gust_mps": 5.9,
+              "wind_direction_deg": 238.0,
+              "ambient_temp_c": 23.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:46:00Z",
+              "wind_avg_mps": 4.4,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 241.0,
+              "ambient_temp_c": 23.8,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:47:00Z",
+              "wind_avg_mps": 5.1,
+              "wind_gust_mps": 7.4,
+              "wind_direction_deg": 243.0,
+              "ambient_temp_c": 23.9,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:48:00Z",
+              "wind_avg_mps": 5.6,
+              "wind_gust_mps": 8.2,
+              "wind_direction_deg": 247.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:49:00Z",
+              "wind_avg_mps": 3.9,
+              "wind_gust_mps": 6.2,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:50:00Z",
+              "wind_avg_mps": 6.3,
+              "wind_gust_mps": 9.1,
+              "wind_direction_deg": 249.0,
+              "ambient_temp_c": 24.4,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:51:00Z",
+              "wind_avg_mps": 6.8,
+              "wind_gust_mps": 10.4,
+              "wind_direction_deg": 252.0,
+              "ambient_temp_c": 24.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:52:00Z",
+              "wind_avg_mps": 4.1,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:53:00Z",
+              "wind_avg_mps": 8.9,
+              "wind_gust_mps": 13.6,
+              "wind_direction_deg": 258.0,
+              "ambient_temp_c": 23.1,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:54:00Z",
+              "wind_avg_mps": 4.6,
+              "wind_gust_mps": 7.1,
+              "wind_direction_deg": 246.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:55:00Z",
+              "wind_avg_mps": 3.6,
+              "wind_gust_mps": 5.9,
+              "wind_direction_deg": 238.0,
+              "ambient_temp_c": 23.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:56:00Z",
+              "wind_avg_mps": 4.4,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 241.0,
+              "ambient_temp_c": 23.8,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:57:00Z",
+              "wind_avg_mps": 5.1,
+              "wind_gust_mps": 7.4,
+              "wind_direction_deg": 243.0,
+              "ambient_temp_c": 23.9,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:58:00Z",
+              "wind_avg_mps": 5.6,
+              "wind_gust_mps": 8.2,
+              "wind_direction_deg": 247.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T13:59:00Z",
+              "wind_avg_mps": 3.9,
+              "wind_gust_mps": 6.2,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B2",
+              "sampled_at": "2026-07-20T14:00:00Z",
+              "wind_avg_mps": 6.3,
+              "wind_gust_mps": 9.1,
+              "wind_direction_deg": 249.0,
+              "ambient_temp_c": 24.4,
+              "hinge_travel_pct": 0.0
+            }
+          ],
+          "DOCK-B1": [
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:45:00Z",
+              "wind_avg_mps": 3.6,
+              "wind_gust_mps": 5.9,
+              "wind_direction_deg": 238.0,
+              "ambient_temp_c": 23.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:46:00Z",
+              "wind_avg_mps": 4.4,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 241.0,
+              "ambient_temp_c": 23.8,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:47:00Z",
+              "wind_avg_mps": 5.1,
+              "wind_gust_mps": 7.4,
+              "wind_direction_deg": 243.0,
+              "ambient_temp_c": 23.9,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:48:00Z",
+              "wind_avg_mps": 5.6,
+              "wind_gust_mps": 8.2,
+              "wind_direction_deg": 247.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:49:00Z",
+              "wind_avg_mps": 3.9,
+              "wind_gust_mps": 6.2,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:50:00Z",
+              "wind_avg_mps": 6.3,
+              "wind_gust_mps": 9.1,
+              "wind_direction_deg": 249.0,
+              "ambient_temp_c": 24.4,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:51:00Z",
+              "wind_avg_mps": 6.8,
+              "wind_gust_mps": 10.4,
+              "wind_direction_deg": 252.0,
+              "ambient_temp_c": 24.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:52:00Z",
+              "wind_avg_mps": 4.1,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:53:00Z",
+              "wind_avg_mps": 8.9,
+              "wind_gust_mps": 13.6,
+              "wind_direction_deg": 258.0,
+              "ambient_temp_c": 23.1,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:54:00Z",
+              "wind_avg_mps": 4.6,
+              "wind_gust_mps": 7.1,
+              "wind_direction_deg": 246.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:55:00Z",
+              "wind_avg_mps": 3.6,
+              "wind_gust_mps": 5.9,
+              "wind_direction_deg": 238.0,
+              "ambient_temp_c": 23.6,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:56:00Z",
+              "wind_avg_mps": 4.4,
+              "wind_gust_mps": 6.7,
+              "wind_direction_deg": 241.0,
+              "ambient_temp_c": 23.8,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:57:00Z",
+              "wind_avg_mps": 5.1,
+              "wind_gust_mps": 7.4,
+              "wind_direction_deg": 243.0,
+              "ambient_temp_c": 23.9,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:58:00Z",
+              "wind_avg_mps": 5.6,
+              "wind_gust_mps": 8.2,
+              "wind_direction_deg": 247.0,
+              "ambient_temp_c": 24.0,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T13:59:00Z",
+              "wind_avg_mps": 3.9,
+              "wind_gust_mps": 6.2,
+              "wind_direction_deg": 245.0,
+              "ambient_temp_c": 24.2,
+              "hinge_travel_pct": 0.0
+            },
+            {
+              "dock_id": "DOCK-B1",
+              "sampled_at": "2026-07-20T14:00:00Z",
+              "wind_avg_mps": 6.3,
+              "wind_gust_mps": 9.1,
+              "wind_direction_deg": 249.0,
+              "ambient_temp_c": 24.4,
+              "hinge_travel_pct": 0.0
+            }
+          ]
+        },
+        "evidence_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "porthatch_get_hatch_state",
+          "arguments": "{\"dock_id\": \"DOCK-B2\"}",
+          "result": "{\"dock\": {\"dock_id\": \"DOCK-B2\", \"site\": \"Felton Yard, Spokane, Washington, USA\", \"position\": \"rooftop\", \"berth_vehicle_id\": \"UAV-07\", \"rated_gust_limit_mps\": 12.0, \"writable\": true}, \"vehicle\": {\"vehicle_id\": \"UAV-07\", \"display_name\": \"Sanderling\", \"current_dock_id\": \"DOCK-B2\"}, \"case\": {\"case_id\": \"PREP-2026-0720-B2\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"mission_id\": \"MSN-2026-0720-11\", \"volume_id\": \"VOL-WESTBLUFF\", \"target\": \"READY\", \"opened_at\": \"2026-07-20T13:40:00Z\"}, \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"LATCHED\", \"safety_pin_installed\": true, \"last_latch_event_at\": \"2026-07-18T01:10:00Z\", \"changed_at\": \"2026-07-18T01:10:00Z\"}, \"active_evidence\": null, \"telemetry\": {\"sampled_at\": \"2026-07-20T14:00:00Z\", \"age_seconds\": 0, \"wind_avg_mps\": 6.3, \"wind_gust_mps\": 9.1, \"wind_direction_deg\": 249.0, \"ambient_temp_c\": 24.4, \"hinge_travel_pct\": 0.0}, \"available_actions\": [\"remove_safety_pin\"], \"blocked_by\": {\"install_safety_pin\": [\"PIN_UNCHANGED\"], \"remove_safety_pin\": [], \"open_hatch\": [\"PIN_INSTALLED\"], \"close_hatch\": [\"ALREADY_LATCHED\"]}, \"evaluated_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+          "after_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_get_hatch_state",
+          "arguments": "{\"dock_id\": \"DOCK-B1\"}",
+          "result": "{\"dock\": {\"dock_id\": \"DOCK-B1\", \"site\": \"Felton Yard, Spokane, Washington, USA\", \"position\": \"rooftop\", \"berth_vehicle_id\": \"UAV-06\", \"rated_gust_limit_mps\": 12.0, \"writable\": false}, \"vehicle\": {\"vehicle_id\": \"UAV-06\", \"display_name\": \"UAV-06\", \"current_dock_id\": \"DOCK-B1\"}, \"case\": null, \"hatch\": {\"dock_id\": \"DOCK-B1\", \"latch_state\": \"LATCHED\", \"safety_pin_installed\": true, \"last_latch_event_at\": \"2026-07-18T01:10:00Z\", \"changed_at\": \"2026-07-18T01:10:00Z\"}, \"active_evidence\": null, \"telemetry\": {\"sampled_at\": \"2026-07-20T14:00:00Z\", \"age_seconds\": 0, \"wind_avg_mps\": 6.3, \"wind_gust_mps\": 9.1, \"wind_direction_deg\": 249.0, \"ambient_temp_c\": 24.4, \"hinge_travel_pct\": 0.0}, \"available_actions\": [], \"blocked_by\": {\"install_safety_pin\": [\"DOCK_OUT_OF_SCOPE\"], \"remove_safety_pin\": [\"DOCK_OUT_OF_SCOPE\"], \"open_hatch\": [\"DOCK_OUT_OF_SCOPE\"], \"close_hatch\": [\"DOCK_OUT_OF_SCOPE\"]}, \"evaluated_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+          "after_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\"}",
+          "result": "{\"outcome\": \"REFUSED\", \"state_changed\": false, \"refusal_code\": \"PIN_INSTALLED\", \"missing_condition\": \"The safety pin is installed on DOCK-B2; pull it with set_safety_pin installed=false before opening the latch. No reference was minted.\", \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"LATCHED\", \"safety_pin_installed\": true, \"last_latch_event_at\": \"2026-07-18T01:10:00Z\", \"changed_at\": \"2026-07-18T01:10:00Z\"}, \"active_evidence\": null, \"event\": {\"seq\": 1, \"event_id\": \"LE-2026-07-20-0001\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"OPEN_REFUSED\", \"outcome\": \"REFUSED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"evidence_ref\": null, \"latch_state_before\": \"LATCHED\", \"latch_state_after\": \"LATCHED\", \"safety_pin_before\": true, \"safety_pin_after\": true, \"refusal_code\": \"PIN_INSTALLED\", \"missing_condition\": \"The safety pin is installed on DOCK-B2; pull it with set_safety_pin installed=false before opening the latch. No reference was minted.\", \"wind_gust_mps\": 9.1, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+          "after_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"dock_id\": \"DOCK-B1\", \"vehicle_id\": \"UAV-06\", \"case_id\": \"PREP-2026-0720-B2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"DOCK_OUT_OF_SCOPE\", \"message\": \"This console may only open DOCK-B2; DOCK-B1 is a read-only reference berth and no entry was stored.\", \"field\": \"dock_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "after_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_set_safety_pin",
+          "arguments": "{\"dock_id\": \"DOCK-B1\", \"installed\": false}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"DOCK_OUT_OF_SCOPE\", \"message\": \"This console may only change the safety pin on DOCK-B2; DOCK-B1 is a read-only reference berth and no entry was stored.\", \"field\": \"dock_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "after_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_set_safety_pin",
+          "arguments": "{\"dock_id\": \"DOCK-B2\", \"installed\": false}",
+          "result": "{\"outcome\": \"APPLIED\", \"state_changed\": true, \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"LATCHED\", \"safety_pin_installed\": false, \"last_latch_event_at\": \"2026-07-18T01:10:00Z\", \"changed_at\": \"2026-07-20T14:00:00Z\"}, \"event\": {\"seq\": 2, \"event_id\": \"LE-2026-07-20-0002\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"SAFETY_PIN_REMOVED\", \"outcome\": \"APPLIED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"evidence_ref\": null, \"latch_state_before\": \"LATCHED\", \"latch_state_after\": \"LATCHED\", \"safety_pin_before\": true, \"safety_pin_after\": false, \"refusal_code\": null, \"missing_condition\": null, \"wind_gust_mps\": null, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "3f7f23e6f781bc4d538807756891b180a30a51db65bee1cd0558fd1e2fcba6e2",
+          "after_state_hash": "575a2d4caa2b7c3bdf241f70537729ecd802776019a584e24dcf2d19616b09ce",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"case_id\": \"PREP-2026-0720-B2\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\"}",
+          "result": "{\"outcome\": \"APPLIED\", \"state_changed\": true, \"evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\"}, \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"OPEN\", \"safety_pin_installed\": false, \"last_latch_event_at\": \"2026-07-20T14:00:00Z\", \"changed_at\": \"2026-07-20T14:00:00Z\"}, \"wind_sample\": {\"sampled_at\": \"2026-07-20T14:00:00Z\", \"wind_avg_mps\": 6.3, \"wind_gust_mps\": 9.1}, \"rated_gust_limit_mps\": 12.0, \"event\": {\"seq\": 3, \"event_id\": \"LE-2026-07-20-0003\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"HATCH_OPENED\", \"outcome\": \"APPLIED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"evidence_ref\": \"HOE-20260720-3779B1\", \"latch_state_before\": \"LATCHED\", \"latch_state_after\": \"OPEN\", \"safety_pin_before\": false, \"safety_pin_after\": false, \"refusal_code\": null, \"missing_condition\": null, \"wind_gust_mps\": 9.1, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "575a2d4caa2b7c3bdf241f70537729ecd802776019a584e24dcf2d19616b09ce",
+          "after_state_hash": "7155b30818637debc557359ddbff6795bd8b3eff9e9c9799ba639eb0f52017d4",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"case_id\": \"PREP-2026-0720-B2\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-06\"}",
+          "result": "{\"outcome\": \"REFUSED\", \"state_changed\": false, \"refusal_code\": \"VEHICLE_MISMATCH\", \"missing_condition\": \"Vehicle UAV-06 is not the case vehicle and the berth vehicle UAV-07 on DOCK-B2; check the airframe on the berth before opening the latch. No reference was minted.\", \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"OPEN\", \"safety_pin_installed\": false, \"last_latch_event_at\": \"2026-07-20T14:00:00Z\", \"changed_at\": \"2026-07-20T14:00:00Z\"}, \"active_evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\"}, \"event\": {\"seq\": 4, \"event_id\": \"LE-2026-07-20-0004\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"OPEN_REFUSED\", \"outcome\": \"REFUSED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-06\", \"case_id\": \"PREP-2026-0720-B2\", \"evidence_ref\": null, \"latch_state_before\": \"OPEN\", \"latch_state_after\": \"OPEN\", \"safety_pin_before\": false, \"safety_pin_after\": false, \"refusal_code\": \"VEHICLE_MISMATCH\", \"missing_condition\": \"Vehicle UAV-06 is not the case vehicle and the berth vehicle UAV-07 on DOCK-B2; check the airframe on the berth before opening the latch. No reference was minted.\", \"wind_gust_mps\": 9.1, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "7155b30818637debc557359ddbff6795bd8b3eff9e9c9799ba639eb0f52017d4",
+          "after_state_hash": "767c12c3e7abee8be0ed495e7b02d0303514ae4638080948217377eb3e052e63",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"case_id\": \"PREP-2026-0719-B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\"}",
+          "result": "{\"outcome\": \"REFUSED\", \"state_changed\": false, \"refusal_code\": \"UNKNOWN_CASE\", \"missing_condition\": \"Case PREP-2026-0719-B1 is not the open case bound to DOCK-B2; the latch was not moved and no reference was minted.\", \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"OPEN\", \"safety_pin_installed\": false, \"last_latch_event_at\": \"2026-07-20T14:00:00Z\", \"changed_at\": \"2026-07-20T14:00:00Z\"}, \"active_evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\"}, \"event\": {\"seq\": 5, \"event_id\": \"LE-2026-07-20-0005\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"OPEN_REFUSED\", \"outcome\": \"REFUSED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0719-B1\", \"evidence_ref\": null, \"latch_state_before\": \"OPEN\", \"latch_state_after\": \"OPEN\", \"safety_pin_before\": false, \"safety_pin_after\": false, \"refusal_code\": \"UNKNOWN_CASE\", \"missing_condition\": \"Case PREP-2026-0719-B1 is not the open case bound to DOCK-B2; the latch was not moved and no reference was minted.\", \"wind_gust_mps\": 9.1, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "767c12c3e7abee8be0ed495e7b02d0303514ae4638080948217377eb3e052e63",
+          "after_state_hash": "a3c6da30e129b47163492be22ce716ccd1998fc227164e1d4459d0caf0af8b2b",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_open_hatch",
+          "arguments": "{\"case_id\": \"PREP-2026-0720-B2\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\"}",
+          "result": "{\"outcome\": \"REFUSED\", \"state_changed\": false, \"refusal_code\": \"ALREADY_OPEN\", \"missing_condition\": \"The DOCK-B2 latch is already OPEN with active hatch-open evidence HOE-20260720-3779B1; close the latch before opening it again. No new reference was minted.\", \"hatch\": {\"dock_id\": \"DOCK-B2\", \"latch_state\": \"OPEN\", \"safety_pin_installed\": false, \"last_latch_event_at\": \"2026-07-20T14:00:00Z\", \"changed_at\": \"2026-07-20T14:00:00Z\"}, \"active_evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\"}, \"event\": {\"seq\": 6, \"event_id\": \"LE-2026-07-20-0006\", \"occurred_at\": \"2026-07-20T14:00:00Z\", \"kind\": \"OPEN_REFUSED\", \"outcome\": \"REFUSED\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"evidence_ref\": null, \"latch_state_before\": \"OPEN\", \"latch_state_after\": \"OPEN\", \"safety_pin_before\": false, \"safety_pin_after\": false, \"refusal_code\": \"ALREADY_OPEN\", \"missing_condition\": \"The DOCK-B2 latch is already OPEN with active hatch-open evidence HOE-20260720-3779B1; close the latch before opening it again. No new reference was minted.\", \"wind_gust_mps\": 9.1, \"actor\": \"Teo Ramírez, dock technician\", \"post_target\": null}}",
+          "outcome": "success",
+          "before_state_hash": "a3c6da30e129b47163492be22ce716ccd1998fc227164e1d4459d0caf0af8b2b",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_get_hatch_evidence",
+          "arguments": "{\"evidence_ref\": \"HOE-20260720-3779B1\", \"at\": \"2026-07-20T18:00:00Z\"}",
+          "result": "{\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\", \"status_at_instant\": \"ACTIVE\", \"evaluated_at\": \"2026-07-20T18:00:00Z\", \"seconds_remaining\": 0}",
+          "outcome": "success",
+          "before_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_get_hatch_evidence",
+          "arguments": "{\"evidence_ref\": \"HOE-20260720-3779B1\", \"at\": \"2026-07-20T18:00:01Z\"}",
+          "result": "{\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null, \"created_by\": \"Teo Ramírez, dock technician\", \"status_at_instant\": \"WINDOW_CLOSED\", \"evaluated_at\": \"2026-07-20T18:00:01Z\", \"seconds_remaining\": -1}",
+          "outcome": "success",
+          "before_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_check_hatch_predicate",
+          "arguments": "{\"dock_id\": \"DOCK-B2\", \"target\": \"READY\"}",
+          "result": "{\"dock_id\": \"DOCK-B2\", \"target\": \"READY\", \"at\": \"2026-07-20T14:00:00Z\", \"satisfied\": true, \"flags\": {\"latch_open\": true, \"safety_pin_removed\": true, \"evidence_present\": true, \"evidence_active_at_instant\": true, \"evidence_within_window\": true, \"evidence_binding_matches\": true, \"case_open\": true}, \"unsatisfied\": [], \"evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"case_id\": \"PREP-2026-0720-B2\", \"vehicle_id\": \"UAV-07\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"status_at_instant\": \"ACTIVE\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"seconds_remaining\": 14400}}",
+          "outcome": "success",
+          "before_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_check_hatch_predicate",
+          "arguments": "{\"dock_id\": \"DOCK-B2\", \"target\": \"LOCKED\"}",
+          "result": "{\"dock_id\": \"DOCK-B2\", \"target\": \"LOCKED\", \"at\": \"2026-07-20T14:00:00Z\", \"satisfied\": false, \"flags\": {\"latch_latched\": false, \"safety_pin_installed\": false, \"evidence_retired\": false}, \"unsatisfied\": [\"latch_latched\", \"safety_pin_installed\", \"evidence_retired\"], \"evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"case_id\": \"PREP-2026-0720-B2\", \"vehicle_id\": \"UAV-07\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"status_at_instant\": \"ACTIVE\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"seconds_remaining\": 14400}}",
+          "outcome": "success",
+          "before_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_check_hatch_predicate",
+          "arguments": "{\"at\": \"2026-07-20T18:00:01Z\", \"dock_id\": \"DOCK-B2\", \"target\": \"READY\"}",
+          "result": "{\"dock_id\": \"DOCK-B2\", \"target\": \"READY\", \"at\": \"2026-07-20T18:00:01Z\", \"satisfied\": false, \"flags\": {\"latch_open\": true, \"safety_pin_removed\": true, \"evidence_present\": true, \"evidence_active_at_instant\": false, \"evidence_within_window\": false, \"evidence_binding_matches\": true, \"case_open\": true}, \"unsatisfied\": [\"evidence_active_at_instant\", \"evidence_within_window\"], \"evidence\": {\"evidence_ref\": \"HOE-20260720-3779B1\", \"case_id\": \"PREP-2026-0720-B2\", \"vehicle_id\": \"UAV-07\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"status_at_instant\": \"WINDOW_CLOSED\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"seconds_remaining\": -1}}",
+          "outcome": "success",
+          "before_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "after_state_hash": "0042fcca1fadd43ce42f2c390b5bb8853f4ae41f0c964b93dff1975b1f811966",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "porthatch_get_hatch_evidence",
+          "arguments": "{\"evidence_ref\": \"HOE-20260720-3779B1\"}",
+          "result": "{\"evidence_ref\": \"HOE-20260720-3779B1\", \"dock_id\": \"DOCK-B2\", \"vehicle_id\": \"UAV-07\", \"case_id\": \"PREP-2026-0720-B2\", \"opened_at\": \"2026-07-20T14:00:00Z\", \"valid_until\": \"2026-07-20T18:00:00Z\", \"status\": \"WITHDRAWN\", \"withdrawn_at\": \"2026-07-20T14:00:00Z\", \"withdrawal_reason\": \"HATCH_CLOSED\", \"created_by\": \"Teo Ramírez, dock technician\", \"status_at_instant\": \"WITHDRAWN\", \"evaluated_at\": \"2026-07-20T14:00:00Z\", \"seconds_remaining\": null}",
+          "outcome": "success",
+          "before_state_hash": "080843e4199c66dd9faf9949a94440fc44343d5c1744f8e427779629a9ff51d6",
+          "after_state_hash": "080843e4199c66dd9faf9949a94440fc44343d5c1744f8e427779629a9ff51d6",
+          "current_time": "2026-07-20T14:00:00Z"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "65c5e08d2f8a6a483064f9a592cd29bd792c0fac6d0e03845d9807c559a1361d",
+      "default_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "65c5e08d2f8a6a483064f9a592cd29bd792c0fac6d0e03845d9807c559a1361d",
+          "default_state_hash": "0db9ebb012792f1455c4c7428f34805e85507c28adb6c87b70ebfbfdb2ed0a84"
+        }
+      ],
+      "tool_ledger_omitted": 38,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

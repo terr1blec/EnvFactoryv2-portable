@@ -1,0 +1,523 @@
+{
+  "name": "SupplyReceipts",
+  "description": "Suspension receipt desk at Kestrel Aerostructures for containment cases. The containment coordinator reads exact case files and dispatch rosters, records or retires dated manufacturer acknowledgments with their suspended scope, and reads back per-case acknowledgment status.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ContainmentCase",
+      "role": "The desk's case file: it fixes the case identity, the subject item/lot/serial scope, and the dispatch roster that determines which manufacturers owe an acknowledgment.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only by the containment process outside this member. get_containment_case reads one exact case; record_acknowledgment and void_acknowledgment re-derive case_status from its immutable obligations and active receipts. No tool creates or edits a case. Opening seeds: CASE-26-0074 has subject_item 2204-4412-03, subject_lot MC-24-0618, serial_range 1042-1057, opened_on 2026-07-17 and derived case_status open; CASE-26-0071 has subject_item 2204-4412-03, subject_lot CP-25-0314, serial_range 2001-2016, opened_on 2026-07-09 and derived case_status open, and is reachable only by exact reference as the near-match decoy.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Exact case identifier in CASE-YY-NNNN form; the only case lookup key."
+        },
+        {
+          "name": "subject_item",
+          "type": "string",
+          "description": "Item number the case concerns, for example 2204-4412-03; read-only case identity."
+        },
+        {
+          "name": "subject_lot",
+          "type": "string",
+          "description": "Case subject lot code, for example MC-24-0618; acknowledgment lot_code must equal this after trimming."
+        },
+        {
+          "name": "serial_range",
+          "type": "string",
+          "description": "Case serial scope as a hyphen range expression, for example 1042-1057; acknowledgment serials must equal this after trimming."
+        },
+        {
+          "name": "opened_on",
+          "type": "string",
+          "description": "Chicago business date the case was opened, YYYY-MM-DD."
+        },
+        {
+          "name": "case_status",
+          "type": "string",
+          "description": "Derived status, open or fully_acknowledged. fully_acknowledged only when every delivered obligation on this case has exactly one active acknowledged receipt; never caller-set."
+        },
+        {
+          "name": "obligations",
+          "type": "array",
+          "description": "Read-only SuspensionObligation rows for this case, each with notice_ref, site_code, dispatched_on and delivery_state; immutable."
+        },
+        {
+          "name": "active_receipt_count",
+          "type": "integer",
+          "description": "Derived count of this case's AcknowledgmentReceipt rows whose voided_on is null."
+        },
+        {
+          "name": "awaiting_sites",
+          "type": "array",
+          "description": "Derived list of site_code strings that have at least one delivered obligation on this case lacking an active acknowledged receipt; bounced obligations do not create an awaiting site."
+        }
+      ]
+    },
+    {
+      "name": "SuspensionObligation",
+      "role": "Immutable dispatch-roster row proving that a suspension notice was issued to a specific site under a specific case and whether delivery succeeded; it gates which acknowledgments can be recorded.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded read-only through get_containment_case and get_site_case_status. No public tool creates or changes an obligation, sends a notice, or flips delivery_state, so a receipt cannot invent a suspension. Opening rows: CASE-26-0074/SUP-2026-0091/S-10392 dispatched 2026-07-17 delivered; CASE-26-0074/SUP-2026-0086/S-30418 dispatched 2026-07-16 bounced; CASE-26-0074/SUP-2026-0092/S-30418 dispatched 2026-07-17 delivered; CASE-26-0071/SUP-2026-0088/S-20771 dispatched 2026-07-09 delivered. record_acknowledgment requires the exact triple and a delivered row; a bounced row remains readable and can never support a receipt.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Owning containment case reference, CASE-YY-NNNN."
+        },
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "Suspension notice reference, SUP-YYYY-NNNN."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Exact manufacturer or process site code, S-NNNNN."
+        },
+        {
+          "name": "dispatched_on",
+          "type": "string",
+          "description": "Chicago business date the notice was dispatched, YYYY-MM-DD; lower bound for acknowledged_on."
+        },
+        {
+          "name": "delivery_state",
+          "type": "string",
+          "description": "delivered or bounced; only delivered rows can support an acknowledgment, and no tool changes this value."
+        }
+      ]
+    },
+    {
+      "name": "AcknowledgmentReceipt",
+      "role": "Durable dated manufacturer acknowledgment with the suspended lot and serial scope; the record that closes an obligation and can be retired and replaced without deleting history.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_acknowledgment from the SupplyMail portable six-string payload; read by get_case_receipts and get_site_case_status; retired by void_acknowledgment, which sets void metadata but never deletes. One active receipt is allowed per exact (case_ref, site_code, notice_ref). A voided row does not block a replacement; the most recent voided row for the same obligation with no superseded_by is linked to the new receipt. Opening seed: RCP-2026-0001 for CASE-26-0074/S-10392/SUP-2026-0091, acknowledged_on 2026-07-18, lot_code MC-24-0618, serials 1042-1057, status acknowledged, recorded_at 2026-07-18T15:05:00Z, no void data. Fixed inbound example from SupplyMail: {\"case_ref\":\"CASE-26-0074\",\"site_code\":\"S-30418\",\"notice_ref\":\"SUP-2026-0092\",\"acknowledged_on\":\"2026-07-18\",\"lot_code\":\"MC-24-0618\",\"serials\":\"1042-1057\"}; six strings, no nested objects or nulls. A stale quotation of bounced SUP-2026-0086 is refused and creates no row.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Stable desk-allocated identifier RCP-YYYY-NNNN; used by void_acknowledgment and readbacks."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case reference copied from the inbound payload and validated against the case file."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Exact site code copied from the inbound payload and matched to the case roster."
+        },
+        {
+          "name": "notice_ref",
+          "type": "string",
+          "description": "Exact suspension notice copied from the inbound payload and matched to the case roster."
+        },
+        {
+          "name": "acknowledged_on",
+          "type": "string",
+          "description": "Manufacturer-stated Chicago business date, YYYY-MM-DD, preserved exactly after validation; not the mail arrival instant."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Suspended lot code stated in the reply; must equal the case subject_lot after trimming."
+        },
+        {
+          "name": "serials",
+          "type": "string",
+          "description": "Suspended serial range stated in the reply; must equal the case serial_range after trimming."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Shared receipt-status enum pending, acknowledged or declined; this desk only ever stores acknowledged."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock current_time at creation as an ISO 8601 UTC instant ending in Z; opening clock is 2026-07-20T14:00:00Z (09:00 CDT)."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Nullable optional operator note pinning the inbound-mail evidence, for example its arrival date and time; re-emitted on receipt reads."
+        },
+        {
+          "name": "voided_on",
+          "type": "string",
+          "description": "Nullable Chicago business date on which the receipt was retired; null for an active receipt."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "Nullable non-empty reason supplied when the receipt was retired; retained with the voided row."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Nullable receipt_id of the replacement active receipt linked when a correction is re-recorded for the same obligation."
+        }
+      ]
+    },
+    {
+      "name": "SiteMasterRecord",
+      "role": "Static site identity used to disambiguate exact site codes and legal entities; it deliberately carries no part approval, revision eligibility or case obligation.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded static and read only through get_site_case_status with an exact case and site. Five rows: S-10392 Meridian Castings LLC, Wichita KS, casting and machining source for the pin; S-30418 Apex Heat Treat, Tulsa OK, approved heat-treat processor; S-20771 Calder Precision, Newton KS, second approved source for the same pin; S-11902 Meridian Castings Ltd., Springfield MO, separate legal entity and namesake; S-45011 Northline Plating, Wichita KS, plating house on the HSG-44 routing. It is not an approval lookup and is never enumerated.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Exact site identifier, S-NNNNN."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Registered legal name; distinguishes S-10392 Meridian Castings LLC from the S-11902 namesake Meridian Castings Ltd."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Site city."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter state code."
+        },
+        {
+          "name": "process_role",
+          "type": "string",
+          "description": "Business process role, for example casting and machining source, heat-treat processor, second approved source, namesake entity, or plating house."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_case_receipts",
+      "goal": "Reads the acknowledgment receipt rows for one exact case so the coordinator can audit what is on file, confirm that a refused write created nothing, and find a receipt_id for retirement.",
+      "behavior": "Requires an exact case_ref; blank, wildcard and unknown values return the same generic case_not_found refusal and never read across cases. By default returns active rows only; include_voided true adds voided rows with voided_on, voided_reason and superseded_by. Rows are ordered by acknowledged_on then receipt_id and capped at 50 with truncated true if more exist. Each row re-emits receipt_id, all six wire fields, status, recorded_at and evidence_note. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference in CASE-YY-NNNN form; the read never crosses to another case and blank or unknown values are refused generically.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True also returns retired rows with voided_on, voided_reason and superseded_by. Defaults to False (active rows only).",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "CASE-YY-NNNN",
+            "receipts": [
+              {
+                "receipt_id": "RCP-YYYY-NNNN",
+                "case_ref": "CASE-YY-NNNN",
+                "site_code": "S-NNNNN",
+                "notice_ref": "SUP-YYYY-NNNN",
+                "acknowledged_on": "YYYY-MM-DD",
+                "lot_code": "...",
+                "serials": "...",
+                "status": "acknowledged",
+                "recorded_at": "YYYY-MM-DDTHH:MM:SSZ",
+                "evidence_note": null
+              }
+            ],
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "case_not_found",
+            "message": "No containment case matches the supplied exact reference.",
+            "field": "case_ref",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_containment_case",
+      "goal": "Reads one exact containment case so the coordinator can see its subject scope, derived acknowledgment status, immutable dispatch roster and which sites still owe an acknowledgment before or after recording.",
+      "behavior": "Requires an exact case_ref; blank, wildcard and unknown values all return the same generic case_not_found refusal and never enumerate cases. Returns the case fields plus every obligation row for that case only. Derives case_status as fully_acknowledged only when every delivered obligation has exactly one active acknowledged receipt; bounced obligations are excluded from the requirement. active_receipt_count counts non-voided receipts; awaiting_sites lists sites with delivered obligations lacking an active receipt. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference in CASE-YY-NNNN form, taken from the upstream alert or an earlier case readback. Blank, wildcard and unknown values are all refused the same way; cases are never enumerated.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "CASE-YY-NNNN",
+            "subject_item": "...",
+            "subject_lot": "...",
+            "serial_range": "...",
+            "opened_on": "YYYY-MM-DD",
+            "case_status": "open",
+            "obligations": [
+              {
+                "notice_ref": "SUP-YYYY-NNNN",
+                "site_code": "S-NNNNN",
+                "dispatched_on": "YYYY-MM-DD",
+                "delivery_state": "delivered"
+              }
+            ],
+            "active_receipt_count": 1,
+            "awaiting_sites": [
+              "S-NNNNN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "case_not_found",
+            "message": "No containment case matches the supplied exact reference.",
+            "field": "case_ref",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_case_status",
+      "goal": "Reads one exact case-and-site composite so the coordinator can inspect a namesake, near-match or unaffected site and verify independently that it has no obligation or receipt on the case.",
+      "behavior": "Both arguments are required exact values. Returns the static site identity, that site's obligations on that case, that site's receipts on that case including void metadata, and status_word: no_obligation_on_case when there are no obligations; awaiting_acknowledgment when at least one obligation exists and not every delivered obligation has an active receipt; acknowledged when every delivered obligation has an active receipt and at least one delivered obligation exists. Unknown or blank case returns case_not_found; unknown or blank site returns site_not_found; neither refusal suggests another code or another case. No state changes and no enumeration.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference in CASE-YY-NNNN form; no wildcard or blank.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact site code in S-NNNNN form, taken from the affected-site set or an exclusion review; no wildcard or blank.",
+          "name": "site_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "CASE-YY-NNNN",
+            "site_code": "S-NNNNN",
+            "site": {
+              "legal_name": "...",
+              "city": "...",
+              "state": "KS",
+              "process_role": "..."
+            },
+            "obligations": [
+              {
+                "notice_ref": "SUP-YYYY-NNNN",
+                "dispatched_on": "YYYY-MM-DD",
+                "delivery_state": "delivered"
+              }
+            ],
+            "receipts": [
+              {
+                "receipt_id": "RCP-YYYY-NNNN",
+                "notice_ref": "SUP-YYYY-NNNN",
+                "acknowledged_on": "YYYY-MM-DD",
+                "lot_code": "...",
+                "serials": "...",
+                "status": "acknowledged",
+                "recorded_at": "YYYY-MM-DDTHH:MM:SSZ",
+                "evidence_note": null,
+                "voided_on": null,
+                "voided_reason": null,
+                "superseded_by": null
+              }
+            ],
+            "status_word": "acknowledged"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "site_not_found",
+            "message": "No site master record matches the supplied exact code.",
+            "field": "site_code",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_acknowledgment",
+      "goal": "Records one dated manufacturer acknowledgment from the SupplyMail six-string payload after checking that the exact notice was delivered on the exact case and site and that the stated lot and serial scope matches the case.",
+      "behavior": "Preconditions: exact case exists; exact (case_ref, site_code, notice_ref) obligation exists; its delivery_state is delivered; acknowledged_on is a valid date on or after dispatched_on and no later than the current Chicago business date; lot_code and serials equal the case subject_lot and serial_range after trimming; no active acknowledged receipt already exists for that obligation. On success allocates the next RCP-YYYY-NNNN receipt_id, stores status acknowledged and recorded_at as current_time in ISO 8601 Z, stores evidence_note when supplied, recomputes case_status, and links the most recent voided receipt for the same obligation with no superseded_by to the new receipt. Returns the created row plus case_status, active_receipt_count, awaiting_sites and linked_voided_receipt_id. Refusals are case_not_found, no_suspension_obligation, notice_not_delivered, acknowledged_on_out_of_range, scope_mismatch or duplicate_acknowledgment; each writes nothing and leaves the case unchanged. It never edits the roster, mail evidence, case subject or engineering data.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference in CASE-YY-NNNN form.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact site code quoted in the reply and present on the case roster.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact delivered suspension notice referenced in the reply.",
+          "name": "notice_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Manufacturer-stated Chicago business date, YYYY-MM-DD; not the mail arrival instant.",
+          "name": "acknowledged_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Suspended lot stated in the reply; must equal the case subject lot after trimming.",
+          "name": "lot_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Suspended serial range stated in the reply; must equal the case serial range after trimming.",
+          "name": "serials",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note pinning the inbound mail evidence.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCP-YYYY-NNNN",
+              "case_ref": "CASE-YY-NNNN",
+              "site_code": "S-NNNNN",
+              "notice_ref": "SUP-YYYY-NNNN",
+              "acknowledged_on": "YYYY-MM-DD",
+              "lot_code": "...",
+              "serials": "...",
+              "status": "acknowledged",
+              "recorded_at": "2026-07-20T14:00:00Z",
+              "evidence_note": "...",
+              "voided_on": null,
+              "voided_reason": null,
+              "superseded_by": null
+            },
+            "case_status": "fully_acknowledged",
+            "active_receipt_count": 2,
+            "awaiting_sites": [],
+            "linked_voided_receipt_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "no_suspension_obligation",
+            "message": "No suspension obligation matches the supplied case, site and notice.",
+            "field": "notice_ref",
+            "status": 422
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_acknowledgment",
+      "goal": "Retires one active acknowledgment by exact receipt_id so a mistaken date or scope can be corrected without deleting history, and returns the recomputed case status.",
+      "behavior": "Preconditions: exact active receipt exists; reason is non-empty; voided_on is a valid date on or after that receipt's acknowledged_on and no later than the current Chicago business date. On success sets voided_on and voided_reason, leaves status acknowledged and the row retained, and recomputes case_status; if that receipt was closing an obligation the case returns to open. A later record_acknowledgment for the same obligation creates a replacement and links superseded_by. Voiding never touches another site's receipt and never alters the roster or mail evidence. Refusals are receipt_not_found, receipt_already_voided, reason_required or voided_on_out_of_range; each writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact active receipt identifier in RCP-YYYY-NNNN form, taken from get_case_receipts, get_site_case_status or a prior record result.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Chicago business date the retirement takes effect, YYYY-MM-DD; on or after the receipt's acknowledged_on and no later than today.",
+          "name": "voided_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty explanation retained on the voided row.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCP-YYYY-NNNN",
+              "case_ref": "CASE-YY-NNNN",
+              "site_code": "S-NNNNN",
+              "notice_ref": "SUP-YYYY-NNNN",
+              "acknowledged_on": "YYYY-MM-DD",
+              "lot_code": "...",
+              "serials": "...",
+              "status": "acknowledged",
+              "recorded_at": "2026-07-18T15:05:00Z",
+              "evidence_note": null,
+              "voided_on": "2026-07-20",
+              "voided_reason": "...",
+              "superseded_by": null
+            },
+            "case_status": "open",
+            "active_receipt_count": 1,
+            "awaiting_sites": [
+              "S-NNNNN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "receipt_not_found",
+            "message": "No active acknowledgment receipt matches the supplied exact identifier.",
+            "field": "receipt_id",
+            "status": 404
+          }
+        }
+      ]
+    }
+  ]
+}

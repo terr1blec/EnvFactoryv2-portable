@@ -1,0 +1,815 @@
+{
+  "name": "SponsorGrid",
+  "description": "SponsorGrid is the event fulfillment scheduler's two-dimensional timetable workbook for Twin Forks Summit 2026. The sponsorship operations coordinator reads and writes arbitrary A1 rectangles, stores submitted values verbatim, and audits every change through an append-only write log before relying on venue, ticket, mail or channel references.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook",
+      "role": "The single SponsorGrid workbook that holds Twin Forks Summit 2026 fulfillment cells; it is the discovery root for sheet titles, grid bounds and the America/Boise workbook time zone.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment and never replaced. Read through get_workbook_metadata; every range read or write addresses one of its sheets. It contains no business validation and no cross-system foreign-key state.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Stable workbook identifier, tfs26-fulfillment-workbook; appears in every mutation response."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Display title: Twin Forks Summit 2026 — Sponsor Fulfillment."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Workbook locale, en_US; determines display formatting for FORMATTED_VALUE reads."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Workbook time zone, America/Boise; event dates and local HH:MM slot text are interpreted in this zone by people, not validated by the grid."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "A rectangular grid inside the workbook. Fulfillment holds the header and seeded sponsor fulfillment rows; Scratchpad is an empty free-form rectangle for arbitrary A1 reads and writes.",
+      "visibility": "direct",
+      "lifecycle": "Created with the workbook; sheets cannot be created, renamed or deleted by any public tool. Metadata is observed through get_workbook_metadata; cell contents are observed through get_range and changed through update_range, batch_update_ranges or append_row.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric sheet identifier: 0 for Fulfillment, 1701 for Scratchpad."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Sheet title used in A1 notation: Fulfillment or Scratchpad."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Zero-based tab order: Fulfillment 0, Scratchpad 1."
+        },
+        {
+          "name": "sheet_type",
+          "type": "string",
+          "description": "Always GRID for this workbook."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Usable row count: 200 for Fulfillment, 60 for Scratchpad. Writes beyond it are refused."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Usable column count: 30 for Fulfillment, 12 for Scratchpad. Writes beyond it are refused."
+        },
+        {
+          "name": "frozen_row_count",
+          "type": "integer",
+          "description": "Number of frozen leading rows; 1 for Fulfillment, 0 for Scratchpad. Informational only."
+        }
+      ]
+    },
+    {
+      "name": "FulfillmentRow",
+      "role": "A business row represented by cells in Fulfillment. It carries the event, sponsor, benefit category, free-text contract revision and opaque peer references that let an operator reconcile the grid with SponsorRights, SponsorVenue, SponsorTickets, SponsorMail and SponsorChannel without SponsorGrid validating any of them.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening in Fulfillment rows 2-10 beneath the header row A1:O1 (row_id, event_key, sponsor_key, sponsor_account_name, benefit_category, revision_key, venue_booking_ref, ticket_allocation_ref, service_date, room_or_slot, start_time, end_time, status, mail_ref, channel_ref). Rows are read through get_range or batch_get_ranges. Any cell can be changed by update_range or batch_update_ranges, and new rows can be added by append_row. No tool deletes a row or enforces status transitions. Opening rows: FG-1001 SP-2047 Northwind Payments SIGNAGE TFS26-041-R4, 2026-09-14, Exterior banner - east entry, 07:00-20:00, ACTIVE; FG-1002 SP-2047 SESSION R4, 2026-09-15, Cedar Room, 10:30-11:15, ACTIVE; FG-1003 SP-2047 SESSION R4, 2026-09-16, Juniper Room, 14:00-14:45, ACTIVE; FG-1004 SP-2047 TICKETS R4, 2026-09-15, Will-call desk, 08:00-18:00, ACTIVE; FG-1005 SP-2047 HOSPITALITY TFS26-041-R3, stale venue_booking_ref VB-HALL-2214, 2026-09-16, VIP Lounge, 17:00-19:00, WITHDRAWN; FG-1010 SP-2047 DIGITAL R4, 2026-09-17, Main stage screen, 12:00-12:05, PENDING; FG-1011 SP-2047 SESSION R4, cancelled slot ref VB-HALL-2218, 2026-09-17, Cedar Room, 09:00-09:45, CANCELLED; FG-1020 SP-3098 Northwind Payment Systems SIGNAGE TFS26-118-R2, decoy ref VB-HALL-2240, 2026-09-14, Exterior banner - west entry, 07:00-20:00, ACTIVE; FG-1031 SP-2115 Selkirk Health SESSION TFS26-052-R1, unrelated ref VB-HALL-2251, 2026-09-16, Juniper Room, 09:00-09:45, CONFIRMED. The primary Northwind venue_booking_ref, ticket_allocation_ref, mail_ref and channel_ref cells start blank; seeded stale, decoy and unrelated references are opaque text supplied by their owning systems.",
+      "fields": [
+        {
+          "name": "row_id",
+          "type": "string",
+          "description": "Stable local row label such as FG-1001; supplied verbatim and never generated or corrected by SponsorGrid."
+        },
+        {
+          "name": "event_key",
+          "type": "string",
+          "description": "Event identifier, TFS26 for this workbook; free text with no validation."
+        },
+        {
+          "name": "sponsor_key",
+          "type": "string",
+          "description": "Stable sponsor identifier such as SP-2047; the only safe sponsor join, never inferred from sponsor_account_name."
+        },
+        {
+          "name": "sponsor_account_name",
+          "type": "string",
+          "description": "Display-only sponsor account text such as Northwind Payments; a same-name decoy uses Northwind Payment Systems and a different sponsor_key."
+        },
+        {
+          "name": "benefit_category",
+          "type": "string",
+          "description": "Shared category text: SIGNAGE, SESSION, TICKETS, HOSPITALITY or DIGITAL. SponsorGrid stores it without checking eligibility."
+        },
+        {
+          "name": "revision_key",
+          "type": "string",
+          "description": "Free-text contract revision label such as TFS26-041-R4, stored exactly as submitted; no ordering or current-revision rule."
+        },
+        {
+          "name": "venue_booking_ref",
+          "type": "string",
+          "description": "Opaque reference supplied by SponsorVenue; blank at opening for primary Northwind rows and retained verbatim when written."
+        },
+        {
+          "name": "ticket_allocation_ref",
+          "type": "string",
+          "description": "Opaque reference supplied by SponsorTickets; blank at opening for the primary Northwind TICKETS row and retained verbatim when written."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Service date text in YYYY-MM-DD form, normally 2026-09-14 through 2026-09-17; stored as text under RAW and never validated."
+        },
+        {
+          "name": "room_or_slot",
+          "type": "string",
+          "description": "Room, area or slot description such as Cedar Room or Exterior banner - east entry; free text."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Local America/Boise start time text in HH:MM form; free text with no calendar validation."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Local America/Boise end time text in HH:MM form; free text with no duration validation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Shared state text: ACTIVE, PENDING, WITHDRAWN, CANCELLED or CONFIRMED. SponsorGrid stores it and defines no transition rules."
+        },
+        {
+          "name": "mail_ref",
+          "type": "string",
+          "description": "Opaque reference written back from SponsorMail; a value is only a claim that mail was sent and is not verified by SponsorGrid."
+        },
+        {
+          "name": "channel_ref",
+          "type": "string",
+          "description": "Opaque reference written back from SponsorChannel; a value is only a claim that a post exists and is not verified by SponsorGrid."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only audit record proving exactly what each accepted write submitted and what cell values it replaced, so an operator can distinguish a persisted edit or correction from business correctness.",
+      "visibility": "direct",
+      "lifecycle": "Created only by update_range, batch_update_ranges or append_row after validation succeeds. Never edited or deleted; corrections append a new entry whose prior_values show the earlier erroneous value. Read through list_write_log. No entries exist at opening.",
+      "fields": [
+        {
+          "name": "write_id",
+          "type": "string",
+          "description": "Stable log identifier such as WL-000001; returned by the write and readable in the log."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Monotonically increasing write order starting at 1; the primary log sort key."
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "Which public mutation produced the entry: update, batch_update or append."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Identifier shared by all entries from one batch_update_ranges call; null for single updates and appends."
+        },
+        {
+          "name": "sheet",
+          "type": "string",
+          "description": "Title of the sheet that received the write, Fulfillment or Scratchpad."
+        },
+        {
+          "name": "requested_range",
+          "type": "string",
+          "description": "The normalized A1 range supplied by the caller."
+        },
+        {
+          "name": "major_dimension",
+          "type": "string",
+          "description": "ROWS or COLUMNS, recording the orientation of submitted_values and prior_values."
+        },
+        {
+          "name": "submitted_values",
+          "type": "array",
+          "description": "The exact submitted matrix, including empty strings, numbers and booleans, preserved in the submitted orientation."
+        },
+        {
+          "name": "prior_values",
+          "type": "array",
+          "description": "The same-shaped matrix of values that occupied the written cells immediately before the write; empty cells are represented by empty strings."
+        },
+        {
+          "name": "updated_range",
+          "type": "string",
+          "description": "Normalized A1 rectangle actually written, for example Fulfillment!M2."
+        },
+        {
+          "name": "updated_rows",
+          "type": "integer",
+          "description": "Number of rows in the written rectangle."
+        },
+        {
+          "name": "updated_columns",
+          "type": "integer",
+          "description": "Number of columns in the written rectangle."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "Number of cells in the written rectangle."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Fixed signed-in operator label, Sponsorship Operations Coordinator; no caller-supplied author parameter exists."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "Server UTC RFC3339 timestamp taken from the environment clock; never caller-supplied or backdated. Format date-time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_row",
+      "goal": "Add one or more new fulfillment rows after the existing table without guessing the next empty row, so a new slot or benefit row can be recorded while all existing row addresses and protected rows stay fixed.",
+      "behavior": "The anchor range identifies the sheet and the columns used for table detection. Starting at the anchor's top-left row, the table extends downward while any cell in the anchor's column span is non-empty; the append begins at the first entirely empty row after that contiguous block. All submitted rows are written consecutively at that position under RAW, using the same matrix-only, no-business-validation rules as update_range. This workbook uses overwrite-append semantics only: no rows are inserted, shifted or renumbered, so existing row identities and unrelated rows remain at their original addresses. If the appended block would exceed the sheet's rowCount or columnCount, the call is refused without changing cells or the log. On success one append WriteLogEntry is created with the submitted block and the prior contents of the target row block, and the response returns tableRange plus updates containing updatedRange, updatedRows, updatedColumns, updatedCells, updatedData, write_id, sequence and accepted_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 anchor identifying the sheet and detection columns, for example Fulfillment!A1:O1 or Fulfillment!A1.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty rectangular matrix of rows to append, each row an array of string, number or boolean cells; an empty string means a blank cell.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be RAW, the only accepted value.",
+          "enum": [
+            "RAW"
+          ],
+          "name": "value_input_option",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "tableRange": "Fulfillment!A1:O10",
+            "updates": {
+              "spreadsheetId": "tfs26-fulfillment-workbook",
+              "updatedRange": "Fulfillment!A11:O11",
+              "updatedRows": 1,
+              "updatedColumns": 15,
+              "updatedCells": 15,
+              "updatedData": {
+                "range": "Fulfillment!A11:O11",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "FG-1040",
+                    "TFS26",
+                    "SP-2047",
+                    "Northwind Payments",
+                    "SESSION",
+                    "TFS26-041-R5",
+                    "",
+                    "",
+                    "2026-09-17",
+                    "Juniper Room",
+                    "15:00",
+                    "15:45",
+                    "ACTIVE",
+                    "",
+                    ""
+                  ]
+                ]
+              },
+              "write_id": "WL-000004",
+              "sequence": 4,
+              "accepted_at": "2026-07-20T14:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Appending 1 row would exceed grid bounds on Fulfillment",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch_get_ranges",
+      "goal": "Read several independent A1 rectangles in one observation, so the final check can cover the Northwind block and the untouched decoy, cancelled and unrelated rows without treating two separate reads as one proof.",
+      "behavior": "Accepts one to fifty ranges and validates every range before returning anything; one malformed range refuses the whole call and reads nothing. Each requested range produces one ValueRange object in request order under valueRanges, using the same A1 parsing, ragged trailing-cell omission, empty-rectangle and rendering rules as get_range. major_dimension and value_render_option apply to every requested range. This is a pure read and never appends a WriteLogEntry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "One to fifty A1 ranges, each a string such as Fulfillment!A1:O1; results follow request order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "ranges",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROWS (default) or COLUMNS, applied to every returned matrix.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FORMATTED_VALUE (default) returns text; UNFORMATTED_VALUE preserves stored types.",
+          "enum": [
+            "FORMATTED_VALUE",
+            "UNFORMATTED_VALUE"
+          ],
+          "name": "value_render_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "valueRanges": [
+              {
+                "range": "Fulfillment!A1:F1",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "row_id",
+                    "event_key",
+                    "sponsor_key",
+                    "sponsor_account_name",
+                    "benefit_category",
+                    "revision_key"
+                  ]
+                ]
+              },
+              {
+                "range": "Fulfillment!A2:F2",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "FG-1001",
+                    "TFS26",
+                    "SP-2047",
+                    "Northwind Payments",
+                    "SIGNAGE",
+                    "TFS26-041-R4"
+                  ]
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Fulfillment!A1:ZZZ",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "batch_update_ranges",
+      "goal": "Write several disjoint or overlapping A1 rectangles in one call, so the coordinator can set a status cell, a mail reference and a channel reference in different columns or correct several affected cells without silently overwriting the rest of a larger rectangle.",
+      "behavior": "Preconditions: data contains one or more objects with a valid A1 range and a non-empty rectangular values matrix, and value_input_option is RAW. Every range and matrix is validated before any cell changes; one malformed entry refuses the entire call, leaves all cells unchanged and appends no log entries. Valid entries are applied in request order, each using the same top-left anchoring, matrix-only coverage and no-business-validation rule as update_range. Overlapping ranges are applied in order, so a later entry's prior_values reflect the state left by earlier entries. Each entry creates one append-only WriteLogEntry sharing a batch_id and the call's accepted_at; sequence increases per entry. The response returns spreadsheetId, batch_id, totalUpdatedRows, totalUpdatedColumns, totalUpdatedCells as sums of the per-range counts, accepted_at, and responses in request order, each with updatedRange, updatedRows, updatedColumns, updatedCells, write_id and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "One or more descriptors in application order. Each object has range (A1 string), values (non-empty rectangular matrix of string, number or boolean cells; empty string for blank) and optional major_dimension (ROWS default, or COLUMNS).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "data",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be RAW, the only accepted value.",
+          "enum": [
+            "RAW"
+          ],
+          "name": "value_input_option",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "batch_id": "BATCH-000001",
+            "totalUpdatedRows": 1,
+            "totalUpdatedColumns": 3,
+            "totalUpdatedCells": 3,
+            "accepted_at": "2026-07-20T14:05:00Z",
+            "responses": [
+              {
+                "spreadsheetId": "tfs26-fulfillment-workbook",
+                "updatedRange": "Fulfillment!N2:O2",
+                "updatedRows": 1,
+                "updatedColumns": 2,
+                "updatedCells": 2,
+                "write_id": "WL-000002",
+                "sequence": 2
+              },
+              {
+                "spreadsheetId": "tfs26-fulfillment-workbook",
+                "updatedRange": "Fulfillment!M2",
+                "updatedRows": 1,
+                "updatedColumns": 1,
+                "updatedCells": 1,
+                "write_id": "WL-000003",
+                "sequence": 3
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid values[1]: non-rectangular matrix",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_range",
+      "goal": "Read any A1 rectangle in SponsorGrid, including the header row, the Northwind fulfillment block, neighbouring, decoy or cancelled rows, or a Scratchpad rectangle, so the operator can establish current values and independently verify a write.",
+      "behavior": "Parses the supplied A1 range. A sheet title alone returns the used rectangle from A1 through the last row and column containing any value; quoted titles and open-ended forms such as A1:D are supported. major_dimension defaults to ROWS; value_render_option defaults to FORMATTED_VALUE. Trailing empty rows and columns are omitted, so values is ragged and the returned range may be narrower or shorter than requested; interior empty cells are returned as empty strings, and an entirely empty rectangle returns values: []. FORMATTED_VALUE returns every scalar as a string; UNFORMATTED_VALUE preserves stored JSON types so a numeric 60 reads back as a number while text \"60\" remains a string. This is a pure read: no cells change and no log entry is appended. An unknown sheet, an unparsable range, or a rectangle outside the sheet's grid bounds returns the shared 400 refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 range such as Fulfillment!A1:O1, Fulfillment!G2:H4, Scratchpad!B3:D9, a quoted title, an open-ended form such as Fulfillment!A2:D, or a sheet title alone for its used rectangle.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROWS (default) returns arrays of rows; COLUMNS returns arrays of columns.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FORMATTED_VALUE (default) returns every scalar as text; UNFORMATTED_VALUE preserves stored strings, numbers and booleans so type drift is visible.",
+          "enum": [
+            "FORMATTED_VALUE",
+            "UNFORMATTED_VALUE"
+          ],
+          "name": "value_render_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Fulfillment!A2:F4",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "FG-1001",
+                "TFS26",
+                "SP-2047",
+                "Northwind Payments",
+                "SIGNAGE",
+                "TFS26-041-R4"
+              ],
+              [
+                "FG-1002",
+                "TFS26",
+                "SP-2047",
+                "Northwind Payments",
+                "SESSION",
+                "TFS26-041-R4"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Fulfillment!A1:ZZZ",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workbook_metadata",
+      "goal": "Discover the single SponsorGrid workbook, its sheet titles, sheet ids and usable grid bounds before any cell is addressed; the returned Fulfillment and Scratchpad dimensions are the source for every later range argument.",
+      "behavior": "Takes no arguments. Returns the workbook properties and a sheets array containing each sheet's sheetId, title, index, sheetType, gridProperties.rowCount, gridProperties.columnCount and frozenRowCount where present. Fulfillment is index 0 with 200 rows by 30 columns and one frozen header row; Scratchpad is index 1 with 60 rows by 12 columns. This is a pure read: it never changes cells and never appends a WriteLogEntry.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "properties": {
+              "title": "Twin Forks Summit 2026 — Sponsor Fulfillment",
+              "locale": "en_US",
+              "timeZone": "America/Boise"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 0,
+                  "title": "Fulfillment",
+                  "index": 0,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 30,
+                    "frozenRowCount": 1
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "sheetId": 1701,
+                  "title": "Scratchpad",
+                  "index": 1,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 60,
+                    "columnCount": 12
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_write_log",
+      "goal": "Read the append-only write history with submitted and prior cell values, so the coordinator can prove exactly what an accepted write replaced and can show an erroneous write and its later correction as two immutable entries.",
+      "behavior": "Pure read of WriteLogEntry records in ascending sequence order. Optional filters restrict by sheet title, exact normalized A1 range (matching requested_range or updated_range), write_id, batch_id, or sequence strictly greater than after_sequence. limit defaults to 100 and is capped at 500. The response contains entries with write_id, sequence, operation, batch_id, sheet, requested_range, major_dimension, submitted_values, prior_values, updated_range, updated_rows, updated_columns, updated_cells, author and accepted_at; next_after_sequence is the last returned sequence when more entries remain, otherwise null. The log is never edited or deleted by this tool, and reading it never changes cells.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact sheet title filter, for example Fulfillment or Scratchpad.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional A1 range filter; matches entries whose normalized requested_range or updated_range equals it.",
+          "nullable": true,
+          "name": "range",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact write identifier filter, such as WL-000001.",
+          "nullable": true,
+          "name": "write_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact batch identifier filter, such as BATCH-000001.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional cursor; only entries with sequence greater than this value return.",
+          "nullable": true,
+          "name": "after_sequence",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return, default 100, minimum 1, maximum 500.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "entries": [
+              {
+                "write_id": "WL-000001",
+                "sequence": 1,
+                "operation": "update",
+                "batch_id": null,
+                "sheet": "Fulfillment",
+                "requested_range": "Fulfillment!G2",
+                "major_dimension": "ROWS",
+                "submitted_values": [
+                  [
+                    "VB-HALL-2301"
+                  ]
+                ],
+                "prior_values": [
+                  [
+                    ""
+                  ]
+                ],
+                "updated_range": "Fulfillment!G2",
+                "updated_rows": 1,
+                "updated_columns": 1,
+                "updated_cells": 1,
+                "author": "Sponsorship Operations Coordinator",
+                "accepted_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "next_after_sequence": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_range",
+      "goal": "Persist a raw rectangular matrix at an A1 anchor so the coordinator can record or correct venue booking references, ticket allocation references, revision labels, mail and channel references, or any Scratchpad value exactly as submitted.",
+      "behavior": "Preconditions: the range resolves to a known sheet, values is a non-empty rectangular matrix of string, number or boolean scalars, and value_input_option is RAW. USER_ENTERED is refused because this workbook must preserve revision labels, date-like text and quantities verbatim without parsing or time-zone shifting. The range's top-left cell is the anchor; the written rectangle is the matrix's height by width. Cells covered by the matrix are overwritten, while cells inside a larger requested range but outside the matrix remain unchanged, so a one-cell correction cannot disturb its neighbours. A matrix that would extend beyond the sheet's rowCount or columnCount is refused. No sponsor, revision, category, reference, blank-field, row-identity, date or time validation is performed: wrong-row, wrong-revision, decoy-row and incomplete rows are accepted and stored exactly. On success only the covered cells change, one append-only WriteLogEntry is created with the submitted matrix and the prior values of those same cells, and the response returns spreadsheetId, updatedRange, updatedRows, updatedColumns, updatedCells, updatedData, write_id, sequence and accepted_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 anchor or rectangle such as Fulfillment!G2, Fulfillment!M2:O2 or Scratchpad!B3:D9; its top-left cell anchors the submitted matrix.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty rectangular matrix of string, number or boolean cells; use an empty string for a blank cell (null is refused).",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be RAW, the only accepted value; no date, number, formula or time-zone interpretation of submitted text.",
+          "enum": [
+            "RAW"
+          ],
+          "name": "value_input_option",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Orientation of values: ROWS (default) or COLUMNS.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "tfs26-fulfillment-workbook",
+            "updatedRange": "Fulfillment!G2",
+            "updatedRows": 1,
+            "updatedColumns": 1,
+            "updatedCells": 1,
+            "updatedData": {
+              "range": "Fulfillment!G2",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "VB-HALL-2301"
+                ]
+              ]
+            },
+            "write_id": "WL-000001",
+            "sequence": 1,
+            "accepted_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "valueInputOption USER_ENTERED is not supported; use RAW",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

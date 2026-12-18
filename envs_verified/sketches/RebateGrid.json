@@ -1,0 +1,405 @@
+{
+  "name": "RebateGrid",
+  "description": "RebateGrid is the Halbrook Components rebate analyst's Google-Sheets-style reconciliation workbook for NRB-2026-Q2. At the 2026-07-20T14:00:00Z opening it holds pinned NEG, NEG-F and HLX line rows plus the Q1:R5 summary as ordinary cells, and supports arbitrary rectangular range reads, writes and clears with readback as the only proof of correctness.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Spreadsheet",
+      "role": "The single isolated workbook that owns the reconciliation worksheet; every range operation resolves against it and no peer system is contacted.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once when the RebateGrid member starts at 2026-07-20T14:00:00Z and never created, renamed or deleted through a public tool. get_spreadsheet observes its identifier, title, locale and one contained Sheet resource; range tools use the sheet title as the only valid A1 prefix. It holds no business validation and no link to RebateOrders, RebateReceipts, RebateDisputes, RebateMail, RebateChannel or RebateApproval.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Stable workbook identifier returned by get_spreadsheet and every values response; fixed for this isolated member."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title, Halbrook Vendor Rebates Q2 2026."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Workbook locale en_US; display metadata only, with no effect on stored values."
+        },
+        {
+          "name": "sheets",
+          "type": "array",
+          "description": "The one worksheet property object: sheetId 771726671, title NRB-2026-Q2, index 0, sheetType GRID, gridProperties.rowCount 1000 and gridProperties.columnCount 26; observed through get_spreadsheet."
+        }
+      ]
+    },
+    {
+      "name": "Worksheet",
+      "role": "The only grid in the workbook, NRB-2026-Q2, holding the pinned 12-line reconciliation table and the Q1:R5 program summary block as ordinary cells.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening clock 2026-07-20T14:00:00Z with headers A1:N1 = PO Line | Vendor | SKU | Receipt IDs | Invoice | Unit Price USD | Ordered | Accepted | Returned | Disputed | Dup Postings | Eligible Qty | Net Rebate USD | Status. Rows 2-13 A-N (hyphen means blank): 2 POL-4471-01,NEG,NEG-BRG-220,RCV-90021,RCV-90034,INV-88120,48,600,585,15,0,0,-,-,Eligible; 3 POL-4471-02,NEG,NEG-BRG-220,RCV-90022,INV-88120,48,220,200,0,0,1,-,-,Eligible; 4 POL-4471-03,NEG,NEG-SLT-118,RCV-90025,INV-88121,12.5,1200,1010,0,60,0,-,-,Disputed DSP-2026-014; 5 POL-4488-02,NEG,NEG-SLT-118,RCV-90043,INV-88134,12.5,700,690,0,0,0,-,-,Eligible; 6 POL-4488-03,NEG,NEG-VLV-330,none,none,84,150,0,0,0,0,-,-,Pending receipt; 7 POL-4515-01,NEG,NEG-BRG-220,none,none,48,300,0,0,0,0,-,-,Pending receipt; 8 POL-4502-01,NEG,NEG-VLV-330,none,none,84,400,0,0,0,0,-,-,Cancelled; 9 POL-4502-02,NEG,NEG-SLT-118,none,none,12.5,250,0,0,0,0,-,-,Cancelled; 10 POL-NF-4471-01,NEG-F,NF-WSH-010,RCV-91010,INV-88120,3.2,5000,5000,0,0,0,-,-,Out of scope (NEG-F); 11 POL-NF-4488-02,NEG-F,NF-BLT-044,RCV-91011,INV-88147,0.85,9000,8800,200,0,0,-,-,Out of scope (NEG-F); 12 POL-HX-2201-02,HLX,HX-GSK-077,RCV-92007,INV-88120,5.4,1000,960,0,40,0,-,-,Out of scope (HLX); 13 POL-HX-2201-05,HLX,HX-GSK-077,none,none,5.4,800,0,0,0,0,-,-,Out of scope (HLX). Summary block Q1:R5 holds labels Program, Vendor, Tier, Rate %, Total Rebate USD with R1 NRB-2026-Q2, R2 NEG, R3 blank, R4 blank and R5 numeric 0. L2:M13 and O1:O13 are blank at open. Rows 10-13 are pinned only by convention and are not protected: any syntactically valid range write can change them. The sheet changes only through update_range and clear_range and is observed through read_range and batch_read_ranges; it never refreshes from peers. Post-attestation target values 570/200/1070/690, M2:M5 1368/480/668.75/431.25 and R3:R5 Tier 3/5/2948 are not seeded and must be entered by the analyst.",
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Sheet title NRB-2026-Q2; must be single-quoted when used as an A1 range prefix because of the hyphens."
+        },
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric sheet identifier 771726671, returned by get_spreadsheet."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Zero-based position 0; the sheet is also the workbook's first sheet, so unprefixed A1 ranges resolve here."
+        },
+        {
+          "name": "sheet_type",
+          "type": "string",
+          "description": "GRID, as returned in sheet properties."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Addressable row limit 1000; rows outside 1-1000 are refused by range tools."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Addressable column limit 26 (A-Z); columns outside A-Z are refused by range tools."
+        }
+      ]
+    },
+    {
+      "name": "GridCell",
+      "role": "One addressable cell in the NRB-2026-Q2 grid, storing exactly one JSON scalar so range reads can return native numbers, strings and booleans without business interpretation.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded by the Worksheet fixture, overwritten by update_range, blanked by clear_range or by a null or empty-string write, and observed only through read_range or batch_read_ranges. No row identity, provenance, revision or write timestamp exists; one address holds one scalar and an overwrite destroys the prior scalar. The cell record is not exposed as an object; its value appears inside a ValueRange matrix.",
+      "fields": [
+        {
+          "name": "a1_address",
+          "type": "string",
+          "description": "Canonical address such as A1, L2, R5 or O13; row and column are both 1-based."
+        },
+        {
+          "name": "row",
+          "type": "integer",
+          "description": "1-based row within 1-1000."
+        },
+        {
+          "name": "column",
+          "type": "integer",
+          "description": "1-based column within 1-26 (A-Z)."
+        },
+        {
+          "name": "value_type",
+          "type": "string",
+          "description": "One of blank, number, string, boolean; records the JSON scalar type actually stored so 1368 and the string 1368.00 remain distinguishable."
+        },
+        {
+          "name": "stored_value",
+          "type": "string",
+          "description": "JSON text of the exact scalar; null when blank. Numbers keep their numeric value, strings keep exact characters and case, and booleans stay booleans."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "batch_read_ranges",
+      "goal": "Read several rectangular ranges in one verification step, preserving request order, so the analyst can capture the line table and the summary block at the same moment without an intervening write.",
+      "behavior": "Preconditions: ranges is a non-empty array of A1 ranges, each valid under read_range. Resolves each range in order against NRB-2026-Q2. Reads are independent and state is unchanged. On success returns HTTP 200 with spreadsheetId and valueRanges in request order, each a ValueRange with normalized range, majorDimension ROWS and values rendered exactly as in read_range. If any requested range is malformed, names an unknown sheet or falls outside the 1000x26 grid, the whole call returns the shared INVALID_ARGUMENT refusal and no partial valueRanges. A blank range appears as an empty ValueRange.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Non-empty list of A1 ranges, each formatted exactly as for read_range, for example [\"'NRB-2026-Q2'!A1:O13\", \"'NRB-2026-Q2'!Q1:R5\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "ranges",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1hQ2RebateGrid0000000000",
+            "valueRanges": [
+              {
+                "range": "'NRB-2026-Q2'!A1:O13",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "PO Line",
+                    "Vendor",
+                    "SKU",
+                    "Receipt IDs",
+                    "Invoice",
+                    "Unit Price USD",
+                    "Ordered",
+                    "Accepted",
+                    "Returned",
+                    "Disputed",
+                    "Dup Postings",
+                    "Eligible Qty",
+                    "Net Rebate USD",
+                    "Status"
+                  ]
+                ]
+              },
+              {
+                "range": "'NRB-2026-Q2'!Q1:R5",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "Program",
+                    "NRB-2026-Q2"
+                  ],
+                  [
+                    "Vendor",
+                    "NEG"
+                  ],
+                  [
+                    "Tier"
+                  ],
+                  [
+                    "Rate %"
+                  ],
+                  [
+                    "Total Rebate USD",
+                    0
+                  ]
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unable to parse range: 'NRB-2026-Q2'!L2:M"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_range",
+      "goal": "Blank every cell in one rectangular range so the analyst can recover from a mistaken write into a cell that had no seeded literal, without changing any cell outside that range.",
+      "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle valid under read_range. Clears every cell in the resolved rectangle to blank and succeeds whether or not the cells currently contain values and whether the range covers seeded, out-of-scope or analyst-written cells. On success returns HTTP 200 with spreadsheetId and clearedRange normalized to the quoted sheet prefix. No business validation occurs, no cell outside the range changes, and no prior-value history is kept. Malformed range text, an unknown sheet title or an out-of-grid bound returns the shared INVALID_ARGUMENT refusal and clears nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 range to blank, such as 'NRB-2026-Q2'!M12 or 'NRB-2026-Q2'!L2:M9, formatted as for read_range and inside columns A-Z and rows 1-1000.",
+          "name": "range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1hQ2RebateGrid0000000000",
+            "clearedRange": "'NRB-2026-Q2'!M12"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unable to parse range: 'NRB-2026-Q2'!A1001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_spreadsheet",
+      "goal": "Discover the isolated workbook and its single worksheet before any range operation, so the operator can confirm the sheet title NRB-2026-Q2 and grid bounds 1000x26 and distinguish an unknown-sheet refusal from a blank range.",
+      "behavior": "Takes no arguments. Returns HTTP 200 with the spreadsheet resource: spreadsheetId, properties.title, properties.locale, and sheets[].properties containing sheetId, title, index, sheetType GRID, and gridProperties rowCount 1000 and columnCount 26. The workbook contains only NRB-2026-Q2. It never returns cell contents; use read_range or batch_read_ranges for values. It mutates nothing and does not contact any peer member.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1hQ2RebateGrid0000000000",
+            "properties": {
+              "title": "Halbrook Vendor Rebates Q2 2026",
+              "locale": "en_US"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 771726671,
+                  "title": "NRB-2026-Q2",
+                  "index": 0,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 1000,
+                    "columnCount": 26
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "No workbook is available."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Read one rectangular A1 range from NRB-2026-Q2 for independent verification of written cells, seeded rows, the summary block and the pinned out-of-scope block.",
+      "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle, optionally prefixed with the exact quoted sheet title 'NRB-2026-Q2'!; an unprefixed range applies to the first sheet. Column letters must resolve within A-Z and rows within 1-1000. On success returns HTTP 200 with a ValueRange: range normalized to the quoted sheet prefix, majorDimension ROWS, and values as an array of row arrays. Numeric cells return JSON numbers, string cells JSON strings and boolean cells JSON booleans. Interior blank cells are null; trailing blank cells in each row and trailing blank rows are omitted; a wholly blank range returns an empty or omitted values array. No formatting, formula evaluation or type coercion occurs. Malformed range text, an unknown sheet title or an out-of-grid bound returns the shared INVALID_ARGUMENT refusal and no read result. A blank range is a successful empty read, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 notation such as 'NRB-2026-Q2'!A1:O13, 'NRB-2026-Q2'!Q1:R5, A10:O13 or a bare cell such as R5. A sheet prefix must be the single-quoted exact title; unprefixed ranges resolve to NRB-2026-Q2. Columns A-Z, rows 1-1000.",
+          "name": "range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'NRB-2026-Q2'!A1:O13",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "PO Line",
+                "Vendor",
+                "SKU",
+                "Receipt IDs",
+                "Invoice",
+                "Unit Price USD",
+                "Ordered",
+                "Accepted",
+                "Returned",
+                "Disputed",
+                "Dup Postings",
+                "Eligible Qty",
+                "Net Rebate USD",
+                "Status"
+              ],
+              [
+                "POL-4471-01",
+                "NEG",
+                "NEG-BRG-220",
+                "RCV-90021,RCV-90034",
+                "INV-88120",
+                48,
+                600,
+                585,
+                15,
+                0,
+                0,
+                null,
+                null,
+                "Eligible"
+              ],
+              [
+                "POL-4488-03",
+                "NEG",
+                "NEG-VLV-330",
+                "none",
+                "none",
+                84,
+                150,
+                0,
+                0,
+                0,
+                0,
+                null,
+                null,
+                "Pending receipt"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Range ('NRB-2026-Q2'!A1:Z2000) exceeds grid limits. Max rows: 1000, Max columns: 26"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_range",
+      "goal": "Write one rectangular range of cell values verbatim so the analyst can enter eligible quantities, rebates, row statuses and the Q1:R5 summary; the receipt proves only that a write occurred, never that it targeted the correct row or contains correct business values.",
+      "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle within A-Z and 1-1000, optionally prefixed with the exact quoted sheet title 'NRB-2026-Q2'!. values is a non-empty array of rows of JSON scalars: string, number, boolean or null. The block is top-left aligned in range. A row may be shorter than the target width: only its supplied cells change and remaining target cells in that row are untouched. The block must fit: more rows than the range or any row wider than the range is refused with INVALID_ARGUMENT and no cell changes. On success returns HTTP 200 with spreadsheetId, updatedRange normalized to the quoted sheet prefix, updatedRows equal to the number of supplied rows, updatedColumns equal to the longest supplied row and updatedCells equal to the total supplied cells, then writes exactly those cells. Values use fixed RAW semantics: numbers, strings and booleans are stored as sent with no trimming, case change, enum check, row-identity check, formula evaluation or type repair; strings beginning with = remain text; null and the empty string blank the cell; no formatting is applied. Wrong existing rows, missing business fields and look-alike strings such as 1,368.00 are accepted and read back exactly. Cells outside the covered block never change. No per-cell write time, provenance or revision is stored; an overwrite destroys the prior value and stale evidence is visible only as the values currently present. A correct attested close is not validated by the tool: for example, update 'NRB-2026-Q2'!L2:M5 with [[570,1368],[200,480],[1070,668.75],[690,431.25]] and 'NRB-2026-Q2'!R3:R5 with [[Tier 3],[5],[2948]], then read both ranges back. The sheet never writes to another member.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target A1 range such as 'NRB-2026-Q2'!L2:M5, 'NRB-2026-Q2'!R3:R5, M12 or R5. Must resolve inside columns A-Z and rows 1-1000.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of rows, each row a list of string, number, boolean or null cells; numbers must be finite.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1hQ2RebateGrid0000000000",
+            "updatedRange": "'NRB-2026-Q2'!L2:M5",
+            "updatedRows": 4,
+            "updatedColumns": 2,
+            "updatedCells": 8
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Requested writing within range ['NRB-2026-Q2'!L2:M5], but tried writing to column [N]"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

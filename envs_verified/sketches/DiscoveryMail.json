@@ -1,0 +1,872 @@
+{
+  "name": "DiscoveryMail",
+  "description": "DiscoveryMail is Harlow & Finch's counsel-correspondence console for litigation support analyst Elena Ruiz, covering incoming outside-counsel threads, senders, dates, thread references and bounded folder-pointer metadata for supplemental disclosure cycles. It supports exact-message and selective matter/date/sender lookups only, handing off an opaque pointer and effective date to DiscoveryTree without resolving folders or exhibits.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "MailboxedMatterFiling",
+      "role": "The mailbox's filing view for one matter, used by the analyst to disambiguate similarly numbered cases before any correspondence lookup and to confirm the court, counsel domains, observed cycles, mailbox window and retained-message counts.",
+      "visibility": "direct",
+      "lifecycle": "Created from the opening mailbox seed for two matters: 2026-CV-04187 (Tessellate Systems, Inc. v. North Quarry Logistics LLC) and the namesake 2026-CV-04178 (Tessellate Systems, Inc. v. Quarry North Holdings LLC), both Suffolk Superior Court and SUPP-2026-07, with outside counsel Yarmouth Brant LLP at yarmouthbrant.com. Read by get_matter_correspondence_profile; immutable, and its counts and window are derived from all retained CounselMessage records. Matter 2026-CV-04187 has 6 inbound, 1 outbound, 7 messages and 4 threads, window 2025-11-14T19:02:00Z to 2026-07-16T15:05:00Z; matter 2026-CV-04178 has 2 inbound, 1 outbound, 3 messages and 1 thread, window 2026-07-10T13:31:00Z to 2026-07-15T13:31:00Z.",
+      "fields": [
+        {
+          "name": "matter_number",
+          "type": "string",
+          "description": "Public exact matter number in YYYY-CV-NNNNN form, such as 2026-CV-04187; the only public case key supplied at opening and the required scope for every mail read."
+        },
+        {
+          "name": "caption_as_filed",
+          "type": "string",
+          "description": "The matter caption exactly as counsel types it in subject lines and headers; the independent business attribute that separates 2026-CV-04187 from the namesake 2026-CV-04178."
+        },
+        {
+          "name": "court_name",
+          "type": "string",
+          "description": "Court display name, Suffolk Superior Court; DiscoveryMail returns the name only and never invents DiscoveryTree court codes."
+        },
+        {
+          "name": "docket_number",
+          "type": "string",
+          "description": "Docket style used by this court, equal to matter_number for these civil filings."
+        },
+        {
+          "name": "outside_counsel_firm",
+          "type": "string",
+          "description": "Outside-counsel firm display name, Yarmouth Brant LLP, used with the caption and dates to confirm the matter."
+        },
+        {
+          "name": "outside_counsel_domains",
+          "type": "array",
+          "description": "Exact sender domains accepted for this filing, such as yarmouthbrant.com; array of strings and the source of the exact sender_domain filter."
+        },
+        {
+          "name": "cycle_codes_observed",
+          "type": "array",
+          "description": "Disclosure-cycle codes stated in the matter's correspondence, such as SUPP-2026-07; array of strings observed from messages, not an independently editable value."
+        },
+        {
+          "name": "mailbox_window",
+          "type": "object",
+          "description": "Derived object with earliest_received and latest_received as ISO-8601 UTC instants across all retained messages, including the 2025 chain."
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "description": "Derived object with integer inbound, outbound, messages and threads totals across all retained messages, including VOID and WITHDRAWN records."
+        }
+      ]
+    },
+    {
+      "name": "CounselMessage",
+      "role": "One received or filed-outbound counsel message in a matter mailbox, carrying the immutable instruction evidence: sender, dates, thread links, supersession links, instruction status, cycle code and at most one folder-pointer declaration.",
+      "visibility": "direct",
+      "lifecycle": "Immutable mailbox record. Opening seed has ten messages. Matter 2026-CV-04187: THR-A-0706 contains the 6 July cover stating the 22 July production due date, the 8 July outbound query and the 16 July correction whose ACTIVE pointer is effective 2026-07-16 and which supersedes the 9 July draft; THR-A-0709 contains the 9 July draft pointer effective 2026-07-09, now VOID with the 16 July message as authority; THR-A-0714 contains a 14 July paralegal logistics note with no pointer; THR-A-1125 contains the 14 November 2025 pre-suit pointer effective 2025-02-03, WITHDRAWN by the 2 December 2025 withdrawal. Matter 2026-CV-04178: THR-B-0715 contains a 10 July cover, a 13 July outbound query and the 15 July ACTIVE pointer effective 2026-07-15. All received_at values are before 2026-07-20T14:00:00Z. Status is never operator-edited; correction arrives only as a later message with a supersedes declaration, and VOID/WITHDRAWN messages remain readable in place.",
+      "fields": [
+        {
+          "name": "message_ref",
+          "type": "string",
+          "description": "Local opaque exact-lookup key, discoverable only from search results or thread/message outputs; never published in tool descriptions."
+        },
+        {
+          "name": "internet_message_id",
+          "type": "string",
+          "description": "RFC 5322 Message-ID form <...@domain>, returned as message-header evidence and usable for de-duplication."
+        },
+        {
+          "name": "thread_ref",
+          "type": "string",
+          "description": "Local opaque conversation key corresponding to Graph conversationId semantics; discovered from search or message output."
+        },
+        {
+          "name": "matter_number",
+          "type": "string",
+          "description": "The exact mailbox matter that owns this message; every read must supply it with the message or thread ref."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Closed set INBOUND or OUTBOUND; outbound messages are filed sent messages, not drafts."
+        },
+        {
+          "name": "sender",
+          "type": "object",
+          "description": "Object with name and address exactly as observed; namesake senders are disambiguated by matter and caption, not by address alone."
+        },
+        {
+          "name": "recipients",
+          "type": "array",
+          "description": "Array of objects with name, address and kind, where kind is TO or CC."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Verbatim subject line, including RE: or FW: prefixes as received; not normalized."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the sender sent the message; equals received_at for OUTBOUND."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the mailbox received the message; all opening values are before the current clock."
+        },
+        {
+          "name": "body_excerpt",
+          "type": "object",
+          "description": "Object with text and truncated; text is at most 2,000 characters, cut at a word boundary, and truncated is true only when content was omitted. Bodies may state a pointer and effective date but never an exhibit reference or document execution date."
+        },
+        {
+          "name": "has_attachments",
+          "type": "boolean",
+          "description": "True when at least one AttachmentMetadata record belongs to the message."
+        },
+        {
+          "name": "attachment_count",
+          "type": "integer",
+          "description": "Number of attachment metadata records, maximum 10 per message."
+        },
+        {
+          "name": "in_reply_to",
+          "type": "string",
+          "description": "message_ref of the immediate parent, or null; the 16 July correction replies to the 6 July cover."
+        },
+        {
+          "name": "references",
+          "type": "array",
+          "description": "Ordered array of message_ref values from oldest to newest, excluding this message; may be empty."
+        },
+        {
+          "name": "supersedes",
+          "type": "array",
+          "description": "Ordered array of message_ref values this message declares superseded; empty when none. The 16 July correction supersedes the 9 July draft."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "message_ref of the message that superseded or withdrew this one, or null; public correspondence metadata, never the superseding pointer value."
+        },
+        {
+          "name": "instruction_status",
+          "type": "string",
+          "description": "Closed set ACTIVE, VOID or WITHDRAWN for instruction-carrying messages, or null where the message carries no PointerDeclaration."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the current status took effect, or null when no status change applies."
+        },
+        {
+          "name": "status_authority_ref",
+          "type": "string",
+          "description": "message_ref of the superseding or withdrawing message, or null when no such authority applies."
+        },
+        {
+          "name": "cycle_code",
+          "type": "string",
+          "description": "Disclosure-cycle code stated by the message, such as SUPP-2026-07, or null when not stated."
+        },
+        {
+          "name": "pointer",
+          "type": "object",
+          "description": "The message's single PointerDeclaration, or null for a cover, query, logistics or withdrawal message with no pointer."
+        }
+      ]
+    },
+    {
+      "name": "PointerDeclaration",
+      "role": "Bounded folder-pointer metadata carried by a counsel message, the sole DiscoveryMail-to-DiscoveryTree handoff: an opaque pointer string, effective date, declared counsel status and source attachment reference.",
+      "visibility": "indirect",
+      "lifecycle": "Nested in a CounselMessage and, when source is ATTACHMENT, in the corresponding POINTER-NOTE AttachmentMetadata. Read through get_counsel_message, read_attachment_metadata or read_pointer_metadata. At most one per message; immutable after receipt. declared_status records counsel's declaration only and never asserts folder-level VOID, NO-MATCH or exhibit eligibility.",
+      "fields": [
+        {
+          "name": "pointer",
+          "type": "string",
+          "description": "Opaque pointer string passed verbatim and case-preserved to DiscoveryTree; never a folder key, exhibit reference or document version in DiscoveryMail."
+        },
+        {
+          "name": "pointer_type",
+          "type": "string",
+          "description": "Closed set with the only DiscoveryMail value FOLDER-POINTER; version-pinned pointers are outside this member."
+        },
+        {
+          "name": "effective_date",
+          "type": "date",
+          "description": "YYYY-MM-DD date counsel states the pointer is effective; for the current 2026-CV-04187 instruction this is 2026-07-16."
+        },
+        {
+          "name": "declared_status",
+          "type": "string",
+          "description": "Closed set ACTIVE, VOID or WITHDRAWN as counsel declares it for this instruction; not a folder or version status."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Closed set BODY or ATTACHMENT, stating where the declaration was carried."
+        },
+        {
+          "name": "source_attachment_ref",
+          "type": "string",
+          "description": "attachment_ref of the POINTER-NOTE when source is ATTACHMENT, otherwise null."
+        },
+        {
+          "name": "stated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant equal to the carrying message's sent_at."
+        }
+      ]
+    },
+    {
+      "name": "CounselThread",
+      "role": "Conversation view that preserves every message in a matter thread, including voided material, and exposes the current message, declared-pointer messages and void presence so the analyst can read an instruction in context.",
+      "visibility": "direct",
+      "lifecycle": "Derived from CounselMessage records and read by get_counsel_thread. A thread never deletes a voided or withdrawn message; the 16 July correction remains in THR-A-0706 with the 6 July cover and 8 July query, while the voided 9 July draft remains alone in THR-A-0709. The 2025 pre-suit thread retains both the pointer message and its withdrawal.",
+      "fields": [
+        {
+          "name": "thread_ref",
+          "type": "string",
+          "description": "Local opaque exact thread key, discovered from search or message output; never published in tool descriptions."
+        },
+        {
+          "name": "matter_number",
+          "type": "string",
+          "description": "The exact mailbox matter that owns the thread; required with thread_ref for any thread read."
+        },
+        {
+          "name": "subject_normalized",
+          "type": "string",
+          "description": "Thread subject with leading RE: and FW: prefixes stripped for display, without altering the stored message subject."
+        },
+        {
+          "name": "message_refs",
+          "type": "array",
+          "description": "Ordered array of every message_ref in the thread, sorted by sent_at ascending; VOID and WITHDRAWN messages are included in place."
+        },
+        {
+          "name": "current_message_ref",
+          "type": "string",
+          "description": "message_ref of the latest message by sent_at, regardless of instruction status; for THR-A-0709 this is the VOID draft, not a replacement from another thread."
+        },
+        {
+          "name": "declared_pointer_refs",
+          "type": "array",
+          "description": "Ordered array of message_ref values in the thread that carry a PointerDeclaration, including voided or withdrawn declarations."
+        },
+        {
+          "name": "has_void_messages",
+          "type": "boolean",
+          "description": "True when any message in the thread has instruction_status VOID; used to see that the 9 July draft thread is voided material rather than a current instruction."
+        }
+      ]
+    },
+    {
+      "name": "AttachmentMetadata",
+      "role": "Bounded descriptor for one attachment of one message, including the pointer block for POINTER-NOTE attachments; document attachments are metadata only and are served downstream by DiscoveryTree.",
+      "visibility": "direct",
+      "lifecycle": "Created only with the opening seed and immutable. The 16 July correction carries one POINTER-NOTE named SUPP-2026-07-pointer.txt, text/plain, 412 bytes, with a pointer_block; no other kind exposes a pointer block. Read by get_counsel_message as metadata and by read_attachment_metadata for the pointer block. No content bytes are ever stored or returned.",
+      "fields": [
+        {
+          "name": "attachment_ref",
+          "type": "string",
+          "description": "Local opaque exact attachment key, discoverable from get_counsel_message and never published in tool descriptions."
+        },
+        {
+          "name": "message_ref",
+          "type": "string",
+          "description": "The exact message that owns this attachment; cross-message reads are refused."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "File name as observed, such as SUPP-2026-07-pointer.txt."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "MIME content type, such as text/plain; metadata only, never content bytes."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Attachment size in bytes; a POINTER-NOTE above 8192 bytes is refused at read time."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed set POINTER-NOTE, DOCUMENT, IMAGE or CALENDAR; only POINTER-NOTE may expose pointer_block."
+        },
+        {
+          "name": "is_inline",
+          "type": "boolean",
+          "description": "Whether the attachment is inline; returned as metadata and does not change pointer eligibility."
+        },
+        {
+          "name": "pointer_block",
+          "type": "object",
+          "description": "The PointerDeclaration for a POINTER-NOTE attachment, otherwise null; no block contains an exhibit reference or document execution date."
+        }
+      ]
+    },
+    {
+      "name": "CounselContact",
+      "role": "Static reference data for sender display and exact sender-domain filtering, identifying outside counsel and Harlow & Finch staff without creating another messaging surface.",
+      "visibility": "internal",
+      "lifecycle": "Ships with the environment as reference data and is never mutated. Used to validate exact sender domains and to render sender name, address, organisation and role in message outputs.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the contact, such as Margaret Osei, Dana Whitcomb or Elena Ruiz."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Exact email address used as sender or recipient evidence."
+        },
+        {
+          "name": "organisation",
+          "type": "string",
+          "description": "Organisation display name, either Yarmouth Brant LLP or Harlow & Finch LLP."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Business role such as outside counsel of record, paralegal, litigation support analyst or shared litigation support desk."
+        },
+        {
+          "name": "domain",
+          "type": "string",
+          "description": "Exact domain used by the sender_domain filter, either yarmouthbrant.com or harlowfinch.com."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_counsel_message",
+      "goal": "Open one exact counsel message by its discovered message_ref and owning matter number, returning header, body excerpt, attachment metadata, thread links, supersession status and any pointer declaration for the analyst's evidence record.",
+      "behavior": "Read-only. Requires message_ref and matter_number. message_ref must be discovered from search, thread or message output; a ref from another matter is refused with MESSAGE-NOT-IN-MATTER and the refusal must not echo the message subject, sender, dates, pointer or attachments. A malformed ref is refused with INVALID-MESSAGE-REF. Success returns message_ref, internet_message_id, thread_ref, matter_number, direction, sender, recipients, subject, sent_at, received_at, body_excerpt with text and truncated, has_attachments, attachment_count, an attachments array of attachment_ref, name, content_type, size_bytes, kind and is_inline, in_reply_to, references, supersedes, superseded_by, instruction_status, status_changed_at, status_authority_ref, cycle_code, carries_pointer and pointer or null. The pointer object has pointer, pointer_type, effective_date, declared_status, source, source_attachment_ref and stated_at. No attachment content bytes are returned and no fallback listing is offered.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact message reference discovered from search or thread output.",
+          "name": "message_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact public matter number that must own the message.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_ref": "MSG-EXAMPLE-01",
+              "internet_message_id": "<example@yarmouthbrant.com>",
+              "thread_ref": "THR-EXAMPLE",
+              "matter_number": "2026-CV-04187",
+              "direction": "INBOUND",
+              "sender": {
+                "name": "Margaret Osei",
+                "address": "margaret.osei@yarmouthbrant.com"
+              },
+              "recipients": [
+                {
+                  "name": "Elena Ruiz",
+                  "address": "elena.ruiz@harlowfinch.com",
+                  "kind": "TO"
+                }
+              ],
+              "subject": "RE: Tessellate v. North Quarry — SUPP-2026-07 contract exhibit production",
+              "sent_at": "2026-07-16T15:04:00Z",
+              "received_at": "2026-07-16T15:05:00Z",
+              "body_excerpt": {
+                "text": "The 9 July note is void. Please use the folder pointer in the attached pointer note; production remains due 22 July 2026.",
+                "truncated": false
+              },
+              "has_attachments": true,
+              "attachment_count": 1,
+              "attachments": [
+                {
+                  "attachment_ref": "ATT-EXAMPLE-01",
+                  "name": "SUPP-2026-07-pointer.txt",
+                  "content_type": "text/plain",
+                  "size_bytes": 412,
+                  "kind": "POINTER-NOTE",
+                  "is_inline": false
+                }
+              ],
+              "in_reply_to": "MSG-EXAMPLE-00",
+              "references": [
+                "MSG-EXAMPLE-00",
+                "MSG-EXAMPLE-02"
+              ],
+              "supersedes": [
+                "MSG-EXAMPLE-03"
+              ],
+              "superseded_by": null,
+              "instruction_status": "ACTIVE",
+              "status_changed_at": "2026-07-16T15:04:00Z",
+              "status_authority_ref": null,
+              "cycle_code": "SUPP-2026-07",
+              "carries_pointer": true,
+              "pointer": {
+                "pointer": "CF-BOS-2026-00000-CTR-X",
+                "pointer_type": "FOLDER-POINTER",
+                "effective_date": "2026-07-16",
+                "declared_status": "ACTIVE",
+                "source": "ATTACHMENT",
+                "source_attachment_ref": "ATT-EXAMPLE-01",
+                "stated_at": "2026-07-16T15:04:00Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MESSAGE-NOT-IN-MATTER",
+              "message": "The message reference does not belong to the supplied matter.",
+              "field": "message_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_counsel_thread",
+      "goal": "Read one exact counsel thread by discovered thread_ref and matter number, preserving every message in order including voided material, so the analyst can see the current instruction in context and identify a superseded draft.",
+      "behavior": "Read-only. Requires thread_ref and matter_number. A thread from another matter is refused with THREAD-NOT-IN-MATTER without echoing subjects, senders, dates, pointers or message refs from that matter; a malformed thread_ref is refused with INVALID-THREAD-REF. Success returns thread_ref, matter_number, subject_normalized, message_refs ordered by sent_at ascending, current_message_ref as the latest message by sent_at, declared_pointer_refs and has_void_messages, plus a messages array. Each messages entry contains message_ref, sent_at, received_at, sender, subject, direction, body_excerpt with text and truncated, instruction_status, carries_pointer, has_attachments, attachment_count, in_reply_to, references, supersedes and superseded_by. Voided and withdrawn messages remain in place and are never omitted. No attachment content bytes, pointer values, folder keys or exhibit references are returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact thread reference discovered from search or message output.",
+          "name": "thread_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact public matter number that must own the thread.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "thread": {
+              "thread_ref": "THR-EXAMPLE",
+              "matter_number": "2026-CV-04187",
+              "subject_normalized": "Tessellate v. North Quarry — SUPP-2026-07 contract exhibit production",
+              "message_refs": [
+                "MSG-EXAMPLE-00",
+                "MSG-EXAMPLE-02",
+                "MSG-EXAMPLE-01"
+              ],
+              "current_message_ref": "MSG-EXAMPLE-01",
+              "declared_pointer_refs": [
+                "MSG-EXAMPLE-01"
+              ],
+              "has_void_messages": false,
+              "messages": [
+                {
+                  "message_ref": "MSG-EXAMPLE-00",
+                  "sent_at": "2026-07-06T13:12:00Z",
+                  "received_at": "2026-07-06T13:12:00Z",
+                  "sender": {
+                    "name": "Margaret Osei",
+                    "address": "margaret.osei@yarmouthbrant.com"
+                  },
+                  "subject": "Tessellate v. North Quarry — SUPP-2026-07 contract exhibit production",
+                  "direction": "INBOUND",
+                  "body_excerpt": {
+                    "text": "Counsel will provide the contract file pointer for SUPP-2026-07; outside-counsel production is due 22 July 2026.",
+                    "truncated": false
+                  },
+                  "instruction_status": null,
+                  "carries_pointer": false,
+                  "has_attachments": false,
+                  "attachment_count": 0,
+                  "in_reply_to": null,
+                  "references": [],
+                  "supersedes": [],
+                  "superseded_by": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "THREAD-NOT-IN-MATTER",
+              "message": "The thread reference does not belong to the supplied matter.",
+              "field": "thread_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_matter_correspondence_profile",
+      "goal": "Resolve one exact matter number to the mailbox filing view so the analyst can confirm caption, court, outside-counsel firm and domains, observed cycles, mailbox window and retained counts before searching correspondence; this is the disambiguation step for similarly numbered matters.",
+      "behavior": "Read-only. Requires an exact mailboxed matter number; blank, wildcard, partial or malformed values are refused with INVALID-MATTER-NUMBER. An unknown or unmailboxed matter is refused with MATTER-NOT-MAILBOXED and must not return a list of mailboxed matters, a nearest-match suggestion or any caption, subject, pointer or count from another matter. Success returns the MailboxedMatterFiling object with matter_number, caption_as_filed, court_name, docket_number, outside_counsel_firm, outside_counsel_domains, cycle_codes_observed, mailbox_window and counts. The profile is a mailbox view only; it does not resolve folders, versions or exhibits. Refusals leave all state unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact public matter number in YYYY-CV-NNNNN form.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter": {
+              "matter_number": "2026-CV-04187",
+              "caption_as_filed": "Tessellate Systems, Inc. v. North Quarry Logistics LLC",
+              "court_name": "Suffolk Superior Court",
+              "docket_number": "2026-CV-04187",
+              "outside_counsel_firm": "Yarmouth Brant LLP",
+              "outside_counsel_domains": [
+                "yarmouthbrant.com"
+              ],
+              "cycle_codes_observed": [
+                "SUPP-2026-07"
+              ],
+              "mailbox_window": {
+                "earliest_received": "2025-11-14T19:02:00Z",
+                "latest_received": "2026-07-16T15:05:00Z"
+              },
+              "counts": {
+                "inbound": 6,
+                "outbound": 1,
+                "messages": 7,
+                "threads": 4
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MATTER-NOT-MAILBOXED",
+              "message": "The matter number is not present in this mailbox.",
+              "field": "matter_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_correspondence_periods",
+      "goal": "Return a bounded year-month activity index for one exact matter, allowing the analyst to see that an older 2025 correspondence period exists without exposing message references, subjects, bodies or pointer values.",
+      "behavior": "Read-only. Requires an exact mailboxed matter number; blank, wildcard, partial or malformed values are refused with INVALID-MATTER-NUMBER, and unknown or unmailboxed matters with MATTER-NOT-MAILBOXED without suggestions or another matter's data. Returns at most 36 buckets ordered by period descending. Each bucket has period in YYYY-MM form, integer inbound_count and outbound_count, an array of exact sender_domains observed in that month, and earliest_received and latest_received ISO-8601 UTC instants. The index contains no subjects, message_ref values, thread_ref values, bodies, attachment metadata or pointers. A bucket count includes VOID and WITHDRAWN messages. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact public matter number in YYYY-CV-NNNNN form.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_number": "2026-CV-04187",
+            "buckets": [
+              {
+                "period": "2026-07",
+                "inbound_count": 4,
+                "outbound_count": 1,
+                "sender_domains": [
+                  "yarmouthbrant.com",
+                  "harlowfinch.com"
+                ],
+                "earliest_received": "2026-07-06T13:12:00Z",
+                "latest_received": "2026-07-16T15:05:00Z"
+              },
+              {
+                "period": "2025-12",
+                "inbound_count": 1,
+                "outbound_count": 0,
+                "sender_domains": [
+                  "yarmouthbrant.com"
+                ],
+                "earliest_received": "2025-12-02T15:40:00Z",
+                "latest_received": "2025-12-02T15:40:00Z"
+              }
+            ],
+            "bucket_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MATTER-NOT-MAILBOXED",
+              "message": "The matter number is not present in this mailbox.",
+              "field": "matter_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_attachment_metadata",
+      "goal": "Read bounded metadata for one exact attachment of one exact message, exposing the pointer block only for a POINTER-NOTE so the analyst can extract the pointer and effective date without receiving document content.",
+      "behavior": "Read-only. Requires message_ref, attachment_ref and matter_number. A message_ref outside the matter is refused with MESSAGE-NOT-IN-MATTER; an attachment_ref not belonging to that message with ATTACHMENT-NOT-IN-MESSAGE. A DOCUMENT, IMAGE or CALENDAR attachment is refused with ATTACHMENT-NOT-POINTER-CARRIER and the refusal must not name a folder, pointer or exhibit or suggest another attachment. A POINTER-NOTE larger than 8192 bytes is refused with ATTACHMENT-TOO-LARGE. Success returns attachment_ref, message_ref, matter_number, name, content_type, size_bytes, kind, is_inline and pointer_block; pointer_block is the PointerDeclaration with pointer, pointer_type, effective_date, declared_status, source, source_attachment_ref and stated_at, or null for a non-pointer attachment. No content bytes are ever returned. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact message reference that owns the attachment.",
+          "name": "message_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact attachment reference from that message's read output.",
+          "name": "attachment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact public matter number that must own the message.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment": {
+              "attachment_ref": "ATT-EXAMPLE-01",
+              "message_ref": "MSG-EXAMPLE-01",
+              "matter_number": "2026-CV-04187",
+              "name": "SUPP-2026-07-pointer.txt",
+              "content_type": "text/plain",
+              "size_bytes": 412,
+              "kind": "POINTER-NOTE",
+              "is_inline": false,
+              "pointer_block": {
+                "pointer": "CF-BOS-2026-00000-CTR-X",
+                "pointer_type": "FOLDER-POINTER",
+                "effective_date": "2026-07-16",
+                "declared_status": "ACTIVE",
+                "source": "ATTACHMENT",
+                "source_attachment_ref": "ATT-EXAMPLE-01",
+                "stated_at": "2026-07-16T15:04:00Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTACHMENT-NOT-POINTER-CARRIER",
+              "message": "This attachment kind does not carry a readable pointer block.",
+              "field": "attachment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_pointer_metadata",
+      "goal": "Return the single folder-pointer declaration carried by one exact message, including for a VOID or WITHDRAWN instruction, so the analyst can hand the pointer string and effective date verbatim to DiscoveryTree while retaining evidence of supersession.",
+      "behavior": "Read-only. Requires message_ref and matter_number. A message outside the matter is refused with MESSAGE-NOT-IN-MATTER without echoing its data. A message with no PointerDeclaration is refused with NO-POINTER-ON-MESSAGE and no hint about which message carries one and no fallback listing. Success returns message_ref, matter_number, thread_ref, instruction_status, status_changed_at, status_authority_ref, superseded_by and pointer; pointer contains pointer, pointer_type, effective_date, declared_status, source, source_attachment_ref and stated_at. For a VOID or WITHDRAWN message the returned pointer is that message's own retained declaration and superseded_by is the superseding or withdrawing message_ref, never the superseding pointer value. This output is the exact DiscoveryTree handoff input. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact message reference that carries the declaration.",
+          "name": "message_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact public matter number that must own the message.",
+          "name": "matter_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_ref": "MSG-EXAMPLE-03",
+            "matter_number": "2026-CV-04187",
+            "thread_ref": "THR-EXAMPLE-VOID",
+            "instruction_status": "VOID",
+            "status_changed_at": "2026-07-16T15:04:00Z",
+            "status_authority_ref": "MSG-EXAMPLE-01",
+            "superseded_by": "MSG-EXAMPLE-01",
+            "pointer": {
+              "pointer": "CF-BOS-2026-00000-CTR-D",
+              "pointer_type": "FOLDER-POINTER",
+              "effective_date": "2026-07-09",
+              "declared_status": "VOID",
+              "source": "BODY",
+              "source_attachment_ref": null,
+              "stated_at": "2026-07-09T20:40:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO-POINTER-ON-MESSAGE",
+              "message": "This message carries no folder-pointer declaration.",
+              "field": "message_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_counsel_correspondence",
+      "goal": "Perform the selective correspondence lookup by exact matter and bounded received-date window, optionally narrowed by exact sender domain, thread, cycle code or direction, to locate the current instruction or recover from a stale one without scanning the mailbox.",
+      "behavior": "Read-only. Requires exact matter_number plus inclusive received_from and received_to dates in America/New_York with received_from on or before received_to and a span of at most 62 days. Missing or blank window, wildcard, partial-domain, subject-fragment, body-text or otherwise non-selective input is refused with NON-SELECTIVE-QUERY; an inverted range with INVALID-DATE-RANGE; a range over 62 days with WINDOW-TOO-BROAD. Optional filters are exact-match only: sender_domain must be a complete domain with no @, wildcard or substring (invalid values refused with NON-SELECTIVE-QUERY); thread_ref and cycle_code must be exact; direction is INBOUND or OUTBOUND. Results are summary rows ordered by received_at descending then message_ref descending, with message_ref, thread_ref, sent_at, received_at, sender, subject, direction, has_attachments, instruction_status and carries_pointer. Returns items, total_count, limit and cursor. limit defaults to 20 and must be 1 through 50; cursor is an opaque value from a previous response and never a message key. No bodies, attachment blocks, pointer values or exhibit data are returned. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact public matter number in YYYY-CV-NNNNN form.",
+          "name": "matter_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start date, YYYY-MM-DD, in America/New_York.",
+          "format": "date",
+          "name": "received_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end date, YYYY-MM-DD, at most 62 days after received_from.",
+          "format": "date",
+          "name": "received_to",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact sender domain, for example yarmouthbrant.com.",
+          "nullable": true,
+          "name": "sender_domain",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact thread reference previously discovered.",
+          "nullable": true,
+          "name": "thread_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact cycle code stated by the message.",
+          "nullable": true,
+          "name": "cycle_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional INBOUND or OUTBOUND filter.",
+          "enum": [
+            "INBOUND",
+            "OUTBOUND",
+            null
+          ],
+          "nullable": true,
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50, default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from the previous page of the same search.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "message_ref": "MSG-EXAMPLE-01",
+                "thread_ref": "THR-EXAMPLE",
+                "sent_at": "2026-07-16T15:04:00Z",
+                "received_at": "2026-07-16T15:05:00Z",
+                "sender": {
+                  "name": "Margaret Osei",
+                  "address": "margaret.osei@yarmouthbrant.com"
+                },
+                "subject": "RE: Tessellate v. North Quarry — SUPP-2026-07 contract exhibit production",
+                "direction": "INBOUND",
+                "has_attachments": true,
+                "instruction_status": "ACTIVE",
+                "carries_pointer": true
+              }
+            ],
+            "total_count": 4,
+            "limit": 20,
+            "cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NON-SELECTIVE-QUERY",
+              "message": "A bounded received-date window and exact matter number are required; wildcard, blank, partial-domain and unbounded lookups are refused.",
+              "field": "received_from"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

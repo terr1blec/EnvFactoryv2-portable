@@ -1,0 +1,870 @@
+{
+  "name": "BriefTags",
+  "description": "Evidence-indexer workspace at Penrose Arbitration Services for grievance ARB-2026-014: owns the closed SAFETY/DISCIPLINE/POLICY/RECORDING topic catalog and the tagged exhibit index E-01 through E-12, answers topic, date-window and witness-attribution searches with the facts each exhibit supports, and keeps amendments, withdrawals and reinstatements as dated revisions with earlier revisions readable.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "CaseRef",
+      "role": "The single arbitration case every exhibit, revision and change-feed entry is scoped to; it establishes that this index serves only grievance ARB-2026-014, not a multi-case exhibit store.",
+      "visibility": "direct",
+      "lifecycle": "Fixed at indexing time and echoed as case_key on every response from list_topic_codes, search_exhibits, get_exhibit, amend_exhibit, change_exhibit_status and list_index_changes. It has no creating or changing tool because this member serves exactly one case.",
+      "fields": [
+        {
+          "name": "case_key",
+          "type": "string",
+          "description": "Constant \"ARB-2026-014\"; scopes every exhibit record and is present in every tool response so a downstream member can confirm it is reading the same case before citing an exhibit key or filing reference."
+        }
+      ]
+    },
+    {
+      "name": "TopicCode",
+      "role": "The closed evidence-topic catalog that BriefTags owns and other members validate against; it is the facet vocabulary for searching and tagging exhibits, and no fifth code may be introduced.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment as exactly four rows (SAFETY, DISCIPLINE, POLICY, RECORDING) and read through list_topic_codes. Its active_exhibit_count is derived at read time from the current ACTIVE exhibit revisions and moves whenever amend_exhibit or change_exhibit_status is accepted. No tool adds, renames or retires a code; an unknown code supplied to any tool is refused.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "One of the closed set SAFETY, DISCIPLINE, POLICY, RECORDING; the value stored on exhibits and accepted by the topic_codes facet and by amend_exhibit add/remove sets."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Short English label shown in the catalog: \"Yard safety\", \"Discipline\", \"Governing policy\", \"Recordings and logs\"."
+        },
+        {
+          "name": "definition",
+          "type": "string",
+          "description": "What a search on the code returns, e.g. SAFETY = clearances, movement authority, supervisor contact and work-stop events bearing on yard movement safety; it guides the indexer's classification and is returned verbatim by list_topic_codes."
+        },
+        {
+          "name": "active_exhibit_count",
+          "type": "integer",
+          "description": "Derived count of exhibits whose current revision is ACTIVE and carries this code (opening values: SAFETY 6, DISCIPLINE 3, POLICY 4, RECORDING 4); recomputed on every catalog read, never stored separately."
+        }
+      ]
+    },
+    {
+      "name": "WitnessKeyRef",
+      "role": "Read-only roster of the shared witness keys W-01 through W-05, which appear on indexed facts as an attribution of whose account the fact bears on and are validated on every search or amendment.",
+      "visibility": "indirect",
+      "lifecycle": "Ships with the environment and is never created, edited, retired or made effective here (witness effectiveness belongs to BriefWitnesses). Reachable indirectly through related_witness_keys in exhibit reads and through refusal messages that list the valid keys; it is consumed by search_exhibits and amend_exhibit validation.",
+      "fields": [
+        {
+          "name": "witness_key",
+          "type": "string",
+          "description": "One of W-01 through W-05; the only values accepted in related_witness_keys and in the search_exhibits witness_keys facet."
+        },
+        {
+          "name": "person_label",
+          "type": "string",
+          "description": "Person and role as given on the shared roster: W-01 Tessa Marlowe, track-equipment operator, Hollis Yard; W-02 Hollis Yard dispatcher; W-03 Renata Silvestri, yard supervisor; W-04 Bev Osei, contract cleaner; W-05 key reserved on the shared roster with no role assigned by this member. Used to name keys in validation and refusal messages."
+        }
+      ]
+    },
+    {
+      "name": "Exhibit",
+      "role": "The tagged exhibit index entry for one of the closed keys E-01 through E-12, which is what BriefDigest cites and BriefReview re-derives when a brief sentence claims an exhibit corroborates a fact.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening instant with all twelve keys present as ACTIVE revision 1 and no gaps: E-01 yard movement incident report (SAFETY, DISCIPLINE), E-02 notice of discipline (DISCIPLINE), E-03 Local 218 grievance filing (DISCIPLINE), E-04 yard operating rule on movement clearance (POLICY, document dated 2026-05-15), E-05 Hollis Yard radio log (SAFETY, supervisor contact 14:20), E-06 work-stop authorization (SAFETY, POLICY, 14:35), E-07 dispatcher shift roster (RECORDING), E-08 track-equipment certification record (POLICY), E-09 yard bulletin on radio check-in (POLICY, SAFETY), E-10 timekeeping extract (RECORDING), E-11 audio capture of yard radio channel 2 (RECORDING, SAFETY) and E-12 yard-log extract dated 2026-05-28 (SAFETY, RECORDING, shift handover 14:05, attributed to W-01, filing reference from the 2026-07-17 docket). Filed dates follow the docket split 2026-07-06 (E-01, E-02, E-03, E-04, E-08), 2026-07-07 (E-09), 2026-07-13 (E-05, E-06), 2026-07-14 (E-07, E-10, E-11) and 2026-07-17 (E-12); together the anchored facts make 14:05, 14:12, 14:20 and 14:35 on 2026-05-28 readable from the index, and no exhibit carries any fact asserting or denying the withdrawn backup-alarm claim. Entries are read through search_exhibits and get_exhibit. A write never edits in place: amend_exhibit and change_exhibit_status append a new revision-numbered snapshot and close the previous one, so this aggregate always mirrors the highest revision. A WITHDRAWN current revision removes the exhibit from default search and facet counts while staying readable through get_exhibit and list_index_changes. There is no create or delete operation.",
+      "fields": [
+        {
+          "name": "exhibit_key",
+          "type": "string",
+          "description": "Closed key E-01 through E-12, zero-padded; the citation handle BriefDigest writes next to a CORROBORATED fact and the lookup key for get_exhibit and both write tools."
+        },
+        {
+          "name": "case_key",
+          "type": "string",
+          "description": "Always \"ARB-2026-014\"; identifies the case the exhibit belongs to."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short English description taken from the filer's filing description at indexing (e.g. \"Yard-log extract, Hollis Yard, 2026-05-28 14:05\"); descriptive only and not amendable through any tool."
+        },
+        {
+          "name": "exhibit_date",
+          "type": "string",
+          "description": "ISO civil date (YYYY-MM-DD, America/New_York) of the underlying document, not of its filing; the default date field for search windows and the date a corroboration claim must match. May sit outside the 2026-05-28..2026-06-30 core window (E-04 is 2026-05-15, E-08 is 2026-02-11), which is why the window filter matters."
+        },
+        {
+          "name": "filed_date",
+          "type": "string",
+          "description": "ISO civil date the exhibit was filed with the tribunal as recorded on the hearing docket; never later than the America/New_York civil date of current_time and never earlier than exhibit_date."
+        },
+        {
+          "name": "filing_reference",
+          "type": "string",
+          "description": "Opaque hearing-event reference the docket supplied when the exhibit was filed (e.g. \"EV-2026-07-17-003\"); stored verbatim with no local format imposed, replaced only by an amend_exhibit reference correction or a change_exhibit_status re-filing reference, and carried into a brief's CORROBORATED citation."
+        },
+        {
+          "name": "filed_by",
+          "type": "string",
+          "description": "Informational copy of the docket's filer string, e.g. \"Local 218\" or \"Tidewater Transit Authority\"."
+        },
+        {
+          "name": "topic_codes",
+          "type": "array",
+          "description": "Non-empty subset of SAFETY, DISCIPLINE, POLICY, RECORDING (up to four) classifying what the exhibit is about; changed only by amend_exhibit add/remove sets, never allowed to become empty."
+        },
+        {
+          "name": "supported_facts",
+          "type": "array",
+          "description": "Ordered list of 1..n SupportedFact objects, the units a brief sentence cites; replaced as a whole by amend_exhibit or retained unchanged."
+        },
+        {
+          "name": "supported_facts[].fact_id",
+          "type": "string",
+          "description": "Stable identifier of the fact within the exhibit: a reworded fact keeps its id, a new fact must use an id never used in any earlier revision, and a dropped id is retired permanently so a citation cannot silently rebind to different evidence."
+        },
+        {
+          "name": "supported_facts[].statement",
+          "type": "string",
+          "description": "What the exhibit itself records, exhibit-centric and safe to quote, e.g. \"Yard log records the shift-handover entry at 14:05.\" It never restates testimony and never carries a fact-status label."
+        },
+        {
+          "name": "supported_facts[].anchor_local_date",
+          "type": "string",
+          "description": "ISO civil date the fact is anchored to in America/New_York, or null when the fact is genuinely undated (E-04's clearance rule); a downstream corroboration check needs it to match exhibit_date and the brief's claimed date."
+        },
+        {
+          "name": "supported_facts[].anchor_local_time",
+          "type": "string",
+          "description": "HH:MM 24-hour America/New_York local time of the anchored event (e.g. \"14:05\"), or null; may not be set unless anchor_local_date is set."
+        },
+        {
+          "name": "supported_facts[].related_witness_keys",
+          "type": "array",
+          "description": "Index-side attribution of which witness account the fact bears on, drawn from W-01..W-05, or null when unattributed; it is not a corroboration verdict and is never retrofitted when BriefWitnesses changes an entry's effectiveness."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN, the index-side effectiveness decision downstream reads; all twelve are ACTIVE at opening, a withdrawal excludes the exhibit from default search and facet counts, and reinstatement creates a new ACTIVE revision rather than rewriting the withdrawn one."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1 at indexing and incremented by exactly one per accepted amendment or status change; the identity a check run or brief revision can be bound to."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the current revision was accepted, server-assigned from current_time for new revisions (opening revisions carry their historical acceptance instants, e.g. 2026-07-17T18:00:00Z for E-12); never caller-supplied, never future-dated."
+        }
+      ]
+    },
+    {
+      "name": "ExhibitRevision",
+      "role": "The append-only history record of one accepted snapshot of an exhibit, which keeps retired index content readable while making it unmistakably distinct from current truth.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by amend_exhibit (INDEXED is the opening state) and change_exhibit_status; at most one revision per exhibit has effective_to null. Reachable through get_exhibit (revision_number and include_history) and surfaced as IndexChange rows in list_index_changes. No revision is ever edited, deleted or reopened.",
+      "fields": [
+        {
+          "name": "exhibit_key",
+          "type": "string",
+          "description": "The E-01..E-12 key of the exhibit this revision snapshots."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Sequential revision identity within the exhibit, strictly increasing by one; requested explicitly through get_exhibit revision_number and reported on every change-feed row."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "INDEXED, TAGS_AMENDED, FACTS_AMENDED, DATES_CORRECTED, REFERENCE_CORRECTED, WITHDRAWN or REINSTATED; for a multi-field amendment a fixed precedence applies: DATES_CORRECTED, then REFERENCE_CORRECTED, then TAGS_AMENDED, then FACTS_AMENDED."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required non-blank free text for every change after indexing (null on the INDEXED revision), e.g. \"Corrected tag after re-reading the 14:05 log extract\"; retained for audit and returned by get_exhibit and list_index_changes."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this revision was accepted; equals current_time for revisions created by this environment."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "UTC instant from which this revision counts as the exhibit's content; identical to recorded_at."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "UTC instant the revision was superseded, or null while it is current; a non-null value is what marks a revision as history rather than current truth."
+        },
+        {
+          "name": "superseded_by_revision_number",
+          "type": "integer",
+          "description": "Revision number that replaced this one, or null while current; returned with historical reads so a cold reader cannot mistake retired index content for today's index."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The evidence indexer on duty who accepted the revision (\"evidence indexer, Penrose Arbitration Services\"); read back on revision detail."
+        },
+        {
+          "name": "snapshot",
+          "type": "object",
+          "description": "Full field-by-field copy of the exhibit at acceptance: title, exhibit_date, filed_date, filing_reference, filed_by, topic_codes, supported_facts and status, so a historical revision can be read without reference to the current one."
+        }
+      ]
+    },
+    {
+      "name": "IndexChange",
+      "role": "The dated change feed derived from revisions, which lets a reviewer or case manager see whether the exhibit index moved after a brief revision was accepted.",
+      "visibility": "indirect",
+      "lifecycle": "Produced implicitly whenever amend_exhibit or change_exhibit_status is accepted and read through list_index_changes by since/until window; it is never edited and its rows are ordered by recorded_at then exhibit_key then revision_number. A refused write produces no row.",
+      "fields": [
+        {
+          "name": "case_key",
+          "type": "string",
+          "description": "\"ARB-2026-014\", scoping the feed entry."
+        },
+        {
+          "name": "exhibit_key",
+          "type": "string",
+          "description": "The exhibit whose revision was accepted; also an optional filter on list_index_changes."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "The revision that was created, letting a reviewer compare it with the revision a brief or check run was bound to."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "One of INDEXED, TAGS_AMENDED, FACTS_AMENDED, DATES_CORRECTED, REFERENCE_CORRECTED, WITHDRAWN, REINSTATED."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "The exhibit's status after this revision (ACTIVE or WITHDRAWN), so a withdrawal is visible without opening the exhibit."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant of acceptance; the ordering key and the value compared against a brief revision's acceptance instant."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "The change reason recorded on the revision, or null for the original INDEXED row."
+        },
+        {
+          "name": "filing_reference",
+          "type": "string",
+          "description": "The docket event reference carried on that revision (the filing event, the withdrawal lodging or the re-filing), or the exhibit's filing reference when the change carried none."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_exhibit",
+      "goal": "Correct an indexed exhibit's tags, cited facts, document/filing dates or docket reference as a new revision, so a brief can be re-authored against repaired evidence while the superseded revision stays readable.",
+      "behavior": "Precondition: the exhibit's current revision must be ACTIVE (a WITHDRAWN exhibit must be reinstated first, else EXHIBIT_WITHDRAWN). The candidate is built from the current revision: added codes are applied, then removals, so a code in both sets is dropped; supported_facts, when supplied, replaces the whole list; exhibit_date/filed_date/filing_reference replace their fields when supplied and are otherwise retained. Accepted only if the resulting snapshot differs from the current one, else NO_CHANGE. On acceptance it appends exactly one revision with revision_number = current + 1, recorded_at/effective_from = current_time, closes the prior revision with effective_to and a superseding pointer, stores reason and the new (or retained) filing_reference, derives change_type by precedence DATES_CORRECTED, REFERENCE_CORRECTED, TAGS_AMENDED, FACTS_AMENDED, and returns the new snapshot. Refusals are atomic and store nothing: unknown topic code, a net result with zero topic codes (EMPTY_TOPIC_SET), blank reason, empty supported_facts list, duplicate or blank fact_id, a fact_id that is absent from the current revision but was used in an earlier revision of this exhibit (retired ids may not be revived), a fact_time without a fact date, a witness key outside W-01..W-05, an exhibit_date later than the resulting filed_date, a filed_date earlier than the resulting exhibit_date, or a filed_date later than the America/New_York civil date of current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed key E-01 through E-12 being corrected.",
+          "name": "exhibit_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank explanation stored on the new revision.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Codes from SAFETY, DISCIPLINE, POLICY, RECORDING to add; applied before removals. An unknown code is refused.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "add_topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Codes to drop; removing one the exhibit does not carry has no effect. A net result of zero codes is refused.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "remove_topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Whole-list replacement of cited facts. Each item takes fact_id (non-blank, unique in the list), statement (non-blank), anchor_local_date (YYYY-MM-DD or null), anchor_local_time (HH:MM or null, only with a date) and related_witness_keys (W-01..W-05 array or null). Omit to leave facts untouched.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "supported_facts",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO YYYY-MM-DD document date; not later than filed_date.",
+          "format": "date",
+          "nullable": true,
+          "name": "exhibit_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO YYYY-MM-DD filing date; not before exhibit_date and not later than today's America/New_York civil date at current_time.",
+          "format": "date",
+          "nullable": true,
+          "name": "filed_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque docket event reference, stored verbatim.",
+          "nullable": true,
+          "name": "filing_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "exhibit": {
+              "exhibit_key": "E-05",
+              "title": "Hollis Yard radio log",
+              "exhibit_date": "2026-05-28",
+              "filed_date": "2026-07-13",
+              "filing_reference": "EV-2026-07-13-002",
+              "filed_by": "Tidewater Transit Authority",
+              "topic_codes": [
+                "SAFETY",
+                "RECORDING"
+              ],
+              "supported_facts": [
+                {
+                  "fact_id": "F-01",
+                  "statement": "Radio log records supervisor contact at 14:20 on 2026-05-28.",
+                  "anchor_local_date": "2026-05-28",
+                  "anchor_local_time": "14:20",
+                  "related_witness_keys": [
+                    "W-03"
+                  ]
+                }
+              ],
+              "status": "ACTIVE",
+              "revision_number": 2,
+              "recorded_at": "2026-07-20T14:00:00Z",
+              "change_type": "TAGS_AMENDED",
+              "reason": "Radio log is a time-stamped capture, tagged RECORDING as well as SAFETY.",
+              "effective_from": "2026-07-20T14:00:00Z",
+              "effective_to": null,
+              "superseded_by_revision_number": null,
+              "is_current": true
+            },
+            "previous_revision_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RETIRED_FACT_ID",
+              "message": "fact_id 'F-02' was dropped in revision 2 and may not be revived; use a new fact_id for new evidence.",
+              "field": "supported_facts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_exhibit_status",
+      "goal": "Withdraw an exhibit from active retrieval, or reinstate a previously withdrawn one, on the strength of the docket event that lodged the change, so downstream members read an explicit index-side effectiveness decision rather than inferring it from a filing.",
+      "behavior": "Precondition: exhibit_key is one of E-01..E-12 and the requested status differs from the current one. WITHDRAWN appends a new revision whose status is WITHDRAWN and change_type WITHDRAWN, closing the previous revision and removing the exhibit from default search and from topic facet counts while every revision stays readable. ACTIVE appends a new revision with change_type REINSTATED that never rewrites the withdrawn revision; the reinstated revision keeps the withdrawn revision's title, dates, tags and facts unless they were amended before withdrawal. Both transitions store the supplied reason and filing_reference, set recorded_at/effective_from to current_time and increment revision_number by one, then return the new snapshot. Refusals are atomic and store nothing: unknown exhibit_key, a no-op transition (withdrawing a withdrawn exhibit or reinstating an active one, code STATUS_UNCHANGED), blank reason or blank filing_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed key E-01 through E-12 whose effectiveness is changing.",
+          "name": "exhibit_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WITHDRAWN to remove the exhibit from active retrieval, ACTIVE to reinstate it; must differ from the current status.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank opaque docket event reference that lodges the withdrawal or the re-filing, obtained from the hearing clerk's stream and stored verbatim.",
+          "name": "filing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank explanation stored on the new revision.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "exhibit": {
+              "exhibit_key": "E-09",
+              "title": "Yard bulletin 2026-04 on radio check-in",
+              "exhibit_date": "2026-04-02",
+              "filed_date": "2026-07-07",
+              "filing_reference": "EV-2026-07-17-001",
+              "filed_by": "Tidewater Transit Authority",
+              "topic_codes": [
+                "POLICY",
+                "SAFETY"
+              ],
+              "supported_facts": [
+                {
+                  "fact_id": "F-01",
+                  "statement": "Yard bulletin requires radio check-in on entering the yard.",
+                  "anchor_local_date": null,
+                  "anchor_local_time": null,
+                  "related_witness_keys": null
+                }
+              ],
+              "status": "WITHDRAWN",
+              "revision_number": 2,
+              "recorded_at": "2026-07-20T14:00:00Z",
+              "change_type": "WITHDRAWN",
+              "reason": "Parties withdrew E-09 by joint notice on the 2026-07-17 docket.",
+              "effective_from": "2026-07-20T14:00:00Z",
+              "effective_to": null,
+              "superseded_by_revision_number": null,
+              "is_current": true
+            },
+            "previous_revision_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATUS_UNCHANGED",
+              "message": "Exhibit E-09 is already WITHDRAWN; use status ACTIVE to reinstate it.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_exhibit",
+      "goal": "Open one exhibit by key to take the exact metadata and anchored facts a brief sentence will cite, and to read earlier revisions so retired or withdrawn index content is never confused with current truth.",
+      "behavior": "Read only. exhibit_key is one of the closed keys E-01..E-12. Without revision_number it returns the current revision (highest revision_number, effective_to null) with the full snapshot: title, exhibit_date, filed_date, filing_reference, filed_by, topic_codes, supported_facts, status, revision_number, recorded_at, change_type, reason, effective_from, effective_to, superseded_by_revision_number and is_current. With revision_number it returns that exact snapshot; when it is not current, is_current is false and effective_to plus superseded_by_revision_number name the revision that replaced it. include_history=true (default) also returns a compact history array of every revision of the exhibit in revision order. Refuses an unknown exhibit_key and a revision_number that does not exist on that exhibit; a withdrawn exhibit is returned normally with status WITHDRAWN.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed key E-01 through E-12, from search_exhibits or a brief citation.",
+          "name": "exhibit_key",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific revision to read (1 or higher) from a history array or a list_index_changes row. Omit for the current revision.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) the response also carries a compact history array of every revision in revision order.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "exhibit": {
+              "exhibit_key": "E-12",
+              "title": "Yard-log extract, Hollis Yard, 2026-05-28 14:05",
+              "exhibit_date": "2026-05-28",
+              "filed_date": "2026-07-17",
+              "filing_reference": "EV-2026-07-17-003",
+              "filed_by": "Local 218",
+              "topic_codes": [
+                "SAFETY",
+                "RECORDING"
+              ],
+              "supported_facts": [
+                {
+                  "fact_id": "F-01",
+                  "statement": "Yard log records the shift-handover entry at 14:05.",
+                  "anchor_local_date": "2026-05-28",
+                  "anchor_local_time": "14:05",
+                  "related_witness_keys": [
+                    "W-01"
+                  ]
+                }
+              ],
+              "status": "ACTIVE",
+              "revision_number": 1,
+              "recorded_at": "2026-07-17T18:00:00Z",
+              "change_type": "INDEXED",
+              "reason": null,
+              "effective_from": "2026-07-17T18:00:00Z",
+              "effective_to": null,
+              "superseded_by_revision_number": null,
+              "is_current": true
+            },
+            "history": [
+              {
+                "revision_number": 1,
+                "change_type": "INDEXED",
+                "recorded_at": "2026-07-17T18:00:00Z",
+                "effective_from": "2026-07-17T18:00:00Z",
+                "effective_to": null,
+                "status": "ACTIVE",
+                "reason": null,
+                "filing_reference": "EV-2026-07-17-003"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REVISION_NOT_FOUND",
+              "message": "Exhibit E-06 has no revision 3; current revision is 1.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_index_changes",
+      "goal": "Read the dated change feed so a reviewer or case manager can tell whether the exhibit index moved after a brief revision or check run was accepted, and so the indexer can audit its own corrections.",
+      "behavior": "Read only. Returns IndexChange rows whose recorded_at is at or after since and, when until is supplied, at or before until (both bounds inclusive), optionally restricted to one exhibit_key. Rows are ordered recorded_at ascending, then exhibit_key ascending, then revision_number ascending; total counts the whole matching set, not the page. Each row carries case_key, exhibit_key, revision_number, change_type, status, recorded_at, reason and filing_reference. An exhibit's original INDEXED revision appears in the feed. Refuses an unparsable since or until (an ISO 8601 instant with Z or offset is required), since later than until, an exhibit_key outside E-01..E-12, page_size below 1 or above 100, and an unrecognised cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Required inclusive lower bound as an ISO 8601 instant with Z or offset, e.g. 2026-07-16T00:00:00Z.",
+          "format": "date-time",
+          "name": "since",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound as an ISO 8601 instant.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "until",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional restriction to one closed key E-01 through E-12.",
+          "nullable": true,
+          "name": "exhibit_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous response with the same filters.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1 to 100 rows per page, default 20; it never changes total.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "total": 2,
+            "page_size": 20,
+            "next_cursor": null,
+            "changes": [
+              {
+                "exhibit_key": "E-12",
+                "revision_number": 1,
+                "change_type": "INDEXED",
+                "status": "ACTIVE",
+                "recorded_at": "2026-07-17T18:00:00Z",
+                "reason": null,
+                "filing_reference": "EV-2026-07-17-003"
+              },
+              {
+                "exhibit_key": "E-05",
+                "revision_number": 2,
+                "change_type": "TAGS_AMENDED",
+                "status": "ACTIVE",
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "reason": "Radio log is a time-stamped capture, tagged RECORDING as well as SAFETY.",
+                "filing_reference": "EV-2026-07-13-002"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TIME_WINDOW",
+              "message": "since (2026-07-20T14:00:00Z) is later than until (2026-07-16T00:00:00Z).",
+              "field": "since"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_topic_codes",
+      "goal": "Read the closed four-code evidence-topic catalog before searching or tagging, so a caller never mistakes a typo for a valid facet and can see how many ACTIVE exhibits carry each code.",
+      "behavior": "No inputs and no preconditions; read only, writes nothing. Returns case_key \"ARB-2026-014\", total 4, and the four catalog rows in the fixed order SAFETY, DISCIPLINE, POLICY, RECORDING with code, label, definition and an active_exhibit_count recomputed at call time from current ACTIVE exhibit revisions (opening values 6, 3, 4, 4). The catalog is closed: no tool adds, renames or retires a code, and every other tool refuses a code outside this set. This operation never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "total": 4,
+            "topic_codes": [
+              {
+                "code": "SAFETY",
+                "label": "Yard safety",
+                "definition": "Clearances, movement authority, supervisor contact and work-stop events bearing on yard movement safety",
+                "active_exhibit_count": 6
+              },
+              {
+                "code": "RECORDING",
+                "label": "Recordings and logs",
+                "definition": "Time-stamped logs, radio/audio captures, screen recordings, rosters and timekeeping extracts",
+                "active_exhibit_count": 4
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_exhibits",
+      "goal": "Find which exhibits, dated when and tagged how, support a fact a brief sentence wants to call CORROBORATED, by faceted topic-code, date-window and witness-attribution search over the E-01..E-12 index.",
+      "behavior": "Read only. Filters combine with AND across parameters and are any-of within a list. topic_codes matches exhibits carrying at least one listed code (an empty array counts as no filter). date_from/date_to are inclusive ISO civil-date bounds applied to exhibit_date by default or to filed_date when date_field=FILED_DATE; an omitted bound leaves that side open. witness_keys matches exhibits having at least one supported_fact whose related_witness_keys contains any listed key. include_withdrawn=false (default) restricts to exhibits whose current status is ACTIVE; true also returns WITHDRAWN ones labelled with their status. Results are ordered exhibit_date ascending then exhibit_key ascending. total and facet_counts are computed over the whole filtered set, never the current page, so paging cannot make the index look smaller. Refusals are errors, never empty results: a topic code outside the closed catalog (message echoes the bad code and lists SAFETY, DISCIPLINE, POLICY, RECORDING), a witness key outside W-01..W-05 (message lists the valid keys), date_from later than date_to, page_size below 1 or above 100, or an unrecognised cursor. No matches is a success with total 0, an empty items array, all facet counts 0 and next_cursor null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Zero or more codes from the closed catalog (obtain them from list_topic_codes), any-of semantics. Omit for no topic filter.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "EXHIBIT_DATE (default, the document's own date) or FILED_DATE (the date it was filed with the tribunal).",
+          "enum": [
+            "EXHIBIT_DATE",
+            "FILED_DATE"
+          ],
+          "name": "date_field",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound as ISO YYYY-MM-DD, America/New_York civil date.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound as ISO YYYY-MM-DD, America/New_York civil date.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Zero or more keys W-01..W-05, matched against supported_facts[].related_witness_keys.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "witness_keys",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "false keeps only ACTIVE current revisions; true also returns WITHDRAWN ones labelled with their status.",
+          "name": "include_withdrawn",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous response with the same filters.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1 to 100 items per page, default 20; it never changes total or facets.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "total": 6,
+            "page_size": 20,
+            "next_cursor": null,
+            "facet_counts": {
+              "SAFETY": 6,
+              "DISCIPLINE": 0,
+              "POLICY": 1,
+              "RECORDING": 2
+            },
+            "items": [
+              {
+                "exhibit_key": "E-12",
+                "title": "Yard-log extract, Hollis Yard, 2026-05-28 14:05",
+                "exhibit_date": "2026-05-28",
+                "filed_date": "2026-07-17",
+                "filing_reference": "EV-2026-07-17-003",
+                "filed_by": "Local 218",
+                "status": "ACTIVE",
+                "revision_number": 1,
+                "recorded_at": "2026-07-17T18:00:00Z",
+                "topic_codes": [
+                  "SAFETY",
+                  "RECORDING"
+                ],
+                "supported_facts": [
+                  {
+                    "fact_id": "F-01",
+                    "statement": "Yard log records the shift-handover entry at 14:05.",
+                    "anchor_local_date": "2026-05-28",
+                    "anchor_local_time": "14:05",
+                    "related_witness_keys": [
+                      "W-01"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_TOPIC_CODE",
+              "message": "Unknown topic code 'SAFTEY'. Valid codes: SAFETY, DISCIPLINE, POLICY, RECORDING.",
+              "field": "topic_codes"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

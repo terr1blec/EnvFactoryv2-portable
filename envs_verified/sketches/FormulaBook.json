@@ -1,0 +1,1177 @@
+{
+  "name": "FormulaBook",
+  "description": "Harborline Mutual's live reserve workbook service for the model steward: Q2R26 holds 1,248 rows across Inputs, Rates, Reserve and Summary with a real formula parser, dependency-driven recalculation, approved edit sets that mint immutable digest-bound revisions and edit receipts, bounded truncated range pages, revision diffs and fresh verification receipts.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook",
+      "role": "Single live workbook head for Q2R26: names the current revision and digest that every read must be bound to, and holds the calculation settings that decide how cycles and dirty-pass recalculation behave.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with head R1042 and the supplied digest sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7; advanced only by apply_edit_set (R1043 after ES-2026-0720-A, R1044 after ES-2026-0720-B); read by get_workbook_status and used to refuse every stale revision/digest pair on any other tool.",
+      "fields": [
+        {
+          "name": "workbook_id",
+          "type": "string",
+          "description": "Constant Q2R26; echoed in every page, diff and receipt envelope."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Q2-2026 Reserve Roll."
+        },
+        {
+          "name": "current_revision",
+          "type": "string",
+          "description": "Head revision id: R1042 at opening, R1043 after ES-2026-0720-A, R1044 after ES-2026-0720-B."
+        },
+        {
+          "name": "current_digest",
+          "type": "string",
+          "description": "sha256:<64 lowercase hex> of the head revision; at opening the supplied constant sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7, afterwards the derived digest of the newest revision."
+        },
+        {
+          "name": "calculation_mode",
+          "type": "string",
+          "description": "AUTOMATIC: an accepted edit set invalidates the dependency closure and recalculates it before the new revision is minted."
+        },
+        {
+          "name": "iterative_calculation",
+          "type": "boolean",
+          "description": "false, so a reference cycle is recorded as CYCLE with a surrogate value of 0 rather than converging."
+        },
+        {
+          "name": "data_row_count",
+          "type": "integer",
+          "description": "1248 = Inputs 96 + Rates 128 + Reserve 1000 + Summary 24, header row 1 excluded on every sheet."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "Materialized sheet inventory used to resolve A1 ranges and to prove that LegacyRates is absent, which is what makes Summary!F17 a #REF!.",
+      "visibility": "direct",
+      "lifecycle": "Fixed for every revision; listed by get_workbook_status; consulted by list_range_cells, get_dependency_trace and verify_range_fresh whenever a range is resolved. A reference to a sheet absent from this inventory is an error, never an empty page.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Inputs | Rates | Reserve | Summary. LegacyRates is deliberately not materialized."
+        },
+        {
+          "name": "data_row_count",
+          "type": "integer",
+          "description": "96 for Inputs, 128 for Rates, 1000 for Reserve, 24 for Summary."
+        },
+        {
+          "name": "used_range",
+          "type": "string",
+          "description": "A1:C97 Inputs, A1:C129 Rates, A1:H1001 Reserve, A1:F25 Summary (header row 1 included)."
+        }
+      ]
+    },
+    {
+      "name": "Cell",
+      "role": "Per-revision cell state: verbatim formula text, the stored (cached) value and the error classification peers triage, plus the value digest that revision diffs and dependency traces rely on.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for R1042, rewritten for the declared changed cells by apply_edit_set and for dirty cells by the recalculation pass, never mutated across revisions (each revision keeps its own snapshot). Opening canonical state: Inputs!C44 0.0310 (0.0325 after ES-2026-0720-A), Inputs!C45 0.0290, Rates!B12 0.0725, Rates!C12 0.0180, Rates!B94 0.0625, Rates!C94 0.0150, Rates!C101:C108 12500/11300/9800/14200/8900/10600/7400/6900 USD; Reserve!F{row}=100000+250*(row-2) for rows 2..1001 (F812=302500); Reserve!D{row}=ROUND(Inputs!$C$44*Rates!$B$12*Reserve!F{row},0) except D812=ROUND(Reserve!E812*Rates!$B$94,0); Reserve!E{row}=ROUND(Reserve!D{row}*Rates!$C$12,0) except E812=ROUND(Reserve!D812*Rates!$C$94,0); Summary!F15=SUM(Reserve!D2:D1001), F16=SUM(Reserve!E2:E1001), F17=SUM(LegacyRates!B2:B9)+Reserve!D44 (#REF!), F18=Summary!F15-Summary!F16 (stored 496320, STALE_CACHE at R1043), F19=ROUND(Rates!$C$12/Rates!$B$12,6) (0.248276, independent of Inputs!C44), F20 475000. Unspecified rows hold deterministic filler text or numbers that no canonical formula references. Read through list_range_cells, get_dependency_trace, list_revision_diff and verify_range_fresh.",
+      "fields": [
+        {
+          "name": "sheet",
+          "type": "string",
+          "description": "Owning materialized sheet name."
+        },
+        {
+          "name": "cell",
+          "type": "string",
+          "description": "A1 coordinate within the sheet, e.g. C44, D812 or F15."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "CONSTANT or FORMULA."
+        },
+        {
+          "name": "formula",
+          "type": "string",
+          "description": "Verbatim formula source for FORMULA cells (e.g. =ROUND(Inputs!$C$44*Rates!$B$12*Reserve!F812,0) once repaired); null for CONSTANT cells."
+        },
+        {
+          "name": "cached_value",
+          "type": "number",
+          "description": "Stored number when cached_type is NUMBER; cycle members store the surrogate 0 because iterative calculation is off; null otherwise."
+        },
+        {
+          "name": "cached_text",
+          "type": "string",
+          "description": "Stored text when cached_type is TEXT, or the error text (for example #REF!) when cached_type is ERROR; null otherwise."
+        },
+        {
+          "name": "cached_type",
+          "type": "string",
+          "description": "NUMBER | TEXT | ERROR, the wire enum shared with the fingerprint page."
+        },
+        {
+          "name": "error_code",
+          "type": "string",
+          "description": "#REF! | CYCLE | STALE_CACHE | OK as classified on this revision; STALE_CACHE means the cached value was never replaced by an accepted pass."
+        },
+        {
+          "name": "value_digest",
+          "type": "string",
+          "description": "sha256 over sheet, cell, formula, cached value, cached_type and error_code; changes exactly when the stored cell state changes."
+        },
+        {
+          "name": "calc_round",
+          "type": "integer",
+          "description": "Calculation pass that last wrote the cell: 1 for the R1042 fixture, 2 for cells touched by the R1043 pass, 3 for cells touched by the R1044 pass; untouched cells keep their earlier round."
+        }
+      ]
+    },
+    {
+      "name": "DependencyGraph",
+      "role": "Parsed precedent-to-dependent edges and cycle groups for one revision; the ground truth for invalidation closure, cycle flags and the bounded dependency trace used for error localization.",
+      "visibility": "internal",
+      "lifecycle": "Built when a revision is seeded or minted by parsing every FORMULA cell; consulted by apply_edit_set to compute the invalidated closure and to detect strongly connected sets, and read through get_dependency_trace. R1042 and R1043 hold one cycle group (Reserve!D812 and Reserve!E812); R1044 holds none.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Revision whose formulas were parsed into this graph."
+        },
+        {
+          "name": "precedents_by_cell",
+          "type": "array",
+          "description": "For each formula cell, the ordered list of referenced cells in formula order, with range references expanded row-major (for example Summary!F15 expands Reserve!D2:D1001)."
+        },
+        {
+          "name": "dependents_by_cell",
+          "type": "array",
+          "description": "Reverse edges used to compute the dirty closure and the transitive dependent_count of a cell."
+        },
+        {
+          "name": "cycle_groups",
+          "type": "array",
+          "description": "Strongly connected cell sets found during evaluation; members are flagged CYCLE and their cached value stays at the surrogate 0."
+        },
+        {
+          "name": "unresolved_references",
+          "type": "array",
+          "description": "References to cells or sheets that do not resolve, e.g. Summary!F17 referencing LegacyRates!B2:B9; surfaced by get_dependency_trace with resolved false and error_code #REF!."
+        }
+      ]
+    },
+    {
+      "name": "Revision",
+      "role": "Immutable snapshot of every cell plus its digest and provenance; the unit every range read, revision diff and fresh verification is bound to.",
+      "visibility": "direct",
+      "lifecycle": "R1042 is seeded at opening with the supplied digest; R1043 and R1044 are minted by apply_edit_set with digests derived from the canonical manifest (sha256 over every populated cell sorted by sheet name then row then column, each line sheet!cell followed by kind, formula, cached value, cached_type and error_code) so a digest changes exactly when stored cell state changes. Revisions are never edited, deleted or renumbered; the older ones stay readable and are marked superseded by the head.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "R1042 | R1043 | R1044."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "sha256:<64 lowercase hex>; R1042 keeps the supplied constant, R1043 and R1044 are derived and always differ from their parent because content changed."
+        },
+        {
+          "name": "base_revision",
+          "type": "string",
+          "description": "Parent revision id; null for R1042."
+        },
+        {
+          "name": "base_digest",
+          "type": "string",
+          "description": "Parent digest; null for R1042. Equals the parent revision's revision_digest, so the chain R1042 -> R1043 -> R1044 re-verifies."
+        },
+        {
+          "name": "edit_set_id",
+          "type": "string",
+          "description": "null for R1042, ES-2026-0720-A for R1043, ES-2026-0720-B for R1044."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "CHG-8841 on edited revisions, recorded as declared evidence only; FormulaBook never asserts that the approval is still valid."
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "description": "HML-STEWARD-01, the single steward identity recorded on both edited revisions."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC ISO 8601 mint time taken from the environment clock; 2026-06-30T21:00:00Z for the seeded R1042, later for R1043 and R1044."
+        },
+        {
+          "name": "calculation_status",
+          "type": "string",
+          "description": "COMPLETE | PARTIAL. R1043 is PARTIAL because the pass stopped at the cycle group; R1044 is COMPLETE."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "FB-ER-1043 / FB-ER-1044 for edited revisions; null for R1042."
+        }
+      ]
+    },
+    {
+      "name": "EditSet",
+      "role": "The two approved change declarations that apply_edit_set validates and get_workbook_status advertises, so the steward knows the exact coordinates, before/after values and prerequisite base revision to submit.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed declarations read through get_workbook_status; validated by apply_edit_set (coordinates, after values, prerequisite revision) and stamped with applied_in_revision once minted. No third edit set exists, and a further value change needs a new approval issued outside FormulaBook.",
+      "fields": [
+        {
+          "name": "edit_set_id",
+          "type": "string",
+          "description": "ES-2026-0720-A (Inputs!C44 0.0310 -> 0.0325) or ES-2026-0720-B (Summary!F17 -> =SUM(Rates!$C$101:$C$108) and Reserve!D812 -> =ROUND(Reserve!F812*Rates!$B$94,0), never Reserve!E812)."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "CHG-8841, the only approved change; any other value is refused as SET_NOT_APPROVED."
+        },
+        {
+          "name": "requires_base_revision",
+          "type": "string",
+          "description": "R1042 for ES-2026-0720-A and R1043 for ES-2026-0720-B; ES-B submitted before R1043 exists is refused as PRECONDITION_REVISION_MISSING."
+        },
+        {
+          "name": "changes",
+          "type": "array",
+          "description": "Declared list of {sheet, cell, before, after}: before is a number for a constant cell and verbatim formula text for a formula cell, after is the approved replacement value or formula."
+        },
+        {
+          "name": "applied_in_revision",
+          "type": "string",
+          "description": "null until applied, R1043 or R1044 afterwards; a second submission of an applied set is refused as ALREADY_APPLIED."
+        }
+      ]
+    },
+    {
+      "name": "EditReceipt",
+      "role": "Revision-bound receipt handed to FormulaCalc and FormulaHistory: what the steward changed, which error cells the recalculation pass left behind, and the digest of the resulting revision.",
+      "visibility": "direct",
+      "lifecycle": "Created only by apply_edit_set with the fixed ids FB-ER-1043 and FB-ER-1044; immutable and never withdrawn. Read through get_receipt and listed by list_receipts, where a receipt whose revision is no longer the head reports is_current false and superseded_by naming the later revision.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "FB-ER-1043 for the ES-2026-0720-A revision, FB-ER-1044 for the ES-2026-0720-B revision."
+        },
+        {
+          "name": "receipt_type",
+          "type": "string",
+          "description": "EDIT for both edit receipts; VERIFICATION on the other receipt kind."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Revision the receipt describes (R1043 / R1044)."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "Digest of that revision; a consumer holding a different digest for the same revision id is holding stale evidence."
+        },
+        {
+          "name": "base_revision",
+          "type": "string",
+          "description": "Revision the edit set was applied on top of (R1042 / R1043)."
+        },
+        {
+          "name": "base_digest",
+          "type": "string",
+          "description": "Digest of the base revision; equals the parent revision's revision_digest."
+        },
+        {
+          "name": "edit_set_id",
+          "type": "string",
+          "description": "ES-2026-0720-A or ES-2026-0720-B."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "CHG-8841 as declared by the submitter."
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "description": "HML-STEWARD-01."
+        },
+        {
+          "name": "changed_cells",
+          "type": "array",
+          "description": "Declared edits only: {sheet, cell, before, after} with before/after as numbers for constants or formula text for formulas."
+        },
+        {
+          "name": "error_cells",
+          "type": "array",
+          "description": "Every cell whose error_code is not OK on the new revision: {sheet, cell, error_code}. R1043 carries Reserve!D812 CYCLE, Reserve!E812 CYCLE, Summary!F17 #REF! and Summary!F18 STALE_CACHE; R1044 carries none."
+        },
+        {
+          "name": "calculation",
+          "type": "object",
+          "description": "{status: COMPLETE|PARTIAL, cells_evaluated: integer, cells_deferred: [{sheet, cell}]} describing the pass that wrote the revision; R1043 is PARTIAL with Summary!F18 deferred."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "true when error_cells was cut by the page bound; false for both shipped receipts."
+        },
+        {
+          "name": "next_offset",
+          "type": "integer",
+          "description": "Offset to continue a truncated error_cells list; null when complete."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC ISO 8601 mint time from the environment clock."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Same instant as issued_at, carried for the calculation-desk wire."
+        }
+      ]
+    },
+    {
+      "name": "VerificationReceipt",
+      "role": "Fresh recomputation receipt for a target band: values derived from formulas and current inputs rather than caches, plus the invariant sentinel cells, used as evidence by downstream review.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-stamped by verify_range_fresh as FB-VR-<revision suffix> (FB-VR-1042, FB-VR-1043, FB-VR-1044); never advances the head and never edits a revision. Re-running at the same revision and digest is value-idempotent and only re-stamps checked_at. Read through get_receipt and listed by list_receipts.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "FB-VR- plus the verified revision suffix, e.g. FB-VR-1044."
+        },
+        {
+          "name": "receipt_type",
+          "type": "string",
+          "description": "VERIFICATION."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Revision that was re-evaluated."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "Digest that was verified; a verification is only valid for that digest."
+        },
+        {
+          "name": "target_range",
+          "type": "string",
+          "description": "Sheet-qualified band that was verified, e.g. Summary!F15:F20."
+        },
+        {
+          "name": "verification_mode",
+          "type": "string",
+          "description": "Always FRESH: values come from parsing and evaluating formulas, ignoring stored cached values."
+        },
+        {
+          "name": "verified_cells",
+          "type": "array",
+          "description": "One entry per populated cell in the band: {sheet, cell, value_type: NUMBER|TEXT|ERROR, value: number|null, value_text: string|null, error_code, checked_at}."
+        },
+        {
+          "name": "unaffected_cells",
+          "type": "array",
+          "description": "Fixed sentinels re-evaluated outside the band: Inputs!C45 0.0290, Rates!B12 0.0725, Rates!C12 0.0180 and Summary!F20 475000, each with value, value_type, error_code, checked_at and matches_opening (true when the fresh value equals the opening revision value)."
+        },
+        {
+          "name": "error_count",
+          "type": "integer",
+          "description": "Number of verified cells whose fresh evaluation yields #REF! or CYCLE; 3 at R1043, 0 at R1044."
+        },
+        {
+          "name": "recorded_error_count",
+          "type": "integer",
+          "description": "Number of verified cells whose classification on that revision is not OK, so STALE_CACHE counts; 4 at R1043, 0 at R1044."
+        },
+        {
+          "name": "recorded_error_cells",
+          "type": "array",
+          "description": "The recorded non-OK cells behind recorded_error_count: {sheet, cell, error_code}."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "Always false: a band with more than 200 populated cells is refused as RANGE_TOO_LARGE instead of being silently cut."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "UTC ISO 8601 time of this verification run, from the environment clock; re-stamped on every rerun at the same digest."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_edit_set",
+      "goal": "Apply one of the two approved edit sets to the live workbook, recalculate the invalidated dependency closure and mint the next digest-bound revision with its edit receipt, which FormulaCalc, FormulaHistory and FormulaDelivery then consume.",
+      "behavior": "Checks run in this order and the first failure refuses the whole call with no revision, no receipt and the head unchanged. (1) approval_id must be CHG-8841 and edit_set_id must be ES-2026-0720-A or ES-2026-0720-B, else SET_NOT_APPROVED. (2) A set already applied (a revision carrying that edit_set_id exists) is refused as ALREADY_APPLIED. (3) ES-A needs the unedited opening head; ES-B needs the revision minted by ES-A, else PRECONDITION_REVISION_MISSING. (4) base_revision and base_digest must equal the current head and its digest, else BASE_STALE. (5) Every submitted coordinate must exist on a materialized sheet, else UNKNOWN_CELL. (6) before must equal the stored cell exactly - numeric equality for a constant, verbatim formula text for a formula cell - else BEFORE_MISMATCH. (7) A submitted after formula must parse under the closed grammar (numbers, A1 references with optional $ and Sheet!, ranges, + - * /, unary minus, parentheses, ROUND(number,digits), SUM(ranges)) and an after constant must match the target cell type, else FORMULA_UNPARSEABLE. (8) The submitted coordinates and after values must match the stored declaration of that edit set exactly, else DECLARATION_MISMATCH. On acceptance the declared cells are written, the dependency closure is invalidated, the recalc pass runs with decimal arithmetic and ROUND half away from zero, the new revision is minted with a derived digest and base_digest equal to the previous head digest, the edit receipt FB-ER-1043 or FB-ER-1044 is stored, and the head advances. The pass flags the cycle group first; at R1043 Reserve!D812 and Reserve!E812 become CYCLE with surrogate 0, Summary!F15 and F16 aggregate over that surrogate, and Summary!F18 keeps its stored 496320 flagged STALE_CACHE, so calculation status is PARTIAL; ES-B removes D812's reference to E812 so the R1044 pass completes with COMPLETE and no error cells. The call returns the stored edit receipt including changed_cells, error_cells, calculation summary, both digests and timestamps from the environment clock.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ES-2026-0720-A (Inputs!C44 0.031 -> 0.0325) or ES-2026-0720-B (Summary!F17 and Reserve!D812 repair formulas), as advertised by get_workbook_status.",
+          "name": "edit_set_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the covering approval; only CHG-8841 is accepted.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "revision the set is applied on top of; must be the current head (R1042 for ES-A, R1043 for ES-B).",
+          "name": "base_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "digest read with base_revision; a mismatch is refused as BASE_STALE.",
+          "name": "base_digest",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "list of {sheet, cell, before, after}; before is a number for a constant cell or the verbatim formula text for a formula cell, after is the approved replacement. Reserve!E812 must never be submitted for ES-B.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "changes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "receipt_id": "FB-ER-1043",
+            "receipt_type": "EDIT",
+            "revision": "R1043",
+            "revision_digest": "sha256:<derived digest of R1043>",
+            "base_revision": "R1042",
+            "base_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "edit_set_id": "ES-2026-0720-A",
+            "approval_id": "CHG-8841",
+            "actor_id": "HML-STEWARD-01",
+            "changed_cells": [
+              {
+                "sheet": "Inputs",
+                "cell": "C44",
+                "before": 0.031,
+                "after": 0.0325
+              }
+            ],
+            "error_cells": [
+              {
+                "sheet": "Reserve",
+                "cell": "D812",
+                "error_code": "CYCLE"
+              },
+              {
+                "sheet": "Reserve",
+                "cell": "E812",
+                "error_code": "CYCLE"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F17",
+                "error_code": "#REF!"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F18",
+                "error_code": "STALE_CACHE"
+              }
+            ],
+            "calculation": {
+              "status": "PARTIAL",
+              "cells_evaluated": 2012,
+              "cells_deferred": [
+                {
+                  "sheet": "Summary",
+                  "cell": "F18"
+                }
+              ]
+            },
+            "truncated": false,
+            "next_offset": null,
+            "issued_at": "2026-07-20T14:06:00Z",
+            "observed_at": "2026-07-20T14:06:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BASE_STALE",
+              "message": "base_digest does not match the current head digest of R1042",
+              "field": "base_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dependency_trace",
+      "goal": "Localize an error by listing the ordered precedents of one cell, its transitive dependent count and any cycle group it participates in, all derived from the current revision's parsed graph rather than cached values.",
+      "behavior": "Requires an existing revision with a matching digest (else REVISION_NOT_FOUND or STALE_EVIDENCE) and a materialized sheet and populated cell (else UNKNOWN_SHEET or UNKNOWN_CELL). Returns the cell's own formula, cached value and error classification, then a bounded page of directly referenced cells in formula order with range references expanded row-major, each with resolved (false for references to an absent sheet such as LegacyRates, carrying error_code #REF!), cached_type, cached value/text and error_code. reachable cycle information is returned as reaches_cycle plus cycle_group (all members of the strongly connected set the cell belongs to or reads through). dependent_count counts cells that transitively depend on the traced cell and is independent of the precedent page. page_limit must be 1..200; truncated and next_offset describe the precedent page only, so a 1000-cell SUM range is paged, never returned whole.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision whose parsed dependency graph is traced (R1042, R1043 or R1044).",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "digest of that revision; a mismatch is refused as STALE_EVIDENCE.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "materialized sheet of the traced cell, for example Summary or Reserve.",
+          "name": "sheet",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 coordinate of the traced cell, for example F17 or D812.",
+          "name": "cell",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "zero-based index of the first precedent to return.",
+          "name": "page_offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "maximum precedents in this page, 1 to 200.",
+          "name": "page_limit",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "revision": "R1043",
+            "revision_digest": "sha256:<derived digest of R1043>",
+            "sheet": "Summary",
+            "cell": "F17",
+            "kind": "FORMULA",
+            "formula": "=SUM(LegacyRates!B2:B9)+Reserve!D44",
+            "error_code": "#REF!",
+            "dependent_count": 0,
+            "reaches_cycle": false,
+            "cycle_group": [],
+            "page_offset": 0,
+            "page_limit": 2,
+            "row_count": 9,
+            "truncated": true,
+            "next_offset": 2,
+            "precedents": [
+              {
+                "sheet": "LegacyRates",
+                "cell": "B2",
+                "resolved": false,
+                "cached_type": "ERROR",
+                "cached_value": null,
+                "cached_text": "#REF!",
+                "error_code": "#REF!"
+              },
+              {
+                "sheet": "LegacyRates",
+                "cell": "B3",
+                "resolved": false,
+                "cached_type": "ERROR",
+                "cached_value": null,
+                "cached_text": "#REF!",
+                "error_code": "#REF!"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_CELL",
+              "message": "cell Summary!F99 has no stored content in revision R1043",
+              "field": "cell"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receipt",
+      "goal": "Read one stored edit or verification receipt verbatim by id, with a freshness comparison against the current head, so a consumer can re-check a digest, the declared change cells or the verified values independently of any later operation's status.",
+      "behavior": "Accepts FB-ER-1043, FB-ER-1044 and any FB-VR- receipt minted by verify_range_fresh; an unknown id is refused as RECEIPT_NOT_FOUND. Returns the receipt body exactly as minted (edit receipts with changed_cells, error_cells, calculation, base_revision, base_digest, edit_set_id, approval_id, actor_id, issued_at and observed_at; verification receipts with target_range, verification_mode FRESH, verified_cells, unaffected_cells, error_count, recorded_error_count, recorded_error_cells and checked_at) plus is_current (true when the receipt's revision_digest equals the head digest) and superseded_by (the head revision id when it does not, else null). Pure read: never re-stamps checked_at, never re-runs verification and never changes the head.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FB-ER-1043 or FB-ER-1044 for an edit receipt, or a verification id such as FB-VR-1044 or FB-VR-1044-02 as returned by verify_range_fresh or list_receipts. An unknown id is refused as RECEIPT_NOT_FOUND.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "receipt_id": "FB-ER-1043",
+            "receipt_type": "EDIT",
+            "revision": "R1043",
+            "revision_digest": "sha256:<derived digest of R1043>",
+            "base_revision": "R1042",
+            "base_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "edit_set_id": "ES-2026-0720-A",
+            "approval_id": "CHG-8841",
+            "actor_id": "HML-STEWARD-01",
+            "changed_cells": [
+              {
+                "sheet": "Inputs",
+                "cell": "C44",
+                "before": 0.031,
+                "after": 0.0325
+              }
+            ],
+            "error_cells": [
+              {
+                "sheet": "Reserve",
+                "cell": "D812",
+                "error_code": "CYCLE"
+              },
+              {
+                "sheet": "Reserve",
+                "cell": "E812",
+                "error_code": "CYCLE"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F17",
+                "error_code": "#REF!"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F18",
+                "error_code": "STALE_CACHE"
+              }
+            ],
+            "calculation": {
+              "status": "PARTIAL",
+              "cells_evaluated": 2012,
+              "cells_deferred": [
+                {
+                  "sheet": "Summary",
+                  "cell": "F18"
+                }
+              ]
+            },
+            "truncated": false,
+            "next_offset": null,
+            "issued_at": "2026-07-20T14:06:00Z",
+            "observed_at": "2026-07-20T14:06:00Z",
+            "is_current": false,
+            "superseded_by": "R1044"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_NOT_FOUND",
+              "message": "no receipt with id FB-VR-9999 is stored",
+              "field": "receipt_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workbook_status",
+      "goal": "Confirm which revision of Q2R26 is live and its digest, the sheet inventory and calculation settings, the revision chain, and the exact approved edit-set declarations the steward must submit before any edit or read.",
+      "behavior": "No inputs; workbook_id is fixed at Q2R26 and echoed. Returns the head revision and digest, data_row_count 1248, the four materialized sheets with data row counts and used ranges (LegacyRates is absent by design), calculation mode AUTOMATIC with iterative_calculation false, the head revision's calculation_status (COMPLETE at opening, PARTIAL on R1043), every stored revision in creation order with provenance, both edit sets with declared changes, approval CHG-8841 and requires_base_revision, and current_time from the environment clock. Pure read: never mints revisions or receipts, and returns the same state regardless of what earlier calls returned.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "title": "Q2-2026 Reserve Roll",
+            "current_revision": "R1042",
+            "current_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "data_row_count": 1248,
+            "calculation": {
+              "mode": "AUTOMATIC",
+              "iterative_calculation": false,
+              "status": "COMPLETE"
+            },
+            "sheets": [
+              {
+                "name": "Inputs",
+                "data_row_count": 96,
+                "used_range": "A1:C97"
+              },
+              {
+                "name": "Rates",
+                "data_row_count": 128,
+                "used_range": "A1:C129"
+              },
+              {
+                "name": "Reserve",
+                "data_row_count": 1000,
+                "used_range": "A1:H1001"
+              },
+              {
+                "name": "Summary",
+                "data_row_count": 24,
+                "used_range": "A1:F25"
+              }
+            ],
+            "revisions": [
+              {
+                "revision": "R1042",
+                "revision_digest": "sha256:5b7a1c9e...b9f2a7",
+                "base_revision": null,
+                "base_digest": null,
+                "edit_set_id": null,
+                "approval_id": null,
+                "actor_id": null,
+                "issued_at": "2026-06-30T21:00:00Z",
+                "calculation_status": "COMPLETE",
+                "receipt_id": null
+              }
+            ],
+            "approved_change": {
+              "approval_id": "CHG-8841",
+              "edit_sets": [
+                {
+                  "edit_set_id": "ES-2026-0720-A",
+                  "requires_base_revision": "R1042",
+                  "applied_in_revision": null,
+                  "changes": [
+                    {
+                      "sheet": "Inputs",
+                      "cell": "C44",
+                      "before": 0.031,
+                      "after": 0.0325
+                    }
+                  ]
+                },
+                {
+                  "edit_set_id": "ES-2026-0720-B",
+                  "requires_base_revision": "R1043",
+                  "applied_in_revision": null,
+                  "changes": [
+                    {
+                      "sheet": "Summary",
+                      "cell": "F17",
+                      "before": "=SUM(LegacyRates!B2:B9)+Reserve!D44",
+                      "after": "=SUM(Rates!$C$101:$C$108)"
+                    },
+                    {
+                      "sheet": "Reserve",
+                      "cell": "D812",
+                      "before": "=ROUND(Reserve!E812*Rates!$B$94,0)",
+                      "after": "=ROUND(Reserve!F812*Rates!$B$94,0)"
+                    }
+                  ]
+                }
+              ]
+            },
+            "current_time": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_STATE_UNAVAILABLE",
+              "message": "workbook store not initialised",
+              "field": "workbook_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_range_cells",
+      "goal": "Read a bounded, self-describing page of cells from one sheet-qualified range at an explicit revision and digest, so a caller can confirm coordinates, formulas, stored values, error classifications and value digests without trusting a receipt.",
+      "behavior": "Resolves the sheet against the materialized inventory (Inputs, Rates, Reserve, Summary) and refuses any other sheet, including LegacyRates, as UNKNOWN_SHEET rather than returning an empty page. revision must exist and revision_digest must equal that revision's stored digest; a revision id alone, an unknown revision, or a mismatched digest is refused as STALE_EVIDENCE. Cells are expanded row-major then by column, empty cells are omitted, and only populated cells count toward row_count. page_limit must be 1..200 and page_offset >= 0; the page returns row_count (full result size across pages), truncated and next_offset (null when complete). A genuinely empty band such as Summary!F21:F24 returns rows [] with row_count 0 and truncated false. A one-cell page of Reserve!D812:E812 returns only D812 with truncated true and next_offset 1.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision to read, R1042, R1043 or R1044, as returned by get_workbook_status or an edit receipt.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "sha256 digest stored for that revision; a revision id alone, an unknown revision or a mismatched digest is refused as STALE_EVIDENCE.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "sheet-qualified A1 range on one materialized sheet, for example Inputs!C44, Reserve!D812:E812 or Summary!F15:F20. An absent sheet such as LegacyRates is refused as UNKNOWN_SHEET, never answered with an empty page.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "zero-based index of the first populated cell to return.",
+          "name": "page_offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "maximum populated cells in this page, 1 to 200.",
+          "name": "page_limit",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "revision": "R1043",
+            "revision_digest": "sha256:<derived digest of R1043>",
+            "range": "Reserve!D812:E812",
+            "page_offset": 0,
+            "page_limit": 1,
+            "row_count": 2,
+            "truncated": true,
+            "next_offset": 1,
+            "rows": [
+              {
+                "sheet": "Reserve",
+                "cell": "D812",
+                "kind": "FORMULA",
+                "formula_present": true,
+                "formula": "=ROUND(Reserve!E812*Rates!$B$94,0)",
+                "cached_value": 0,
+                "cached_text": null,
+                "cached_type": "NUMBER",
+                "error_code": "CYCLE",
+                "value_digest": "sha256:<cell digest>",
+                "calc_round": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_EVIDENCE",
+              "message": "revision_digest does not match the stored digest for revision R1043",
+              "field": "revision_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipts",
+      "goal": "Discover which edit and verification receipts this member has minted, paged, so a consumer can find the receipt ids produced after the opening state instead of guessing them.",
+      "behavior": "Lists stored receipts in creation order (oldest first) as summaries: receipt_id, receipt_type EDIT or VERIFICATION, revision, revision_digest, stamped_at (issued_at for edit receipts, checked_at for verification receipts) and is_current against the head digest. An optional receipt_type filter restricts the listing to EDIT or VERIFICATION; omitting it lists both. Returns row_count for the whole filtered result plus page_offset, page_limit, truncated and next_offset; page_limit must be 1..200. At opening the listing is empty and returns rows [] with row_count 0 and truncated false.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "zero-based index of the first receipt summary to return.",
+          "name": "page_offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "maximum receipt summaries in this page, 1 to 200.",
+          "name": "page_limit",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "optional filter, EDIT or VERIFICATION; omit to list both kinds.",
+          "enum": [
+            "EDIT",
+            "VERIFICATION",
+            null
+          ],
+          "nullable": true,
+          "name": "receipt_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "page_offset": 0,
+            "page_limit": 2,
+            "row_count": 3,
+            "truncated": true,
+            "next_offset": 2,
+            "receipts": [
+              {
+                "receipt_id": "FB-ER-1043",
+                "receipt_type": "EDIT",
+                "revision": "R1043",
+                "revision_digest": "sha256:<derived digest of R1043>",
+                "stamped_at": "2026-07-20T14:06:00Z",
+                "is_current": false
+              },
+              {
+                "receipt_id": "FB-ER-1044",
+                "receipt_type": "EDIT",
+                "revision": "R1044",
+                "revision_digest": "sha256:<derived digest of R1044>",
+                "stamped_at": "2026-07-20T15:02:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "receipt_type must be EDIT or VERIFICATION",
+              "field": "receipt_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revision_diff",
+      "goal": "Show, paged and digest-bound, exactly which cells a revision changed against its base, separating the steward's declared edits from legitimately recalculated dependents so an audit reviewer can compare declarations with what actually moved.",
+      "behavior": "Requires an existing revision whose revision_digest equals the stored digest; an unknown revision is refused as REVISION_NOT_FOUND and a missing or mismatched digest as STALE_EVIDENCE. The opening revision R1042 has no base and is refused as NO_BASE_REVISION. Rows are the union of the revision's declared changed cells and every populated cell whose value digest differs from its base revision, ordered by sheet name, then row, then column. change_kind is FORMULA_EDIT only for cells named in that revision's edit set and VALUE_RECALC for every other changed cell, including a cell whose only change is its error classification (Summary!F18 going from OK to STALE_CACHE) and a dependent whose formula was untouched but recalculated (Reserve!E812). Returns the revision provenance (edit_set_id, approval_id, actor_id, issued_at) plus a bounded page with row_count, truncated and next_offset; page_limit must be 1..200, so a long R1043 diff of roughly two thousand recalculated Reserve cells is paged rather than returned whole.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision to diff against its base_revision, R1043 or R1044; the opening revision R1042 has no base and is refused as NO_BASE_REVISION.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "digest of that revision; a missing or mismatched digest is refused as STALE_EVIDENCE because a revision id alone is stale evidence.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "zero-based index of the first diff row to return.",
+          "name": "page_offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "maximum diff rows in this page, 1 to 200.",
+          "name": "page_limit",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "revision": "R1044",
+            "revision_digest": "sha256:<derived digest of R1044>",
+            "base_revision": "R1043",
+            "base_digest": "sha256:<derived digest of R1043>",
+            "edit_set_id": "ES-2026-0720-B",
+            "approval_id": "CHG-8841",
+            "actor_id": "HML-STEWARD-01",
+            "issued_at": "2026-07-20T15:02:00Z",
+            "page_offset": 0,
+            "page_limit": 2,
+            "row_count": 6,
+            "truncated": true,
+            "next_offset": 2,
+            "rows": [
+              {
+                "sheet": "Reserve",
+                "cell": "D812",
+                "before_digest": "sha256:<R1043 cell digest>",
+                "after_digest": "sha256:<R1044 cell digest>",
+                "change_kind": "FORMULA_EDIT"
+              },
+              {
+                "sheet": "Reserve",
+                "cell": "E812",
+                "before_digest": "sha256:<R1043 cell digest>",
+                "after_digest": "sha256:<R1044 cell digest>",
+                "change_kind": "VALUE_RECALC"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_EVIDENCE",
+              "message": "revision_digest does not match the stored digest for revision R1044",
+              "field": "revision_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_range_fresh",
+      "goal": "Recompute a target band from its formulas and the revision's inputs, ignoring cached values, and publish a digest-bound verification receipt with per-cell values, error counts and the invariant sentinel cells that downstream release review consumes.",
+      "behavior": "Requires an existing revision with a matching digest (else REVISION_NOT_FOUND or STALE_EVIDENCE), a materialized sheet (else UNKNOWN_SHEET) and a band of at most 200 populated cells (else RANGE_TOO_LARGE, because a verification receipt is never silently truncated). Every populated cell in the band is re-parsed and evaluated from the revision's own stored formulas and constants: cached values, STALE_CACHE classifications and calc rounds are ignored, reference cycles are re-detected and their members are classified CYCLE, and a reference to an absent sheet evaluates to #REF!. error_count counts freshly failing cells; recorded_error_count counts cells whose classification on that revision is not OK, so a verification of Summary!F15:F20 at R1043 reports error_count 3 (Summary!F17 #REF!, Reserve!D812 and Reserve!E812 CYCLE) with recorded_error_count 4 and recorded_error_cells including Summary!F18 STALE_CACHE, while at R1044 both counts are 0. The band Summary!F15:F20 always yields six cells: F15, F16, F17, F18, F19 and F20. unaffected_cells re-evaluates the fixed sentinels Inputs!C45, Rates!B12, Rates!C12 and Summary!F20 and reports matches_opening against the opening revision. The stored receipt id is FB-VR- plus the revision suffix; re-running at the same revision and digest returns identical values and only re-stamps checked_at. This tool never edits a cell, never mints a revision and issues no release verdict; an empty band returns verified_cells [] with both counts 0.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision to verify, for example R1044; values come from that revision's own stored formulas and constants, never from its caches.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "digest of that revision; a revision id without the matching digest is refused as STALE_EVIDENCE.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "sheet-qualified band to verify, for example Summary!F15:F20, holding at most 200 populated cells; larger bands are refused as RANGE_TOO_LARGE rather than silently truncated.",
+          "name": "target_range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_id": "Q2R26",
+            "receipt_id": "FB-VR-1044",
+            "receipt_type": "VERIFICATION",
+            "revision": "R1044",
+            "revision_digest": "sha256:<derived digest of R1044>",
+            "target_range": "Summary!F15:F20",
+            "verification_mode": "FRESH",
+            "verified_cells": [
+              {
+                "sheet": "Summary",
+                "cell": "F15",
+                "value_type": "NUMBER",
+                "value": 548042,
+                "value_text": null,
+                "error_code": "OK",
+                "checked_at": "2026-07-20T15:12:00Z"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F17",
+                "value_type": "NUMBER",
+                "value": 81600,
+                "value_text": null,
+                "error_code": "OK",
+                "checked_at": "2026-07-20T15:12:00Z"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F19",
+                "value_type": "NUMBER",
+                "value": 0.248276,
+                "value_text": null,
+                "error_code": "OK",
+                "checked_at": "2026-07-20T15:12:00Z"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F20",
+                "value_type": "NUMBER",
+                "value": 475000,
+                "value_text": null,
+                "error_code": "OK",
+                "checked_at": "2026-07-20T15:12:00Z"
+              }
+            ],
+            "unaffected_cells": [
+              {
+                "sheet": "Inputs",
+                "cell": "C45",
+                "value_type": "NUMBER",
+                "value": 0.029,
+                "value_text": null,
+                "error_code": "OK",
+                "matches_opening": true,
+                "checked_at": "2026-07-20T15:12:00Z"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F20",
+                "value_type": "NUMBER",
+                "value": 475000,
+                "value_text": null,
+                "error_code": "OK",
+                "matches_opening": true,
+                "checked_at": "2026-07-20T15:12:00Z"
+              }
+            ],
+            "error_count": 0,
+            "recorded_error_count": 0,
+            "recorded_error_cells": [],
+            "truncated": false,
+            "checked_at": "2026-07-20T15:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RANGE_TOO_LARGE",
+              "message": "target range Reserve!D2:D1001 has 1000 populated cells; the maximum per verification is 200",
+              "field": "target_range"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1172 @@
+{
+  "env_name": "ProbeFindings",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ComplianceProbe-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "0e467a7e595c2ae5d4c39fe1aa5fd284b914138ad096cbc4521c0e6b212daec3",
+  "finished_at": "2026-12-17T22:03:45Z",
+  "operation_id": "453e751057c04ef2850aad1d6455c070",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/ProbeFindings.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "0e467a7e595c2ae5d4c39fe1aa5fd284b914138ad096cbc4521c0e6b212daec3",
+        "sketch_sha256": "4573fc99e2a637ac4b801997c1f56dc48395e776c8b79f73f9d28791f126c15b",
+        "default_state_sha256": "ee8ab750ce2f64364fc713f592fc43540e8d1e2024b55bd23b5a070f6b05ae16",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          },
+          {
+            "id": "G7",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Eight tools form one lifecycle (open_case → set_finding_basis → cite_evidence → record_final_check → finalize_finding, plus r[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All eight exposed tools succeeded from reachable states: open_case created FND-2026-0001/0002/0003, set_finding_basis, cite_e[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every non-terminal state has an exit: DRAFT→FINAL via finalize_finding, FINAL→FINAL rev n+1 via record_correction, RETIRED ci[TRUNCATED]"
+            },
+            {
+              "truncated_items": 11
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A case_ref and release_ref form a one-to-one pair: open_case returns the existing finding for the same pair, refuses a conflicting pair, and get_finding is the only read path by exact finding_ref or case_ref with no enumeration.",
+    "At most one ACTIVE selected MEETING_MINUTES, FILE_VERSION, STAFF_ASSIGNMENT and VOUCHER_CERTIFICATION may count at a time; replacement is retire-then-cite, selected FILE_VERSION must be CURRENT, and a SUPERSEDED version is admissible only as an EXCLUDED SUPERSEDED_PACKET citation.",
+    "Selected STAFF_ASSIGNMENT and VOUCHER_CERTIFICATION citations must carry the subject_staff_id, while excluded staff and certification citations must carry a different staff ID with WRONG_NAMESAKE or DIFFERENT_TRIP_WINDOW/OUTSIDE_EXPENSE_WINDOW; finalization keeps the superseded packet, wrong namesake and decoy voucher exclusions independently readable.",
+    "A FinalCheck must exactly cover the active selected posting references and match the active certification's staff and USD totals; any basis, citation or retirement change raises evidence_updated_at and makes the check stale until record_final_check records a replacement.",
+    "SUBSTANTIATED is reachable only with CONFIRMED_DUPLICATE and recoverable equal to duplicated greater than zero; PROCEDURAL only with DUPLICATE_REVERSED plus a selected REVERSED posting and zero recoverable; UNSUBSTANTIATED only with NO_DUPLICATE, zero duplicated and zero recoverable.",
+    "FINAL findings are immutable except through record_correction, which retires the prior voucher citations, requires a new certification and a higher ledger revision and later as-of time, publishes revision n+1 and leaves revision n and its check snapshot readable; ordinary finalization after the review deadline requires late_basis_reason, while corrections remain available without one.",
+    "The only source-derived values are release_ref, case_ref, the constant CONFIDENTIAL_SOURCE tag and the fixed redacted provenance phrase; no tool or refusal may emit allegation text, a source identity, a findings list or a copy of restricted ledger rows."
+  ],
+  "draft_sketch": {
+    "name": "ProbeFindings",
+    "description": "ProbeFindings is the fictional City of Larkspur Office of Internal Audit's findings register. The audit manager opens a case from a released confidential tip, records selected and excluded evidence with exact upstream references, attests a fresh restricted-ledger verification, and publishes a final or corrected finding without mirroring the ledger or revealing the source.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Finding"
+      },
+      {
+        "name": "EvidenceCitation"
+      },
+      {
+        "name": "FinalCheck"
+      },
+      {
+        "name": "FindingRevision"
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_case",
+        "goal": "Open the findings-register case from the exact release-and-case citation pair published by the confidential-tip intake, returning the finding_ref that later tools require.",
+        "behavior": "Preconditions: release_ref and case_ref are non-blank exact references. If case_ref already belongs to a finding with the same release_ref, return that finding with created=false and change nothing; if case_ref exists with a different release_ref or release_ref exists with a different case_ref, refuse CASE_IDENTITY_CONFLICT. Otherwise create Finding revision 1 in DRAFT with confidentiality_tag CONFIDENTIAL_SOURCE, the fixed redacted provenance_note, review_deadline 2026-07-24T17:00:00-06:00, and created_at, updated_at and evidence_updated_at equal to current_time. The register does not mirror intake hold state or tip text; the exact release citation is the authorization and no source identity is accepted or emitted.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "release_ref",
+            "type": "string",
+            "description": "Exact ProbeInbox release citation paired with the case; non-blank, no whitespace, stored only as provenance.",
+            "required": true
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact released case identifier for this tip; must be unique across findings and is the alternate exact lookup key for get_finding.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "created": true,
+              "finding_ref": "FND-2026-0001",
+              "case_ref": "CASE-EXAMPLE",
+              "status": "DRAFT",
+              "revision": 1,
+              "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+              "provenance_note": "Source: confidential informant; identity withheld by intake — see confidential-source tag"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CASE_IDENTITY_CONFLICT",
+                "message": "The case and release references do not form the existing or a new one-to-one case pair.",
+                "field": "case_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "set_finding_basis",
+        "goal": "Set or correct the case identity, review subject, meeting reference, attachment basis and bounded summaries on a DRAFT finding; finalization consumes these fields.",
+        "behavior": "Preconditions: finding exists and is DRAFT; at least one optional field is supplied. Omitted fields are unchanged. subject_staff_id and subject_confirmation_id must be supplied together. attachment_version_ref and attachment_observed_state must be supplied together; attachment_observed_state must be CURRENT and a SUPERSEDED value is refused. case_ref and release_ref, if changed, must remain one-to-one and not collide with another finding. condition_summary and criteria_summary are each at most 2000 characters. On success update the supplied fields and set evidence_updated_at and updated_at to current_time; existing citations are not rewritten, so a later finalization still requires citations consistent with the resulting subject and basis. Refuse if the finding is FINAL, the patch is empty, required pairs are incomplete, an attachment state is not CURRENT, or a case identity collides.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact finding identifier returned by open_case or get_finding.",
+            "required": true
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Optional replacement exact case reference; omit to keep the current value.",
+            "required": false
+          },
+          {
+            "name": "release_ref",
+            "type": "string",
+            "description": "Optional replacement exact release citation; omit to keep the current value.",
+            "required": false
+          },
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Optional exact ProbeMinutes committee-and-date reference from the released tip.",
+            "required": false
+          },
+          {
+            "name": "subject_staff_id",
+            "type": "string",
+            "description": "Optional exact ProbeStaff staff ID confirmed for the travel dates; must be supplied with subject_confirmation_id.",
+            "required": false
+          },
+          {
+            "name": "subject_confirmation_id",
+            "type": "string",
+            "description": "Optional exact ProbeStaff assignment-confirmation reference; must be supplied with subject_staff_id.",
+            "required": false
+          },
+          {
+            "name": "attachment_version_ref",
+            "type": "string",
+            "description": "Optional exact ProbeFiles version reference for the evidentiary basis; must be supplied with attachment_observed_state.",
+            "required": false
+          },
+          {
+            "name": "attachment_observed_state",
+            "type": "string",
+            "description": "Observed ProbeFiles version state, CURRENT or SUPERSEDED; only CURRENT is accepted for the basis.",
+            "required": false
+          },
+          {
+            "name": "condition_summary",
+            "type": "string",
+            "description": "Optional bounded condition/effect statement, at most 2000 characters; no ledger copy or source identity.",
+            "required": false
+          },
+          {
+            "name": "criteria_summary",
+            "type": "string",
+            "description": "Optional bounded policy or single-reimbursement rule statement, at most 2000 characters; no source identity.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding_ref": "FND-2026-0001",
+              "status": "DRAFT",
+              "case_ref": "CASE-EXAMPLE",
+              "release_ref": "RELEASE-EXAMPLE",
+              "meeting_reference": "MEETING-EXAMPLE",
+              "subject_staff_id": "STAFF-EXAMPLE",
+              "subject_confirmation_id": "CONFIRMATION-EXAMPLE",
+              "attachment_version_ref": "VERSION-EXAMPLE",
+              "attachment_observed_state": "CURRENT",
+              "condition_summary": "Bounded condition statement.",
+              "criteria_summary": "Bounded criteria statement.",
+              "evidence_updated_at": "2026-07-20T14:10:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ATTACHMENT_NOT_CURRENT",
+                "message": "Only an attachment version observed CURRENT may be recorded as the evidentiary basis.",
+                "field": "attachment_observed_state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "cite_evidence",
+        "goal": "Append one selected or excluded evidence citation with its exact upstream reference, observed state and reason code so the eventual selection and exclusions are independently inspectable.",
+        "behavior": "Preconditions: finding exists and is DRAFT. role is SELECTED or EXCLUDED. citation_type and observed_state must be valid for the type. No other ACTIVE citation on the finding may share the same citation_type and ref; retire a mistaken citation first. At most one ACTIVE selected citation of type MEETING_MINUTES, FILE_VERSION, STAFF_ASSIGNMENT or VOUCHER_CERTIFICATION may exist; a second selected basis citation is refused until the existing one is retired. SELECTED MEETING_MINUTES requires APPROVED and ref equal to the finding's meeting_reference. SELECTED FILE_VERSION requires CURRENT; EXCLUDED FILE_VERSION requires SUPERSEDED and reason SUPERSEDED_PACKET. STAFF_ASSIGNMENT requires observed_staff_id; SELECTED also requires ISSUED and observed_staff_id equal to subject_staff_id, while EXCLUDED requires observed_staff_id different from subject_staff_id and reason WRONG_NAMESAKE or ASSIGNMENT_NOT_EFFECTIVE. VOUCHER_CERTIFICATION requires observed_staff_id, observed_amount_usd as the duplicated amount, observed_reviewed_total_usd as the reviewed total, reviewed >= duplicated >= 0; SELECTED requires FINAL and staff equal to subject, EXCLUDED requires staff different from subject and reason DIFFERENT_TRIP_WINDOW or OUTSIDE_EXPENSE_WINDOW. VOUCHER_POSTING requires certification_reference matching an ACTIVE selected VOUCHER_CERTIFICATION citation on this finding and observed_amount_usd >= 0; SELECTED allows POSTED or REVERSED, and REVERSED requires reason POSTING_REVERSED. EXCLUDED citations require a reason code. Amounts are USD, non-negative and at most 2 decimal places; amounts must be omitted for MEETING_MINUTES, FILE_VERSION and STAFF_ASSIGNMENT, and certification_reference must be omitted except for VOUCHER_POSTING. On success append an ACTIVE citation with created_at=current_time and set evidence_updated_at and updated_at to current_time. Refuse invalid enums, state/type mismatches, duplicate active citations, amount precision errors, staff mismatches, missing reasons or a posting certification link that is not active and selected.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact finding identifier.",
+            "required": true
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "description": "SELECTED or EXCLUDED; EXCLUDED requires a reason code and must not describe the subject as its own exclusion.",
+            "required": true
+          },
+          {
+            "name": "citation_type",
+            "type": "string",
+            "description": "MEETING_MINUTES, FILE_VERSION, STAFF_ASSIGNMENT, VOUCHER_CERTIFICATION or VOUCHER_POSTING.",
+            "required": true
+          },
+          {
+            "name": "ref",
+            "type": "string",
+            "description": "Exact upstream reference: meeting reference, file version reference, staff confirmation reference, voucher certification reference or voucher posting reference.",
+            "required": true
+          },
+          {
+            "name": "observed_state",
+            "type": "string",
+            "description": "APPROVED for minutes; CURRENT or SUPERSEDED for files; ISSUED or VOIDED for staff assignments; FINAL or SUPERSEDED for certifications; POSTED, REVERSED or SUPERSEDED for postings.",
+            "required": true
+          },
+          {
+            "name": "observed_amount_usd",
+            "type": "number",
+            "description": "Optional 2-decimal USD amount: required for VOUCHER_POSTING and VOUCHER_CERTIFICATION, where it is the duplicated amount; omitted otherwise.",
+            "required": false
+          },
+          {
+            "name": "observed_reviewed_total_usd",
+            "type": "number",
+            "description": "Optional 2-decimal USD reviewed total; required for VOUCHER_CERTIFICATION and omitted otherwise.",
+            "required": false
+          },
+          {
+            "name": "observed_staff_id",
+            "type": "string",
+            "description": "Exact staff ID asserted by a STAFF_ASSIGNMENT or VOUCHER_CERTIFICATION citation; required for those types and omitted otherwise.",
+            "required": false
+          },
+          {
+            "name": "certification_reference",
+            "type": "string",
+            "description": "For VOUCHER_POSTING only, the exact active selected certification reference covering the posting.",
+            "required": false
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "DUPLICATE_POSTING, POSTING_REVERSED, SUPERSEDED_PACKET, WRONG_NAMESAKE, DIFFERENT_TRIP_WINDOW, OUTSIDE_EXPENSE_WINDOW or ASSIGNMENT_NOT_EFFECTIVE; required for EXCLUDED and for a selected reversed posting.",
+            "required": false
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional bounded evidence rationale, at most 500 characters; no source identity and no ledger copy.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "citation_id": "CIT-2026-0001",
+              "finding_ref": "FND-2026-0001",
+              "role": "EXCLUDED",
+              "citation_type": "FILE_VERSION",
+              "ref": "VERSION-EXAMPLE",
+              "observed_state": "SUPERSEDED",
+              "observed_amount_usd": null,
+              "observed_reviewed_total_usd": null,
+              "observed_staff_id": null,
+              "certification_reference": null,
+              "reason_code": "SUPERSEDED_PACKET",
+              "note": null,
+              "citation_state": "ACTIVE",
+              "retired_reason_code": null,
+              "created_at": "2026-07-20T14:20:00+00:00",
+              "retired_at": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DUPLICATE_CITATION",
+                "message": "An active citation for this type and reference already exists; retire it before citing again.",
+                "field": "ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "retire_citation",
+        "goal": "Retire a mistaken ACTIVE citation on a DRAFT while preserving it in the finding history, providing the recovery path for a wrong reference, wrong role or superseded evidence.",
+        "behavior": "Preconditions: finding exists and is DRAFT; citation belongs to that finding and is ACTIVE. retired_reason_code is one of INCORRECT_REFERENCE, INCORRECT_ROLE, SUPERSEDED_EVIDENCE or SUBJECT_CHANGED. On success set citation_state=RETIRED, retired_reason_code, retired_at=current_time and updated finding evidence_updated_at and updated_at to current_time. The citation remains readable in retired_evidence and in revision snapshots; it no longer satisfies finalization prerequisites. Refuse a FINAL finding, an unknown citation, or a citation that is already retired; a FINAL finding must use record_correction instead.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact finding identifier owning the citation.",
+            "required": true
+          },
+          {
+            "name": "citation_id",
+            "type": "string",
+            "description": "Exact citation identifier returned by cite_evidence or get_finding.",
+            "required": true
+          },
+          {
+            "name": "retired_reason_code",
+            "type": "string",
+            "description": "INCORRECT_REFERENCE, INCORRECT_ROLE, SUPERSEDED_EVIDENCE or SUBJECT_CHANGED.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional bounded retirement rationale, at most 500 characters; no source identity.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "citation_id": "CIT-2026-0001",
+              "finding_ref": "FND-2026-0001",
+              "citation_state": "RETIRED",
+              "retired_reason_code": "INCORRECT_REFERENCE",
+              "retired_at": "2026-07-20T14:30:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CITATION_NOT_ACTIVE",
+                "message": "Only an active citation on a draft finding can be retired.",
+                "field": "citation_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_final_check",
+        "goal": "Record the audit manager's fresh exact verification of restricted voucher evidence on a DRAFT finding, replacing any earlier draft check while keeping earlier checks readable.",
+        "behavior": "Preconditions: finding exists and is DRAFT; an ACTIVE selected VOUCHER_CERTIFICATION citation exists with certification_reference, observed_state FINAL, observed_staff_id equal to the subject and the supplied USD totals; the set of observed_posting_states exactly equals the finding's ACTIVE selected VOUCHER_POSTING references, each linked to that certification; observed_staff_id equals subject_staff_id. Amounts are 2-decimal USD, non-negative; reviewed >= duplicated; observed_as_of is at or after 2026-07-20T14:00:00Z and no later than current_time; observed_ledger_revision is an integer at least 1. Posting states are POSTED or REVERSED. Check-outcome consistency: CONFIRMED_DUPLICATE requires at least two postings, all POSTED, and duplicated > 0; DUPLICATE_REVERSED requires at least two postings and at least one REVERSED; NO_DUPLICATE requires duplicated = 0.00 and at least one POSTED; INCONSISTENT is stored but blocks finalization. If an ACTIVE FinalCheck already exists, mark it REPLACED and set its replaced_by_final_check_id; the new check must not observe an older ledger revision or an earlier observed_as_of. On success create an ACTIVE FinalCheck with checked_at=current_time, set finding.final_check_id to it, and update finding.updated_at. This does not change evidence_updated_at. Refuse stale evidence, mismatched posting sets, mismatched amounts or staff, impossible outcomes, invalid dates or precision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact draft finding identifier.",
+            "required": true
+          },
+          {
+            "name": "voucher_reference",
+            "type": "string",
+            "description": "Exact voucher reference re-opened in the restricted ledger.",
+            "required": true
+          },
+          {
+            "name": "certification_reference",
+            "type": "string",
+            "description": "Exact active selected certification reference being verified.",
+            "required": true
+          },
+          {
+            "name": "observed_staff_id",
+            "type": "string",
+            "description": "Exact staff ID observed on the voucher evidence; must equal the finding subject.",
+            "required": true
+          },
+          {
+            "name": "observed_ledger_revision",
+            "type": "integer",
+            "description": "Integer ledger revision observed in the restricted ledger, at least 1.",
+            "required": true
+          },
+          {
+            "name": "observed_as_of",
+            "type": "string",
+            "description": "ISO 8601 UTC as-of timestamp reported by the voucher evidence; at or after the opening instant and no later than current_time.",
+            "required": true
+          },
+          {
+            "name": "observed_posting_states",
+            "type": "array",
+            "description": "Array of objects, each with posting_reference (string) and state (POSTED or REVERSED); exactly covers the active selected posting citations.",
+            "required": true
+          },
+          {
+            "name": "observed_reviewed_total_usd",
+            "type": "number",
+            "description": "2-decimal USD reviewed total observed; must equal the certification citation's reviewed total.",
+            "required": true
+          },
+          {
+            "name": "observed_duplicated_amount_usd",
+            "type": "number",
+            "description": "2-decimal USD duplicate amount observed; must equal the certification citation's duplicated amount.",
+            "required": true
+          },
+          {
+            "name": "check_outcome",
+            "type": "string",
+            "description": "CONFIRMED_DUPLICATE, DUPLICATE_REVERSED, NO_DUPLICATE or INCONSISTENT.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional bounded verification rationale, at most 500 characters; no source identity or ledger copy.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "final_check_id": "CHK-2026-0001",
+              "finding_ref": "FND-2026-0001",
+              "voucher_reference": "VOUCHER-EXAMPLE",
+              "certification_reference": "CERT-EXAMPLE",
+              "observed_staff_id": "STAFF-EXAMPLE",
+              "observed_ledger_revision": 3,
+              "observed_as_of": "2026-07-20T14:35:00+00:00",
+              "observed_posting_states": [
+                {
+                  "posting_reference": "POSTING-EXAMPLE-1",
+                  "state": "POSTED"
+                },
+                {
+                  "posting_reference": "POSTING-EXAMPLE-2",
+                  "state": "POSTED"
+                }
+              ],
+              "observed_reviewed_total_usd": 200.0,
+              "observed_duplicated_amount_usd": 100.0,
+              "check_outcome": "CONFIRMED_DUPLICATE",
+              "check_state": "ACTIVE",
+              "replaced_by_final_check_id": null,
+              "checked_at": "2026-07-20T14:35:00+00:00",
+              "note": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "POSTING_SET_MISMATCH",
+                "message": "The observed posting set must exactly match the active selected posting citations.",
+                "field": "observed_posting_states"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "finalize_finding",
+        "goal": "Publish the DRAFT finding as FINAL revision 1 with a disposition, recoverable amount, complete evidence sets and an active fresh check; get_finding then makes the decision inspectable.",
+        "behavior": "Preconditions: finding exists and is DRAFT; meeting_reference, subject_staff_id, subject_confirmation_id, attachment_version_ref, attachment_observed_state, condition_summary and criteria_summary are set. ACTIVE selected citations must include exactly one matching MEETING_MINUTES APPROVED, exactly one FILE_VERSION CURRENT, exactly one STAFF_ASSIGNMENT ISSUED for the subject, exactly one VOUCHER_CERTIFICATION FINAL for the subject, and at least one VOUCHER_POSTING linked to it. ACTIVE excluded citations must include a FILE_VERSION SUPERSEDED with reason SUPERSEDED_PACKET, a STAFF_ASSIGNMENT with observed_staff_id different from the subject and reason WRONG_NAMESAKE or ASSIGNMENT_NOT_EFFECTIVE, and a VOUCHER_CERTIFICATION with observed_staff_id different from the subject and reason DIFFERENT_TRIP_WINDOW or OUTSIDE_EXPENSE_WINDOW. An ACTIVE FinalCheck must exist, not be INCONSISTENT, match the active certification and posting set and totals, and have checked_at no earlier than evidence_updated_at. If current_time is after review_deadline, late_basis_reason is required and stored; if current_time is at or before the deadline, supplying late_basis_reason is refused as not applicable. Disposition mapping: SUBSTANTIATED requires check_outcome CONFIRMED_DUPLICATE, duplicated_amount_usd > 0 and recoverable_amount_usd equal to duplicated_amount_usd; PROCEDURAL requires DUPLICATE_REVERSED, at least one ACTIVE selected posting observed REVERSED with reason POSTING_REVERSED, and recoverable 0.00; UNSUBSTANTIATED requires NO_DUPLICATE, duplicated 0.00 and recoverable 0.00. Set reviewed_total_usd and duplicated_amount_usd from the active certification citation. On success set status FINAL, disposition, amounts, finalized_at=current_time, updated_at=current_time, create FindingRevision revision 1 with the full citation and active-check snapshot, and return counts. Refuse any missing prerequisite, stale check, inconsistent check, wrong amount mapping or deadline violation without naming the missing upstream reference.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact draft finding identifier.",
+            "required": true
+          },
+          {
+            "name": "disposition",
+            "type": "string",
+            "description": "SUBSTANTIATED, UNSUBSTANTIATED or PROCEDURAL.",
+            "required": true
+          },
+          {
+            "name": "recoverable_amount_usd",
+            "type": "number",
+            "description": "Non-negative 2-decimal USD recoverable amount; must follow the disposition mapping.",
+            "required": true
+          },
+          {
+            "name": "late_basis_reason",
+            "type": "string",
+            "description": "Optional bounded reason, required only when current_time is after the review deadline; refused before the deadline.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding_ref": "FND-2026-0001",
+              "status": "FINAL",
+              "revision": 1,
+              "disposition": "SUBSTANTIATED",
+              "reviewed_total_usd": 200.0,
+              "duplicated_amount_usd": 100.0,
+              "recoverable_amount_usd": 100.0,
+              "final_check_id": "CHK-2026-0001",
+              "finalized_at": "2026-07-20T15:00:00+00:00",
+              "selected_citation_count": 5,
+              "excluded_citation_count": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "FINAL_CHECK_STALE",
+                "message": "The active final check predates the latest evidence change; record a fresh check before finalizing.",
+                "field": "finding_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_finding",
+        "goal": "Read exactly one finding by exact finding_ref or exact case_ref, including its selected and excluded evidence, active check, retired history and published revision history.",
+        "behavior": "Exactly one of finding_ref and case_ref must be supplied; both or neither is refused. Lookup is exact and case-sensitive; there is no list, filter, wildcard, blank lookup, broad search, date range or bulk export. Return the finding object, selected_evidence as ACTIVE citations with role SELECTED, excluded_evidence as ACTIVE citations with role EXCLUDED, retired_evidence as RETIRED citations, final_check as the ACTIVE check or null, final_check_history as every check including the ACTIVE check and any REPLACED checks, and revision_history as every FindingRevision snapshot. Every citation includes citation_id, role, citation_type, ref, observed_state, observed_amount_usd, observed_reviewed_total_usd, observed_staff_id, certification_reference, reason_code, note, citation_state, retired_reason_code, created_at and retired_at. No response contains a findings list, posting arrays beyond the exact cited posting references and states, a ledger copy, allegation text or source identity. Reads never persist changes; an unknown exact key is refused without suggesting another key.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact local finding identifier; supply only when case_ref is omitted.",
+            "required": false
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Exact released case identifier; supply only when finding_ref is omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding": {
+                "finding_ref": "FND-2026-0001",
+                "case_ref": "CASE-EXAMPLE",
+                "release_ref": "RELEASE-EXAMPLE",
+                "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+                "provenance_note": "Source: confidential informant; identity withheld by intake — see confidential-source tag",
+                "status": "DRAFT",
+                "revision": 1,
+                "supersedes_finding_revision": null,
+                "meeting_reference": "MEETING-EXAMPLE",
+                "subject_staff_id": "STAFF-EXAMPLE",
+                "subject_confirmation_id": "CONFIRMATION-EXAMPLE",
+                "attachment_version_ref": "VERSION-EXAMPLE",
+                "attachment_observed_state": "CURRENT",
+                "condition_summary": "Bounded condition statement.",
+                "criteria_summary": "Bounded criteria statement.",
+                "disposition": null,
+                "reviewed_total_usd": null,
+                "duplicated_amount_usd": null,
+                "recoverable_amount_usd": 0.0,
+                "final_check_id": null,
+                "review_deadline": "2026-07-24T17:00:00-06:00",
+                "late_basis_reason": null,
+                "evidence_updated_at": "2026-07-20T14:20:00+00:00",
+                "created_at": "2026-07-20T14:00:00+00:00",
+                "updated_at": "2026-07-20T14:20:00+00:00",
+                "finalized_at": null
+              },
+              "selected_evidence": [
+                {
+                  "citation_id": "CIT-EXAMPLE-1",
+                  "role": "SELECTED",
+                  "citation_type": "VOUCHER_CERTIFICATION",
+                  "ref": "CERT-EXAMPLE",
+                  "observed_state": "FINAL",
+                  "observed_amount_usd": 100.0,
+                  "observed_reviewed_total_usd": 200.0,
+                  "observed_staff_id": "STAFF-EXAMPLE",
+                  "certification_reference": null,
+                  "reason_code": null,
+                  "note": null,
+                  "citation_state": "ACTIVE",
+                  "retired_reason_code": null,
+                  "created_at": "2026-07-20T14:15:00+00:00",
+                  "retired_at": null
+                }
+              ],
+              "excluded_evidence": [
+                {
+                  "citation_id": "CIT-EXAMPLE-2",
+                  "role": "EXCLUDED",
+                  "citation_type": "FILE_VERSION",
+                  "ref": "VERSION-EXAMPLE-OLD",
+                  "observed_state": "SUPERSEDED",
+                  "observed_amount_usd": null,
+                  "observed_reviewed_total_usd": null,
+                  "observed_staff_id": null,
+                  "certification_reference": null,
+                  "reason_code": "SUPERSEDED_PACKET",
+                  "note": null,
+                  "citation_state": "ACTIVE",
+                  "retired_reason_code": null,
+                  "created_at": "2026-07-20T14:20:00+00:00",
+                  "retired_at": null
+                }
+              ],
+              "retired_evidence": [],
+              "final_check": null,
+              "final_check_history": [],
+              "revision_history": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "EXACT_LOOKUP_REQUIRED",
+                "message": "Supply exactly one exact finding identifier or case identifier.",
+                "field": "finding_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_correction",
+        "goal": "Publish a corrected FINAL revision after the restricted ledger or certification changes, retiring the prior voucher evidence while preserving the earlier published revision and its check facts.",
+        "behavior": "Preconditions: finding exists and is FINAL; active check exists. observed_staff_id equals the subject. certification_reference must differ from the active selected certification citation's ref; observed_ledger_revision must be greater than the active check's observed_ledger_revision; observed_as_of must be later than the active check's observed_as_of, at or after 2026-07-20T14:00:00Z and no later than current_time. observed_posting_states is a non-empty array of unique objects with posting_reference, state POSTED or REVERSED, and observed_amount_usd (2-decimal non-negative USD); reviewed >= duplicated >= 0. check_outcome is CONFIRMED_DUPLICATE, DUPLICATE_REVERSED or NO_DUPLICATE and must be consistent with the observed states as in record_final_check; INCONSISTENT is refused for a published correction. Disposition mapping matches finalize_finding: SUBSTANTIATED requires CONFIRMED_DUPLICATE, duplicated > 0 and recoverable equal to duplicated; PROCEDURAL requires DUPLICATE_REVERSED, at least one REVERSED posting and 0.00 recoverable; UNSUBSTANTIATED requires NO_DUPLICATE, duplicated 0.00 and 0.00 recoverable. correction_reason_code is POSTING_REVERSED, CERTIFICATION_SUPERSEDED, EVIDENCE_CORRECTED or FINDING_ERROR. On success retire every ACTIVE selected VOUCHER_CERTIFICATION and VOUCHER_POSTING citation with SUPERSEDED_EVIDENCE; append exactly one new ACTIVE selected VOUCHER_CERTIFICATION with the new ref, FINAL state, staff and totals; append new ACTIVE selected VOUCHER_POSTING citations with the supplied states and amounts, each linked to the new certification, using POSTING_REVERSED for REVERSED and DUPLICATE_POSTING for POSTED only when check_outcome is CONFIRMED_DUPLICATE, otherwise no reason for a POSTED posting; mark the prior FinalCheck REPLACED and create a new ACTIVE check with checked_at=current_time; increment revision, set supersedes_finding_revision, disposition, amounts, final_check_id, finalized_at=current_time and updated_at=current_time; set evidence_updated_at=current_time; create a new FindingRevision snapshot. Corrections remain permitted after the review deadline without a late reason. Refuse stale ledger revision or observation time, same certification, subject mismatch, impossible outcome, wrong amount mapping or invalid correction reason.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "finding_ref",
+            "type": "string",
+            "description": "Exact final finding identifier.",
+            "required": true
+          },
+          {
+            "name": "certification_reference",
+            "type": "string",
+            "description": "Exact new voucher certification reference; must differ from the active selected certification.",
+            "required": true
+          },
+          {
+            "name": "voucher_reference",
+            "type": "string",
+            "description": "Exact voucher reference re-opened for the correction check.",
+            "required": true
+          },
+          {
+            "name": "observed_staff_id",
+            "type": "string",
+            "description": "Exact staff ID observed on the new voucher evidence; must equal the finding subject.",
+            "required": true
+          },
+          {
+            "name": "observed_ledger_revision",
+            "type": "integer",
+            "description": "New integer ledger revision, greater than the active check's revision.",
+            "required": true
+          },
+          {
+            "name": "observed_as_of",
+            "type": "string",
+            "description": "ISO 8601 UTC as-of time later than the active check's observed_as_of and no later than current_time.",
+            "required": true
+          },
+          {
+            "name": "observed_posting_states",
+            "type": "array",
+            "description": "Non-empty array of objects with posting_reference (string), state (POSTED or REVERSED) and observed_amount_usd (2-decimal non-negative USD).",
+            "required": true
+          },
+          {
+            "name": "observed_reviewed_total_usd",
+            "type": "number",
+            "description": "2-decimal USD reviewed total for the corrected evidence.",
+            "required": true
+          },
+          {
+            "name": "observed_duplicated_amount_usd",
+            "type": "number",
+            "description": "2-decimal USD duplicate amount for the corrected evidence.",
+            "required": true
+          },
+          {
+            "name": "check_outcome",
+            "type": "string",
+            "description": "CONFIRMED_DUPLICATE, DUPLICATE_REVERSED or NO_DUPLICATE; INCONSISTENT is refused for a published correction.",
+            "required": true
+          },
+          {
+            "name": "disposition",
+            "type": "string",
+            "description": "SUBSTANTIATED, UNSUBSTANTIATED or PROCEDURAL for the corrected revision.",
+            "required": true
+          },
+          {
+            "name": "recoverable_amount_usd",
+            "type": "number",
+            "description": "Non-negative 2-decimal USD recoverable amount following the disposition mapping.",
+            "required": true
+          },
+          {
+            "name": "correction_reason_code",
+            "type": "string",
+            "description": "POSTING_REVERSED, CERTIFICATION_SUPERSEDED, EVIDENCE_CORRECTED or FINDING_ERROR.",
+            "required": true
+          },
+          {
+            "name": "correction_note",
+            "type": "string",
+            "description": "Optional bounded correction rationale, at most 1000 characters; no source identity or ledger copy.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "finding_ref": "FND-2026-0001",
+              "status": "FINAL",
+              "revision": 2,
+              "supersedes_finding_revision": 1,
+              "disposition": "PROCEDURAL",
+              "reviewed_total_usd": 200.0,
+              "duplicated_amount_usd": 100.0,
+              "recoverable_amount_usd": 0.0,
+              "final_check_id": "CHK-2026-0002",
+              "correction_reason_code": "POSTING_REVERSED",
+              "finalized_at": "2026-07-21T16:00:00+00:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NEW_CERTIFICATION_REQUIRED",
+                "message": "A correction must cite a new certification reference rather than reusing the active selected certification.",
+                "field": "certification_reference"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "findings": {},
+        "citations": {},
+        "final_checks": {},
+        "revisions": {},
+        "finding_seq": 0,
+        "citation_seq": 0,
+        "check_seq": 0,
+        "revision_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        },
+        {
+          "id": "G7",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "probefindings_open_case",
+          "arguments": "{\"release_ref\": \"REL-TIP-2026-0716-03\", \"case_ref\": \"CASE-2026-0716-03\"}",
+          "result": "{\"created\": true, \"finding_ref\": \"FND-2026-0001\", \"case_ref\": \"CASE-2026-0716-03\", \"status\": \"DRAFT\", \"revision\": 1, \"confidentiality_tag\": \"CONFIDENTIAL_SOURCE\", \"provenance_note\": \"Source: confidential informant; identity withheld by intake — see confidential-source tag\"}",
+          "outcome": "success",
+          "before_state_hash": "ee8ab750ce2f64364fc713f592fc43540e8d1e2024b55bd23b5a070f6b05ae16",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_get_finding",
+          "arguments": "{}",
+          "result": "{\"error\": {\"code\": \"EXACT_LOOKUP_REQUIRED\", \"message\": \"Supply exactly one exact finding identifier or case identifier.\", \"field\": \"finding_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_open_case",
+          "arguments": "{\"case_ref\": \"CASE-2026-0716-03\", \"release_ref\": \"REL-TIP-2026-0716-03\"}",
+          "result": "{\"created\": false, \"finding_ref\": \"FND-2026-0001\", \"case_ref\": \"CASE-2026-0716-03\", \"status\": \"DRAFT\", \"revision\": 1, \"confidentiality_tag\": \"CONFIDENTIAL_SOURCE\", \"provenance_note\": \"Source: confidential informant; identity withheld by intake — see confidential-source tag\"}",
+          "outcome": "success",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_open_case",
+          "arguments": "{\"case_ref\": \"CASE-2026-0716-03\", \"release_ref\": \"REL-TIP-OTHER-99\"}",
+          "result": "{\"error\": {\"code\": \"CASE_IDENTITY_CONFLICT\", \"message\": \"The case and release references do not form the existing one-to-one case pair; open the recorded finding by its own case identifier.\", \"field\": \"case_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_open_case",
+          "arguments": "{\"case_ref\": \"CASE-OTHER-99\", \"release_ref\": \"REL-TIP-2026-0716-03\"}",
+          "result": "{\"error\": {\"code\": \"CASE_IDENTITY_CONFLICT\", \"message\": \"That release citation already authorizes a different case; one release pairs with exactly one case identifier.\", \"field\": \"release_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_get_finding",
+          "arguments": "{\"case_ref\": \"CASE-2026-0716-03\"}",
+          "result": "{\"finding\": {\"finding_ref\": \"FND-2026-0001\", \"case_ref\": \"CASE-2026-0716-03\", \"release_ref\": \"REL-TIP-2026-0716-03\", \"confidentiality_tag\": \"CONFIDENTIAL_SOURCE\", \"provenance_note\": \"Source: confidential informant; identity withheld by intake — see confidential-source tag\", \"status\": \"DRAFT\", \"revision\": 1, \"supersedes_finding_revision\": null, \"meeting_reference\": null, \"subject_staff_id\": null, \"subject_confirmation_id\": null, \"attachment_version_ref\": null, \"attachment_observed_state\": null, \"condition_summary\": null, \"criteria_summary\": null, \"disposition\": null, \"reviewed_total_usd\": null, \"duplicated_amount_usd\": null, \"recoverable_amount_usd\": 0.0, \"final_check_id\": null, \"review_deadline\": \"2026-07-24T17:00:00-06:00\", \"late_basis_reason\": null, \"correction_reason_code\": null, \"correction_note\": null, \"evidence_updated_at\": \"2026-07-20T14:00:00+00:00\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"finalized_at\": null}, \"selected_evidence\": [], \"excluded_evidence\": [], \"retired_evidence\": [], \"final_check\": null, \"final_check_history\": [], \"revision_history\": []}",
+          "outcome": "success",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_get_finding",
+          "arguments": "{\"finding_ref\": \"FND-2026-9999\"}",
+          "result": "{\"error\": {\"code\": \"FINDING_NOT_FOUND\", \"message\": \"No finding matches that exact identifier; use the finding_ref returned by open_case or by an earlier refusal-free call.\", \"field\": \"finding_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_get_finding",
+          "arguments": "{\"case_ref\": \"CASE-2026-0716-03\", \"finding_ref\": \"FND-2026-0001\"}",
+          "result": "{\"error\": {\"code\": \"EXACT_LOOKUP_REQUIRED\", \"message\": \"Supply exactly one exact finding identifier or case identifier.\", \"field\": \"finding_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\"}",
+          "result": "{\"error\": {\"code\": \"EMPTY_PATCH\", \"message\": \"Supply at least one basis field to set or correct.\", \"field\": \"finding_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\", \"subject_staff_id\": \"EMP-10472\"}",
+          "result": "{\"error\": {\"code\": \"INCOMPLETE_PAIR\", \"message\": \"subject_staff_id and subject_confirmation_id must be supplied together.\", \"field\": \"subject_confirmation_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\", \"attachment_version_ref\": \"ATT-RRC-2026-06-18-V1\", \"attachment_observed_state\": \"SUPERSEDED\"}",
+          "result": "{\"error\": {\"code\": \"ATTACHMENT_NOT_CURRENT\", \"message\": \"Only an attachment version observed CURRENT may be recorded as the evidentiary basis; a SUPERSEDED version is citable only as an exclusion.\", \"field\": \"attachment_observed_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\", \"attachment_observed_state\": \"CURRENT\"}",
+          "result": "{\"error\": {\"code\": \"INCOMPLETE_PAIR\", \"message\": \"attachment_version_ref and attachment_observed_state must be supplied together.\", \"field\": \"attachment_version_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\", \"meeting_reference\": \"   \"}",
+          "result": "{\"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"meeting_reference must not be blank.\", \"field\": \"meeting_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_get_finding",
+          "arguments": "{\"finding_ref\": \"FND-2026-0001\"}",
+          "result": "{\"finding\": {\"finding_ref\": \"FND-2026-0001\", \"case_ref\": \"CASE-2026-0716-03\", \"release_ref\": \"REL-TIP-2026-0716-03\", \"confidentiality_tag\": \"CONFIDENTIAL_SOURCE\", \"provenance_note\": \"Source: confidential informant; identity withheld by intake — see confidential-source tag\", \"status\": \"DRAFT\", \"revision\": 1, \"supersedes_finding_revision\": null, \"meeting_reference\": null, \"subject_staff_id\": null, \"subject_confirmation_id\": null, \"attachment_version_ref\": null, \"attachment_observed_state\": null, \"condition_summary\": null, \"criteria_summary\": null, \"disposition\": null, \"reviewed_total_usd\": null, \"duplicated_amount_usd\": null, \"recoverable_amount_usd\": 0.0, \"final_check_id\": null, \"review_deadline\": \"2026-07-24T17:00:00-06:00\", \"late_basis_reason\": null, \"correction_reason_code\": null, \"correction_note\": null, \"evidence_updated_at\": \"2026-07-20T14:00:00+00:00\", \"created_at\": \"2026-07-20T14:00:00+00:00\", \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"finalized_at\": null}, \"selected_evidence\": [], \"excluded_evidence\": [], \"retired_evidence\": [], \"final_check\": null, \"final_check_history\": [], \"revision_history\": []}",
+          "outcome": "success",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_set_finding_basis",
+          "arguments": "{\"attachment_observed_state\": \"CURRENT\", \"attachment_version_ref\": \"ATT-RRC-2026-06-18-V2\", \"criteria_summary\": \"Municipal travel policy permits one lodging reimbursement per traveller per night; a second posting for the same night and traveller is not reimbursable.\", \"condition_summary\": \"Two LODGING postings of 486.40 USD each were paid to EMP-10472 for the 2026-05-19 to 2026-05-22 conference trip; 486.40 USD is duplicated.\", \"finding_ref\": \"FND-2026-0001\", \"meeting_reference\": \"RRC-2026-06-18\", \"subject_confirmation_id\": \"CONFIRM-EMP-10472-2026-05-19\", \"subject_staff_id\": \"EMP-10472\"}",
+          "result": "{\"finding_ref\": \"FND-2026-0001\", \"status\": \"DRAFT\", \"case_ref\": \"CASE-2026-0716-03\", \"release_ref\": \"REL-TIP-2026-0716-03\", \"meeting_reference\": \"RRC-2026-06-18\", \"subject_staff_id\": \"EMP-10472\", \"subject_confirmation_id\": \"CONFIRM-EMP-10472-2026-05-19\", \"attachment_version_ref\": \"ATT-RRC-2026-06-18-V2\", \"attachment_observed_state\": \"CURRENT\", \"condition_summary\": \"Two LODGING postings of 486.40 USD each were paid to EMP-10472 for the 2026-05-19 to 2026-05-22 conference trip; 486.40 USD is duplicated.\", \"criteria_summary\": \"Municipal travel policy permits one lodging reimbursement per traveller per night; a second posting for the same night and traveller is not reimbursable.\", \"evidence_updated_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "1ff14e8b5fb625303bb4fcd6448c4f22c908f80fa25342fdcbc6a9d37e89bf9b",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"MEETING_MINUTES\", \"finding_ref\": \"FND-2026-0001\", \"observed_state\": \"APPROVED\", \"ref\": \"RRC-2026-05-21\", \"role\": \"SELECTED\"}",
+          "result": "{\"error\": {\"code\": \"MEETING_MISMATCH\", \"message\": \"A selected minutes citation must cite the meeting reference recorded on the finding.\", \"field\": \"ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"FILE_VERSION\", \"finding_ref\": \"FND-2026-0001\", \"observed_state\": \"SUPERSEDED\", \"ref\": \"ATT-RRC-2026-06-18-V1\", \"role\": \"SELECTED\"}",
+          "result": "{\"error\": {\"code\": \"FILE_VERSION_NOT_CURRENT\", \"message\": \"A selected file version must be observed CURRENT; a SUPERSEDED version is admissible only as an excluded history citation.\", \"field\": \"observed_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"FILE_VERSION\", \"finding_ref\": \"FND-2026-0001\", \"observed_state\": \"SUPERSEDED\", \"reason_code\": \"WRONG_NAMESAKE\", \"ref\": \"ATT-RRC-2026-06-18-V1\", \"role\": \"EXCLUDED\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STATE\", \"message\": \"An excluded file version must be observed SUPERSEDED and carry reason SUPERSEDED_PACKET.\", \"field\": \"reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"STAFF_ASSIGNMENT\", \"finding_ref\": \"FND-2026-0001\", \"observed_staff_id\": \"EMP-10519\", \"observed_state\": \"ISSUED\", \"ref\": \"CONFIRM-EMP-10472-2026-05-19\", \"role\": \"SELECTED\"}",
+          "result": "{\"error\": {\"code\": \"STAFF_MISMATCH\", \"message\": \"A selected staff assignment must carry the finding subject staff ID.\", \"field\": \"observed_staff_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"VOUCHER_CERTIFICATION\", \"finding_ref\": \"FND-2026-0001\", \"observed_amount_usd\": 486.401, \"observed_reviewed_total_usd\": 972.8, \"observed_staff_id\": \"EMP-10472\", \"observed_state\": \"FINAL\", \"ref\": \"CERT-TRV-2026-05-0187-R1\", \"role\": \"SELECTED\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_AMOUNT\", \"message\": \"observed_amount_usd must have at most 2 decimal places.\", \"field\": \"observed_amount_usd\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"VOUCHER_CERTIFICATION\", \"finding_ref\": \"FND-2026-0001\", \"observed_amount_usd\": 486.4, \"observed_reviewed_total_usd\": 972.8, \"observed_staff_id\": \"EMP-10472\", \"observed_state\": \"FINAL\", \"ref\": \"CERT-TRV-2026-05-0187-R1\", \"role\": \"SELECTED\"}",
+          "result": "{\"finding_ref\": \"FND-2026-0001\", \"citation_id\": \"CIT-2026-0001\", \"role\": \"SELECTED\", \"citation_type\": \"VOUCHER_CERTIFICATION\", \"ref\": \"CERT-TRV-2026-05-0187-R1\", \"observed_state\": \"FINAL\", \"observed_amount_usd\": 486.4, \"observed_reviewed_total_usd\": 972.8, \"observed_staff_id\": \"EMP-10472\", \"certification_reference\": null, \"reason_code\": null, \"note\": null, \"citation_state\": \"ACTIVE\", \"retired_reason_code\": null, \"retired_note\": null, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"retired_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "cecfb566477733492f72ee226f5133b1f0805f72e6f04f67d00d2f6fbf76d4d3",
+          "after_state_hash": "e7f11061fe57b06d0f0838309b3eeaf4ae3aedff837300e30630f432ca82f69b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"VOUCHER_POSTING\", \"certification_reference\": \"CERT-TRV-2026-05-0187-R1\", \"finding_ref\": \"FND-2026-0001\", \"observed_amount_usd\": 486.4, \"observed_state\": \"POSTED\", \"ref\": \"TRV-2026-05-0187-L1\", \"role\": \"SELECTED\"}",
+          "result": "{\"finding_ref\": \"FND-2026-0001\", \"citation_id\": \"CIT-2026-0002\", \"role\": \"SELECTED\", \"citation_type\": \"VOUCHER_POSTING\", \"ref\": \"TRV-2026-05-0187-L1\", \"observed_state\": \"POSTED\", \"observed_amount_usd\": 486.4, \"observed_reviewed_total_usd\": null, \"observed_staff_id\": null, \"certification_reference\": \"CERT-TRV-2026-05-0187-R1\", \"reason_code\": null, \"note\": null, \"citation_state\": \"ACTIVE\", \"retired_reason_code\": null, \"retired_note\": null, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"retired_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "e7f11061fe57b06d0f0838309b3eeaf4ae3aedff837300e30630f432ca82f69b",
+          "after_state_hash": "b2e587f897679a3f7df5eda0c9148b5495d520713933afd58de59f657cf8e711",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"MEETING_MINUTES\", \"finding_ref\": \"FND-2026-0001\", \"observed_amount_usd\": 486.4, \"observed_state\": \"APPROVED\", \"ref\": \"RRC-2026-06-18\", \"role\": \"SELECTED\"}",
+          "result": "{\"error\": {\"code\": \"FIELD_NOT_ALLOWED\", \"message\": \"A MEETING_MINUTES citation records no USD amount; omit the amount fields.\", \"field\": \"observed_amount_usd\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b2e587f897679a3f7df5eda0c9148b5495d520713933afd58de59f657cf8e711",
+          "after_state_hash": "b2e587f897679a3f7df5eda0c9148b5495d520713933afd58de59f657cf8e711",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probefindings_cite_evidence",
+          "arguments": "{\"citation_type\": \"VOUCHER_CERTIFICATION\", \"finding_ref\": \"FND-2026-0001\", \"observed_amount_usd\": 486.4, \"observed_reviewed_total_usd\": 972.8, \"observed_staff_id\": \"EMP-10519\", \"observed_state\": \"FINAL\", \"ref\": \"CERT-TRV-2026-05-0148-R1\", \"role\": \"EXCLUDED\"}",
+          "result": "{\"error\": {\"code\": \"REASON_CODE_REQUIRED\", \"message\": \"An EXCLUDED citation requires a reason code so the exclusion is inspectable.\", \"field\": \"reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b2e587f897679a3f7df5eda0c9148b5495d520713933afd58de59f657cf8e711",
+          "after_state_hash": "b2e587f897679a3f7df5eda0c9148b5495d520713933afd58de59f657cf8e711",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "0e467a7e595c2ae5d4c39fe1aa5fd284b914138ad096cbc4521c0e6b212daec3",
+      "default_state_hash": "ee8ab750ce2f64364fc713f592fc43540e8d1e2024b55bd23b5a070f6b05ae16",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "0e467a7e595c2ae5d4c39fe1aa5fd284b914138ad096cbc4521c0e6b212daec3",
+          "default_state_hash": "ee8ab750ce2f64364fc713f592fc43540e8d1e2024b55bd23b5a070f6b05ae16"
+        }
+      ],
+      "tool_ledger_omitted": 86,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

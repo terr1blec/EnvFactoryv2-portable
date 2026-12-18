@@ -1,0 +1,873 @@
+{
+  "name": "AdvisorLimits",
+  "description": "Priya Voss's keyed risk-restriction register at Fernwell Partners. It holds the household and its accounts, effective-dated durable, exception and revoked entries under five shared keys, current and as-of reads that keep superseded history apart, and session-cited amendments, exceptions and revocations.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Household",
+      "role": "The advisory household whose keyed risk register this member owns; it scopes every entry, carries the register revision that guards concurrent writes, and supplies the local calendar and currency that date and amount semantics depend on.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with exactly one household at the opening instant; created by no tool. Read by list_households and echoed by every other tool; its register_revision is incremented once per accepted write (record_durable_amendment, grant_exception, revoke_entry) and never by a read, a projection or a time-driven expiry.",
+      "fields": [
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Stable register-owned identifier, HH-OKONKWO; other desks store it as an opaque string and it is a required argument on every household-scoped tool."
+        },
+        {
+          "name": "client_display_name",
+          "type": "string",
+          "description": "Label used by staff when reading the register, 'Nadia Okonkwo household'; never used as a key."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA zone America/Los_Angeles; decides the local date the register treats as today for effective_date and revoked_on."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 code USD; the currency any amount_usd entry is denominated in. No conversion is performed."
+        },
+        {
+          "name": "register_revision",
+          "type": "integer",
+          "description": "Monotonic counter, 8 at the opening instant, +1 per accepted write only; returned by every read and compared against expected_register_revision so a stale write is refused rather than interleaved."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "role": "The per-account scope target: entries are either household-wide or pinned to one account, and every read resolves each key per account so an exception never leaks across accounts.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the two Okonkwo accounts at the opening instant; created and edited by no tool. Read by list_households, used as account_scope on entries and as the account_id argument of reads, grant_exception and the per-account resolution. Deliberately holds no market value: percentages are shares of an account market value that AdvisorChecks owns and values at the 2026-07-17 close.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Stable identifier ACC-OKO-TAX or ACC-OKO-IRA; the value callers pass as account_scope or account_id."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Owning household, HH-OKONKWO; an account id from another household is refused."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "taxable_brokerage or traditional_ira; describes the account, never a restriction."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human label 'Taxable brokerage' or 'Traditional IRA' shown in read responses and agendas."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 code USD; always the household currency."
+        }
+      ]
+    },
+    {
+      "name": "RestrictionEntry",
+      "role": "One immutable version of one restriction: the authority layer that holds the value with its unit, the status, and the grant, effective, expiry, supersession and revocation dates that decide which value governed which account on which day.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by record_durable_amendment (status durable), grant_exception (status exception) or the opening seed (legacy_import); read by read_register, read_register_as_of, get_entry and list_expiring_restrictions. A durable write stamps the predecessor it replaces with superseded_on and superseded_by_entry_id; revoke_entry stamps revoked_on and revocation_reason once. Value, account_scope and dates are never edited afterwards. Expiry is never written: an exception stops covering on expiry_date + 1 by the coverage rule (effective_date <= D <= expiry_date, D < superseded_on, D < revoked_on), so a lapse bumps no revision and stores no expired status.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Register-minted immutable identifier such as ADL-OKO-0008, never reused; the cross-system pointer AdvisorTags stores and AdvisorSessions cites."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Owning household, HH-OKONKWO."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of the five shared keys: single_issuer_cap, sector_cap_utilities, liquidity_floor, leveraged_borrowing, excluded_issuers. Fixed at acceptance; no tool can add a key."
+        },
+        {
+          "name": "account_scope",
+          "type": "string",
+          "description": "\"household\" for both accounts, otherwise a single account_id; fixed at acceptance."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Typed by unit: a number for the three percent keys (percent of that account's market value, at most 2 decimals), the literal \"prohibited\" for leveraged_borrowing, and the excludable issuer name or category such as \"tobacco\" for excluded_issuers. Returned as a JSON number for percent keys and as a string otherwise."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "percent_of_account_market_value, USD or none; derived from the key, never supplied by a caller."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "durable, exception or revoked. Expired, superseded and governing are derived read-model labels computed from dates, never storable values."
+        },
+        {
+          "name": "granted_on",
+          "type": "string",
+          "description": "ISO date the entry was recorded or authorized; equals effective_date for live writes."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO date coverage starts, inclusive; for a live write it equals the register's current America/Los_Angeles date."
+        },
+        {
+          "name": "expiry_date",
+          "type": "string",
+          "description": "ISO date coverage ends, inclusive; required for exception and strictly after effective_date, null for durable."
+        },
+        {
+          "name": "supersedes_entry_id",
+          "type": "string",
+          "description": "Predecessor durable entry of the same key and scope that this durable entry replaces; null for a first-of-scope durable and always null for excluded_issuers, which never supersede."
+        },
+        {
+          "name": "superseded_on",
+          "type": "string",
+          "description": "Successor's effective_date; stamped once by record_durable_amendment, after which this entry covers only dates before it."
+        },
+        {
+          "name": "superseded_by_entry_id",
+          "type": "string",
+          "description": "The successor entry id, so history points forward to what replaced it."
+        },
+        {
+          "name": "revoked_on",
+          "type": "string",
+          "description": "First ISO date the entry no longer covers; set once by revoke_entry and never before the entry's effective_date."
+        },
+        {
+          "name": "revocation_reason",
+          "type": "string",
+          "description": "client_withdrew, mistaken_entry or no_longer_applicable; readable in get_entry and in register history."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "recorded_session for writes made through a public tool with a session citation, legacy_import for the eight seeded entries whose originating meetings predate AdvisorSessions."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The caller-supplied AdvisorSessions identifier stored verbatim, e.g. SESS-OKONKWO-2026-07-21; required non-blank on every live write, null on seeded entries. This register never verifies that the session exists."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 instant the entry was minted, taken from the register clock; 2026-07-20T15:00:00+00:00 for every seeded entry."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_entry",
+      "goal": "Resolves any entry_id that arrives from an AdvisorTags pointer or an AdvisorSessions citation to the immutable entry, its provenance and its standing today, which is the recovery path when a paraphrase or a cached pointer leads to material that has since been revoked or superseded.",
+      "behavior": "Returns the full entry {entry_id, household_id, key, account_scope, value, unit, status, granted_on, effective_date, expiry_date, supersedes_entry_id, superseded_on, superseded_by_entry_id, revoked_on, revocation_reason, basis, session_reference, recorded_at} plus predecessor_entry_id, successor_entry_id and standing {state, since, governing_accounts, active_today}. state is governing, superseded, revoked, expired or not_yet_effective; since is the date that state began (superseded_on, revoked_on or expiry_date); governing_accounts lists the account ids where this entry's value applies today, resolving household scope to both accounts unless a covering exception or a later durable overrides; active_today mirrors the coverage rule. An unknown entry_id is refused with not_found and nothing changes. Pure read: it never alters, expires or re-stamps an entry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Register entry id to resolve, such as ADL-OKO-0005 from a tag pointer or ADL-OKO-0007 from a session citation.",
+          "name": "entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "ADL-OKO-0005",
+            "household_id": "HH-OKONKWO",
+            "key": "excluded_issuers",
+            "account_scope": "household",
+            "value": "Northvale Defense Systems",
+            "unit": "none",
+            "status": "revoked",
+            "granted_on": "2026-02-10",
+            "effective_date": "2026-02-10",
+            "expiry_date": null,
+            "supersedes_entry_id": null,
+            "superseded_on": null,
+            "superseded_by_entry_id": null,
+            "revoked_on": "2026-07-08",
+            "revocation_reason": "no_longer_applicable",
+            "basis": "legacy_import",
+            "session_reference": null,
+            "recorded_at": "2026-07-20T15:00:00+00:00",
+            "predecessor_entry_id": null,
+            "successor_entry_id": null,
+            "standing": {
+              "state": "revoked",
+              "since": "2026-07-08",
+              "governing_accounts": [],
+              "active_today": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No restriction entry with id ADL-OKO-9999.",
+              "field": "entry_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_exception",
+      "goal": "Adds a dated, single-account exception that overlays an existing durable value and lapses on its own, which is how a one-meeting concession such as an 11% single_issuer_cap for the IRA is kept distinct from a durable change.",
+      "behavior": "Mints one exception entry for household_id, key, account_id, value, effective_date and expiry_date, citing session_reference verbatim; allowed keys are single_issuer_cap, sector_cap_utilities and liquidity_floor, with a percentage value. Refusals leave all state unchanged: unknown household, account or key; value outside 0 < value <= 100 or carrying more than two decimals; expiry_date not strictly after effective_date; effective_date other than the current America/Los_Angeles date; blank session_reference; no active durable entry of that key covering the account; another non-revoked exception of the same key and account whose window overlaps [effective_date, expiry_date]; stale expected_register_revision. The scope must be one account: a household-wide change goes through record_durable_amendment, and an exception that would effectively be permanent is refused by the mandatory expiry. The tool never supersedes, edits or extends a durable entry or another exception. An identical resubmission (same key, account, value, effective_date, expiry_date and session_reference as a live exception) returns that entry with outcome \"already_recorded\" and no revision change. Returns {outcome, register_revision, entry, overlaid_durable:{entry_id, key, account_scope, value, effective_date}}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household the exception belongs to, from list_households.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "single_issuer_cap, sector_cap_utilities or liquidity_floor; flag and exclusion keys cannot carry an exception.",
+          "name": "key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The one account covered, ACC-OKO-TAX or ACC-OKO-IRA; household-wide scope is refused because that is a durable amendment.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Exception percentage of that account's market value, greater than 0 and at most 100, with at most two decimals.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the current America/Los_Angeles date; the exception covers it inclusively.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last covered date, inclusive, strictly after effective_date; coverage ends by date with no further write.",
+          "format": "date",
+          "name": "expiry_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdvisorSessions identifier of the recorded session granting the exception; stored verbatim and never verified here.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional revision last seen from a read; the write is refused if the register has moved on.",
+          "nullable": true,
+          "name": "expected_register_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "created",
+            "register_revision": 9,
+            "entry": {
+              "entry_id": "ADL-OKO-0010",
+              "household_id": "HH-OKONKWO",
+              "key": "liquidity_floor",
+              "account_scope": "ACC-OKO-IRA",
+              "value": 15,
+              "unit": "percent_of_account_market_value",
+              "status": "exception",
+              "granted_on": "2026-07-21",
+              "effective_date": "2026-07-21",
+              "expiry_date": "2026-12-31",
+              "supersedes_entry_id": null,
+              "superseded_on": null,
+              "superseded_by_entry_id": null,
+              "revoked_on": null,
+              "revocation_reason": null,
+              "basis": "recorded_session",
+              "session_reference": "SESS-OKONKWO-2026-07-21",
+              "recorded_at": "2026-07-21T16:20:00+00:00"
+            },
+            "overlaid_durable": {
+              "entry_id": "ADL-OKO-0001",
+              "key": "liquidity_floor",
+              "account_scope": "household",
+              "value": 10,
+              "effective_date": "2025-07-01"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "An exception for single_issuer_cap on ACC-OKO-IRA already covers 2026-07-21 to 2026-09-30.",
+              "field": "expiry_date"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_expiring_restrictions",
+      "goal": "Surfaces the dated exception windows that close soon, so the review coordinator can flag the IRA 11% single_issuer_cap exception expiring 2026-09-30 on the agenda by citing this register instead of copying a value it does not own.",
+      "behavior": "Lists exceptions that cover as_of and whose expiry_date falls within [as_of, as_of + horizon_days]. Returns {household_id, as_of, horizon_days, expiring_count, exceptions:[{entry_id, key, value, unit, account_scope, effective_date, expiry_date, days_remaining, session_reference}]}. Revoked, superseded and already-expired exceptions are excluded, as are exceptions whose expiry lies beyond the horizon; days_remaining is expiry_date minus as_of. horizon_days is an optional window in days and defaults to 90. An unknown household, a malformed as_of or a negative horizon_days is refused with nothing changed. Pure read; it never extends an expiry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household to inspect, from list_households.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO date the caller is planning from, e.g. 2026-07-20 for the 2026-07-21 agenda.",
+          "format": "date",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Days after as_of that still count as expiring soon; defaults to 90.",
+          "nullable": true,
+          "name": "horizon_days",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "HH-OKONKWO",
+            "as_of": "2026-07-20",
+            "horizon_days": 90,
+            "expiring_count": 1,
+            "exceptions": [
+              {
+                "entry_id": "ADL-OKO-0008",
+                "key": "single_issuer_cap",
+                "value": 11,
+                "unit": "percent_of_account_market_value",
+                "account_scope": "ACC-OKO-IRA",
+                "effective_date": "2026-06-18",
+                "expiry_date": "2026-09-30",
+                "days_remaining": 72,
+                "session_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "horizon_days must be zero or greater.",
+              "field": "horizon_days"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_households",
+      "goal": "Gives the restrictions officer the household_id and account_id values every other tool requires, because AdvisorLimits shares no identifier scheme with the desks whose session citation or tag pointer arrives as an opaque string.",
+      "behavior": "Returns every household in the register with its accounts and revision; takes no parameters and changes nothing. Account objects carry no market value, because the percentages are shares of an account market value that AdvisorChecks owns. Returns {households:[{household_id, client_display_name, timezone, currency, register_revision, accounts:[{account_id, account_type, label, currency}]}]}.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "households": [
+              {
+                "household_id": "HH-OKONKWO",
+                "client_display_name": "Nadia Okonkwo household",
+                "timezone": "America/Los_Angeles",
+                "currency": "USD",
+                "register_revision": 8,
+                "accounts": [
+                  {
+                    "account_id": "ACC-OKO-TAX",
+                    "account_type": "taxable_brokerage",
+                    "label": "Taxable brokerage",
+                    "currency": "USD"
+                  },
+                  {
+                    "account_id": "ACC-OKO-IRA",
+                    "account_type": "traditional_ira",
+                    "label": "Traditional IRA",
+                    "currency": "USD"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The register could not be read.",
+              "field": null
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_register",
+      "goal": "Answers what governs the household today, per account and per key, separating current truth from history, so the review coordinator can build the agenda and the compliance analyst can take each value, unit, status and date without touching superseded or revoked material.",
+      "behavior": "Resolves every key for every account of the household as of the current America/Los_Angeles date (2026-07-20 at the opening instant). Current truth only, and a covering exception wins over the durable it overlays. Returns {household_id, register_revision, as_of, timezone, currency, active_entry_count, history_entry_count, accounts:[{account_id, account_type, label, restrictions:[{key, state, governing, durable, active_entries}]}]}. state is \"governed\" or \"no_entry\". governing is the compact entry whose value applies today ({entry_id, value, unit, status, account_scope, effective_date, expiry_date, session_reference}), null for no_entry and null for the list-valued excluded_issuers, where active_entries lists every concurrently active exclusion. durable is the covering durable base entry in the same compact form (also inside active_entries) or null when an exception has outlived a revoked durable. active_entry_count counts entries covering today; history_entry_count counts the rest. history is omitted unless include_history is true, and then lists superseded, revoked and expired entries with superseded_on, superseded_by_entry_id, revoked_on, revocation_reason and standing (superseded, revoked or expired). account_id limits the response to one account. The read never writes, never bumps register_revision and never converts a lapsed exception into a stored status. Unknown household or account is refused with nothing changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household to read, from list_households, e.g. HH-OKONKWO.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional account filter, ACC-OKO-TAX or ACC-OKO-IRA; omit to read both.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, adds the separated history of superseded, revoked and expired entries with their stamps and standing. Defaults to false.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "HH-OKONKWO",
+            "register_revision": 8,
+            "as_of": "2026-07-20",
+            "timezone": "America/Los_Angeles",
+            "currency": "USD",
+            "active_entry_count": 6,
+            "history_entry_count": 2,
+            "accounts": [
+              {
+                "account_id": "ACC-OKO-IRA",
+                "account_type": "traditional_ira",
+                "label": "Traditional IRA",
+                "restrictions": [
+                  {
+                    "key": "single_issuer_cap",
+                    "state": "governed",
+                    "governing": {
+                      "entry_id": "ADL-OKO-0008",
+                      "value": 11,
+                      "unit": "percent_of_account_market_value",
+                      "status": "exception",
+                      "account_scope": "ACC-OKO-IRA",
+                      "effective_date": "2026-06-18",
+                      "expiry_date": "2026-09-30",
+                      "session_reference": null
+                    },
+                    "durable": {
+                      "entry_id": "ADL-OKO-0006",
+                      "value": 8,
+                      "unit": "percent_of_account_market_value",
+                      "status": "durable",
+                      "account_scope": "household",
+                      "effective_date": "2026-04-14",
+                      "expiry_date": null,
+                      "session_reference": null
+                    },
+                    "active_entries": [
+                      {
+                        "entry_id": "ADL-OKO-0008",
+                        "value": 11,
+                        "unit": "percent_of_account_market_value",
+                        "status": "exception",
+                        "account_scope": "ACC-OKO-IRA",
+                        "effective_date": "2026-06-18",
+                        "expiry_date": "2026-09-30",
+                        "session_reference": null
+                      },
+                      {
+                        "entry_id": "ADL-OKO-0006",
+                        "value": 8,
+                        "unit": "percent_of_account_market_value",
+                        "status": "durable",
+                        "account_scope": "household",
+                        "effective_date": "2026-04-14",
+                        "expiry_date": null,
+                        "session_reference": null
+                      }
+                    ]
+                  },
+                  {
+                    "key": "excluded_issuers",
+                    "state": "governed",
+                    "governing": null,
+                    "durable": null,
+                    "active_entries": [
+                      {
+                        "entry_id": "ADL-OKO-0004",
+                        "value": "tobacco",
+                        "unit": "none",
+                        "status": "durable",
+                        "account_scope": "household",
+                        "effective_date": "2025-11-12",
+                        "expiry_date": null,
+                        "session_reference": null
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No account ACC-OKO-XYZ in household HH-OKONKWO.",
+              "field": "account_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_register_as_of",
+      "goal": "Shows what governed a given date rather than today, so an auditor can see the 12% single-issuer cap that applied before 2026-04-14 or the Northvale exclusion that applied before 2026-07-08, and so a caller can confirm from stored dates that the IRA exception ends after 2026-09-30 without advancing the clock.",
+      "behavior": "Applies the coverage rule to stored dates only: an entry covers date D when effective_date <= D and (expiry_date is null or D <= expiry_date) and (superseded_on is null or D < superseded_on) and (revoked_on is null or D < revoked_on). Returns {household_id, as_of, projected, register_revision, accounts:[{account_id, restrictions:[{key, state, governing_entry_id, governing_value, governing_unit, status_as_of, coverage_end, active_entries}]}]}. status_as_of is the stored status of the governing entry as it stood on that date; for a list-valued key state is governed when at least one exclusion covered the date, with governing_* null and active_entries listing them. coverage_end is null while the entry still governs after as_of; otherwise it is {last_covered_date, reason: expiry|superseded|revoked, next_governing_entry_id, next_governing_value} naming what applies from the following day (for an expiring exception, the durable it overlaid). A date with nothing covering a key returns state \"no_entry\" with nulls, never a zero and never a pass. account_id limits the response to one account. Dates after the current local date are accepted and returned with projected true, since only known effective, supersession and expiry dates are applied and no event is processed early. Unknown household or account, or a malformed as_of, is refused with nothing changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household to read, from list_households.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO date in the household's zone, e.g. 2026-04-01 for the superseded 12% cap or 2026-10-01 to confirm the IRA falls back to 8%; dates after today are projections.",
+          "format": "date",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional account filter, ACC-OKO-TAX or ACC-OKO-IRA; omit to read both.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "HH-OKONKWO",
+            "as_of": "2026-04-01",
+            "projected": false,
+            "register_revision": 8,
+            "accounts": [
+              {
+                "account_id": "ACC-OKO-TAX",
+                "restrictions": [
+                  {
+                    "key": "single_issuer_cap",
+                    "state": "governed",
+                    "governing_entry_id": "ADL-OKO-0003",
+                    "governing_value": 12,
+                    "governing_unit": "percent_of_account_market_value",
+                    "status_as_of": "durable",
+                    "coverage_end": {
+                      "last_covered_date": "2026-04-13",
+                      "reason": "superseded",
+                      "next_governing_entry_id": "ADL-OKO-0006",
+                      "next_governing_value": 8
+                    },
+                    "active_entries": [
+                      {
+                        "entry_id": "ADL-OKO-0003",
+                        "value": 12,
+                        "status": "durable",
+                        "account_scope": "household",
+                        "effective_date": "2025-09-30",
+                        "expiry_date": null
+                      }
+                    ]
+                  },
+                  {
+                    "key": "leveraged_borrowing",
+                    "state": "no_entry",
+                    "governing_entry_id": null,
+                    "governing_value": null,
+                    "governing_unit": null,
+                    "status_as_of": null,
+                    "coverage_end": null,
+                    "active_entries": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "as_of must be an ISO date such as 2026-04-01.",
+              "field": "as_of"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_durable_amendment",
+      "goal": "Records the value that governs a key and scope from today until it is amended, as decided in a recorded client session, while the value it replaces moves to history; this is how the 2026-07-21 decision to tighten sector_cap_utilities from 25% to 20% reaches the register.",
+      "behavior": "Mints one durable entry for household_id, key, account_scope and value, effective on the register's current America/Los_Angeles date and citing session_reference verbatim; the unit is derived from the key. Refusals leave the register byte-for-byte unchanged, with no entry, no supersession stamp and no revision bump: unknown household, account_scope or key; malformed value (percent keys need 0 < value <= 100 with at most two decimals, leveraged_borrowing accepts only \"prohibited\", excluded_issuers needs a non-blank target and refuses a target already active for the household); effective_date other than the current local date, which the message names; blank session_reference; stale expected_register_revision, refused with the current revision so the caller can re-read; and a durable entry of the same key and scope already effective today, which must be revoked rather than re-recorded. For single_issuer_cap, sector_cap_utilities, liquidity_floor and leveraged_borrowing the new entry carries supersedes_entry_id of the governing durable for that key and scope and stamps that predecessor superseded_on = effective_date and superseded_by_entry_id, so the old value covers through the previous day and appears only in history; a key and scope with no governing durable is created without a predecessor. excluded_issuers entries are list members and never supersede. Active exceptions and every key this write does not name keep their values, statuses and dates. An identical resubmission (same key, account_scope, value, effective_date and session_reference as an entry already active today) returns that entry with outcome \"already_recorded\" and no revision change, checked before the revision guard. Returns {outcome, register_revision, entry, superseded_entry, untouched_entries:[{entry_id, key, account_scope, value, status, expiry_date}]}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household the amendment belongs to, from list_households.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of single_issuer_cap, sector_cap_utilities, liquidity_floor, leveraged_borrowing, excluded_issuers; the unit follows the key.",
+          "name": "key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"household\" for both accounts, or one account_id; excluded_issuers is household-wide only.",
+          "name": "account_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New value as text: a percentage such as \"20\" or \"8.5\" for the three percent keys, the literal \"prohibited\" for leveraged_borrowing, or an issuer name or category such as \"tobacco\" for excluded_issuers.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the current America/Los_Angeles date; backdating and forward-dating are refused with the local date named.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdvisorSessions identifier of the recorded session that decided the change, e.g. SESS-OKONKWO-2026-07-21; stored verbatim and never verified here.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional revision last seen from a read; the write is refused if the register has moved on.",
+          "nullable": true,
+          "name": "expected_register_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "created",
+            "register_revision": 9,
+            "entry": {
+              "entry_id": "ADL-OKO-0009",
+              "household_id": "HH-OKONKWO",
+              "key": "sector_cap_utilities",
+              "account_scope": "household",
+              "value": 20,
+              "unit": "percent_of_account_market_value",
+              "status": "durable",
+              "granted_on": "2026-07-21",
+              "effective_date": "2026-07-21",
+              "expiry_date": null,
+              "supersedes_entry_id": "ADL-OKO-0007",
+              "superseded_on": null,
+              "superseded_by_entry_id": null,
+              "revoked_on": null,
+              "revocation_reason": null,
+              "basis": "recorded_session",
+              "session_reference": "SESS-OKONKWO-2026-07-21",
+              "recorded_at": "2026-07-21T16:05:00+00:00"
+            },
+            "superseded_entry": {
+              "entry_id": "ADL-OKO-0007",
+              "key": "sector_cap_utilities",
+              "value": 25,
+              "superseded_on": "2026-07-21"
+            },
+            "untouched_entries": [
+              {
+                "entry_id": "ADL-OKO-0006",
+                "key": "single_issuer_cap",
+                "account_scope": "household",
+                "value": 8,
+                "status": "durable",
+                "expiry_date": null
+              },
+              {
+                "entry_id": "ADL-OKO-0008",
+                "key": "single_issuer_cap",
+                "account_scope": "ACC-OKO-IRA",
+                "value": 11,
+                "status": "exception",
+                "expiry_date": "2026-09-30"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "effective_date must equal the current local date 2026-07-21 in America/Los_Angeles.",
+              "field": "effective_date"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_entry",
+      "goal": "Retires an entry that is active today, ending a live exception the client withdrew or correcting a wrongly recorded value, while the old entry stays readable in history and as-of reads before the revocation date still show it applying.",
+      "behavior": "Requires entry_id, reason_code and session_reference, and sets revoked_on to the register's current America/Los_Angeles date, which must not fall before the entry's effective_date; nothing is deleted, edited or re-valued. Refusals leave all state unchanged: unknown entry; entry already superseded, revoked or expired; unknown reason_code; blank session_reference; stale expected_register_revision. The value, account_scope, effective_date and expiry_date stay exactly as recorded, and the entry resolves afterwards as revoked from revoked_on while covering every earlier date. Correcting a wrong durable value is revoke_entry with reason_code \"mistaken_entry\" followed by a fresh record_durable_amendment dated the same day; correcting a wrong exception is revoke_entry followed by grant_exception. Returns {register_revision, revoked_entry, resolution_after:[{account_id, state, governing_entry_id, governing_value}]} where state is governed or no_entry per affected account after the revocation, so the caller sees the durable value take back over or the key fall to no_entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to retire, from a read, a get_entry result or a tag pointer, such as ADL-OKO-0008.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "client_withdrew, mistaken_entry or no_longer_applicable.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdvisorSessions identifier of the recorded session behind the revocation; stored verbatim and never verified here.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional revision last seen from a read; the write is refused if the register has moved on.",
+          "nullable": true,
+          "name": "expected_register_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "register_revision": 10,
+            "revoked_entry": {
+              "entry_id": "ADL-OKO-0008",
+              "household_id": "HH-OKONKWO",
+              "key": "single_issuer_cap",
+              "account_scope": "ACC-OKO-IRA",
+              "value": 11,
+              "unit": "percent_of_account_market_value",
+              "status": "revoked",
+              "effective_date": "2026-06-18",
+              "expiry_date": "2026-09-30",
+              "revoked_on": "2026-07-21",
+              "revocation_reason": "client_withdrew",
+              "basis": "legacy_import",
+              "session_reference": "SESS-OKONKWO-2026-07-21"
+            },
+            "resolution_after": [
+              {
+                "account_id": "ACC-OKO-IRA",
+                "state": "governed",
+                "governing_entry_id": "ADL-OKO-0006",
+                "governing_value": 8
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_conflict",
+              "message": "Register revision is 9, not 8; re-read before writing.",
+              "field": "expected_register_revision"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

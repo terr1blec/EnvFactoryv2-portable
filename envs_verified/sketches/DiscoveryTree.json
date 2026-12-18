@@ -1,0 +1,462 @@
+{
+  "name": "DiscoveryTree",
+  "description": "DiscoveryTree is the case-folder library for Harlow & Finch's litigation support coordinator, holding matter folders, file metadata and revision-aware attachment versions. It resolves exact counsel pointers or selective matter/court/type/date composites, serves effective version history, and exposes only active attachment descriptors for downstream exhibit verification.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "CaseFolder"
+    },
+    {
+      "name": "FolderFile"
+    },
+    {
+      "name": "FileVersion"
+    },
+    {
+      "name": "AttachmentDescriptor"
+    },
+    {
+      "name": "PointerIndex"
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_folder_files",
+      "goal": "List the files inside an exact case folder so the coordinator can select the schedule file and obtain its file key for version history. Returns bounded Graph-style file metadata.",
+      "behavior": "Requires a non-blank folder_key obtained from resolve_folder_pointer or lookup_case_folders. If no CaseFolder has that exact folder_key, or the key is a file key rather than a folder key, returns 404 itemNotFound with field folder_key and no siblings. For a valid folder, returns up to 50 files sorted by name; cursor is an opaque non-negative offset returned in @odata.nextLink and an invalid cursor returns 400 invalidRequest with field cursor. Each row includes id, name, size, createdDateTime, lastModifiedDateTime, file.mimeType, publication.level, publication.versionId, versionCount and parentReference. Does not return version history, attachment descriptors or vault references.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact folder key, such as FLD-00A7.",
+          "name": "folder_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque non-negative offset cursor returned as odata.nextLink; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FLD-00A7')/children",
+            "value": [
+              {
+                "id": "FIL-01D2",
+                "name": "Supplemental Exhibit Schedule.docx",
+                "size": 48213,
+                "createdDateTime": "2026-07-06T19:12:00Z",
+                "lastModifiedDateTime": "2026-07-16T20:41:00Z",
+                "file": {
+                  "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                },
+                "publication": {
+                  "level": "published",
+                  "versionId": "3.0"
+                },
+                "versionCount": 3,
+                "parentReference": {
+                  "driveId": "b!Lit",
+                  "driveType": "documentLibrary",
+                  "id": "FLD-00A7",
+                  "path": "/drives/b!Lit/root:/2026-CV-04187/SUPP-2026-07/Contract-Exhibits"
+                }
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "itemNotFound",
+              "message": "The folder could not be found.",
+              "field": "folder_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lookup_case_folders",
+      "goal": "Select case folders by the required four-part composite of matter number, court code, folder type and as-of date, providing the recovery route after a stale pointer. The returned folder key is consumed by list_folder_files.",
+      "behavior": "Requires all four parameters non-blank; court_code must be one of SUFFOLK-SUPERIOR, MIDDLESEX-SUPERIOR, BOSTON-MUNICIPAL and folder_type one of CONTRACT-EXHIBITS, PLEADINGS, CORRESPONDENCE, EXPERT-MATERIALS; as_of_date must be yyyy-MM-dd. Missing, blank, wildcard or invalid values return 400 invalidRequest with the offending field. Returns only non-retired folders whose opened_on is on or before as_of_date and whose closed_on is null or on or after as_of_date, matching matter_number, court_code and folder_type exactly. Sorts by opened_on descending then folder_key and returns at most five folder metadata objects in value. Zero matches returns 200 outcome NO-MATCH with value empty. Simulator choice: more than five matches returns 400 invalidRequest rather than a page, because the composite is not selective enough. Never returns files, versions or attachments.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public docket number, such as 2026-CV-04187; exact match, no partial or similar-matter matching.",
+          "name": "matter_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Court code; one of SUFFOLK-SUPERIOR, MIDDLESEX-SUPERIOR, BOSTON-MUNICIPAL.",
+          "enum": [
+            "SUFFOLK-SUPERIOR",
+            "MIDDLESEX-SUPERIOR",
+            "BOSTON-MUNICIPAL"
+          ],
+          "name": "court_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Folder type; one of CONTRACT-EXHIBITS, PLEADINGS, CORRESPONDENCE, EXPERT-MATERIALS.",
+          "enum": [
+            "CONTRACT-EXHIBITS",
+            "PLEADINGS",
+            "CORRESPONDENCE",
+            "EXPERT-MATERIALS"
+          ],
+          "name": "folder_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date in yyyy-MM-dd testing the folder's active window.",
+          "name": "as_of_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "RESOLVED",
+            "criteria": {
+              "matter_number": "2026-CV-04187",
+              "court_code": "SUFFOLK-SUPERIOR",
+              "folder_type": "CONTRACT-EXHIBITS",
+              "as_of_date": "2026-07-20"
+            },
+            "value": [
+              {
+                "id": "FLD-00A7",
+                "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+                "matterNumber": "2026-CV-04187",
+                "courtCode": "SUFFOLK-SUPERIOR",
+                "cycleCode": "SUPP-2026-07",
+                "folderType": "CONTRACT-EXHIBITS",
+                "openedOn": "2026-07-02",
+                "closedOn": null,
+                "retiredOn": null,
+                "folder": {
+                  "childCount": 2
+                }
+              }
+            ],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "negative_outcome",
+          "return": {
+            "outcome": "NO-MATCH",
+            "criteria": {
+              "matter_number": "2026-CV-04187",
+              "court_code": "SUFFOLK-SUPERIOR",
+              "folder_type": "CONTRACT-EXHIBITS",
+              "as_of_date": "2026-06-01"
+            },
+            "value": [],
+            "@odata.nextLink": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalidRequest",
+              "message": "matter_number is required and cannot be blank",
+              "field": "matter_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_attachment_descriptor",
+      "goal": "Read the attachment descriptor for an exact file version only when that version is ACTIVE and published, supplying the document type, execution date, document version and vault exhibit reference consumed by DiscoveryVault. Non-active or attachment-less versions return a non-leaking outcome.",
+      "behavior": "Requires non-blank file_key and version_id. Unknown file or version returns 404 itemNotFound with field version_id. For a VOID or WITHDRAWN version, returns 200 with outcome VOID or WITHDRAWN, the status and status_changed_on, and a recoveryRoute; it returns no descriptor, no vault_reference, and no hint of another version. For an ACTIVE version whose publication_level is checkout, returns 200 outcome NOT-EFFECTIVE with publication_level and recoveryRoute. For an ACTIVE published version with no descriptor or present false, returns 200 outcome ATTACHMENT-ABSENT with recoveryRoute. For an ACTIVE published version with present true, returns 200 outcome RESOLVED with status ACTIVE, publication_level published, and descriptor fields document_title, document_type (MSA, SOW-DRAFT, AMENDMENT or COVER-SHEET), document_date, document_version, vault_reference when present, page_count and digest_sha256. Never returns confidentiality codes or permitted audiences.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact file key, such as FIL-01D2, from list_folder_files.",
+          "name": "file_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact version id, such as 3.0, from read_file_versions.",
+          "name": "version_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "RESOLVED",
+            "file_key": "FIL-01D2",
+            "version_id": "3.0",
+            "status": "ACTIVE",
+            "publication_level": "published",
+            "descriptor": {
+              "document_title": "Master Services Agreement",
+              "document_type": "MSA",
+              "document_date": "2024-11-12",
+              "document_version": "2.0",
+              "vault_reference": "EXH-TSNQL-MSA-2024-1112",
+              "page_count": 42,
+              "digest_sha256": "a3f5c1e9d7b24a8f6c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+            }
+          }
+        },
+        {
+          "label": "negative_outcome",
+          "return": {
+            "outcome": "VOID",
+            "file_key": "FIL-01D2",
+            "version_id": "2.0",
+            "status": "VOID",
+            "status_changed_on": "2026-07-16T20:41:00Z",
+            "recoveryRoute": "Use read_file_versions with the current instruction's as_of_date and read the effective version's descriptor."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "itemNotFound",
+              "message": "The file version could not be found.",
+              "field": "version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_file_versions",
+      "goal": "Read a file's ordered version history as of a counsel instruction date, including governance status, supersession links and the single effective version id consumed by read_attachment_descriptor.",
+      "behavior": "Requires non-blank file_key and a valid yyyy-MM-dd as_of_date. Unknown file_key returns 404 itemNotFound with field file_key. Loads every FileVersion for the file, ordered by published_on then version_id, and returns them all so voided or withdrawn candidates remain available for exclusion recording. Computes effective_version_id as the one version with status ACTIVE and publication_level published whose published_on date in America/New_York is on or before as_of_date; returns null when no such version exists, including dates before the active version or after the file's active version is terminated. Each row includes Graph version fields plus status, status_changed_on, status_authority, supersedes_version_id, superseded_by_version_id and effective boolean. Does not return attachment descriptors or vault references.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact file key, such as FIL-01D2, from list_folder_files.",
+          "name": "file_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Counsel instruction effective date in yyyy-MM-dd.",
+          "name": "as_of_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FIL-01D2')/versions",
+            "as_of_date": "2026-07-16",
+            "effective_version_id": "3.0",
+            "value": [
+              {
+                "id": "3.0",
+                "lastModifiedDateTime": "2026-07-16T20:41:00Z",
+                "lastModifiedBy": {
+                  "user": {
+                    "displayName": "Elena Ruiz",
+                    "id": "b40c"
+                  }
+                },
+                "publication": {
+                  "level": "published"
+                },
+                "size": 48213,
+                "status": "ACTIVE",
+                "status_changed_on": null,
+                "status_authority": null,
+                "supersedes_version_id": "2.0",
+                "superseded_by_version_id": null,
+                "effective": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "itemNotFound",
+              "message": "The file could not be found.",
+              "field": "file_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_folder_pointer",
+      "goal": "Resolve a counsel-supplied folder or version-pinned pointer to exactly one case folder, or return a non-leaking NO-MATCH, VOID or WITHDRAWN outcome. The resulting folder key is consumed by list_folder_files, and stale pointers are recovered through the selective lookup.",
+      "behavior": "Requires a non-empty pointer matching PTR-FLD- or PTR-VER-; blank or malformed input returns 400 invalidRequest with field pointer. Looks up PointerIndex case-sensitively. If no entry exists, or the target folder has retired_on non-null, returns 200 with outcome NO-MATCH, folder null, pinnedVersion null, effectiveDate null and a fixed recoveryRoute naming only lookup_case_folders with matter_number, court_code, folder_type and as_of_date; this response is identical for unknown and retired pointers. For a FOLDER pointer, returns 200 outcome RESOLVED with CaseFolder metadata and pinnedVersion null. For a VERSION pointer, also returns the pinned FileVersion id, status, status_changed_on and publication_level; outcome is RESOLVED when status ACTIVE, otherwise VOID or WITHDRAWN. In VOID or WITHDRAWN outcomes the response contains no attachment descriptor and no vault_reference and never names another version. Echoes pointer and effectiveDate for live targets; does not list candidate pointers.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact counsel pointer from DiscoveryMail, beginning with PTR-FLD- or PTR-VER-. Case-sensitive; no wildcard or prefix match.",
+          "name": "pointer",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "RESOLVED",
+            "pointer": "PTR-FLD-2026-07-16-0003",
+            "effectiveDate": "2026-07-16",
+            "folder": {
+              "id": "FLD-00A7",
+              "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+              "matterNumber": "2026-CV-04187",
+              "courtCode": "SUFFOLK-SUPERIOR",
+              "cycleCode": "SUPP-2026-07",
+              "folderType": "CONTRACT-EXHIBITS",
+              "openedOn": "2026-07-02",
+              "closedOn": null,
+              "retiredOn": null,
+              "folder": {
+                "childCount": 2
+              }
+            },
+            "pinnedVersion": null
+          }
+        },
+        {
+          "label": "negative_outcome",
+          "return": {
+            "outcome": "VOID",
+            "pointer": "PTR-VER-2026-07-09-0002",
+            "effectiveDate": "2026-07-09",
+            "folder": {
+              "id": "FLD-00A7",
+              "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+              "matterNumber": "2026-CV-04187",
+              "courtCode": "SUFFOLK-SUPERIOR",
+              "cycleCode": "SUPP-2026-07",
+              "folderType": "CONTRACT-EXHIBITS",
+              "openedOn": "2026-07-02",
+              "closedOn": null,
+              "retiredOn": null,
+              "folder": {
+                "childCount": 2
+              }
+            },
+            "pinnedVersion": {
+              "id": "2.0",
+              "status": "VOID",
+              "status_changed_on": "2026-07-16T20:41:00Z",
+              "publication_level": "published"
+            },
+            "recoveryRoute": "Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date."
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "outcome": "NO-MATCH",
+            "pointer": "PTR-FLD-2025-11-14-0009",
+            "folder": null,
+            "pinnedVersion": null,
+            "effectiveDate": null,
+            "recoveryRoute": "Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalidRequest",
+              "message": "pointer must be a non-empty PTR-FLD- or PTR-VER- token",
+              "field": "pointer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminate_file_version",
+      "goal": "Terminate an ACTIVE file version as VOID or WITHDRAWN with an authority reference, making the attachment unreadable and the file's effective version null. Supports the alternate disclosure outcome and leaves the file inspectable.",
+      "behavior": "Requires non-blank file_key, version_id and authority_reference; reason_code must be VOID or WITHDRAWN. Unknown file or version returns 404 itemNotFound with field version_id. If the version is not ACTIVE, returns 400 invalidRequest with a message that the version is already VOID or WITHDRAWN and a new version must be published instead; no state changes. On success sets status to reason_code, status_changed_on to current_time in UTC ISO-8601, and status_authority to authority_reference; sets superseded_by_version_id to the next later version id if one exists. Returns the updated version row and effective_version_id null. Subsequent read_file_versions shows the new status and null effective version, and read_attachment_descriptor for that version returns the new status without a descriptor. Reactivation is not supported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact file key, such as FIL-01D2, from list_folder_files.",
+          "name": "file_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact ACTIVE version id to terminate, such as 3.0.",
+          "name": "version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed termination status, VOID or WITHDRAWN.",
+          "enum": [
+            "VOID",
+            "WITHDRAWN"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reference to the counsel instruction or coordinator note authorising the termination.",
+          "name": "authority_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_key": "FIL-01D2",
+            "version_id": "3.0",
+            "status": "WITHDRAWN",
+            "status_changed_on": "2026-07-20T14:00:00Z",
+            "status_authority": "counsel-2026-07-20-withdrawal",
+            "supersedes_version_id": "2.0",
+            "superseded_by_version_id": null,
+            "effective_version_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalidRequest",
+              "message": "Version is already VOID; a new version must be published instead.",
+              "field": "version_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,309 @@
+{
+  "name": "RebateOrders",
+  "description": "Read-only purchase-order book for Halbrook Components' Q2 2026 rebate desk. The procurement analyst enumerates NEG, NEG-F and HLX purchase-order headers and lines with SKU, ordered units, USD unit price, order date and open/cancelled status, and hands those exact line facts to the rebate worksheet.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PurchaseOrder",
+      "role": "Authoritative purchase-order header for the Q2 2026 window: it fixes the vendor identity, order date, open/cancelled status and currency that scope every rebate worksheet row, so a cancelled or out-of-window document can never be mistaken for an earned line.",
+      "visibility": "direct",
+      "lifecycle": "Seven headers (POL-4471, POL-4488, POL-4502, POL-4515, POL-NF-4471, POL-NF-4488, POL-HX-2201) exist at the opening clock 2026-07-20T14:00:00Z as real purchasing history; POL-4502's cancellation on 2026-05-04 happened before opening. Observed by get_purchase_order (header plus its ordered lines) and indirectly by list_purchase_order_lines, whose line records inherit po_status and order_date. No tool creates, changes or cancels a PO in this member, so open -> cancelled is history here, not a reachable transition.",
+      "fields": [
+        {
+          "name": "po_number",
+          "type": "string",
+          "description": "Natural PO key, e.g. POL-4471, POL-4502, POL-NF-4471, POL-HX-2201; POL-4471 and POL-NF-4471 are distinct documents from distinct vendors despite the shared numeric fragment."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "Exact supplier account and the only legitimate scope discriminator: NEG (in scope), NEG-F, HLX. Never matched by prefix."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Resolved supplier name: Negley Industrial Supply (NEG), Negley Fasteners LLC (NEG-F), Halvex Fluid Products (HLX); display context for the analyst, not an eligibility input."
+        },
+        {
+          "name": "order_date",
+          "type": "string",
+          "description": "Date-only (YYYY-MM-DD, America/Chicago business date) on which the PO was placed; POL-4471 2026-04-02, POL-4488 2026-05-08, POL-4502 2026-04-20, POL-4515 2026-06-22, POL-NF-4471 2026-04-02, POL-NF-4488 2026-05-08, POL-HX-2201 2026-04-11. Used for the inclusive program-window filter."
+        },
+        {
+          "name": "po_status",
+          "type": "string",
+          "description": "open or cancelled; inherited by every line of the header. Only POL-4502 is cancelled (its lines still carry ordered quantities)."
+        },
+        {
+          "name": "cancelled_on",
+          "type": "string",
+          "description": "Date-only cancellation date 2026-05-04 for POL-4502 and null for every open header; local metadata, not part of the line handoff payload."
+        },
+        {
+          "name": "document_currency",
+          "type": "string",
+          "description": "Always USD for this book; grounds that unit_price_usd is denominated in US dollars."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Number of lines returned with the header read: POL-4471 3, POL-4488 2, POL-4502 2, POL-4515 1, POL-NF-4471 1, POL-NF-4488 1, POL-HX-2201 2."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrderLine",
+      "role": "Flat, self-contained per-line record that is exactly the RebateOrders -> RebateGrid handoff payload plus its composite key; the single authority for what Halbrook ordered on a line and at what per-unit price in USD.",
+      "visibility": "direct",
+      "lifecycle": "Twelve pinned lines are seeded once at the opening clock and are immutable: enumerated by list_purchase_order_lines with filters and paging, read by exact key with get_purchase_order_line, and read as the ordered line list of a header with get_purchase_order. A line inherits vendor_code, order_date and po_status from its header and survives its header's cancellation with its ordered quantity intact. Nothing in this member writes, versions, voids or re-prices a line, and no receipt, accepted, returned, rejected, duplicate-posting, disputed or eligible field exists on it.",
+      "fields": [
+        {
+          "name": "po_line",
+          "type": "string",
+          "description": "Public join key formed as po_number + '-' + two-digit po_item (SAP adaptation of the (PurchaseOrder, PurchaseOrderItem) composite): POL-4471-01, POL-4471-02, POL-4471-03, POL-4488-02, POL-4488-03, POL-4502-01, POL-4502-02, POL-4515-01, POL-NF-4471-01, POL-NF-4488-02, POL-HX-2201-02, POL-HX-2201-05."
+        },
+        {
+          "name": "po_number",
+          "type": "string",
+          "description": "Owning header key; returned on every line so the line record is self-contained for the handoff."
+        },
+        {
+          "name": "po_item",
+          "type": "string",
+          "description": "Two-character item number (01, 02, 03, 05) so that po_line concatenation is stable; articles of the same SKU on different lines stay distinguishable."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "Inherited NEG, NEG-F or HLX; the operator filters on exact equality so that NEG-F lines (POL-NF-4471-01, POL-NF-4488-02) and HLX lines never enter the NEG claim."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Material: NEG-BRG-220, NEG-SLT-118, NEG-VLV-330, NF-WSH-010, NF-BLT-044, HX-GSK-077. Not an identity: NEG-SLT-118 appears on two open and one cancelled line, NEG-VLV-330 on one open-unreceived and one cancelled line."
+        },
+        {
+          "name": "ordered_qty",
+          "type": "integer",
+          "description": "Whole units ordered in the purchase-order unit of measure (SAP OrderQuantity), never accepted or eligible volume: 600, 220, 1200, 700, 150, 300, 400, 250 for NEG; 5000, 8800 for NEG-F; 1000, 800 for HLX. Cancelled lines keep 400 and 250."
+        },
+        {
+          "name": "unit_price_usd",
+          "type": "number",
+          "description": "Contract price per single unit in USD, two decimals, already per unit because every line's SAP price unit (NetPriceQuantity) is 1, so no division is applied: 48.00, 12.50, 84.00 (NEG), 3.20, 0.85 (NEG-F), 5.40 (HLX). Publishes the multiplicand only; no rounding or multiplication happens here."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "EA on every line; SAP does not convert quantities implicitly, so ordered_qty is counted in whole eaches and never in cases or pallets."
+        },
+        {
+          "name": "order_date",
+          "type": "string",
+          "description": "Date-only value inherited from the header, so the window filter and the analyst's reading of recency need no header join."
+        },
+        {
+          "name": "po_status",
+          "type": "string",
+          "description": "open or cancelled, inherited from the header; cancelled lines are still returned with their ordered quantity so the analyst can zero them deliberately rather than because they vanished."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_purchase_order",
+      "goal": "Read one purchase-order header together with all of its lines so the analyst can prove that a cancelled document still carries every line and ordered quantity, and that an open document is genuinely open rather than partially cancelled.",
+      "behavior": "Pure read. Precondition: po_number is required and matched exactly against the seven seeded headers; POL-4471 and POL-NF-4471 are different documents from different vendors and neither resolves the other. On a hit it returns the header fields (po_number, vendor_code, vendor_name, order_date, po_status, cancelled_on, document_currency, line_count) plus a lines array ordered by po_item, each line carrying the full handoff record. POL-4502 therefore returns po_status cancelled with cancelled_on 2026-05-04 and both lines POL-4502-01 (400 @ 84.00) and POL-4502-02 (250 @ 12.50); POL-4515 returns open with its single unreceived line POL-4515-01 (300 @ 48.00) and no receipt reference of any kind. An unknown po_number or a line key passed in this field returns the 404 refusal envelope and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact PO header number such as POL-4471, POL-4502, POL-NF-4471 or POL-HX-2201; not a line key and not a partial match.",
+          "name": "po_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_number": "POL-4502",
+            "vendor_code": "NEG",
+            "vendor_name": "Negley Industrial Supply",
+            "order_date": "2026-04-20",
+            "po_status": "cancelled",
+            "cancelled_on": "2026-05-04",
+            "document_currency": "USD",
+            "line_count": 2,
+            "lines": [
+              {
+                "po_line": "POL-4502-01",
+                "po_number": "POL-4502",
+                "po_item": "01",
+                "vendor_code": "NEG",
+                "sku": "NEG-VLV-330",
+                "unit_price_usd": 84.0,
+                "unit_of_measure": "EA",
+                "ordered_qty": 400,
+                "order_date": "2026-04-20",
+                "po_status": "cancelled"
+              },
+              {
+                "po_line": "POL-4502-02",
+                "po_number": "POL-4502",
+                "po_item": "02",
+                "vendor_code": "NEG",
+                "sku": "NEG-SLT-118",
+                "unit_price_usd": 12.5,
+                "unit_of_measure": "EA",
+                "ordered_qty": 250,
+                "order_date": "2026-04-20",
+                "po_status": "cancelled"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Purchase order POL-4471-01 not found",
+              "field": "po_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_purchase_order_line",
+      "goal": "Read one purchase-order line by its exact public key so the analyst can confirm the price, ordered quantity and open/cancelled status behind a single worksheet row without trusting a neighbouring or similarly named line.",
+      "behavior": "Pure read. Precondition: po_line is required and matched exactly against the pinned twelve keys (POL-4471-01, POL-4471-02, POL-4471-03, POL-4488-02, POL-4488-03, POL-4502-01, POL-4502-02, POL-4515-01, POL-NF-4471-01, POL-NF-4488-02, POL-HX-2201-02, POL-HX-2201-05). On a hit it returns the same flat line record as the list operation, including the inherited vendor_code, order_date and po_status. It never fuzzy-matches: POL-4471-01 does not resolve POL-4471-02, POL-4471 does not resolve POL-NF-4471-01, a SKU such as NEG-SLT-118 is not a key, and an unknown or malformed key returns the 404 refusal envelope naming the offending field with no state change. Cancelled lines return normally with their ordered quantity intact. Anchored outside the program window makes no difference here - the window filter belongs to enumeration.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact line key in the form po_number + '-' + two-digit item, e.g. POL-4488-02. Case-sensitive; no partial, SKU or fuzzy matching.",
+          "name": "po_line",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_line": "POL-4502-01",
+            "po_number": "POL-4502",
+            "po_item": "01",
+            "vendor_code": "NEG",
+            "sku": "NEG-VLV-330",
+            "unit_price_usd": 84.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 400,
+            "order_date": "2026-04-20",
+            "po_status": "cancelled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Purchase order line POL-4471-04 not found",
+              "field": "po_line"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_order_lines",
+      "goal": "Let the procurement analyst enumerate one vendor's purchase-order lines inside the Q2 2026 program window and take the exact rebate handoff fields (po_line, po_number, vendor_code, sku, unit_price_usd, ordered_qty, po_status) from which the RebateGrid worksheet rows are typed and later verified by range readback.",
+      "behavior": "Pure read of the static book. Precondition: vendor_code is required and matched by exact equality (accepted: NEG, NEG-F, HLX); a name prefix, SKU, invoice number or numeric PO fragment is never treated as a vendor match. order_date_from / order_date_to are inclusive date-only bounds on the line's inherited order_date, compared as America/Chicago business dates; both default to the program window 2026-04-01 and 2026-06-30, which covers all twelve pinned lines. po_status, when supplied, restricts to open or cancelled; omitted returns both. Results are ordered by po_number then po_item and paged with limit (1-200, default 50) and offset (>=0, default 0); the response returns the page, total_count of all matching lines before paging, the echoed limit and offset, and next_offset (offset+limit when more remain, else null). An unknown vendor_code returns an empty lines array with total_count 0 and no error. A malformed request - from later than to, a limit outside 1-200, a negative offset, an unparsable date or an unsupported po_status - returns the 400 refusal envelope and changes nothing. Values mirror SAP API_PURCHASEORDER_PROCESS_SRV item fields (Material, OrderQuantity, NetPriceAmount/NetPriceQuantity, PurchaseOrderQuantityUnit) with ordered_qty as a whole integer and unit_price_usd as a number of two decimals; no accepted, returned, rejected, duplicate-posting, disputed or eligible quantity exists here and no copied figure may stand in for one. Because the book is static, repeated reads at any later current_time return identical values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact supplier account to enumerate: NEG, NEG-F or HLX. An unknown code returns an empty page, never an error.",
+          "name": "vendor_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower bound on the line's order_date as YYYY-MM-DD (America/Chicago business date). Defaults to 2026-04-01, the program window start.",
+          "name": "order_date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound on order_date as YYYY-MM-DD. Defaults to 2026-06-30, the program window end.",
+          "name": "order_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter, open or cancelled; omit to receive both.",
+          "enum": [
+            "open",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "po_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based number of matching lines to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lines": [
+              {
+                "po_line": "POL-4471-02",
+                "po_number": "POL-4471",
+                "po_item": "02",
+                "vendor_code": "NEG",
+                "sku": "NEG-BRG-220",
+                "unit_price_usd": 48.0,
+                "unit_of_measure": "EA",
+                "ordered_qty": 220,
+                "order_date": "2026-04-02",
+                "po_status": "open"
+              }
+            ],
+            "total_count": 8,
+            "limit": 50,
+            "offset": 0,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_date_range",
+              "message": "order_date_from must not be after order_date_to",
+              "field": "order_date_from"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,655 @@
+{
+  "name": "CampaignGrid",
+  "description": "Fieldnote Media's attribution workbook for the Wren & Loom June 2026 close: a single two-dimensional workbook with a Jun-2026 attribution block and open Channel Summary block, a sealed May-2026 sheet, protected headers and an append-only write log. The attribution analyst reads and writes arbitrary A1 rectangles and verifies every persisted cell.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook",
+      "role": "The single two-dimensional workbook 'W&L Paid Media Returns 2026' that holds the June 2026 attribution block, the open Channel Summary block, the sealed May 2026 sheet and the append-only write log; it is the only artifact that can prove a business-correct close independently of a 200 status.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once as the opening fixture at 2026-07-20T14:00:00Z; never created, duplicated or deleted by a tool. Observed by get_workbook; its spreadsheet_id is echoed by read_range, write_range and clear_range; it owns both sheets and the write log.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Local stable workbook reference, 'WL-PM-RETURNS-2026', returned by get_workbook and echoed on every read/write/clear response."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Worksheet title, exactly 'W&L Paid Media Returns 2026'."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Spreadsheet locale, 'en_US'; no locale-dependent coercion is applied to typed values."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Spreadsheet time zone, 'America/New_York' (EDT, UTC-4 at opening); worksheet times and business dates use it, all money is USD."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "One of the workbook's two grids: Jun-2026 (open, holds the June attribution rows and the blank Channel Summary block) and May-2026 (sealed prior-period output that must read identically before and after the close).",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening; get_workbook exposes each sheet's title, index, gridProperties, protectedRanges and sealed flag; read_range reads both sheets; write_range and clear_range may modify Jun-2026 cells only and are refused on May-2026 for the whole close.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric sheet identity: 0 for Jun-2026, 1 for May-2026; used in protectedRanges[].range.sheetId and never as a write target."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Sheet title, 'Jun-2026' or 'May-2026'; the only name that resolves in an A1 range."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Position in the workbook: 0 for Jun-2026, 1 for May-2026."
+        },
+        {
+          "name": "sheet_type",
+          "type": "string",
+          "description": "Always 'GRID'."
+        },
+        {
+          "name": "grid_properties",
+          "type": "object",
+          "description": "{\"rowCount\":200,\"columnCount\":12,\"frozenRowCount\":1} for both sheets; rowCount/columnCount are the legal A1 bounds for every read, write and clear."
+        },
+        {
+          "name": "protected_ranges",
+          "type": "array",
+          "description": "0-based half-open rectangles with protectedRangeId, range{sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex}, warningOnly:false and description; Jun-2026 protects A1:G1 ('Attribution header') and A14:H14 ('Channel Summary header'), May-2026 protects the same two rectangles."
+        },
+        {
+          "name": "sealed",
+          "type": "boolean",
+          "description": "Local flag: true only for May-2026. A sealed sheet reads normally but refuses every write and clear, in-bounds or not, before persistence and without a log entry."
+        }
+      ]
+    },
+    {
+      "name": "Cell",
+      "role": "The stored value of exactly one coordinate; the unit of readback and of write-log evidence, and the reason zero spend and absent spend are never conflated.",
+      "visibility": "indirect",
+      "lifecycle": "Created, overwritten or blanked only by write_range and clear_range on Jun-2026; returned verbatim by read_range; every accepted change is copied into the write log's values and previous_values. May-2026 cells never change.",
+      "fields": [
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Sheet the cell belongs to, 'Jun-2026' or 'May-2026'."
+        },
+        {
+          "name": "a1",
+          "type": "string",
+          "description": "A1 address of the single cell, e.g. 'B15' or 'F3'."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "JSON scalar stored exactly as supplied: string, number or boolean, plus the empty string \"\" for a present-but-empty cell. No null, no formula, no formatting. Number 0 and string \"0.00\" are different cells and are never interchanged."
+        }
+      ]
+    },
+    {
+      "name": "AttributionRow",
+      "role": "One Jun-2026 attribution data row (sheet content, rows 2-11) carrying the attributed revenue and status the analyst matches to CampaignSpend ad groups by ad_group_key; it is the grid's only revenue evidence for the close.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening in the Jun-2026 sheet; read with read_range A1 rectangles and joined to CampaignSpend's eligible ad groups on ad_group_key only; contributes to the summary figures the analyst types into rows 15-17; not rewritten by this member during the close.",
+      "fields": [
+        {
+          "name": "row_number",
+          "type": "integer",
+          "description": "1-based sheet row of the record (2-11), used to build the A1 read range."
+        },
+        {
+          "name": "ad_group_key",
+          "type": "string",
+          "description": "Column A: stable ad-group key such as 'AG-2606-101'; the only safe join key into CampaignSpend and into the summary grouping."
+        },
+        {
+          "name": "ad_group_name",
+          "type": "string",
+          "description": "Column B: display name, e.g. 'Summer Refresh | Prospecting'; intentionally repeats across clients and campaigns and must never be used as a join key."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Column C: one of META, GOOG, TIKT; the grouping dimension for the Channel Summary block."
+        },
+        {
+          "name": "client_code",
+          "type": "string",
+          "description": "Column D: client identity; 'WL-01' is Wren & Loom and in scope, decoy rows carry another client code such as 'HV-02'."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Column E: campaign identity; 'CMP-SR26' is Summer Refresh 2026 and in scope, decoy rows carry another campaign code."
+        },
+        {
+          "name": "attributed_revenue",
+          "type": "number",
+          "description": "Column F: attributed revenue in USD, stored verbatim (e.g. 18240.55); holds \"\" when no revenue is attributed."
+        },
+        {
+          "name": "attribution_status",
+          "type": "string",
+          "description": "Column G: one of FINAL, PENDING, CANCELLED; only FINAL rows may contribute revenue to a channel total."
+        }
+      ]
+    },
+    {
+      "name": "ChannelSummaryRow",
+      "role": "One row of the open Jun-2026 Channel Summary block (rows 15-17, one per channel_code) where the analyst types the close figures that CampaignMail's returns must carry.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with only channel_code in column A; the value cells B-H are typed by write_range, cleared and rewritten by clear_range after a mispost, and re-read by read_range against read_write_log; the return_status is chosen by the analyst from CampaignLimits rules, never computed or validated by the grid.",
+      "fields": [
+        {
+          "name": "row_number",
+          "type": "integer",
+          "description": "1-based sheet row of the channel row: 15 META, 16 GOOG, 17 TIKT; the analyst writes the rectangle B:H for that row."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Column A: META, GOOG or TIKT, pre-typed at opening and one row per channel."
+        },
+        {
+          "name": "eligible_group_count",
+          "type": "integer",
+          "description": "Column B: number of in-scope FINAL ad groups counted for the channel, as typed."
+        },
+        {
+          "name": "total_spend",
+          "type": "number",
+          "description": "Column C: summed ad-group spend in USD as typed; \"\" while held (TIKT hold before the missing spend is posted)."
+        },
+        {
+          "name": "total_revenue",
+          "type": "number",
+          "description": "Column D: summed FINAL attributed revenue in USD as typed."
+        },
+        {
+          "name": "return_ratio",
+          "type": "number",
+          "description": "Column E: total attributed revenue divided by total spend on group totals, typed to two decimals per CampaignLimits policy; \"\" while held."
+        },
+        {
+          "name": "cap",
+          "type": "number",
+          "description": "Column F: the channel's June budget cap in USD, typed from the CampaignLimits channel terms (the grid is not seeded with caps)."
+        },
+        {
+          "name": "cap_variance",
+          "type": "number",
+          "description": "Column G: signed cap variance as typed under the policy's sign convention; \"\" while held."
+        },
+        {
+          "name": "return_status",
+          "type": "string",
+          "description": "Column H: one of FINAL, FINAL_OVER_CAP, HOLD_MISSING_SPEND; \"\" until written, and stored verbatim even if it contradicts the figures beside it."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only record of every accepted rectangle write and clear, keeping both the persisted values and what they replaced so a misplaced or corrected summary row is provable after the fact.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by write_range (WRITE) and clear_range (CLEAR); never edited, reordered or deleted, so a wrong write, its clear and its replacement remain three readable entries; listed newest-first by read_write_log; empty at opening.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic sequence starting at 1 for the first accepted mutation; returned by the mutating call and used as the entry identity."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp taken from the environment clock, never earlier than 2026-07-20T14:00:00Z and never future-dated."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Sheet the mutation targeted, 'Jun-2026' in every reachable close scenario."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "The exact rectangle as addressed, e.g. \"'Jun-2026'!B15:H15\"."
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "'WRITE' for write_range, 'CLEAR' for clear_range."
+        },
+        {
+          "name": "values",
+          "type": "array",
+          "description": "2-D array of the rectangle's values exactly as persisted after the operation, matching the rectangle's rows and columns."
+        },
+        {
+          "name": "previous_values",
+          "type": "array",
+          "description": "2-D array of what the same rectangle held before the operation, so cleared figures remain readable as history."
+        },
+        {
+          "name": "updated_rows",
+          "type": "integer",
+          "description": "Rows covered by the rectangle."
+        },
+        {
+          "name": "updated_columns",
+          "type": "integer",
+          "description": "Columns covered by the rectangle."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "updated_rows multiplied by updated_columns; cells overwritten or blanked by this entry."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "clear_range",
+      "goal": "Blank a rectangle the analyst misposted — the only correction path in the workbook — so a wrong summary row can be removed and rewritten while the log keeps what was cleared.",
+      "behavior": "Preconditions are the same as write_range: resolvable sheet, parsable in-bounds rectangle, unsealed sheet, no protected cell touched. Effect: every cell in the rectangle becomes \"\" (including cells that were already blank, which is still accepted and logged), one entry is appended with operation CLEAR, previous_values holding exactly what was removed, and history is never deleted. Refusals: unparsable range, unknown sheet, out-of-bounds, sealed sheet ('May-2026') or protected cell; a refusal clears nothing and logs nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 rectangle to clear such as B16:H16 or 'Jun-2026'!B16:H16; both corners must sit inside the sheet grid and outside protected rectangles.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sheet used when range carries no title prefix; only 'Jun-2026' is writable because 'May-2026' is sealed. Ignored when range already names a sheet.",
+          "name": "sheet_title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "WL-PM-RETURNS-2026",
+            "clearedRange": "'Jun-2026'!B16:H16",
+            "seq": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 403,
+              "message": "You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.",
+              "field": "range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workbook",
+      "goal": "Discover the workbook identity, the exact sheet titles, the legal A1 bounds and which rectangles are protected or sealed before the analyst reads or writes, so every later A1 range targets a real sheet and a legal rectangle.",
+      "behavior": "No preconditions and no parameters; read-only. Returns the single workbook with properties{title,locale,timeZone} plus spreadsheetId, and for each sheet properties{sheetId,title,index,sheetType,gridProperties{rowCount,columnCount,frozenRowCount}}, protectedRanges[] (0-based half-open range with sheetId/startRowIndex/endRowIndex/startColumnIndex/endColumnIndex, warningOnly:false, description) and sealed. Jun-2026 is index 0, unsealed, protecting A1:G1 and A14:H14; May-2026 is index 1, sealed, protecting the same two rectangles. Stores nothing and never alters the workbook.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "WL-PM-RETURNS-2026",
+            "properties": {
+              "title": "W&L Paid Media Returns 2026",
+              "locale": "en_US",
+              "timeZone": "America/New_York"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 0,
+                  "title": "Jun-2026",
+                  "index": 0,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 12,
+                    "frozenRowCount": 1
+                  }
+                },
+                "protectedRanges": [
+                  {
+                    "protectedRangeId": 101,
+                    "range": {
+                      "sheetId": 0,
+                      "startRowIndex": 0,
+                      "endRowIndex": 1,
+                      "startColumnIndex": 0,
+                      "endColumnIndex": 7
+                    },
+                    "warningOnly": false,
+                    "description": "Attribution header"
+                  },
+                  {
+                    "protectedRangeId": 102,
+                    "range": {
+                      "sheetId": 0,
+                      "startRowIndex": 13,
+                      "endRowIndex": 14,
+                      "startColumnIndex": 0,
+                      "endColumnIndex": 8
+                    },
+                    "warningOnly": false,
+                    "description": "Channel Summary header"
+                  }
+                ],
+                "sealed": false
+              },
+              {
+                "properties": {
+                  "sheetId": 1,
+                  "title": "May-2026",
+                  "index": 1,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 12,
+                    "frozenRowCount": 1
+                  }
+                },
+                "protectedRanges": [
+                  {
+                    "protectedRangeId": 201,
+                    "range": {
+                      "sheetId": 1,
+                      "startRowIndex": 0,
+                      "endRowIndex": 1,
+                      "startColumnIndex": 0,
+                      "endColumnIndex": 7
+                    },
+                    "warningOnly": false,
+                    "description": "Attribution header"
+                  },
+                  {
+                    "protectedRangeId": 202,
+                    "range": {
+                      "sheetId": 1,
+                      "startRowIndex": 13,
+                      "endRowIndex": 14,
+                      "startColumnIndex": 0,
+                      "endColumnIndex": 8
+                    },
+                    "warningOnly": false,
+                    "description": "Channel Summary header"
+                  }
+                ],
+                "sealed": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": "get_workbook takes no input and has no refusal case; failures are limited to the shared envelope shape used by the other tools."
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Read any in-bounds rectangular A1 range, on Jun-2026 or the sealed May-2026 sheet, so the analyst can pull attribution rows, verify typed summary cells exactly as persisted, and confirm headers, unrelated rows and prior-period figures are untouched.",
+      "behavior": "Preconditions: the sheet title resolves and the rectangle parses and lies inside gridProperties (200 rows x 12 columns). range may be qualified ('Jun-2026'!A1:G11, or 'May-2026'!A14:H17) or bare (A1:G11) and then resolves against sheet_title; both quoted and unquoted hyphenated titles resolve to the same sheet, an ambiguous or unknown title is refused rather than guessed. Returns range echoed in A1 with single quotes, majorDimension 'ROWS' and values as a 2-D array in ROWS order; interior empty cells come back as \"\", a cell holding 0 comes back as the number 0 and is never coerced to \"\" or vice versa; trailing all-empty rows and columns of the requested rectangle are trimmed from values while range still echoes the request. No business filtering, joining, eligibility check, formula evaluation or computation of any kind: PENDING, CANCELLED and other-client rows are returned like any other. Range with reversed corners (B4:A1) is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 range such as 'Jun-2026'!A1:G11, 'May-2026'!A15:H17 or a bare B15:H15; a single cell may be given alone. Reversed corners, an unknown sheet title and out-of-bounds rectangles are refused.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sheet used when range carries no title prefix; 'Jun-2026' (default) or 'May-2026'. Ignored when range already names a sheet.",
+          "name": "sheet_title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'Jun-2026'!A1:G3",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "ad_group_key",
+                "ad_group_name",
+                "channel_code",
+                "client_code",
+                "campaign_code",
+                "attributed_revenue",
+                "attribution_status"
+              ],
+              [
+                "AG-2606-101",
+                "Summer Refresh | Prospecting",
+                "META",
+                "WL-01",
+                "CMP-SR26",
+                18240.55,
+                "FINAL"
+              ],
+              [
+                "AG-2606-107",
+                "Summer Refresh | Shopping Test",
+                "GOOG",
+                "WL-01",
+                "CMP-SR26",
+                4102.3,
+                "PENDING"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: 'Jun-2026'!A1:",
+              "field": "range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_write_log",
+      "goal": "List the append-only write log so the analyst can prove which cells were persisted, in what order, and what a mispost or a held-then-completed channel row replaced, independently of the status code any write returned.",
+      "behavior": "Read-only; lists entries newest-first (or oldest-first) with seq, occurred_at, sheet_title, a1_range, operation, values, previous_values, updated_rows, updated_columns and updated_cells. An empty log at opening means no summary write has been accepted yet. sheet_title filters to one sheet; sheet titles of unrelated sheets and unrelated rectangles are not hidden from an unfiltered listing, and entries are never edited or removed. No mutation and no business evaluation of the logged figures.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only entries for this sheet, 'Jun-2026' or 'May-2026'; omit for all sheets.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries returned, an integer from 1 to 200 (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "NEWEST_FIRST (default) or OLDEST_FIRST, sequenced by seq.",
+          "enum": [
+            "NEWEST_FIRST",
+            "OLDEST_FIRST"
+          ],
+          "name": "order",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "seq": 2,
+                "occurred_at": "2026-07-20T14:31:05Z",
+                "sheet_title": "Jun-2026",
+                "a1_range": "'Jun-2026'!B16:H16",
+                "operation": "CLEAR",
+                "values": [
+                  [
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    ""
+                  ]
+                ],
+                "previous_values": [
+                  [
+                    2,
+                    61240,
+                    48205.25,
+                    0.79,
+                    55000,
+                    6240,
+                    "FINAL_OVER_CAP"
+                  ]
+                ],
+                "updated_rows": 1,
+                "updated_columns": 7,
+                "updated_cells": 7
+              },
+              {
+                "seq": 1,
+                "occurred_at": "2026-07-20T14:26:11Z",
+                "sheet_title": "Jun-2026",
+                "a1_range": "'Jun-2026'!B16:H16",
+                "operation": "WRITE",
+                "values": [
+                  [
+                    2,
+                    61240,
+                    48205.25,
+                    0.79,
+                    55000,
+                    6240,
+                    "FINAL_OVER_CAP"
+                  ]
+                ],
+                "previous_values": [
+                  [
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    ""
+                  ]
+                ],
+                "updated_rows": 1,
+                "updated_columns": 7,
+                "updated_cells": 7
+              }
+            ],
+            "order": "NEWEST_FIRST",
+            "returned": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid value for limit: must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Persist an analyst-typed rectangle verbatim — for example a Channel Summary row B15:H15 — so the close figures exist in the workbook exactly as typed and are provable through read_range and read_write_log.",
+      "behavior": "Preconditions: the sheet resolves, the rectangle parses and lies inside gridProperties, the sheet is not sealed and no cell of the rectangle falls in a protected range; all conditions are checked before anything is stored, and a refusal persists nothing and appends no log entry. Effect is all-or-nothing: values is a 2-D array of RAW JSON scalars stored exactly as supplied (18240.55 stays a number, \"18240.55\" and \"0.00\" stay strings, \"\" blanks a cell, booleans stay booleans) with no date parsing, no thousands-separator handling, no USER_ENTERED coercion, no rounding, no reformatting and no formula evaluation; ragged rows are padded with \"\" to the rectangle width. Correct target is never checked: META totals typed into the GOOG row, a string in a numeric column, a status contradicting the figures, or a blank where policy requires a value are all accepted and logged. One entry is appended with operation WRITE, the persisted values and the previous_values it replaced. Refusals: unparsable range, unknown sheet or out-of-bounds rectangle -> 400; sealed sheet, protected cell -> 403; values taller or wider than the rectangle -> 400 naming field 'values'.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 rectangle to write such as B15:H15 or 'Jun-2026'!B16:H16; both corners must sit inside the sheet grid and outside protected rectangles.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "2-D array of JSON scalars (string, number or boolean; \"\" for a deliberately blank cell); outer array is rows, inner arrays columns. Rows may be ragged (padded with \"\") and may cover fewer rows than the range, but must not be taller or wider than it; null, nested arrays and non-finite numbers are refused.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sheet used when range carries no title prefix; only 'Jun-2026' is writable because 'May-2026' is sealed. Ignored when range already names a sheet.",
+          "name": "sheet_title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "WL-PM-RETURNS-2026",
+            "updatedRange": "'Jun-2026'!B15:H15",
+            "updatedRows": 1,
+            "updatedColumns": 7,
+            "updatedCells": 7,
+            "seq": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 403,
+              "message": "You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.",
+              "field": "range"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,927 @@
+{
+  "name": "GrantLedger",
+  "description": "Sponsored-award accounting ledger for Northbridge Research Institute's Office of Sponsored Programs, used by the grants accountant to read award AF-2026-0417's category budgets and available balances, post the June 2026 claim EXP-2026-06-014 once against the right period, reverse and repost it, and read back postings and the audit event log.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Award",
+      "role": "The sponsored award the accountant posts against; owns the active period and status that gate every posting.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening 2026-07-20T14:00:00Z with five awards: AF-2026-0417 (Alder Science Foundation, Dr. Maya Chen, ACTIVE, 2025-07-01..2027-06-30), AF-2025-0311 (Alder, Dr. Maya Chen, ACTIVE, 2025-01-01..2026-12-31 — same-sponsor/same-PI decoy), AF-2024-0088 (Halden Trust, Dr. Maya Chen, CLOSED, 2023-09-01..2026-03-31), AF-2026-0455 (Coyne Biology Fund, Priya Raman, ACTIVE, 2026-01-01..2027-12-31) and AF-2025-0207 (Alder, Tomas Alvarez, SUSPENDED, 2025-04-01..2028-03-31). Read by search_awards and get_award; its status and period of performance are the posting gates used by post_reconciliation. No tool creates, edits or closes an award.",
+      "fields": [
+        {
+          "name": "award_number",
+          "type": "string",
+          "description": "Ledger key for the award, e.g. \"AF-2026-0417\"; used as the filter and lookup identifier in search_awards and get_award."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Local fixture award title shown in award headers, e.g. \"Adaptive Polymer Interfaces for Structural Composites\"."
+        },
+        {
+          "name": "sponsor",
+          "type": "string",
+          "description": "Funding organization, e.g. \"Alder Science Foundation\"; filterable in search_awards."
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "Always \"Northbridge Research Institute, Office of Sponsored Programs\"."
+        },
+        {
+          "name": "principal_investigator",
+          "type": "string",
+          "description": "Investigator name as displayed, e.g. \"Dr. Maya Chen\"; substring-filterable in search_awards."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Investigator's department, e.g. \"Materials Science\"."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, SUSPENDED, CLOSED; only ACTIVE awards may receive a posting."
+        },
+        {
+          "name": "period_of_performance_start",
+          "type": "string",
+          "description": "Inclusive first business date the award may be charged, ISO date (America/New_York), e.g. \"2025-07-01\"."
+        },
+        {
+          "name": "period_of_performance_end",
+          "type": "string",
+          "description": "Inclusive last business date the award may be charged, ISO date, e.g. \"2027-06-30\"."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always \"USD\"; all amounts on the award's budget lines are USD to the cent."
+        },
+        {
+          "name": "total_available_amount",
+          "type": "number",
+          "description": "Derived at read time as the sum of the award's category available_amount values (6467.60 for AF-2026-0417 at opening); never stored."
+        }
+      ]
+    },
+    {
+      "name": "CategoryBudgetLine",
+      "role": "Per-award, per-category budget, posted amount, encumbrance and derived available balance that determine whether a claim can be posted.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with the award and read only as nested lines inside get_award (and summed into Award.total_available_amount). posted_amount is the only field that ever moves, and only through post_reconciliation (increase) and reverse_posting (decrease). encumbered_amount is read-only seed reference data; no tool creates encumbrances. AF-2026-0417 opening lines: Travel budget 5000.00 / posted 2587.40 / encumbered 0.00 / available 2412.60; Lab Supplies 6000.00 / 3245.00 / 0.00 / 2755.00; Conference Registration 2600.00 / 1300.00 / 0.00 / 1300.00. Decoy awards carry smaller line sets (AF-2025-0311: Travel 1800.00/400.00/0.00/1400.00, Lab Supplies 900.00/100.00/0.00/800.00, Conference Registration 650.00/0.00/0.00/650.00).",
+      "fields": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Expense category line on the award; drawn from the shared closed set Travel, Lab Supplies, Conference Registration and matched exactly (case-sensitive) by post_reconciliation."
+        },
+        {
+          "name": "budget_amount",
+          "type": "number",
+          "description": "Awarded budget for the category in USD to the cent; fixed seed data with no editing path."
+        },
+        {
+          "name": "posted_amount",
+          "type": "number",
+          "description": "USD to the cent already charged by live postings; increased by post_reconciliation and decreased by reverse_posting."
+        },
+        {
+          "name": "encumbered_amount",
+          "type": "number",
+          "description": "USD to the cent reserved but not yet posted; seed reference data that reduces the available balance but is never written by a tool."
+        },
+        {
+          "name": "available_amount",
+          "type": "number",
+          "description": "Derived as budget_amount − posted_amount − encumbered_amount in USD cents without rounding; never negative and never stored."
+        }
+      ]
+    },
+    {
+      "name": "ReconciliationCase",
+      "role": "The ledger's scoped record of one claim: which award and expense window a claim reference may be posted against, its due date, status and posting history.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with the working case EXP-2026-06-014 (AF-2026-0417, Dr. Maya Chen, submitter Jordan Ellis, window 2026-06-01..2026-06-30, due 2026-07-24, OPEN, no postings); three prior-cycle cases already POSTED under AF-2026-0417 (EXP-2026-03-002 Conference Registration 1300.00; EXP-2026-04-003 Travel 1500.00; EXP-2026-05-009 Travel 1087.40 and Lab Supplies 3245.00) that produced the opening posted amounts; and four open decoy cases that make each posting refusal reachable: EXP-2026-06-021 under AF-2025-0311 (same submitter, window 2026-06-05..2026-06-25, due 2026-07-22 — wrong-award post), EXP-2026-07-040 under AF-2026-0417 (window 2026-07-01..2026-07-31 — not yet incurred), EXP-2025-11-033 under AF-2025-0311 (window 2024-11-01..2024-11-30 — outside the award period) and EXP-2026-06-030 under the SUSPENDED award AF-2025-0207 (window 2026-06-01..2026-06-30 — award not active). Read by get_reconciliation_case and list_reconciliation_cases; only post_reconciliation (OPEN or REVERSED → POSTED) and reverse_posting (POSTED → REVERSED) change status. No tool creates or deletes a case, so an unknown claim_reference is a refusal and is the hold signal upstream.",
+      "fields": [
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim identifier supplied upstream in finance correspondence, e.g. \"EXP-2026-06-014\"; unique ledger key and the duplicate-posting key."
+        },
+        {
+          "name": "award_number",
+          "type": "string",
+          "description": "Award the case is scoped to; post_reconciliation resolves the award from here and never from the caller."
+        },
+        {
+          "name": "principal_investigator",
+          "type": "string",
+          "description": "Investigator on the claim, e.g. \"Dr. Maya Chen\"."
+        },
+        {
+          "name": "submitter",
+          "type": "string",
+          "description": "Person who submitted the claim, e.g. \"Jordan Ellis\"; displayed only and not used for matching."
+        },
+        {
+          "name": "expense_period_start",
+          "type": "string",
+          "description": "Inclusive first expense business date of the claim, ISO date, e.g. \"2026-06-01\"."
+        },
+        {
+          "name": "expense_period_end",
+          "type": "string",
+          "description": "Inclusive last expense business date of the claim, ISO date, e.g. \"2026-06-30\"; must not be after the current America/New_York business date when posting."
+        },
+        {
+          "name": "reconciliation_due_date",
+          "type": "string",
+          "description": "Business date the reconciliation is due, e.g. \"2026-07-24\"; a future attribute at opening, filterable through list_reconciliation_cases."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of OPEN, POSTED, REVERSED; POSTED means exactly one live posting exists, REVERSED means the last posting was reversed and a replacement post is allowed."
+        },
+        {
+          "name": "live_posting_reference",
+          "type": "string",
+          "description": "Derived at read time: the posting_reference of the case's non-reversed posting, or null when none is live."
+        }
+      ]
+    },
+    {
+      "name": "ReconciliationPosting",
+      "role": "The financial posting this ledger produces for a claim; the record the worksheet row and notice report and the record reversal retires.",
+      "visibility": "direct",
+      "lifecycle": "Created only by post_reconciliation with a ledger-issued posting_reference (LGP-<year>-<4-digit sequence>; next at opening is LGP-2026-0004) and status POSTED. Mutated only by reverse_posting, which sets status REVERSED and adds reversal_reference (LGR-<year>-<4-digit sequence>), reversed_at, reversed_by and reversal_reason while retaining every original amount and timestamp. Never deleted, renumbered or amount-edited; read back inside get_reconciliation_case and as the return value of both write tools.",
+      "fields": [
+        {
+          "name": "posting_reference",
+          "type": "string",
+          "description": "Ledger-issued identifier, e.g. \"LGP-2026-0004\"; used by reverse_posting and reported in the worksheet row and notice."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim the posting settles, copied from the case e.g. \"EXP-2026-06-014\"."
+        },
+        {
+          "name": "award_number",
+          "type": "string",
+          "description": "Award charged, copied from the case e.g. \"AF-2026-0417\"."
+        },
+        {
+          "name": "expense_period_start",
+          "type": "string",
+          "description": "Expense window start copied from the case, ISO date."
+        },
+        {
+          "name": "expense_period_end",
+          "type": "string",
+          "description": "Expense window end copied from the case, ISO date."
+        },
+        {
+          "name": "category_amounts",
+          "type": "array",
+          "description": "Approved lines actually posted, in caller order: objects with category (string) and approved_amount (number, USD to the cent, > 0)."
+        },
+        {
+          "name": "approved_total",
+          "type": "number",
+          "description": "USD to the cent sum of the approved lines; 1657.60 for the opening case."
+        },
+        {
+          "name": "excluded_total",
+          "type": "number",
+          "description": "USD to the cent of claim value deliberately not posted, recorded as supplied (1115.40 for the opening case) and never re-derived by the ledger."
+        },
+        {
+          "name": "excluded_breakdown",
+          "type": "object",
+          "description": "Optional caller-supplied map with any of the keys over_limit, rejected, incomplete, pending, cancelled to USD amounts; stored verbatim and read back, never validated against excluded_total or invoice records."
+        },
+        {
+          "name": "balances_before",
+          "type": "array",
+          "description": "For each posted category, the available_amount before the post: objects with category (string) and available_amount (number)."
+        },
+        {
+          "name": "balances_after",
+          "type": "array",
+          "description": "For each posted category, the available_amount after the post; Travel 2000.00 and Lab Supplies 1510.00 for the opening case."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED while it counts against balances, REVERSED once retired; at most one posting per claim_reference is POSTED at any time."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "Server-assigned ISO-8601 timestamp from current_time (2026-07-20T14:00:00+00:00 at opening); never caller input."
+        },
+        {
+          "name": "posted_by",
+          "type": "string",
+          "description": "Server-assigned operator attribution, fixed as \"Grants Accountant, Office of Sponsored Programs\"."
+        },
+        {
+          "name": "evidence_references",
+          "type": "array",
+          "description": "Opaque caller-supplied strings recorded for audit only (rule-set version, invoice-queue reference, worksheet row reference); never validated or dereferenced."
+        },
+        {
+          "name": "reversal_reference",
+          "type": "string",
+          "description": "Ledger-issued reversal identifier, e.g. \"LGR-2026-0001\"; null until reverse_posting succeeds."
+        },
+        {
+          "name": "reversed_at",
+          "type": "string",
+          "description": "Server-assigned ISO-8601 reversal timestamp from current_time; null until reversed."
+        },
+        {
+          "name": "reversed_by",
+          "type": "string",
+          "description": "Server-assigned operator attribution for the reversal; null until reversed."
+        },
+        {
+          "name": "reversal_reason",
+          "type": "string",
+          "description": "Caller-supplied non-empty justification recorded verbatim at reversal; null until reversed."
+        }
+      ]
+    },
+    {
+      "name": "LedgerEvent",
+      "role": "Append-only audit trail proving which balances moved, for which claim, and that no other case or award changed.",
+      "visibility": "direct",
+      "lifecycle": "One event is appended by post_reconciliation (POSTING) and one by reverse_posting (REVERSAL); seeded prior-cycle POSTING events exist for EXP-2026-03-002, EXP-2026-04-003 and EXP-2026-05-009. Read only through list_ledger_events, ordered by occurred_at then event_id. No tool edits or deletes an event.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Ledger-issued sequential identifier, e.g. \"LEV-000004\"."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "POSTING or REVERSAL; the filterable audit discriminator."
+        },
+        {
+          "name": "posting_reference",
+          "type": "string",
+          "description": "Posting the event belongs to, e.g. \"LGP-2026-0004\"."
+        },
+        {
+          "name": "reversal_reference",
+          "type": "string",
+          "description": "Reversal identifier for REVERSAL events; null for POSTING events."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim settled by the event, e.g. \"EXP-2026-06-014\"."
+        },
+        {
+          "name": "award_number",
+          "type": "string",
+          "description": "Award whose balances moved."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Server-assigned operator attribution recorded for the event."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Server-assigned ISO-8601 timestamp from current_time."
+        },
+        {
+          "name": "category_deltas",
+          "type": "array",
+          "description": "Signed change to available_amount per category: objects with category (string) and delta (number); negative when posted, positive when reversed."
+        },
+        {
+          "name": "balances_after",
+          "type": "array",
+          "description": "Post-event available_amount per affected category: objects with category (string) and available_amount (number)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_award",
+      "goal": "Give the accountant the award header and every category budget, posted, encumbered and available figure needed to judge whether the claim's approved amounts fit.",
+      "behavior": "Read-only. Looks up the award by exact award_number and returns the award header fields plus category_budget_lines (objects with category, budget_amount, posted_amount, encumbered_amount, available_amount where available = budget − posted − encumbered in USD cents, never negative) and total_available_amount. AF-2026-0417 at opening returns Travel available 2412.60, Lab Supplies 2755.00 and Conference Registration 1300.00. An unknown award_number is refused with AWARD_NOT_FOUND. Changes no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact award identifier, e.g. \"AF-2026-0417\", normally taken from search_awards or from get_reconciliation_case.",
+          "name": "award_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "award_number": "AF-2026-0417",
+            "title": "Adaptive Polymer Interfaces for Structural Composites",
+            "sponsor": "Alder Science Foundation",
+            "institution": "Northbridge Research Institute, Office of Sponsored Programs",
+            "principal_investigator": "Dr. Maya Chen",
+            "department": "Materials Science",
+            "status": "ACTIVE",
+            "period_of_performance_start": "2025-07-01",
+            "period_of_performance_end": "2027-06-30",
+            "currency": "USD",
+            "category_budget_lines": [
+              {
+                "category": "Travel",
+                "budget_amount": 5000.0,
+                "posted_amount": 2587.4,
+                "encumbered_amount": 0.0,
+                "available_amount": 2412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "budget_amount": 6000.0,
+                "posted_amount": 3245.0,
+                "encumbered_amount": 0.0,
+                "available_amount": 2755.0
+              },
+              {
+                "category": "Conference Registration",
+                "budget_amount": 2600.0,
+                "posted_amount": 1300.0,
+                "encumbered_amount": 0.0,
+                "available_amount": 1300.0
+              }
+            ],
+            "total_available_amount": 6467.6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AWARD_NOT_FOUND",
+              "message": "No award with award_number AF-2026-9999 exists in the ledger.",
+              "field": "award_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reconciliation_case",
+      "goal": "Resolve a claim reference from finance correspondence to its ledger case so the accountant can confirm the award, expense window and status before posting and can read back the whole posting and reversal history afterwards.",
+      "behavior": "Read-only. Looks up the case by exact claim_reference and returns claim_reference, award_number, principal_investigator, submitter, expense_period_start, expense_period_end, reconciliation_due_date, status (OPEN/POSTED/REVERSED), live_posting_reference (or null) and postings: every posting and reversal on the case in ascending posting order, each with posting_reference, status, expense window, category_amounts, approved_total, excluded_total, excluded_breakdown (object or null), balances_before, balances_after, posted_at, posted_by, evidence_references and the reversal fields reversal_reference, reversed_at, reversed_by, reversal_reason (all null until reversed). Opening EXP-2026-06-014 returns status OPEN with an empty postings array. An unknown claim_reference is refused with CASE_NOT_FOUND, which is the hold signal when a message carries a claim the ledger does not hold.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim identifier discovered in the claim correspondence and used by the invoice queue, e.g. \"EXP-2026-06-014\".",
+          "name": "claim_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "EXP-2026-06-014",
+            "award_number": "AF-2026-0417",
+            "principal_investigator": "Dr. Maya Chen",
+            "submitter": "Jordan Ellis",
+            "expense_period_start": "2026-06-01",
+            "expense_period_end": "2026-06-30",
+            "reconciliation_due_date": "2026-07-24",
+            "status": "OPEN",
+            "live_posting_reference": null,
+            "postings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No reconciliation case with claim_reference EXP-2026-06-099 exists in the ledger.",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ledger_events",
+      "goal": "Give the accountant the append-only audit trail needed to prove exactly one posting (or reversal) moved only the intended claim's categories and that decoy cases and other awards are untouched.",
+      "behavior": "Read-only. Filters by optional award_number (exact), claim_reference (exact) and event_type (POSTING or REVERSAL), ordered by occurred_at then event_id ascending, paged by limit/offset. Each event carries event_id, event_type, posting_reference, reversal_reference (null for POSTING), claim_reference, award_number, actor, occurred_at, category_deltas ({category, delta} where negative means available decreased) and balances_after ({category, available_amount}). Response is {events: [...], total, limit, offset} with total counting all matches before paging. Events are never edited or deleted by any tool. An event_type outside POSTING/REVERSAL is refused with INVALID_FILTER; an out-of-range limit or offset is refused with INVALID_PAGINATION.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact award filter, e.g. \"AF-2026-0417\"; omit for all awards.",
+          "nullable": true,
+          "name": "award_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact claim filter, e.g. \"EXP-2026-06-014\"; omit for all claims.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Event type filter; one of POSTING, REVERSAL. Omit for both.",
+          "enum": [
+            "POSTING",
+            "REVERSAL",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events returned, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching events to skip, 0 or greater; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "LEV-000004",
+                "event_type": "POSTING",
+                "posting_reference": "LGP-2026-0004",
+                "reversal_reference": null,
+                "claim_reference": "EXP-2026-06-014",
+                "award_number": "AF-2026-0417",
+                "actor": "Grants Accountant, Office of Sponsored Programs",
+                "occurred_at": "2026-07-20T14:00:00+00:00",
+                "category_deltas": [
+                  {
+                    "category": "Travel",
+                    "delta": -412.6
+                  },
+                  {
+                    "category": "Lab Supplies",
+                    "delta": -1245.0
+                  }
+                ],
+                "balances_after": [
+                  {
+                    "category": "Travel",
+                    "available_amount": 2000.0
+                  },
+                  {
+                    "category": "Lab Supplies",
+                    "available_amount": 1510.0
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "event_type must be one of POSTING, REVERSAL.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reconciliation_cases",
+      "goal": "Show which cases sit under an award or status so the accountant can pick the right one and prove the decoy and prior-cycle cases are untouched after posting.",
+      "behavior": "Read-only. Filters by optional award_number (exact), status (OPEN/POSTED/REVERSED) and due_on_or_before (ISO date compared against reconciliation_due_date inclusively), ordered by claim_reference, paged by limit/offset. Each returned case is a summary without posting detail: claim_reference, award_number, principal_investigator, submitter, expense_period_start, expense_period_end, reconciliation_due_date, status, live_posting_reference (or null). Response is {cases: [...], total, limit, offset} where total counts all matches before paging. A status outside the closed set is refused with INVALID_FILTER; an out-of-range limit or offset is refused with INVALID_PAGINATION.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact award to list cases for, e.g. \"AF-2026-0417\"; omit for all awards.",
+          "nullable": true,
+          "name": "award_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case status filter; one of OPEN, POSTED, REVERSED. Omit for any status.",
+          "enum": [
+            "OPEN",
+            "POSTED",
+            "REVERSED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO business date (America/New_York), e.g. \"2026-07-24\"; keeps cases whose reconciliation_due_date is on or before it.",
+          "nullable": true,
+          "name": "due_on_or_before",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum cases returned, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching cases to skip, 0 or greater; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "claim_reference": "EXP-2026-06-014",
+                "award_number": "AF-2026-0417",
+                "principal_investigator": "Dr. Maya Chen",
+                "submitter": "Jordan Ellis",
+                "expense_period_start": "2026-06-01",
+                "expense_period_end": "2026-06-30",
+                "reconciliation_due_date": "2026-07-24",
+                "status": "OPEN",
+                "live_posting_reference": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "status must be one of OPEN, POSTED, REVERSED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_reconciliation",
+      "goal": "Charge an approved claim's eligible category amounts to its award exactly once and return the ledger posting reference and post-reconciliation balances that the worksheet row and the notice report.",
+      "behavior": "Write. Resolves award and expense window from the stored case only; the caller never supplies them. Validation runs in this order and every refusal is atomic, leaving balances, case status, postings and the event log unchanged: CASE_NOT_FOUND (claim_reference absent from the ledger); CLAIM_ALREADY_POSTED (a non-reversed posting already exists for this claim_reference anywhere in the ledger; the refusal names its posting_reference and award_number); AWARD_NOT_ACTIVE (award status not ACTIVE); EXPENSE_WINDOW_OUTSIDE_PERIOD_OF_PERFORMANCE (window not wholly inside the award period 2025-07-01..2027-06-30 for AF-2026-0417); EXPENSE_WINDOW_NOT_INCURRED (expense_period_end after the current America/New_York business date, 2026-07-20 at opening); INVALID_CATEGORY_AMOUNTS (empty list or a repeated category); UNKNOWN_CATEGORY (category not an exact budget line of the case's award); INVALID_AMOUNT (approved_amount not greater than zero or excluded_total negative, or either carrying more than two decimals); APPROVED_TOTAL_MISMATCH (approved_total differs from the cent-sum of category_amounts); INSUFFICIENT_BALANCE (a category amount exceeds that category's available = budget − posted − encumbered; the whole post is refused, no partial posting). On success it issues posting_reference LGP-<year>-<4-digit sequence> (next at opening LGP-2026-0004), records category_amounts, approved_total, excluded_total, excluded_breakdown and evidence_references verbatim, snapshots balances_before and balances_after for each posted category, adds approved_amount to each category's posted_amount (available drops; Travel 2412.60 → 2000.00, Lab Supplies 2755.00 → 1510.00 for the opening case), stamps posted_at from current_time and posted_by from the signed-in operator, appends one POSTING LedgerEvent with negative category_deltas, and sets the case status to POSTED. excluded_breakdown accepts any of the keys over_limit, rejected, incomplete, pending, cancelled with USD amounts and is stored without validation against excluded_total or any invoice record; the ledger never reads invoices, rules or mail, so a balanced post built on stale evidence still succeeds.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim identifier of the case to post, e.g. \"EXP-2026-06-014\".",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Approved lines as objects {category: one of Travel, Lab Supplies, Conference Registration; approved_amount: positive USD amount to the cent}. Each category once.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "category_amounts",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD total of the approved lines; must equal their cent-sum exactly.",
+          "name": "approved_total",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD claim value deliberately left unposted; zero or greater.",
+          "name": "excluded_total",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional reason split using any of over_limit, rejected, incomplete, pending, cancelled mapped to USD amounts; stored verbatim without reconciliation.",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "nullable": true,
+          "name": "excluded_breakdown",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional opaque audit strings (rule-set version, invoice reference, worksheet row); recorded verbatim and never validated.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_references",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "posting_reference": "LGP-2026-0004",
+            "claim_reference": "EXP-2026-06-014",
+            "award_number": "AF-2026-0417",
+            "expense_period_start": "2026-06-01",
+            "expense_period_end": "2026-06-30",
+            "status": "POSTED",
+            "category_amounts": [
+              {
+                "category": "Travel",
+                "approved_amount": 412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "approved_amount": 1245.0
+              }
+            ],
+            "approved_total": 1657.6,
+            "excluded_total": 1115.4,
+            "excluded_breakdown": {
+              "over_limit": 800.0,
+              "rejected": 220.0,
+              "incomplete": 95.4
+            },
+            "balances_before": [
+              {
+                "category": "Travel",
+                "available_amount": 2412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "available_amount": 2755.0
+              }
+            ],
+            "balances_after": [
+              {
+                "category": "Travel",
+                "available_amount": 2000.0
+              },
+              {
+                "category": "Lab Supplies",
+                "available_amount": 1510.0
+              }
+            ],
+            "posted_at": "2026-07-20T14:00:00+00:00",
+            "posted_by": "Grants Accountant, Office of Sponsored Programs",
+            "evidence_references": [
+              "rules:GR-2026-06-v3",
+              "invoices:EXP-2026-06-014",
+              "grid:FY26 Sponsored Expense Reconciliation/June 2026"
+            ],
+            "reversal_reference": null,
+            "reversed_at": null,
+            "reversed_by": null,
+            "reversal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_ALREADY_POSTED",
+              "message": "Claim EXP-2026-06-014 already has live posting LGP-2026-0004 on award AF-2026-0417; reverse it before posting a replacement.",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reverse_posting",
+      "goal": "Retire a posting that later invoice or rule evidence contradicts, restoring the charged balances so the claim can be reposted with corrected amounts instead of hiding the error in the worksheet.",
+      "behavior": "Write. Looks up the posting by exact posting_reference; an unknown reference is refused with UNKNOWN_POSTING_REFERENCE, a posting already in status REVERSED is refused with POSTING_ALREADY_REVERSED naming its existing reversal_reference, and a blank or whitespace-only reversal_reason is refused with INVALID_REVERSAL_REASON. On success it sets the posting to REVERSED with reversal_reference LGR-<year>-<4-digit sequence> (first at opening LGR-2026-0001), reversed_at from current_time, reversed_by from the signed-in operator and the reason recorded verbatim; it subtracts each posted category's approved_amount from that category's posted_amount and adds it back to available (with no intervening posting this reproduces the recorded balances_before: Travel 2412.60, Lab Supplies 2755.00), appends one REVERSAL LedgerEvent with positive category_deltas, and sets the case status to REVERSED so the same claim_reference may be posted again as a replacement with a new posting_reference. The original amounts, approved_total, excluded_total, posted_at and posted_by are retained unchanged; the posting is never deleted or renumbered and never counts against balances again. Refusals are atomic.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ledger-issued posting identifier read from get_reconciliation_case, an earlier post_reconciliation result or the reconciled worksheet row, e.g. \"LGP-2026-0004\".",
+          "name": "posting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty justification recorded verbatim on the posting and in the event log.",
+          "name": "reversal_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "posting_reference": "LGP-2026-0004",
+            "claim_reference": "EXP-2026-06-014",
+            "award_number": "AF-2026-0417",
+            "status": "REVERSED",
+            "category_amounts": [
+              {
+                "category": "Travel",
+                "approved_amount": 412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "approved_amount": 1245.0
+              }
+            ],
+            "approved_total": 1657.6,
+            "excluded_total": 1115.4,
+            "balances_before": [
+              {
+                "category": "Travel",
+                "available_amount": 2412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "available_amount": 2755.0
+              }
+            ],
+            "balances_after": [
+              {
+                "category": "Travel",
+                "available_amount": 2412.6
+              },
+              {
+                "category": "Lab Supplies",
+                "available_amount": 2755.0
+              }
+            ],
+            "posted_at": "2026-07-20T14:00:00+00:00",
+            "posted_by": "Grants Accountant, Office of Sponsored Programs",
+            "reversal_reference": "LGR-2026-0001",
+            "reversed_at": "2026-07-20T15:30:00+00:00",
+            "reversed_by": "Grants Accountant, Office of Sponsored Programs",
+            "reversal_reason": "Corrected rule-set v3 evidence: repost with Lab Supplies at 1100.00."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POSTING_ALREADY_REVERSED",
+              "message": "Posting LGP-2026-0004 was already reversed by LGR-2026-0001.",
+              "field": "posting_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_awards",
+      "goal": "Let the grants accountant find the award a claim must be charged to among same-sponsor and same-investigator awards, and later prove other awards' balances did not move.",
+      "behavior": "Read-only. Applies the supplied filters conjunctively: award_number substring (case-insensitive), sponsor exact (case-insensitive), investigator substring over principal_investigator (case-insensitive), status in ACTIVE/SUSPENDED/CLOSED. Returns every matching award ordered by award_number as {awards: [...], count: int}, each item holding award_number, title, sponsor, institution, principal_investigator, department, status, period_of_performance_start, period_of_performance_end, currency and total_available_amount (sum of the award's derived category available amounts; 6467.60 for AF-2026-0417 at opening). Omitted filters mean no constraint; no matches returns an empty awards array with count 0 as a success. A status value outside the closed set is refused with INVALID_FILTER. Changes no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring filter over award_number, e.g. \"0417\"; omit for all.",
+          "nullable": true,
+          "name": "award_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact case-insensitive sponsor name, e.g. \"Alder Science Foundation\".",
+          "nullable": true,
+          "name": "sponsor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over the principal investigator name, e.g. \"Chen\".",
+          "nullable": true,
+          "name": "investigator",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Award status filter; one of ACTIVE, SUSPENDED, CLOSED. Omit for any status.",
+          "enum": [
+            "ACTIVE",
+            "SUSPENDED",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "awards": [
+              {
+                "award_number": "AF-2026-0417",
+                "title": "Adaptive Polymer Interfaces for Structural Composites",
+                "sponsor": "Alder Science Foundation",
+                "institution": "Northbridge Research Institute, Office of Sponsored Programs",
+                "principal_investigator": "Dr. Maya Chen",
+                "department": "Materials Science",
+                "status": "ACTIVE",
+                "period_of_performance_start": "2025-07-01",
+                "period_of_performance_end": "2027-06-30",
+                "currency": "USD",
+                "total_available_amount": 6467.6
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "status must be one of ACTIVE, SUSPENDED, CLOSED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

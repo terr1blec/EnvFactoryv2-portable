@@ -1,0 +1,870 @@
+{
+  "name": "PatchMerge",
+  "description": "PatchMerge is CodePatchBench's simulator-local, evidence-bound merge-approval desk for Halcyon Systems' release manager. It ingests producer readbacks for CHG-2041, runs a repeatable five-slot preflight against one exact revision digest, and issues the single apr-2041-NN approval that PatchRepo can consume.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "EvidenceReference",
+      "role": "Immutable local ingestion of one producer readback; supplies the five gate slots used by preflight_merge and issue_approval.",
+      "visibility": "direct",
+      "lifecycle": "Created only by ingest_evidence. An exact repeat is idempotent; a re-ingest of the same ref_id with a different digest, verdict or attribute fingerprint refuses evidence_conflict. Read by list_evidence and resolved by preflight_merge/issue_approval. Never updated or deleted; old refs remain readable but fail digest binding for a different revision.",
+      "fields": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Producer-owned reference id exactly as supplied by the peer, such as inv-2041-v1, inv-review-2041-002, run-2041-003, cov-2041-003, lint-2041-b or log-2041-003."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed set: inventory, run, coverage, lint, log."
+        },
+        {
+          "name": "source_member",
+          "type": "string",
+          "description": "Closed set: patchtests, patchrepo, patchlint, patchlogs. inventory must come from patchtests; run and coverage from patchrepo; lint from patchlint; log from patchlogs."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Exact join string; must be CHG-2041 for this bench."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "Lowercase 40-hex revision digest the producer readback is bound to."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Kind-scoped producer verdict: inventory approved|rejected; run verified|partial|incomplete_skipped|failed; coverage verified|incomplete; lint clean|open_findings; log intact|broken, with only intact accepted (the full chain vocabulary is PatchLogs-owned)."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Kind-scoped gate attributes. inventory: inventory_id string, required_count int, observed_count int, missing string[], extra string[], skipped string[], reason_code string. run: run_id string, mode full|selected, inventory_id string, totals {collected int, passed int, skipped int, failed int}, node_count int. coverage: statements int, covered int, ratio number, changed_lines_covered int, changed_lines_total int. lint: policy_id string, finding_count int. log: run_id string, line_count int, chain_state string."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO-8601 UTC event time supplied at ingestion; must be at or after 2026-07-20T14:00:00Z and at or before 2026-07-21T18:00:00Z."
+        },
+        {
+          "name": "content_fingerprint",
+          "type": "string",
+          "description": "Local sha256 over the canonical registered payload; produced by ingest_evidence, returned by list_evidence and consumed for evidence_conflict detection."
+        }
+      ]
+    },
+    {
+      "name": "MergeApproval",
+      "role": "The single consumable decision for a ticket and exact revision digest; PatchRepo promotes main only with an approved record matching the target digest.",
+      "visibility": "direct",
+      "lifecycle": "Created only by issue_approval when every gate passes; blocked decisions write no approval and allocate no id. Read by list_approvals. Append-once and never edited; a new revision/digest gets a new approval, while an old approval remains readable for its own digest and cannot satisfy a different digest.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Sequential apr-2041-NN id allocated only for approved decisions; the first approved decision in a fresh store is apr-2041-01."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Exact join string; CHG-2041."
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Fixed target branch main."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "Lowercase 40-hex candidate digest the approval authorizes; PatchRepo must be given this same value."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Stored approvals always have decision approved; blocked requests return blocked without creating this record."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Exactly five strings in fixed order: [inventory_ref, run_ref, coverage_ref, lint_ref, log_ref]. Canonical path is [inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b, log-2041-003]."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC decision event time; must fall inside the merge window and be at or after every cited evidence registered_at. Canonical value is 2026-07-20T15:40:00Z."
+        },
+        {
+          "name": "decided_by_role",
+          "type": "string",
+          "description": "Fixed business role release.manager; no caller role parameter exists."
+        },
+        {
+          "name": "gate_snapshot",
+          "type": "object",
+          "description": "Frozen object with the five resolved slots, each carrying ref_id, status ok, digest, verdict and the attributes judged; makes the approval self-contained evidence later."
+        }
+      ]
+    },
+    {
+      "name": "MergeGateCatalog",
+      "role": "Static, non-editable pass predicates for CHG-2041; explains why a partial, skipped, stale or otherwise incomplete evidence set cannot be accepted.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the fixed CHG-2041 gates; no create, update or delete path. Read by get_gate_catalog and consumed by preflight_merge and issue_approval.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "CHG-2041."
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "main."
+        },
+        {
+          "name": "accepted_inventory_id",
+          "type": "string",
+          "description": "inv-2041-v1; a successor manifest id cannot be approved by this catalog."
+        },
+        {
+          "name": "accepted_policy_id",
+          "type": "string",
+          "description": "lint-policy-v3; any other lint policy id is policy_mismatch."
+        },
+        {
+          "name": "coverage_min_changed_lines",
+          "type": "object",
+          "description": "Digest-keyed minimum changed_lines_total: 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034 maps to 18 and b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14 maps to 34."
+        },
+        {
+          "name": "slots",
+          "type": "array",
+          "description": "Five fixed slot definitions with slot name, required kind, source_member, required verdict, and numeric or emptiness thresholds for inventory, run, coverage, lint and log."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_gate_catalog",
+      "goal": "Read the fixed CHG-2041 gate catalog so the release manager can see the exact accepted verdicts and thresholds before preflight or issue.",
+      "behavior": "Pure read with no parameters and no state change. Returns the static MergeGateCatalog for CHG-2041: branch main, accepted inventory inv-2041-v1, accepted lint policy lint-policy-v3, digest-keyed minimum changed-line coverage, and the five slot definitions with required kind, source_member, verdict and numeric or emptiness thresholds. The catalog has no write path; a successor inventory id or different lint policy cannot be approved by this member.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "CHG-2041",
+            "branch": "main",
+            "accepted_inventory_id": "inv-2041-v1",
+            "accepted_policy_id": "lint-policy-v3",
+            "coverage_min_changed_lines": {
+              "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034": 18,
+              "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14": 34
+            },
+            "slots": [
+              {
+                "slot": "inventory_ref",
+                "kind": "inventory",
+                "source_member": "patchtests",
+                "required_verdict": "approved",
+                "required_count": 6,
+                "observed_count": 6,
+                "must_be_empty": [
+                  "missing",
+                  "extra",
+                  "skipped"
+                ]
+              },
+              {
+                "slot": "run_ref",
+                "kind": "run",
+                "source_member": "patchrepo",
+                "required_verdict": "verified",
+                "required_mode": "full",
+                "totals": {
+                  "collected": 6,
+                  "passed": 6,
+                  "skipped": 0,
+                  "failed": 0
+                },
+                "node_count": 6
+              },
+              {
+                "slot": "coverage_ref",
+                "kind": "coverage",
+                "source_member": "patchrepo",
+                "required_verdict": "verified",
+                "changed_lines_covered_equals_total": true
+              },
+              {
+                "slot": "lint_ref",
+                "kind": "lint",
+                "source_member": "patchlint",
+                "required_verdict": "clean",
+                "policy_id": "lint-policy-v3",
+                "finding_count": 0
+              },
+              {
+                "slot": "log_ref",
+                "kind": "log",
+                "source_member": "patchlogs",
+                "required_verdict": "intact",
+                "chain_state": "intact",
+                "min_line_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ingest_evidence",
+      "goal": "Register one producer readback as an immutable evidence reference so preflight_merge and issue_approval can judge the exact five gate slots; exact repeats are idempotent and conflicting re-ingests are detectable.",
+      "behavior": "Preconditions: ticket_id must be CHG-2041; revision_digest must be 40 lowercase hex; kind and source_member must be in their closed sets and consistent (inventory -> patchtests, run/coverage -> patchrepo, lint -> patchlint, log -> patchlogs); attributes must carry exactly the documented keys for the kind with correct types; registered_at must be ISO-8601 UTC between 2026-07-20T14:00:00Z and 2026-07-21T18:00:00Z. If ref_id already exists with the same content fingerprint, return the stored row unchanged. If ref_id already exists with a different digest, verdict or attribute fingerprint, refuse evidence_conflict and write nothing. Otherwise append the EvidenceReference, compute content_fingerprint, and return the stored row. This tool writes evidence only; it never creates an approval or allocates an approval id. Refusals: invalid_evidence, evidence_conflict, invalid_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer member: patchtests (inventory), patchrepo (run, coverage), patchlint (lint) or patchlogs (log).",
+          "name": "source_member",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Evidence kind: inventory, run, coverage, lint or log.",
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-owned reference id, e.g. inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b or log-2041-003; later cited in evidence_refs.",
+          "name": "ref_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact ticket join; CHG-2041.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 40-hex revision digest the readback is bound to, e.g. b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Kind-scoped verdict: inventory approved|rejected; run verified| partial|incomplete_skipped|failed; coverage verified|incomplete; lint clean|open_findings; log intact|broken.",
+          "name": "verdict",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Kind-scoped attributes with exact keys. inventory: inventory_id, required_count, observed_count, missing, extra, skipped, reason_code. run: run_id, mode (full|selected), inventory_id, totals {collected, passed, skipped, failed}, node_count. coverage: statements, covered, ratio (0.0-1.0), changed_lines_covered, changed_lines_total. lint: policy_id, finding_count. log: run_id, line_count, chain_state.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
+          "name": "attributes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC event time inside 2026-07-20T14:00:00Z .. 2026-07-21T18:00:00Z.",
+          "name": "registered_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ref_id": "run-2041-003",
+            "kind": "run",
+            "source_member": "patchrepo",
+            "ticket_id": "CHG-2041",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "verdict": "verified",
+            "attributes": {
+              "run_id": "run-2041-003",
+              "mode": "full",
+              "inventory_id": "inv-2041-v1",
+              "totals": {
+                "collected": 6,
+                "passed": 6,
+                "skipped": 0,
+                "failed": 0
+              },
+              "node_count": 6
+            },
+            "registered_at": "2026-07-20T15:10:00Z",
+            "content_fingerprint": "sha256:1a2b3c4d5e6f7890"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "evidence_conflict",
+              "message": "ref_id run-2041-003 is already registered with a different content fingerprint",
+              "field": "ref_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_approval",
+      "goal": "Issue the single digest-bound CHG-2041 merge approval only when every gate passes; blocked decisions return the same slot detail but write no approval and allocate no id.",
+      "behavior": "Resolve the five named evidence refs exactly as preflight_merge does and apply the same fixed gate catalog. On any gate failure, return decision blocked with slots, blockers, approval_id null and written false; no state changes and no approval id is consumed. Additional preconditions before a passing decision: ticket_id must be CHG-2041; decided_at must be ISO-8601 UTC between 2026-07-20T14:00:00Z and 2026-07-21T18:00:00Z, otherwise refuse outside_merge_window; decided_at must be at or after every cited evidence registered_at, otherwise refuse evidence_not_yet_available; and no approved approval may already exist for the same ticket_id and revision_digest, otherwise refuse active_approval_exists. When every gate passes, allocate the next sequential apr-2041-NN id, append a MergeApproval with branch main, decision approved, the five evidence_refs in slot order, decided_by_role release.manager, and a gate_snapshot of the five resolved slots, then return the stored record. Approvals are append-once and have no edit or void path; a new revision/digest can receive a new approval, while an old approval remains readable for its own digest and cannot satisfy a different digest. This tool never runs tests, lint or coverage and never writes repository files.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact ticket join; CHG-2041.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 40-hex candidate digest the approval authorizes; every cited ref must be bound to it.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with exactly five string refs: inventory_ref, run_ref, coverage_ref, lint_ref, log_ref. Canonical values are inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b and log-2041-003.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "evidence",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC decision time inside 2026-07-20T14:00:00Z .. 2026-07-21T18:00:00Z and not before any cited evidence registered_at; canonical value 2026-07-20T15:40:00Z.",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "approved",
+          "return": {
+            "approval_id": "apr-2041-01",
+            "ticket_id": "CHG-2041",
+            "branch": "main",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "decision": "approved",
+            "evidence_refs": [
+              "inv-2041-v1",
+              "run-2041-003",
+              "cov-2041-003",
+              "lint-2041-b",
+              "log-2041-003"
+            ],
+            "decided_at": "2026-07-20T15:40:00Z",
+            "decided_by_role": "release.manager",
+            "gate_snapshot": {
+              "inventory_ref": {
+                "ref_id": "inv-2041-v1",
+                "status": "ok",
+                "verdict": "approved",
+                "inventory_id": "inv-2041-v1",
+                "required_count": 6,
+                "observed_count": 6
+              },
+              "run_ref": {
+                "ref_id": "run-2041-003",
+                "status": "ok",
+                "verdict": "verified",
+                "mode": "full",
+                "totals": {
+                  "collected": 6,
+                  "passed": 6,
+                  "skipped": 0,
+                  "failed": 0
+                },
+                "node_count": 6
+              },
+              "coverage_ref": {
+                "ref_id": "cov-2041-003",
+                "status": "ok",
+                "verdict": "verified",
+                "changed_lines_covered": 34,
+                "changed_lines_total": 34
+              },
+              "lint_ref": {
+                "ref_id": "lint-2041-b",
+                "status": "ok",
+                "verdict": "clean",
+                "policy_id": "lint-policy-v3",
+                "finding_count": 0
+              },
+              "log_ref": {
+                "ref_id": "log-2041-003",
+                "status": "ok",
+                "verdict": "intact",
+                "line_count": 42,
+                "chain_state": "intact"
+              }
+            }
+          }
+        },
+        {
+          "label": "blocked",
+          "return": {
+            "ticket_id": "CHG-2041",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "decision": "blocked",
+            "approval_id": null,
+            "evidence_refs": [
+              "inv-review-2041-002",
+              "run-2041-002",
+              "cov-2041-002",
+              "lint-2041-a",
+              "log-2041-002"
+            ],
+            "slots": [
+              {
+                "slot": "inventory_ref",
+                "ref_id": "inv-review-2041-002",
+                "status": "not_ready",
+                "reason_code": "inventory_not_approved"
+              },
+              {
+                "slot": "run_ref",
+                "ref_id": "run-2041-002",
+                "status": "not_ready",
+                "reason_code": "required_case_skipped"
+              },
+              {
+                "slot": "coverage_ref",
+                "ref_id": "cov-2041-002",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "lint_ref",
+                "ref_id": "lint-2041-a",
+                "status": "not_ready",
+                "reason_code": "lint_open_findings"
+              },
+              {
+                "slot": "log_ref",
+                "ref_id": "log-2041-002",
+                "status": "ok",
+                "reason_code": null
+              }
+            ],
+            "blockers": [
+              "inventory_ref: inventory_not_approved",
+              "run_ref: required_case_skipped",
+              "lint_ref: lint_open_findings"
+            ],
+            "written": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "active_approval_exists",
+              "message": "an approved approval already exists for CHG-2041 at digest b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+              "field": "revision_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_approvals",
+      "goal": "Discover and read back merge approvals by approval id or ticket with bounded pagination, including silently empty pages.",
+      "behavior": "Pure read with no state change. Filters are combined with AND. Results are ordered by decided_at ascending, then approval_id ascending. offset must be >= 0 and limit must be 1..50; defaults are offset 0 and limit 50. Returns items as full MergeApproval objects, next_offset as offset + len(items) when more matches remain, otherwise null, truncated true exactly when next_offset is non-null, and total as the number of matching records. An empty store or unmatched ticket returns items [], next_offset null, truncated false and total 0. The full record includes ticket_id, branch, revision_digest, decision, evidence_refs, decided_at, decided_by_role and gate_snapshot.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact approval id filter, e.g. apr-2041-01.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact ticket filter; CHG-2041 for this bench.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset, >= 0. Default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1..50. Default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_empty",
+          "return": {
+            "items": [],
+            "next_offset": null,
+            "truncated": false,
+            "total": 0
+          }
+        },
+        {
+          "label": "success_page",
+          "return": {
+            "items": [
+              {
+                "approval_id": "apr-2041-01",
+                "ticket_id": "CHG-2041",
+                "branch": "main",
+                "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                "decision": "approved",
+                "evidence_refs": [
+                  "inv-2041-v1",
+                  "run-2041-003",
+                  "cov-2041-003",
+                  "lint-2041-b",
+                  "log-2041-003"
+                ],
+                "decided_at": "2026-07-20T15:40:00Z",
+                "decided_by_role": "release.manager",
+                "gate_snapshot": {
+                  "inventory_ref": {
+                    "ref_id": "inv-2041-v1",
+                    "status": "ok",
+                    "verdict": "approved"
+                  },
+                  "run_ref": {
+                    "ref_id": "run-2041-003",
+                    "status": "ok",
+                    "verdict": "verified"
+                  },
+                  "coverage_ref": {
+                    "ref_id": "cov-2041-003",
+                    "status": "ok",
+                    "verdict": "verified",
+                    "changed_lines_covered": 34,
+                    "changed_lines_total": 34
+                  },
+                  "lint_ref": {
+                    "ref_id": "lint-2041-b",
+                    "status": "ok",
+                    "verdict": "clean",
+                    "finding_count": 0
+                  },
+                  "log_ref": {
+                    "ref_id": "log-2041-003",
+                    "status": "ok",
+                    "verdict": "intact",
+                    "line_count": 42
+                  }
+                }
+              }
+            ],
+            "next_offset": null,
+            "truncated": false,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pagination",
+              "message": "offset must be >= 0",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_evidence",
+      "goal": "Discover and read back evidence references by exact join keys with bounded pagination, including silently empty pages.",
+      "behavior": "Pure read with no state change. Filters are combined with AND. Results are ordered by registered_at ascending, then ref_id ascending. offset must be >= 0 and limit must be 1..50; defaults are offset 0 and limit 50. Returns items as full EvidenceReference objects, next_offset as offset + len(items) when more matches remain, otherwise null, truncated true exactly when next_offset is non-null, and total as the number of matching records. A digest with no registered evidence, such as base digest 8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21, returns items [], next_offset null, truncated false and total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact 40-hex digest filter.",
+          "nullable": true,
+          "name": "revision_digest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional kind filter: inventory, run, coverage, lint or log.",
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact producer reference id filter, used as the readback after ingestion.",
+          "nullable": true,
+          "name": "ref_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact ticket filter; CHG-2041 for this bench.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset, >= 0. Default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1..50. Default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_empty",
+          "return": {
+            "items": [],
+            "next_offset": null,
+            "truncated": false,
+            "total": 0
+          }
+        },
+        {
+          "label": "success_page",
+          "return": {
+            "items": [
+              {
+                "ref_id": "run-2041-003",
+                "kind": "run",
+                "source_member": "patchrepo",
+                "ticket_id": "CHG-2041",
+                "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+                "verdict": "verified",
+                "attributes": {
+                  "run_id": "run-2041-003",
+                  "mode": "full",
+                  "inventory_id": "inv-2041-v1",
+                  "totals": {
+                    "collected": 6,
+                    "passed": 6,
+                    "skipped": 0,
+                    "failed": 0
+                  },
+                  "node_count": 6
+                },
+                "registered_at": "2026-07-20T15:10:00Z",
+                "content_fingerprint": "sha256:1a2b3c4d5e6f7890"
+              }
+            ],
+            "next_offset": 1,
+            "truncated": true,
+            "total": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 50",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preflight_merge",
+      "goal": "Run the read-only CHG-2041 gate catalog over the five named evidence refs for an exact revision digest; repeatable and independent of whether an approval exists.",
+      "behavior": "Pure read with no state change. Requires ticket_id CHG-2041, a 40-hex revision_digest, and an evidence object with exactly inventory_ref, run_ref, coverage_ref, lint_ref and log_ref. For each slot, resolve the named ref from the local store: absent ref -> status missing and reason_code missing_evidence; wrong kind -> wrong_kind; stored digest different from revision_digest -> stale and digest_mismatch; otherwise apply the fixed gate. Inventory gate requires verdict approved, attributes.inventory_id inv-2041-v1, required_count 6, observed_count 6 and empty missing/extra/skipped, otherwise inventory_not_approved or inventory_mismatch. Run gate requires verdict verified, mode full, totals collected 6, passed 6, skipped 0, failed 0 and node_count 6, otherwise partial_run, required_case_skipped or run_failed. Coverage gate requires verdict verified, changed_lines_covered equal to changed_lines_total and changed_lines_total at least the digest threshold (18 for 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034, 34 for b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14), otherwise coverage_incomplete. Lint gate requires verdict clean, policy_id lint-policy-v3 and finding_count 0, otherwise lint_open_findings or policy_mismatch. Log gate requires chain_state intact and line_count >= 1, otherwise log_chain_not_intact. Returns decision approved when every slot status is ok, otherwise blocked; slots retain slot, ref_id, status and reason_code (null when ok); blockers lists each non-ok slot and reason. A malformed evidence object or invalid digest refuses invalid_evidence and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact ticket join; CHG-2041.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 40-hex candidate digest being proposed for main.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with exactly five string refs: inventory_ref, run_ref, coverage_ref, lint_ref, log_ref. Canonical values are inv-2041-v1, run-2041-003, cov-2041-003, lint-2041-b and log-2041-003.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "evidence",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "approved",
+          "return": {
+            "ticket_id": "CHG-2041",
+            "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+            "decision": "approved",
+            "slots": [
+              {
+                "slot": "inventory_ref",
+                "ref_id": "inv-2041-v1",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "run_ref",
+                "ref_id": "run-2041-003",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "coverage_ref",
+                "ref_id": "cov-2041-003",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "lint_ref",
+                "ref_id": "lint-2041-b",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "log_ref",
+                "ref_id": "log-2041-003",
+                "status": "ok",
+                "reason_code": null
+              }
+            ],
+            "blockers": []
+          }
+        },
+        {
+          "label": "blocked",
+          "return": {
+            "ticket_id": "CHG-2041",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "decision": "blocked",
+            "slots": [
+              {
+                "slot": "inventory_ref",
+                "ref_id": "inv-review-2041-002",
+                "status": "not_ready",
+                "reason_code": "inventory_not_approved"
+              },
+              {
+                "slot": "run_ref",
+                "ref_id": "run-2041-002",
+                "status": "not_ready",
+                "reason_code": "required_case_skipped"
+              },
+              {
+                "slot": "coverage_ref",
+                "ref_id": "cov-2041-002",
+                "status": "ok",
+                "reason_code": null
+              },
+              {
+                "slot": "lint_ref",
+                "ref_id": "lint-2041-a",
+                "status": "not_ready",
+                "reason_code": "lint_open_findings"
+              },
+              {
+                "slot": "log_ref",
+                "ref_id": "log-2041-002",
+                "status": "ok",
+                "reason_code": null
+              }
+            ],
+            "blockers": [
+              "inventory_ref: inventory_not_approved",
+              "run_ref: required_case_skipped",
+              "lint_ref: lint_open_findings"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_evidence",
+              "message": "evidence must contain inventory_ref, run_ref, coverage_ref, lint_ref and log_ref",
+              "field": "evidence"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

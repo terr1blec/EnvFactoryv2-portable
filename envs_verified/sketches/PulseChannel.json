@@ -1,0 +1,430 @@
+{
+  "name": "PulseChannel",
+  "description": "PulseChannel is the Kestrel Outfitters support team's Slack-style channel workspace. Support operations analyst Dana Whitfield discovers #support-quality, reads its history and user roster, posts the Week 28 Retail Support figures or a later correction verbatim, and re-reads exact text, author and server timestamp.",
+  "domain": "business",
+  "initial_time": "2026-07-20T14:00:00+00:00",
+  "entities": [
+    {
+      "name": "Channel",
+      "role": "A named room in the Kestrel Outfitters workspace. It provides the addressable publication target and exposes the archived and membership facts that decide whether a post is accepted.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the shared 2026-07-20T14:00:00Z opening instant and discovered through list_channels. Active channels where Dana is a member accept new messages; archived or non-member channels refuse posts. There is no create or archive operation in this member.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Immutable channel identifier such as C07RTLQ28; returned by list_channels and accepted by the read and post tools."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Bare channel name such as support-quality; the leading # in #support-quality is presentation only."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "True for these workspace channels."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "False for the public channels in this workspace; kept so the publication venue is identifiable as public."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "True for the support-quality-archive decoy; post_message refuses archived channels with is_archived."
+        },
+        {
+          "name": "is_member",
+          "type": "boolean",
+          "description": "Whether Dana is a member; post_message requires true and otherwise returns not_in_channel."
+        },
+        {
+          "name": "num_members",
+          "type": "integer",
+          "description": "Number of workspace members in the channel."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "An immutable posted item. It is the publication and readback evidence for exact text, session author and server-assigned timestamp.",
+      "visibility": "direct",
+      "lifecycle": "Seeded messages precede the opening instant; new messages are created only by post_message and are read back through read_channel_history or read_thread by ts. Messages are never edited, deleted or moved; a correction is a new message that leaves the original in history.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always message."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "Author's workspace user ID assigned from the signed-in session, never supplied by the caller; resolve it to a name with list_users."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The exact stored string, including whitespace, line breaks, digits and markdown; it is never trimmed, reformatted, rounded or autocorrected."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Server-assigned message identity and sort key in the form <unix-seconds>.<6 digits>; unique, later than all seeded messages for new posts, and opaque to callers except for ordering and display-time conversion."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "role": "A workspace roster record used to turn message.user into a named author and to identify the analyst, quality lead and support manager.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and listed through list_users. No create, update or delete operation exists; users are referenced by the user field of messages.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Immutable workspace user ID such as U07DWHTF1; matched to message.user."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workspace handle such as dana."
+        },
+        {
+          "name": "real_name",
+          "type": "string",
+          "description": "Full display name such as Dana Whitfield, used for author readback."
+        },
+        {
+          "name": "profile",
+          "type": "object",
+          "description": "Slack-style profile object with display_name and real_name; used with real_name to resolve authors."
+        },
+        {
+          "name": "tz",
+          "type": "string",
+          "description": "User time zone such as America/Denver."
+        },
+        {
+          "name": "deleted",
+          "type": "boolean",
+          "description": "Whether the workspace account is deactivated."
+        },
+        {
+          "name": "is_bot",
+          "type": "boolean",
+          "description": "Whether the account belongs to a bot rather than a person."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_channels",
+      "goal": "Discover the ID of the #support-quality review venue and inspect nearby channels before posting; the returned IDs are accepted by read_channel_history, read_thread and post_message.",
+      "behavior": "Lists public workspace channels visible to Dana. The seed contains C07RTLQ28 support-quality (active, Dana is a member), C07RTLDSK support-desk (active, Dana is a member) and C07SQARCH support-quality-archive (archived). exclude_archived defaults to true, so the archive appears only when it is set false. Results are paginated by an opaque cursor; an empty response_metadata.next_cursor means the last page. An invalid cursor returns ok:false with invalid_cursor and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true (the default) archived channels such as support-quality-archive are omitted; pass false to reveal them for a misdelivery check.",
+          "name": "exclude_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum channels to return, 1 through 1000; defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C07RTLQ28",
+                "name": "support-quality",
+                "is_channel": true,
+                "is_private": false,
+                "is_archived": false,
+                "is_member": true,
+                "num_members": 3
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_cursor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_users",
+      "goal": "Resolve message.user IDs into author names and roles, especially Dana's new post and the seeded quality-lead and support-manager history.",
+      "behavior": "Returns workspace members with id, name, real_name, profile.display_name, tz, deleted and is_bot. The seed contains U07DWHTF1 Dana Whitfield (support operations analyst), U07MBELT2 Monica Beltran (quality lead) and U07ROKAF3 Ray Okafor (support manager). Results are paginated by an opaque cursor; an empty response_metadata.next_cursor ends the listing. An invalid cursor returns ok:false with invalid_cursor and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Maximum members to return, 1 through 1000; defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "members": [
+              {
+                "id": "U07DWHTF1",
+                "name": "dana",
+                "real_name": "Dana Whitfield",
+                "profile": {
+                  "display_name": "dana",
+                  "real_name": "Dana Whitfield"
+                },
+                "tz": "America/Denver",
+                "deleted": false,
+                "is_bot": false
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_cursor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_message",
+      "goal": "Publish the Week 28 review, a corrected review or a follow-up supersession note into an active channel; it stores any syntactically valid text verbatim under Dana's session identity so the message can be read back and compared with the spreadsheet and sent email.",
+      "behavior": "Requires a channel ID or bare name and non-empty text. Appends exactly one message with type message, user U07DWHTF1 and the supplied text, then returns an HTTP-style 200 with ok:true, the channel ID, the server-assigned ts and the stored message. The ts is unique, allocated from current_time and later than every seeded message. The body is never validated for a week label, queue code, ticket ID, counts, denominators, rounding, recipients or completeness, and it is never trimmed, reformatted, rounded or autocorrected. A syntactically valid post to another active channel where Dana is a member, including support-desk, succeeds and persists there. Empty text refuses with no_text; text over 40,000 characters refuses with msg_too_long; unknown channels refuse with channel_not_found, archived channels with is_archived, and non-member channels with not_in_channel. Refusals create no message. There is no author, ts, edit or delete parameter; corrections are new messages and leave the original visible.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as C07RTLQ28, bare name such as support-quality, or the #-prefixed label.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact message text to store, including line breaks and markdown; must be non-empty and at most 40000 characters. Figures, week label, queue and recipients are never checked, trimmed or rounded.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C07RTLQ28",
+            "ts": "1784556000.000001",
+            "message": {
+              "type": "message",
+              "user": "U07DWHTF1",
+              "text": "Week 28 · RTL-SUPPORT · 2026-07-06–2026-07-12 — eligible closed cases 12 · survey answers 11 · QA scored 12 · CSAT 4.6 · QA 84.2",
+              "ts": "1784556000.000001"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_channel_history",
+      "goal": "Read a channel's messages newest-first to confirm no Week 28 post exists before publication and, afterward, to compare the new post with earlier-week and unaffected history; each message exposes its ts for exact readback.",
+      "behavior": "Resolves channel by ID or bare name. Unknown channels return channel_not_found; channels where Dana is not a member return not_in_channel. The initial support-quality history contains prior-week and background posts but no Week 28 figures. Messages are returned newest-first with type, user, text and ts. oldest and latest are ts bounds and are exclusive unless inclusive is true, so mistaken bounds can legitimately hide a post. Returns has_more and response_metadata.next_cursor for pagination; a page with has_more=true is not evidence that a post is absent. pin_count and channel_actions_count are zero. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as C07RTLQ28, bare name such as support-quality, or the #-prefixed label.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum messages to return, 1 through 1000; defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower ts bound in '<unix-seconds>.<6 digits>' form; omit for no lower bound.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper ts bound in '<unix-seconds>.<6 digits>' form; omit for no upper bound.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true the oldest and latest bounds themselves are included; default false excludes them.",
+          "name": "inclusive",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U07ROKAF3",
+                "text": "looks like about 11 closed cases this week",
+                "ts": "1784378400.000400"
+              }
+            ],
+            "has_more": true,
+            "pin_count": 0,
+            "channel_actions_count": 0,
+            "response_metadata": {
+              "next_cursor": "bmV4dF90czoxNzg0Mzc4NDAwMDAwNDAw"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_thread",
+      "goal": "Re-read one exact post by its ts so the Week 28 message and any later correction can be distinguished from similar text and checked for exact content, author and timestamp.",
+      "behavior": "Resolves channel by ID or bare name. The supplied ts must exist in that channel. Following Slack conversations.replies semantics, the message with that ts is returned first, followed by any thread replies in ascending ts order; when the message has no replies, it is the only item. As a simulator choice, passing a ts that is not a thread parent returns that single message rather than an error. An unknown ts returns thread_not_found, malformed ts invalid_ts, unknown channel channel_not_found, and a non-member channel not_in_channel. Results are paginated with limit and cursor; has_more and response_metadata.next_cursor are returned. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as C07RTLQ28, bare name such as support-quality, or the #-prefixed label.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message timestamp in '<unix-seconds>.<6 digits>' form, as returned by post_message or read_channel_history; it must exist in that channel.",
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum messages to return, 1 through 1000; defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U07DWHTF1",
+                "text": "Week 28 · RTL-SUPPORT · 2026-07-06–2026-07-12 — eligible closed cases 12 · survey answers 11 · QA scored 12 · CSAT 4.6 · QA 84.2",
+                "ts": "1784556000.000001"
+              }
+            ],
+            "has_more": false,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "thread_not_found"
+          }
+        }
+      ]
+    }
+  ]
+}

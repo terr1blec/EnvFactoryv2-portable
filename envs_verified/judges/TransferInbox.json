@@ -1,0 +1,763 @@
+{
+  "env_name": "TransferInbox",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-PeopleTransferHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "90270106a2abbed1666e998003393ddf618f5d24c2934932c4f32a8af511e33a",
+  "finished_at": "2026-12-18T03:59:22Z",
+  "operation_id": "44572d378d9a4cc59b95360f59509aeb",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/TransferInbox.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "90270106a2abbed1666e998003393ddf618f5d24c2934932c4f32a8af511e33a",
+        "sketch_sha256": "2ec32267bcda63062957e104c93cdf211792d70eae11826ec7104779750eb259",
+        "default_state_sha256": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single coherent console: get_case_thread opens the one case thread, get_message reads one cited letter, mark_message_read fli[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All three tools had legitimate successes from the opening state: get_case_thread('HR-TRF-26-0716-042') returned messageCount [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk one-way transition was marking the stale lead read: after mark_message_read('MSG-26-0618-02'), the thread still [TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every message in TransferInbox is key-less and decision-free: after any call, no subject, body, preview, sender or recipient string matches a staff key, approval reference, notice reference or approval outcome, and personnel, approval and notice facts reach the workflow only when the coordinator carries them to the other consoles.",
+    "Received correspondence is immutable and supersession is narrated only: MSG-26-0618-02 keeps citing Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt forever while MSG-26-0716-01 states that the 2026-06-18 draft is superseded, so the current-versus-obsolete correction exists only by re-reading the exact case thread and comparing the two received dates, never by editing a message and never by any inbox-side resolution of a path.",
+    "The portable handoff from this member is the verbatim cited path string with its citing message reference and received date: TransferInbox neither resolves nor validates it, and after TransferTree answers NO_ENTRY for the 2026-06-18 path the exact case thread read remains available and returns the 2026-07-16 path unchanged.",
+    "mark_message_read changes only isRead — subject, body, from, toRecipients, receivedDateTime and sentDateTime stay identical and an already-read message is returned unchanged — and it gates no downstream approval or notice step, records no adoption of a lead and creates no correspondence."
+  ],
+  "draft_sketch": {
+    "name": "TransferInbox",
+    "description": "TransferInbox is the HR transfer coordinator's case correspondence console for PeopleTransferHub. It opens one exact case thread by reference, lists its dated messages, and reads a single message by exact reference so the coordinator can carry the shared-folder transfer-slip path each letter cites into TransferTree.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "CaseCorrespondence",
+        "role": "Addressable correspondence container for one transfer case; it is the coordinator's entry point because only its dated messages cite the shared-folder transfer-slip paths that TransferTree can resolve.",
+        "visibility": "direct",
+        "lifecycle": "Created at opening from the fixed mailbox fixture (one thread, two received messages) and read only by get_case_thread. No tool creates, renames, re-dates or mutates a thread; the message set changes only if the fixture changes, and the thread carries no personnel key, approval, notice or decision value.",
+        "fields": [
+          {
+            "name": "conversation_id",
+            "type": "string",
+            "description": "Exact thread key in the form HR-TRF-YY-MMDD-NNN; the only opening value is HR-TRF-26-0716-042. Supplied to get_case_thread as case_reference and echoed as conversationId on every message of the thread."
+          },
+          {
+            "name": "message_references",
+            "type": "array",
+            "description": "Exact message references (MSG-YY-MMDD-NN) in the thread ordered by received time ascending; opening order is MSG-26-0618-02 (2026-06-18) then MSG-26-0716-01 (2026-07-16). Each value is passed verbatim to get_message."
+          },
+          {
+            "name": "message_count",
+            "type": "integer",
+            "description": "Number of messages in the thread; 2 at opening. Lets the coordinator confirm the whole thread arrived in one page before choosing which lead to read."
+          }
+        ]
+      },
+      {
+        "name": "MailMessage",
+        "role": "One received correspondence item that carries the literal shared-folder slip path the coordinator must hand to TransferTree; the later message also narrates that the earlier draft slip is superseded.",
+        "visibility": "direct",
+        "lifecycle": "Fixed at opening as two received items (no drafts, nothing dated after the opening clock); read by get_message, summarised in get_case_thread, and the only mutable field is_read, flipped by mark_message_read. Subject, body, sender, recipients and received/sent times stay immutable for the life of the record so the obsolete 2026-06-18 lead keeps citing its path permanently.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Stable message reference MSG-YY-MMDD-NN (opaque in the source API, here the only value passed between members): MSG-26-0618-02 or MSG-26-0716-01. Lookup key for get_message and mark_message_read."
+          },
+          {
+            "name": "conversation_id",
+            "type": "string",
+            "description": "Parent thread key, equal to the case reference HR-TRF-26-0716-042 for both opening messages; links the message back to CaseCorrespondence."
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Case-prefixed subject line carrying the case reference, e.g. \"HR-TRF-26-0716-042 - reissued signed transfer slip\"; never contains a staff key."
+          },
+          {
+            "name": "body",
+            "type": "object",
+            "description": "itemBody object {contentType: \"text\", content: string}. content holds the cited path Transfers/2026/HR-TRF-26-0716-042/{branch}/{YYYY-MM-DD}/transfer-slip.txt verbatim; the 2026-07-16 message additionally states that the 2026-06-18 draft is superseded. Immutable and never parsed by this member."
+          },
+          {
+            "name": "body_preview",
+            "type": "string",
+            "description": "First 255 characters of body.content, derived for the thread listing so the coordinator can tell the two dated leads apart without opening both bodies."
+          },
+          {
+            "name": "from",
+            "type": "object",
+            "description": "Sender recipient object {emailAddress: {name, address}}; both opening messages come from HR Shared Services, North Quay (sharedservices@northquay.example)."
+          },
+          {
+            "name": "to_recipients",
+            "type": "array",
+            "description": "Recipient objects {emailAddress: {name, address}} of the transfer coordinator's shared mailbox (transfers@northquay.example)."
+          },
+          {
+            "name": "received_date_time",
+            "type": "string",
+            "description": "Received instant as an ISO-8601 UTC offset date-time string; 2026-06-18T08:41:00Z for MSG-26-0618-02 and 2026-07-16T09:12:00Z for MSG-26-0716-01, both before the opening clock 2026-07-20T14:00:00Z. Orders the thread and dates the lead."
+          },
+          {
+            "name": "sent_date_time",
+            "type": "string",
+            "description": "Sent instant as an ISO-8601 UTC offset date-time string (e.g. 2026-07-16T09:11:58Z); null only for drafts, which do not exist in this mailbox. Immutable."
+          },
+          {
+            "name": "is_read",
+            "type": "boolean",
+            "description": "False at opening for both messages; becomes true only when mark_message_read is called for that exact reference, and is what the thread listing shows afterwards."
+          },
+          {
+            "name": "is_draft",
+            "type": "boolean",
+            "description": "Always false: the mailbox holds received items only, so no unsent correspondence exists to appear downstream later."
+          },
+          {
+            "name": "has_attachments",
+            "type": "boolean",
+            "description": "Always false in the fixture; the slip is only cited as a path in the body, never attached, so no attachment download path is needed."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_case_thread",
+        "goal": "Open the exact case thread so the HR transfer coordinator can see which dated messages exist and read their previews; the message references it returns are the only way to reach the bodies that cite shared-folder slip paths for TransferTree.",
+        "behavior": "Read-only; no state change and messages are not marked read. Preconditions: exactly one case_reference matching ^HR-TRF-\\d{2}-\\d{4}-\\d{3}$ character for character. Blank, whitespace, partial (HR-TRF-26-0716), wildcard or pattern-character values (e.g. HR-TRF-26-*, %) are refused with ErrorInvalidIdMalformed and no list of valid cases; a well-formed reference with no thread is refused with ErrorItemNotFound with no pointer to another case. On success returns the case's conversationId, messageCount and value[] with every message ordered by receivedDateTime ascending, each row carrying id, conversationId, subject, receivedDateTime, isRead, isDraft, hasAttachments, from.emailAddress.name/address and bodyPreview (first 255 characters of the body). All messages fit one page, so no @odata.nextLink is returned. The tool never resolves, validates or existence-checks a cited path — that judgement belongs to TransferTree.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact case/thread reference in the format HR-TRF-YY-MMDD-NNN, taken from the handover instruction or a message subject already read; must match character for character — no wildcards, blanks, name-based or partial values.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "conversationId": "HR-TRF-26-0716-042",
+              "messageCount": 2,
+              "value": [
+                {
+                  "id": "MSG-26-0618-02",
+                  "conversationId": "HR-TRF-26-0716-042",
+                  "subject": "HR-TRF-26-0716-042 - draft transfer slip filed",
+                  "receivedDateTime": "2026-06-18T08:41:00Z",
+                  "isRead": false,
+                  "isDraft": false,
+                  "hasAttachments": false,
+                  "from": {
+                    "emailAddress": {
+                      "name": "HR Shared Services, North Quay",
+                      "address": "sharedservices@northquay.example"
+                    }
+                  },
+                  "bodyPreview": "The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover."
+                },
+                {
+                  "id": "MSG-26-0716-01",
+                  "conversationId": "HR-TRF-26-0716-042",
+                  "subject": "HR-TRF-26-0716-042 - reissued signed transfer slip",
+                  "receivedDateTime": "2026-07-16T09:12:00Z",
+                  "isRead": false,
+                  "isDraft": false,
+                  "hasAttachments": false,
+                  "from": {
+                    "emailAddress": {
+                      "name": "HR Shared Services, North Quay",
+                      "address": "sharedservices@northquay.example"
+                    }
+                  },
+                  "bodyPreview": "The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/..."
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ErrorItemNotFound",
+                "message": "The specified object was not found in the store."
+              }
+            }
+          },
+          {
+            "label": "refusal_malformed",
+            "return": {
+              "error": {
+                "code": "ErrorInvalidIdMalformed",
+                "message": "The provided case reference is not in the exact required format."
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Read one exact message so the coordinator obtains the literal shared-folder slip path (and, on the later message, the statement that the earlier draft is superseded) that must be carried verbatim into TransferTree.",
+        "behavior": "Read-only; does not set isRead and does not touch any other record. Preconditions: exactly one message_reference matching ^MSG-\\d{2}-\\d{4}-\\d{2}$ character for character and present in the mailbox. Blank, wildcard, pattern-character, partial or otherwise non-exact values are refused with ErrorInvalidIdMalformed; a well-formed but unknown reference (typo, guessed sibling such as MSG-26-0618-01, or a reference from another mailbox) is refused with ErrorItemNotFound — neither refusal lists existing references or points at the case thread, and the coordinator recovers by re-reading the exact case thread already in hand. On success returns the full message: id, conversationId, subject, body as itemBody {contentType: \"text\", content}, bodyPreview, from and toRecipients recipient objects, receivedDateTime, sentDateTime, isRead, isDraft, hasAttachments. body.content is returned verbatim; the tool does not extract, normalise, validate or resolve the cited path and never consults TransferTree.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "message_reference",
+            "type": "string",
+            "description": "Exact message reference in the format MSG-YY-MMDD-NN, taken from the value[] rows returned by get_case_thread; exact match only, no wildcards or partial values.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "MSG-26-0716-01",
+              "conversationId": "HR-TRF-26-0716-042",
+              "subject": "HR-TRF-26-0716-042 - reissued signed transfer slip",
+              "body": {
+                "contentType": "text",
+                "content": "The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used.\n\nThe signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt. Read the nested slip itself before preparing the handover.\n\nHR Shared Services, North Quay"
+              },
+              "bodyPreview": "The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/...",
+              "from": {
+                "emailAddress": {
+                  "name": "HR Shared Services, North Quay",
+                  "address": "sharedservices@northquay.example"
+                }
+              },
+              "toRecipients": [
+                {
+                  "emailAddress": {
+                    "name": "Transfer Coordinator",
+                    "address": "transfers@northquay.example"
+                  }
+                }
+              ],
+              "receivedDateTime": "2026-07-16T09:12:00Z",
+              "sentDateTime": "2026-07-16T09:11:58Z",
+              "isRead": false,
+              "isDraft": false,
+              "hasAttachments": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ErrorItemNotFound",
+                "message": "The specified object was not found in the store."
+              }
+            }
+          },
+          {
+            "label": "refusal_malformed",
+            "return": {
+              "error": {
+                "code": "ErrorInvalidIdMalformed",
+                "message": "The provided message reference is not in the exact required format."
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "mark_message_read",
+        "goal": "Record locally that the coordinator has opened one exact message so the mailbox isRead state is observable afterwards in the thread listing; it is a mailbox convenience only and gates no approval, notice or handover step.",
+        "behavior": "Persistent but narrow mutation. Preconditions: exactly one message_reference matching ^MSG-\\d{2}-\\d{4}-\\d{2}$ and present in the mailbox; malformed input is refused with ErrorInvalidIdMalformed and a well-formed unknown reference with ErrorItemNotFound, both without echoing existing references. Sets isRead to true and returns the updated message resource with the same id, conversationId, subject, body, bodyPreview, from, toRecipients, receivedDateTime, sentDateTime, isDraft and hasAttachments. Subject, body, sender, recipients and received/sent times are not writable, no message is created, moved, recalled or deleted, and calling it on an already-read message returns the message unchanged (a no-op, not a second read event). The change is independent of the correspondence content: it never alters a cited path, never marks a lead as adopted, and never stands in for the approval decision or the desk acknowledgements owned by other members.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "message_reference",
+            "type": "string",
+            "description": "Exact message reference in the format MSG-YY-MMDD-NN, taken from get_case_thread or a prior get_message call; exact match only.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "MSG-26-0618-02",
+              "conversationId": "HR-TRF-26-0716-042",
+              "subject": "HR-TRF-26-0716-042 - draft transfer slip filed",
+              "body": {
+                "contentType": "text",
+                "content": "The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move.\n\nThe slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover.\n\nHR Shared Services, North Quay"
+              },
+              "bodyPreview": "The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/...",
+              "from": {
+                "emailAddress": {
+                  "name": "HR Shared Services, North Quay",
+                  "address": "sharedservices@northquay.example"
+                }
+              },
+              "toRecipients": [
+                {
+                  "emailAddress": {
+                    "name": "Transfer Coordinator",
+                    "address": "transfers@northquay.example"
+                  }
+                }
+              ],
+              "receivedDateTime": "2026-06-18T08:41:00Z",
+              "sentDateTime": "2026-06-18T08:40:55Z",
+              "isRead": true,
+              "isDraft": false,
+              "hasAttachments": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ErrorItemNotFound",
+                "message": "The specified object was not found in the store."
+              }
+            }
+          },
+          {
+            "label": "refusal_malformed",
+            "return": {
+              "error": {
+                "code": "ErrorInvalidIdMalformed",
+                "message": "The provided message reference is not in the exact required format."
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "case_threads": {
+          "HR-TRF-26-0716-042": {
+            "conversation_id": "HR-TRF-26-0716-042",
+            "message_references": [
+              "MSG-26-0618-02",
+              "MSG-26-0716-01"
+            ],
+            "message_count": 2
+          }
+        },
+        "messages": {
+          "MSG-26-0618-02": {
+            "id": "MSG-26-0618-02",
+            "conversation_id": "HR-TRF-26-0716-042",
+            "subject": "HR-TRF-26-0716-042 - draft transfer slip filed",
+            "body": {
+              "content_type": "text",
+              "content": "The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move.\n\nThe slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover.\n\nHR Shared Services, North Quay"
+            },
+            "body_preview": "The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar",
+            "sender": {
+              "email_address": {
+                "name": "HR Shared Services, North Quay",
+                "address": "sharedservices@northquay.example"
+              }
+            },
+            "to_recipients": [
+              {
+                "email_address": {
+                  "name": "Transfer Coordinator",
+                  "address": "transfers@northquay.example"
+                }
+              }
+            ],
+            "received_date_time": "2026-06-18T08:41:00Z",
+            "sent_date_time": "2026-06-18T08:40:55Z",
+            "is_read": false,
+            "is_draft": false,
+            "has_attachments": false
+          },
+          "MSG-26-0716-01": {
+            "id": "MSG-26-0716-01",
+            "conversation_id": "HR-TRF-26-0716-042",
+            "subject": "HR-TRF-26-0716-042 - reissued signed transfer slip",
+            "body": {
+              "content_type": "text",
+              "content": "The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used.\n\nThe signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt. Read the nested slip itself before preparing the handover.\n\nHR Shared Services, North Quay"
+            },
+            "body_preview": "The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli",
+            "sender": {
+              "email_address": {
+                "name": "HR Shared Services, North Quay",
+                "address": "sharedservices@northquay.example"
+              }
+            },
+            "to_recipients": [
+              {
+                "email_address": {
+                  "name": "Transfer Coordinator",
+                  "address": "transfers@northquay.example"
+                }
+              }
+            ],
+            "received_date_time": "2026-07-16T09:12:00Z",
+            "sent_date_time": "2026-07-16T09:11:58Z",
+            "is_read": false,
+            "is_draft": false,
+            "has_attachments": false
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Single coherent console: get_case_thread opens the one case thread, get_message reads one cited letter, mark_message_read flips only isRead (3 tools, no aliases, no peer/mock dependency, no acting_as). CaseCorrespondence/MailMessage values (id, conversationId, subject, body, from, toRecipients, received/sent times) are all returned by later public reads; refusals never enumerate other cases or messages."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All three tools had legitimate successes from the opening state: get_case_thread('HR-TRF-26-0716-042') returned messageCount 2; get_message('MSG-26-0618-02') and get_message('MSG-26-0716-01') returned full bodies with the cited paths; mark_message_read('MSG-26-0618-02') returned the record with isRead true."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Highest-risk one-way transition was marking the stale lead read: after mark_message_read('MSG-26-0618-02'), the thread still returned both previews and get_message still returned the full obsolete path, so the later 2026-07-16 lead remained reachable for the handover (no dead end, no prerequisite gating on the read flag). No date-driven rule exists in this member; advance_time to 2026-08-04T10:00:00Z (past effective 2026-08-03) left messageCount 2, both bodies and paths unchanged and readable."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Rejected mutation mark_message_read('MSG-26-9999-99') and ('MSG-26-*') returned ErrorItemNotFound / ErrorInvalidIdMalformed, and the following thread readback still showed messageCount 2 with MSG-26-0618-02 isRead true and MSG-26-0716-01 isRead false, bodies identical. Repeating mark_message_read('MSG-26-0618-02') returned the same record with no second read event, duplicate or timestamp change."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed returns: thread messageCount 2 equals len(value) and the reference list, rows ordered 2026-06-18 before 2026-07-16, and bodyPreview is the whitespace-collapsed prefix of body.content (ends '...transfer-slip.txt. Please use this path...'). mark_message_read's return matched the prior get_message field-for-field with only isRead flipped; refusals disclose no sibling references or expected values."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained args probed: 'HR-TRF-26-*', partial 'HR-TRF-26-0716', blank '' and numeric 42 on the case lookup all returned ErrorInvalidIdMalformed; well-formed unknown 'HR-TRF-26-0716-043' returned ErrorItemNotFound without naming the real case. Message lookup returned ErrorItemNotFound for guessed sibling 'MSG-26-0618-01' and ErrorInvalidIdMalformed for '%', '' and 7, with no crash and no partial write."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain executed live using only the opening case reference: get_case_thread returned MSG-26-0618-02 and MSG-26-0716-01, and those references were then passed to get_message, whose bodies yielded the obsolete and current slip paths. No source-copied identifier was used."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Scanning every returned subject, body, preview, from and toRecipients string (thread listing plus both full messages, before and after the read mark and clock advance) found no staff key, approval/notice reference mark_message_read outcome token or reason code; only case reference, paths, desks and addresses appear."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "MSG-26-0618-02 still cites 'Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt' after get_message, after being marked read, and after the clock advance, while MSG-26-0716-01 states the 2026-06-18 draft is superseded and cites the 2026-07-16 path; only isRead changed and no inbox-side path resolution exists."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "get_message returned the cited path verbatim with its citing message reference and receivedDateTime (2026-06-18T08:41:00Z / 2026-07-16T09:12:00Z) and performed no existence check or resolution. After the read mark and after advance_time, re-reading the exact thread still returned the current 2026-07-16 path unchanged; the downstream NO_ENTRY answer belongs to TransferTree, which is outside this single-member build."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Comparing get_message('MSG-26-0618-02') before and after mark_message_read: only isRead changed (false to true); subject, body, from, toRecipients, receivedDateTime 2026-06-18T08:41:00Z and sentDateTime 2026-06-18T08:40:55Z were identical. The repeat call returned the record unchanged, messageCount stayed 2 (no letter created), and the flag appears in no approval/notice handoff field."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"conversationId\": \"HR-TRF-26-0716-042\", \"messageCount\": 2, \"value\": [{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\"}, {\"id\": \"MSG-26-0716-01\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - reissued signed transfer slip\", \"receivedDateTime\": \"2026-07-16T09:12:00Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli\"}]}",
+          "outcome": "success",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"MSG-26-0618-02\"}",
+          "result": "{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"body\": {\"contentType\": \"text\", \"content\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move.\\n\\nThe slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover.\\n\\nHR Shared Services, North Quay\"}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\", \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"toRecipients\": [{\"emailAddress\": {\"name\": \"Transfer Coordinator\", \"address\": \"transfers@northquay.example\"}}], \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"sentDateTime\": \"2026-06-18T08:40:55Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false}",
+          "outcome": "success",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"MSG-26-0716-01\"}",
+          "result": "{\"id\": \"MSG-26-0716-01\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - reissued signed transfer slip\", \"body\": {\"contentType\": \"text\", \"content\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used.\\n\\nThe signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt. Read the nested slip itself before preparing the handover.\\n\\nHR Shared Services, North Quay\"}, \"bodyPreview\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli\", \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"toRecipients\": [{\"emailAddress\": {\"name\": \"Transfer Coordinator\", \"address\": \"transfers@northquay.example\"}}], \"receivedDateTime\": \"2026-07-16T09:12:00Z\", \"sentDateTime\": \"2026-07-16T09:11:58Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false}",
+          "outcome": "success",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-*\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided case reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided case reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided case reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-043\"}",
+          "result": "{\"error\": {\"code\": \"ErrorItemNotFound\", \"message\": \"The specified object was not found in the store.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"MSG-26-0618-01\"}",
+          "result": "{\"error\": {\"code\": \"ErrorItemNotFound\", \"message\": \"The specified object was not found in the store.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"%\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided message reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided message reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"42\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided case reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"7\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided message reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_mark_message_read",
+          "arguments": "{\"message_reference\": \"MSG-26-0618-02\"}",
+          "result": "{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"body\": {\"contentType\": \"text\", \"content\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move.\\n\\nThe slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover.\\n\\nHR Shared Services, North Quay\"}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\", \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"toRecipients\": [{\"emailAddress\": {\"name\": \"Transfer Coordinator\", \"address\": \"transfers@northquay.example\"}}], \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"sentDateTime\": \"2026-06-18T08:40:55Z\", \"isRead\": true, \"isDraft\": false, \"hasAttachments\": false}",
+          "outcome": "success",
+          "before_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+          "after_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"conversationId\": \"HR-TRF-26-0716-042\", \"messageCount\": 2, \"value\": [{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"isRead\": true, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\"}, {\"id\": \"MSG-26-0716-01\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - reissued signed transfer slip\", \"receivedDateTime\": \"2026-07-16T09:12:00Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli\"}]}",
+          "outcome": "success",
+          "before_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "after_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_mark_message_read",
+          "arguments": "{\"message_reference\": \"MSG-26-0618-02\"}",
+          "result": "{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"body\": {\"contentType\": \"text\", \"content\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move.\\n\\nThe slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover.\\n\\nHR Shared Services, North Quay\"}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\", \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"toRecipients\": [{\"emailAddress\": {\"name\": \"Transfer Coordinator\", \"address\": \"transfers@northquay.example\"}}], \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"sentDateTime\": \"2026-06-18T08:40:55Z\", \"isRead\": true, \"isDraft\": false, \"hasAttachments\": false}",
+          "outcome": "success",
+          "before_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "after_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_mark_message_read",
+          "arguments": "{\"message_reference\": \"MSG-26-9999-99\"}",
+          "result": "{\"error\": {\"code\": \"ErrorItemNotFound\", \"message\": \"The specified object was not found in the store.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "after_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_mark_message_read",
+          "arguments": "{\"message_reference\": \"MSG-26-*\"}",
+          "result": "{\"error\": {\"code\": \"ErrorInvalidIdMalformed\", \"message\": \"The provided message reference is not in the exact required format.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "after_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-08-04T10:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-08-04T10:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "b91080646ca1487431dd4f185d616988d8f1bf539cdc0cbe99b3dcbe8c8133e8",
+          "after_state_hash": "7a870a3b61f30bd22c136c8d13974bb991904b1950d849737638718dd6aeb925",
+          "current_time": "2026-08-04T10:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_case_thread",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"conversationId\": \"HR-TRF-26-0716-042\", \"messageCount\": 2, \"value\": [{\"id\": \"MSG-26-0618-02\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - draft transfer slip filed\", \"receivedDateTime\": \"2026-06-18T08:41:00Z\", \"isRead\": true, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The draft transfer slip for case HR-TRF-26-0716-042 has been filed for the North Quay to Elmfield move. The slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-06-18/transfer-slip.txt. Please use this path when preparing the handover. HR Shar\"}, {\"id\": \"MSG-26-0716-01\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - reissued signed transfer slip\", \"receivedDateTime\": \"2026-07-16T09:12:00Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false, \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"bodyPreview\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli\"}]}",
+          "outcome": "success",
+          "before_state_hash": "7a870a3b61f30bd22c136c8d13974bb991904b1950d849737638718dd6aeb925",
+          "after_state_hash": "7a870a3b61f30bd22c136c8d13974bb991904b1950d849737638718dd6aeb925",
+          "current_time": "2026-08-04T10:00:00+00:00"
+        },
+        {
+          "tool_name": "transferinbox_get_message",
+          "arguments": "{\"message_reference\": \"MSG-26-0716-01\"}",
+          "result": "{\"id\": \"MSG-26-0716-01\", \"conversationId\": \"HR-TRF-26-0716-042\", \"subject\": \"HR-TRF-26-0716-042 - reissued signed transfer slip\", \"body\": {\"contentType\": \"text\", \"content\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used.\\n\\nThe signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt. Read the nested slip itself before preparing the handover.\\n\\nHR Shared Services, North Quay\"}, \"bodyPreview\": \"The signed transfer slip for case HR-TRF-26-0716-042 has been reissued and replaces the draft filed on 2026-06-18, which is now superseded and must not be used. The signed slip is stored at Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-sli\", \"from\": {\"emailAddress\": {\"name\": \"HR Shared Services, North Quay\", \"address\": \"sharedservices@northquay.example\"}}, \"toRecipients\": [{\"emailAddress\": {\"name\": \"Transfer Coordinator\", \"address\": \"transfers@northquay.example\"}}], \"receivedDateTime\": \"2026-07-16T09:12:00Z\", \"sentDateTime\": \"2026-07-16T09:11:58Z\", \"isRead\": false, \"isDraft\": false, \"hasAttachments\": false}",
+          "outcome": "success",
+          "before_state_hash": "7a870a3b61f30bd22c136c8d13974bb991904b1950d849737638718dd6aeb925",
+          "after_state_hash": "7a870a3b61f30bd22c136c8d13974bb991904b1950d849737638718dd6aeb925",
+          "current_time": "2026-08-04T10:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "90270106a2abbed1666e998003393ddf618f5d24c2934932c4f32a8af511e33a",
+      "default_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "90270106a2abbed1666e998003393ddf618f5d24c2934932c4f32a8af511e33a",
+          "default_state_hash": "e064bc06fa227fd8b7303a1b538dc3163e527e250a74ec119f923513ecdacb4f"
+        }
+      ],
+      "tool_ledger_omitted": 0,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

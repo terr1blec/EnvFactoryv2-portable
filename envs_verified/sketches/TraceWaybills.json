@@ -1,0 +1,973 @@
+{
+  "name": "TraceWaybills",
+  "description": "Receipt index for Northfield Foods' Dock 4 cold warehouse in Eagan, Minnesota. A receiving clerk posts deliveries, resolves an exact shipment reference from an overnight exception alert to one receipt, records the trailer-and-date match that hands the delivery facts downstream, corrects or voids postings, and searches a bounded supplier-and-date window when a reference is unusable.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Receipt",
+      "role": "Posted goods-receipt document for one delivery unloaded at a Northfield dock door; the aggregate root that turns an exact external shipment reference into the delivery facts the downstream document specialist needs (receipt date, case count, declared production line, attached quality-document reference).",
+      "visibility": "direct",
+      "lifecycle": "Created by post_receipt in revision 1 with record_state active; amended by amend_receipt (revision increments, audit entry, retired keys, attachment revisions); terminated by void_receipt (record_state voided, reference retired, confirmations withdrawn). Read by lookup_receipt_by_shipment_reference, read_receipt, search_receipts and read_receipt_history, and consumed by confirm_delivery_match, which emits the downstream handoff. Holds no lot code, report revision status, approval status, test data, recipient list or disposition.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Stable local identifier RCV-YYYY-MMDD-NNNN (for example RCV-2026-0716-0913); never changes over the record's life."
+        },
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Current exact external key SHP-YYYY-MMDD-NNNN, unique among active receipts; replaced only by amend_receipt, which retires the previous value into RetiredShipmentReference, or by void_receipt, which retires it outright."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Actual unload timestamp, ISO 8601 with the America/Chicago offset (for example 2026-07-16T05:40:00-05:00), minute precision, never later than current_time; correctable by amend_receipt within 72 hours of the stored value."
+        },
+        {
+          "name": "trailer_number",
+          "type": "string",
+          "description": "Carrier equipment number TR-nnnn captured from the paperwork; not unique over time, so the same trailer legitimately appears on several receipts."
+        },
+        {
+          "name": "carrier",
+          "type": "object",
+          "description": "{scac: 4-letter SCAC from the closed carrier set PLRT/NWCC/KRRF/HWYV, name: carrier legal name}; derived internally from carrier_scac on posting and fixed afterwards."
+        },
+        {
+          "name": "dock_door",
+          "type": "string",
+          "description": "Door where the delivery was unloaded: Dock 1, Dock 2, Dock 3, Dock 4 (cold case dock), Dock 5, Dock 6; correctable by amend_receipt with reason wrong_dock_door."
+        },
+        {
+          "name": "case_count",
+          "type": "integer",
+          "description": "Cases received, integer >= 1; the primary independent confirmation attribute downstream compares with the quality-report allocation."
+        },
+        {
+          "name": "pallet_count",
+          "type": "integer",
+          "description": "Pallets received, integer >= 1."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Receipt-declared product description from the closed set cultured dairy, fresh produce, frozen bakery, chilled juice; carries no eligibility meaning."
+        },
+        {
+          "name": "supplier_gate_string",
+          "type": "string",
+          "description": "Supplier name exactly as captured at the gate, free text and never normalized into an identity assertion; two legal entities can present the same or a near-identical string."
+        },
+        {
+          "name": "supplier_site_code",
+          "type": "string",
+          "description": "Site code printed on the delivery paperwork, form ^[A-Z]{2}-[A-Z]-\\d{4}$; form-validated only and deliberately never checked against any supplier directory or approval state."
+        },
+        {
+          "name": "declared_production_line",
+          "type": "string",
+          "description": "Production or packing line printed on the supplier paperwork (for example \"line 3\"), or null when the paperwork states none; correctable with reason wrong_declared_line."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Record revision starting at 1; incremented once per successful amendment and never decremented, so the previous revision stays reconstructible from ReceiptAmendment."
+        },
+        {
+          "name": "record_state",
+          "type": "string",
+          "description": "active or voided; voided records keep all facts and audit but are excluded from search results and cannot be confirmed or amended."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "Timestamp at which the receiving clerk posted the receipt, ISO 8601 with the America/Chicago offset; equals the attachment's attached_at for revision 1."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptAttachment",
+      "role": "Ordered, append-only list of quality-document references attached to a receipt, so a replaced reference stays visible next to the current one without this member knowing anything about the document's content, revision status or lot.",
+      "visibility": "indirect",
+      "lifecycle": "Attachment revision 1 is created by post_receipt with status current. A change of document_reference through amend_receipt appends the next attachment_revision with status current and marks the prior revision replaced with the amendment reason code; nothing is ever overwritten. Read nested in read_receipt, lookup_receipt_by_shipment_reference and confirm_delivery_match, and listed as an attachment_replaced event by read_receipt_history.",
+      "fields": [
+        {
+          "name": "attachment_revision",
+          "type": "integer",
+          "description": "Sequence number starting at 1, incrementing by one on each replacement."
+        },
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Quality-document reference QDR-… exactly as printed on the delivery paperwork; the pointer the document control specialist resolves, not an assertion about the document's status."
+        },
+        {
+          "name": "attached_at",
+          "type": "string",
+          "description": "Timestamp the reference was attached, ISO 8601 with the America/Chicago offset; equals posted_at for revision 1 and the amendment time for later revisions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current for the newest revision, replaced for every earlier one; only one revision is current at any time."
+        },
+        {
+          "name": "replaced_reason",
+          "type": "string",
+          "description": "Reason code of the amendment that replaced this revision; null while status is current."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptAmendment",
+      "role": "Audit record of one correction to a posted receipt, keeping the from/to value of every changed field and the reason code so a corrected posting and an untouched one are independently inspectable.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by amend_receipt, one entry per successful call, stamped at current_time and numbered AMD-YYYY-MMDD-NNNN. Never modified or deleted; listed by read_receipt and replayed chronologically by read_receipt_history. Drives the retirement of a replaced shipment reference and the staleness of existing DeliveryConfirmation records.",
+      "fields": [
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Identifier AMD-YYYY-MMDD-NNNN used by read_receipt_history and by RetiredShipmentReference entries created by the same call."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "The receipt the amendment belongs to; one receipt has many amendments."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "The receipt revision produced by this amendment, matching Receipt.revision after the call."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "One of mis_keyed_shipment_reference, wrong_trailer, incorrect_received_at, incorrect_case_count, incorrect_pallet_count, wrong_supplier_site, wrong_document_reference, wrong_commodity, wrong_declared_line, wrong_dock_door."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Array of {field, from, to} objects, one per changed owned field, with the previous and new stored values."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text note supplied with the correction; null when omitted, and shown only in receipt history."
+        },
+        {
+          "name": "amended_at",
+          "type": "string",
+          "description": "Timestamp of the amendment, ISO 8601 with the America/Chicago offset, equal to current_time at the call."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Time-stamped human check that binds one upstream exception case to one receipt on the basis of trailer number and local delivery date, and releases the handoff facts the document specialist uses to pick the effective quality-report revision.",
+      "visibility": "direct",
+      "lifecycle": "Created by confirm_delivery_match at current_time with status confirmed and identifier DCF-YYYY-MMDD-NNNN; repeating an identical confirmation returns the existing record instead of creating one. An amendment touching shipment_reference, received_at, trailer_number or the current document reference turns it stale with the amended field named; a fresh confirmation after that marks it superseded. A confirmation of the same case against another receipt requires supersedes_confirmation_id and marks it withdrawn with reason wrong_receipt, and void_receipt marks every live confirmation of the receipt withdrawn with reason receipt_voided. Read nested in read_receipt and as events in read_receipt_history.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Identifier DCF-YYYY-MMDD-NNNN named in case_conflict refusals and in supersession requests."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "The confirmed receipt; one receipt has many confirmations over its life."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The upstream exception case identifier supplied by the operator (for example A-7742); at most one live confirmation exists per case_reference."
+        },
+        {
+          "name": "expected_trailer",
+          "type": "string",
+          "description": "Trailer asserted by the caller and validated against Receipt.trailer_number; a disagreement is refused, never stored."
+        },
+        {
+          "name": "expected_delivery_date",
+          "type": "string",
+          "description": "Local America/Chicago delivery date (YYYY-MM-DD) asserted by the caller and validated against the date of Receipt.received_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, stale, superseded or withdrawn; only confirmed counts as a live basis for the downstream determination."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Timestamp of the match check, ISO 8601 with the America/Chicago offset, equal to current_time at the call."
+        },
+        {
+          "name": "invalidated_reason",
+          "type": "string",
+          "description": "null while confirmed; otherwise the amended field name that made it stale, wrong_receipt when superseded onto a different receipt, or receipt_voided when the receipt was voided."
+        },
+        {
+          "name": "supersedes_confirmation_id",
+          "type": "string",
+          "description": "The earlier confirmation this one replaced, or null when it is the case's first confirmation."
+        }
+      ]
+    },
+    {
+      "name": "RetiredShipmentReference",
+      "role": "History of shipment references a receipt no longer answers to, so a mis-keyed original still resolves to its own corrected record and a voided record's key can be released for a fresh posting.",
+      "visibility": "indirect",
+      "lifecycle": "Created by amend_receipt when shipment_reference changes (retirement_cause amended, amendment_id recorded) and by void_receipt (retirement_cause voided, amendment_id null). Read as the retired_reference marker returned by lookup_receipt_by_shipment_reference, listed in read_receipt and replayed by read_receipt_history. A reference retired by amendment stays bound to that receipt; a reference retired by void may be reused by a later post_receipt, after which the current active key wins at lookup.",
+      "fields": [
+        {
+          "name": "old_reference",
+          "type": "string",
+          "description": "The superseded or voided shipment reference value, still resolvable only to its own record."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "The receipt the retired reference belongs to."
+        },
+        {
+          "name": "retirement_cause",
+          "type": "string",
+          "description": "amended when replaced by a correction, voided when the posting was cancelled."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "Timestamp of the amendment or void that retired the value, ISO 8601 with the America/Chicago offset."
+        },
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "The amendment that retired the value, or null when it was retired by a void."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_receipt",
+      "goal": "Correct a transcription error on a posted receipt through a reasoned, revisioned amendment so the record stays truthful, a replaced shipment reference stays resolvable to this record only, and any confirmation built on the old basis is visibly invalidated.",
+      "behavior": "Requires an existing active receipt; unknown ids are refused as not_found and voided ones as receipt_voided. reason_code must be one of mis_keyed_shipment_reference, wrong_trailer, incorrect_received_at, incorrect_case_count, incorrect_pallet_count, wrong_supplier_site, wrong_document_reference, wrong_commodity, wrong_declared_line, wrong_dock_door; changes must be a non-empty object containing at least one field that reason names, and every key must be an owned mutable field, otherwise the call is refused as reason_field_mismatch or field_not_owned (lot_code, quality_report_revision, approval_status, test_result, certificate_status, recipients and disposition are never owned). A corrected reference colliding with another active receipt's reference or with an amendment-retired key is refused as reference_collision; received_at in the future is refused as invalid_received_at and a shift of more than 72 hours from the stored value as received_at_out_of_range; out-of-range counts or malformed codes as invalid_field_value. On success the revision increments, one amendment entry records every from/to value plus the note, a changed shipment_reference creates a retired reference bound to this record, a changed document_reference appends the next attachment revision and marks the prior one replaced with the reason code, and confirmations still in status confirmed become stale naming the first changed field among shipment_reference, received_at, trailer_number and document_reference. Returns the updated receipt summary, the amendment, and the ids of newly stale confirmations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt RCV-YYYY-MMDD-NNNN from a lookup, a search row or a read.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason for the correction; it must cover at least one field that actually changes.",
+          "enum": [
+            "mis_keyed_shipment_reference",
+            "wrong_trailer",
+            "incorrect_received_at",
+            "incorrect_case_count",
+            "incorrect_pallet_count",
+            "wrong_supplier_site",
+            "wrong_document_reference",
+            "wrong_commodity",
+            "wrong_declared_line",
+            "wrong_dock_door"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "New values keyed by owned mutable field. A document_reference change appends an attachment revision; it never edits the previous one.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "changes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional explanation stored on the amendment.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCV-2026-0717-0951",
+              "shipment_reference": "SHP-2026-0717-4919",
+              "received_at": "2026-07-17T04:20:00-05:00",
+              "trailer_number": "TR-3764",
+              "case_count": 132,
+              "pallet_count": 5,
+              "commodity": "cultured dairy",
+              "supplier_gate_string": "Highmoor Creamery Co-op",
+              "supplier_site_code": "MW-D-2271",
+              "declared_production_line": "line 2",
+              "dock_door": "Dock 4",
+              "revision": 2,
+              "record_state": "active",
+              "current_document": {
+                "document_reference": "QDR-2026-0430-HC-02",
+                "attachment_revision": 1,
+                "attached_at": "2026-07-17T04:20:00-05:00"
+              }
+            },
+            "amendment": {
+              "amendment_id": "AMD-2026-0717-0004",
+              "revision": 2,
+              "reason_code": "incorrect_pallet_count",
+              "changed_fields": [
+                {
+                  "field": "pallet_count",
+                  "from": 6,
+                  "to": 5
+                }
+              ],
+              "note": "Pallets recounted at the door",
+              "amended_at": "2026-07-17T09:15:00-05:00"
+            },
+            "stale_confirmations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "field_not_owned",
+              "message": "This receipt index does not hold lot_code, report revision status, approval status, test results or dispositions.",
+              "field": "changes.lot_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_delivery_match",
+      "goal": "Record that the clerk compared the alert's trailer and delivery date with this posted receipt, and release the handoff facts document control needs to resolve the effective quality-report revision and the analyst needs for scoping.",
+      "behavior": "Requires an existing active receipt; unknown ids are refused as not_found and voided ones as receipt_voided. expected_trailer must equal the receipt's trailer_number and expected_delivery_date must equal the America/Chicago date of received_at, otherwise trailer_mismatch or delivery_date_mismatch is refused, naming only the record the caller already addressed and never another shipment. At most one live confirmation exists per case_reference: confirming the same case_reference against a different receipt is refused as case_conflict with the existing confirmation_id unless supersedes_confirmation_id names an existing confirmation of that case, which is then marked withdrawn with reason wrong_receipt. Repeating an identical confirmation against the same receipt returns the existing record with created=false; a stale confirmation of the same case and receipt is marked superseded and a fresh one is created with created=true. On success, stamped at current_time, returns the confirmation plus the handoff block.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt RCV-YYYY-MMDD-NNNN from a lookup, a search row or a read.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trailer asserted by the operator, form TR-nnnn.",
+          "name": "expected_trailer",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery date asserted by the operator as a local America/Chicago date, YYYY-MM-DD.",
+          "name": "expected_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream exception case identifier, for example A-7742.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional existing confirmation of the same case to replace; required to move a case onto a different receipt.",
+          "nullable": true,
+          "name": "supersedes_confirmation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "confirmation": {
+              "confirmation_id": "DCF-2026-0720-0001",
+              "receipt_id": "RCV-2026-0716-0913",
+              "case_reference": "A-7742",
+              "expected_trailer": "TR-3381",
+              "expected_delivery_date": "2026-07-16",
+              "status": "confirmed",
+              "confirmed_at": "2026-07-20T09:00:00-05:00",
+              "invalidated_reason": null,
+              "supersedes_confirmation_id": null
+            },
+            "handoff": {
+              "receipt_id": "RCV-2026-0716-0913",
+              "shipment_reference": "SHP-2026-0716-4821",
+              "received_at": "2026-07-16T05:40:00-05:00",
+              "received_date_local": "2026-07-16",
+              "trailer_number": "TR-3381",
+              "case_count": 240,
+              "pallet_count": 8,
+              "commodity": "cultured dairy",
+              "supplier_gate_string": "Highmoor Creamery",
+              "supplier_site_code": "MW-D-2214",
+              "declared_production_line": "line 3",
+              "quality_document": {
+                "document_reference": "QDR-2026-0618-HM-04",
+                "attachment_revision": 1,
+                "attached_at": "2026-07-16T05:40:00-05:00"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "trailer_mismatch",
+              "message": "Receipt RCV-2026-0716-0913 was unloaded from trailer TR-3381, which does not match expected_trailer.",
+              "field": "expected_trailer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lookup_receipt_by_shipment_reference",
+      "goal": "Turn the single shipment reference carried by an overnight exception alert into the one delivery record behind it, so the receiving clerk can verify trailer and delivery date before handing facts to document control. It is the only key the index accepts from the alert.",
+      "behavior": "Trims the supplied reference and matches it exactly against current receipt references and then against RetiredShipmentReference values; no prefix, suffix, substring, fuzzy or case-insensitive matching. A current match returns match=matched, reference_status=current and the receipt summary. A retired match returns match=matched, reference_status=retired, a retired_reference block and the same receipt summary, so a mis-keyed or voided key resolves only to its own record. A value matching nothing returns match=no_match with receipt=null, identical in shape and wording for every miss, with no count, candidate list or near-miss hint. A blank or whitespace-only value, a value longer than 64 characters, or a value containing any of * ? % _ is refused as invalid_lookup rather than treated as a search. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact shipment identifier from the upstream exception alert or paperwork, form SHP-YYYY-MMDD-NNNN. Blank, wildcard-bearing or over-long values are refused as invalid_lookup rather than searched.",
+          "name": "shipment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "match": "matched",
+            "reference_status": "current",
+            "receipt": {
+              "receipt_id": "RCV-2026-0716-0913",
+              "shipment_reference": "SHP-2026-0716-4821",
+              "received_at": "2026-07-16T05:40:00-05:00",
+              "received_date_local": "2026-07-16",
+              "trailer_number": "TR-3381",
+              "carrier": {
+                "scac": "PLRT",
+                "name": "PolarLine Refrigerated Transport"
+              },
+              "dock_door": "Dock 4",
+              "case_count": 240,
+              "pallet_count": 8,
+              "commodity": "cultured dairy",
+              "supplier_gate_string": "Highmoor Creamery",
+              "supplier_site_code": "MW-D-2214",
+              "declared_production_line": "line 3",
+              "current_document": {
+                "document_reference": "QDR-2026-0618-HM-04",
+                "attachment_revision": 1,
+                "attached_at": "2026-07-16T05:40:00-05:00"
+              },
+              "revision": 1,
+              "record_state": "active",
+              "posted_at": "2026-07-16T05:40:00-05:00"
+            }
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "match": "no_match",
+            "reference_status": null,
+            "receipt": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_lookup",
+              "message": "shipment_reference must be a single exact value without wildcard characters.",
+              "field": "shipment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_receipt",
+      "goal": "Record a delivery the clerk has just unloaded at a Northfield dock door so it becomes resolvable by its shipment reference and can be confirmed, corrected later, and read by the rest of the workflow; also the recreate step after a receipt was voided.",
+      "behavior": "Requires every core field; validates the reference form SHP-YYYY-MMDD-NNNN, the trailer form TR-nnnn, carrier_scac against PLRT/NWCC/KRRF/HWYV (the carrier name is derived internally), dock_door against Dock 1 to Dock 6, commodity against the four receipt commodity labels, the site code against ^[A-Z]{2}-[A-Z]-\\d{4}$, and case_count and pallet_count as integers >= 1; received_at must be a parseable ISO 8601 timestamp with an offset no later than current_time. Refuses reference_collision when the value is another receipt's current reference or an amendment-retired reference of an active receipt; a reference released by a void may be reused. On success creates the receipt at revision 1, record_state active, posted_at = current_time, and attachment revision 1 with status current, and returns the receipt summary. All refusals leave state completely unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SHP-YYYY-MMDD-NNNN from the carrier paperwork; exact key.",
+          "name": "shipment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unload instant, ISO 8601 with offset, not later than now.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TR-nnnn equipment number from the paperwork.",
+          "name": "trailer_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLRT, NWCC, KRRF or HWYV; the carrier name is derived.",
+          "enum": [
+            "PLRT",
+            "NWCC",
+            "KRRF",
+            "HWYV"
+          ],
+          "name": "carrier_scac",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dock 1 through Dock 6 (Dock 4 is the cold case dock).",
+          "enum": [
+            "Dock 1",
+            "Dock 2",
+            "Dock 3",
+            "Dock 4",
+            "Dock 5",
+            "Dock 6"
+          ],
+          "name": "dock_door",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cases received, integer at least 1.",
+          "name": "case_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pallets received, integer at least 1.",
+          "name": "pallet_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "cultured dairy, fresh produce, frozen bakery or chilled juice.",
+          "enum": [
+            "cultured dairy",
+            "fresh produce",
+            "frozen bakery",
+            "chilled juice"
+          ],
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier name exactly as captured at the gate.",
+          "name": "supplier_gate_string",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code in form AA-A-9999, form-checked only.",
+          "name": "supplier_site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Quality-document reference QDR-... attached at receipt.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional line printed on the paperwork, or null.",
+          "nullable": true,
+          "name": "declared_production_line",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCV-2026-0720-1044",
+              "shipment_reference": "SHP-2026-0720-5218",
+              "received_at": "2026-07-20T07:55:00-05:00",
+              "received_date_local": "2026-07-20",
+              "trailer_number": "TR-4407",
+              "carrier": {
+                "scac": "NWCC",
+                "name": "Northwind Cold Carriers"
+              },
+              "dock_door": "Dock 4",
+              "case_count": 90,
+              "pallet_count": 4,
+              "commodity": "cultured dairy",
+              "supplier_gate_string": "Highmoor Creamery",
+              "supplier_site_code": "MW-D-2214",
+              "declared_production_line": "line 3",
+              "current_document": {
+                "document_reference": "QDR-2026-0715-HM-06",
+                "attachment_revision": 1,
+                "attached_at": "2026-07-20T09:00:00-05:00"
+              },
+              "revision": 1,
+              "record_state": "active",
+              "posted_at": "2026-07-20T09:00:00-05:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reference_collision",
+              "message": "That shipment_reference already belongs to receipt RCV-2026-0716-0913.",
+              "field": "shipment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_receipt",
+      "goal": "Read one delivery record in full by its stable receipt identifier so a clerk can verify the effect of a confirmation, a correction or a void, and see every attached document revision with its status.",
+      "behavior": "Requires a receipt_id that already exists; an unknown identifier is refused as not_found. Returns the complete current record: receipt summary fields, the ordered attachments array with attachment_revision, document_reference, attached_at, status and replaced_reason, the current revision, record_state, the amendment ids with their reason codes, the confirmation ids with statuses, and any retired_reference entries. Voided records return the same shape with record_state=voided, so the post-cancellation state stays inspectable. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt identifier RCV-YYYY-MMDD-NNNN from a lookup, a search row or a confirmation handoff.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCV-2026-0717-0951",
+              "shipment_reference": "SHP-2026-0717-4919",
+              "received_at": "2026-07-17T04:20:00-05:00",
+              "received_date_local": "2026-07-17",
+              "trailer_number": "TR-3764",
+              "carrier": {
+                "scac": "HWYV",
+                "name": "Heartland Way Logistics"
+              },
+              "dock_door": "Dock 4",
+              "case_count": 132,
+              "pallet_count": 5,
+              "commodity": "cultured dairy",
+              "supplier_gate_string": "Highmoor Creamery Co-op",
+              "supplier_site_code": "MW-D-2271",
+              "declared_production_line": "line 2",
+              "revision": 2,
+              "record_state": "active",
+              "posted_at": "2026-07-17T04:20:00-05:00"
+            },
+            "attachments": [
+              {
+                "attachment_revision": 1,
+                "document_reference": "QDR-2026-0430-HC-02",
+                "attached_at": "2026-07-17T04:20:00-05:00",
+                "status": "current",
+                "replaced_reason": null
+              }
+            ],
+            "amendments": [
+              {
+                "amendment_id": "AMD-2026-0717-0004",
+                "revision": 2,
+                "reason_code": "incorrect_pallet_count",
+                "amended_at": "2026-07-17T09:15:00-05:00"
+              }
+            ],
+            "confirmations": [],
+            "retired_references": [
+              {
+                "old_reference": "SHP-2026-0717-4991",
+                "retirement_cause": "amended",
+                "retired_at": "2026-07-17T09:15:00-05:00",
+                "amendment_id": "AMD-2026-0717-0004"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No receipt exists with that receipt_id.",
+              "field": "receipt_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_receipt_history",
+      "goal": "Show the full chronological audit of one receipt — posting, each reasoned amendment with its from/to values, attachment replacements, confirmation events and any void — so a corrected record and an untouched one are independently inspectable.",
+      "behavior": "Requires an existing receipt_id; an unknown id is refused as not_found. Returns the receipt_id, its current revision and record_state, and an events array in ascending time order. Every event carries event_type, at (ISO 8601 with the America/Chicago offset) and its own detail block: posted (revision, received_at, shipment_reference, document_reference), amended (amendment_id, revision, reason_code, changed_fields as {field, from, to}, note), attachment_replaced (attachment_revision, document_reference, replaced_reason), confirmation_recorded (confirmation_id, case_reference, expected_trailer, expected_delivery_date, status), confirmation_stale, confirmation_superseded and confirmation_withdrawn (confirmation_id, case_reference, invalidated_reason), reference_retired (old_reference, retirement_cause) and voided (reason). Voided receipts return their complete history unchanged. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt identifier RCV-YYYY-MMDD-NNNN from a lookup, a search row or a confirmation handoff.",
+          "name": "receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCV-2026-0717-0951",
+            "revision": 2,
+            "record_state": "active",
+            "events": [
+              {
+                "event_type": "posted",
+                "at": "2026-07-17T04:20:00-05:00",
+                "detail": {
+                  "revision": 1,
+                  "shipment_reference": "SHP-2026-0717-4991",
+                  "received_at": "2026-07-17T04:20:00-05:00",
+                  "document_reference": "QDR-2026-0430-HC-02"
+                }
+              },
+              {
+                "event_type": "amended",
+                "at": "2026-07-17T09:15:00-05:00",
+                "detail": {
+                  "amendment_id": "AMD-2026-0717-0004",
+                  "revision": 2,
+                  "reason_code": "incorrect_pallet_count",
+                  "changed_fields": [
+                    {
+                      "field": "pallet_count",
+                      "from": 6,
+                      "to": 5
+                    }
+                  ],
+                  "note": "Pallets recounted at the door"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No receipt exists with that receipt_id.",
+              "field": "receipt_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_receipts",
+      "goal": "Recover the right receipt when the alert's reference cannot be used, by listing one supplier's deliveries at this warehouse inside a short date window; it is the only enumeration path and it is deliberately composite and capped.",
+      "behavior": "Requires from_date and to_date (inclusive America/Chicago dates, from_date <= to_date, span at most 7 days, to_date not later than the current local date) and at least one exact supplier criterion: supplier_site_code matched exactly, or supplier_gate_string matched exactly after trimming and case folding with at least 4 characters; when both are supplied both must match. Dock door optionally narrows the result. Refuses supplier_required when neither criterion is supplied, date_window_invalid for a reversed window, a span over 7 days, an end date after the current local date or an unparseable date, and invalid_lookup for wildcard characters, blank or too-short supplier values. Returns at most 25 rows ordered by received_at descending with returned (rows in this response) and has_more; never a total index count and never a next-page handle. Voided receipts are omitted; they stay readable by receipt_id and by their retired reference. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive lower bound, local America/Chicago date YYYY-MM-DD.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound, local date YYYY-MM-DD; the inclusive window may hold at most 7 calendar days and may not end after the current local date.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact site code captured at the gate, form AA-A-9999.",
+          "nullable": true,
+          "name": "supplier_site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact gate name, trimmed and case folded, at least 4 characters. Supply this or supplier_site_code, or both to intersect them.",
+          "nullable": true,
+          "name": "supplier_gate_string",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional door narrowing (Dock 1 through Dock 6).",
+          "enum": [
+            "Dock 1",
+            "Dock 2",
+            "Dock 3",
+            "Dock 4",
+            "Dock 5",
+            "Dock 6",
+            null
+          ],
+          "nullable": true,
+          "name": "dock_door",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "returned": 2,
+            "has_more": false,
+            "results": [
+              {
+                "receipt_id": "RCV-2026-0718-0967",
+                "shipment_reference": "SHP-2026-0718-5033",
+                "received_at": "2026-07-18T03:30:00-05:00",
+                "received_date_local": "2026-07-18",
+                "trailer_number": "TR-4102",
+                "carrier_scac": "PLRT",
+                "case_count": 150,
+                "supplier_gate_string": "Highmoor Creamery",
+                "supplier_site_code": "MW-D-2214",
+                "revision": 1
+              },
+              {
+                "receipt_id": "RCV-2026-0716-0913",
+                "shipment_reference": "SHP-2026-0716-4821",
+                "received_at": "2026-07-16T05:40:00-05:00",
+                "received_date_local": "2026-07-16",
+                "trailer_number": "TR-3381",
+                "carrier_scac": "PLRT",
+                "case_count": 240,
+                "supplier_gate_string": "Highmoor Creamery",
+                "supplier_site_code": "MW-D-2214",
+                "revision": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "date_window_invalid",
+              "message": "to_date must not be later than 2026-07-20 and the window may span at most 7 days.",
+              "field": "to_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt",
+      "goal": "Cancel a posting that should never have existed (a duplicate entry or a receipt posted in error), retiring its shipment reference for reuse and withdrawing any confirmation built on it, while keeping the record and its audit readable.",
+      "behavior": "Requires an existing receipt that is still active; an unknown id is refused as not_found, an already voided one as already_voided, and a reason outside duplicate_entry and posted_in_error as invalid_reason. On success sets record_state=voided, retires shipment_reference into RetiredShipmentReference with retirement_cause voided and no amendment_id, marks every confirmation of the receipt that is not already withdrawn as withdrawn with invalidated_reason receipt_voided, and returns the voided receipt summary plus the retirement entry and the invalidated confirmation ids. The record, its attachments, amendments and confirmations stay readable afterwards through read_receipt and read_receipt_history, and the released reference may be used by a later post_receipt. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt RCV-YYYY-MMDD-NNNN from a lookup, a search row or a read.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate_entry when another receipt already records this delivery, posted_in_error when the posting should not exist at all.",
+          "enum": [
+            "duplicate_entry",
+            "posted_in_error"
+          ],
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_id": "RCV-2026-0720-1044",
+              "shipment_reference": "SHP-2026-0720-5218",
+              "revision": 1,
+              "record_state": "voided",
+              "received_at": "2026-07-20T07:55:00-05:00",
+              "trailer_number": "TR-4407",
+              "case_count": 90,
+              "pallet_count": 4
+            },
+            "retired_reference": {
+              "old_reference": "SHP-2026-0720-5218",
+              "retirement_cause": "voided",
+              "retired_at": "2026-07-20T09:00:00-05:00",
+              "amendment_id": null
+            },
+            "invalidated_confirmations": [
+              {
+                "confirmation_id": "DCF-2026-0720-0002",
+                "invalidated_reason": "receipt_voided"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_voided",
+              "message": "Receipt RCV-2026-0720-1044 is already voided.",
+              "field": "receipt_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

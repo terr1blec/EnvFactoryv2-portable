@@ -1,0 +1,579 @@
+{
+  "name": "SponsorChannel",
+  "description": "Slack-style channel workspace for the Twin Forks Summit 2026 sponsor operations lead: browse the channel directory, read #sponsor-fulfillment history, post verbatim fulfillment updates, edit her own posts, and resolve authors from the workspace roster. Every post is stored exactly as sent and never validated against contract revisions or bookings.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Channel",
+      "role": "Slack-style conversation owned by the Twin Forks Summit 2026 workspace T0B4TWINFORK; it is the directory the operator searches to resolve the human-supplied name #sponsor-fulfillment to its exact id, and it exposes the archived prior-year channel and the similar-name digest channel that must not be confused with it.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening instant 2026-07-20T14:00:00Z and never created, renamed or archived through this environment; list_channels reads pages of it, post_message and read_channel_history resolve it by id or exact name, and no tool edits channel metadata. Archived channels stay listed and readable and remain the only refusal path is_archived on post.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stable conversation identifier of the form C… (C0B7FUL26 is #sponsor-fulfillment); this and only this disambiguates channels, because names and previous_names are not unique."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Lowercase channel name without '#'; exact-name match (with or without a leading '#') is the only name-based resolution rule."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "True for every seeded conversation; reported verbatim by list_channels."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "False for every seeded conversation; no private channel exists."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "True only for sponsor-fulfillment-2025; archived channels stay readable but any post to them is refused with is_archived and stores nothing."
+        },
+        {
+          "name": "is_general",
+          "type": "boolean",
+          "description": "True only for #general, false elsewhere; reported verbatim."
+        },
+        {
+          "name": "is_member",
+          "type": "boolean",
+          "description": "True for every seeded channel — the signed-in sponsor operations lead is a member of all of them."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Epoch seconds the channel was created, a seeded fact before the opening instant."
+        },
+        {
+          "name": "creator",
+          "type": "string",
+          "description": "U… id of the creating member (U0B7DWHT for the seeded fulfillment channel, \"\" when unknown)."
+        },
+        {
+          "name": "num_members",
+          "type": "integer",
+          "description": "Seeded member count reported by list_channels; not changed by any tool."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "description": "{\"value\": string, \"creator\": U-id string, \"last_set\": epoch seconds}; read-only channel topic used by the operator to confirm the channel's subject."
+        },
+        {
+          "name": "purpose",
+          "type": "object",
+          "description": "{\"value\": string, \"creator\": U-id string, \"last_set\": epoch seconds}; read-only purpose line."
+        },
+        {
+          "name": "previous_names",
+          "type": "array",
+          "description": "Optional array of earlier names ([\"sponsor-fulfillment\"] on the archived 2025 channel); present only when the channel was renamed and never used to resolve a post or read."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "A single post inside a channel — the fulfillment update of record, the seeded prior-revision, withdrawn-benefit, decoy-sponsor, load-in and bot-digest history, and the readback evidence an operator compares against SponsorRights, SponsorVenue and SponsorTickets.",
+      "visibility": "direct",
+      "lifecycle": "Seeded history exists from before the opening instant; post_message appends exactly one new message per accepted call with a server-assigned ts and the signed-in operator as user; read_channel_history reads it newest-first and is also the single-message readback route; update_message replaces the text of an operator-authored message and adds edited. No tool deletes a message, so every post stays in history permanently.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always \"message\"."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Server-assigned identifier and sort key of the form \"<epoch seconds>.<six-digit sequence>\" assigned at post time, strictly increasing and unlike any earlier message; it is the reference handed to SponsorGrid and is never reformatted as a number."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The posted body stored verbatim — no trimming, reordering, unfurling, revision/booking/sponsor checking or autocompletion; it may correctly cite TFS26-041-R4 or wrongly cite R3, SP-20477 or a withdrawn HOSPITALITY benefit."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "U… id of the human author (U0B7DWHT for posts created in this environment); absent on app posts, whose authorship is resolved instead through bot_id/app_id."
+        },
+        {
+          "name": "bot_id",
+          "type": "string",
+          "description": "B… id present only on app-authored posts (B0B7SKCR for CRM Sync)."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "A… id present only on app-authored posts (A0B7SKCR for CRM Sync)."
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "\"bot_message\" on app-authored posts, omitted on ordinary user posts."
+        },
+        {
+          "name": "client_msg_id",
+          "type": "string",
+          "description": "Echo of the caller-supplied UUID when post_message received one; stored and returned verbatim and never used to deduplicate a later post."
+        },
+        {
+          "name": "edited",
+          "type": "object",
+          "description": "Present only after update_message: {\"user\": U-id, \"ts\": edit ts}; the replacement text is stored and the prior text is discarded, not retained."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Workspace id T0B4TWINFORK returned with messages created in this environment."
+        }
+      ]
+    },
+    {
+      "name": "WorkspaceMember",
+      "role": "Seeded workspace roster that turns a message's user or bot identity into a checkable author name, so the operator can verify that the fulfillment update was posted by Dana Whitfield, the sponsor operations lead, rather than by a bot or another teammate.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening instant as reference data; list_members pages it; no tool creates, edits or deletes members, and message readback resolves user U-ids against it.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "U… member id matching message.user (U0B7DWHT dwhitfield, U0B7MREY mreyes, U0B7PAND pandand, U0B7SKCR crm-sync)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workspace handle, e.g. dwhitfield."
+        },
+        {
+          "name": "real_name",
+          "type": "string",
+          "description": "Display name used as the readable author, e.g. Dana Whitfield."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Business role, e.g. sponsor operations lead, venue operations, ticket operations, CRM sync bot."
+        },
+        {
+          "name": "is_bot",
+          "type": "boolean",
+          "description": "True for app identities such as crm-sync, which author bot_message posts carrying bot_id/app_id instead of user."
+        },
+        {
+          "name": "deleted",
+          "type": "boolean",
+          "description": "Deactivated-member flag; false for every seeded member."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_channels",
+      "goal": "Resolve the human-supplied target #sponsor-fulfillment to its exact C… id before reading history or posting, and expose the archived sponsor-fulfillment-2025 and the similar sponsor-fulfillment-updates channels so the operator can tell them apart.",
+      "behavior": "Pure read of the seeded channel directory; nothing is written. Returns channels ordered by id ascending, paged by limit (default 100, clamped to 1–200) with an opaque cursor; response_metadata.next_cursor carries the next page cursor or \"\" on the last page. exclude_archived=true omits archived channels (the archived decoy then disappears, so the default false keeps it visible for comparison). types accepts public_channel (the only kind seeded), private_channel, mpim and im; a kind with no seeded channels returns an empty channels array with ok:true. A name that matches no channel is not an error here — the caller simply sees no matching row and a later post or read by that name is refused with channel_not_found. Only an unknown or malformed cursor is refused with invalid_cursor, which changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque page cursor from a previous response's response_metadata.next_cursor.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum channels per page, 1-200 (values are clamped); default 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, archived channels such as sponsor-fulfillment-2025 are omitted.",
+          "nullable": true,
+          "name": "exclude_archived",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Conversation kind to list: public_channel (default), private_channel, mpim or im.",
+          "nullable": true,
+          "name": "types",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C0B7FUL26",
+                "name": "sponsor-fulfillment",
+                "is_channel": true,
+                "is_private": false,
+                "is_archived": false,
+                "is_general": false,
+                "is_member": true,
+                "created": 1767225600,
+                "creator": "U0B7DWHT",
+                "num_members": 6,
+                "topic": {
+                  "value": "Contract-verified benefit fulfillment before lock",
+                  "creator": "U0B7DWHT",
+                  "last_set": 1767225700
+                },
+                "purpose": {
+                  "value": "Sponsor fulfillment updates for TFS26",
+                  "creator": "U0B7DWHT",
+                  "last_set": 1767225700
+                }
+              },
+              {
+                "id": "C0B7FUL25",
+                "name": "sponsor-fulfillment-2025",
+                "is_channel": true,
+                "is_private": false,
+                "is_archived": true,
+                "is_general": false,
+                "is_member": true,
+                "previous_names": [
+                  "sponsor-fulfillment"
+                ]
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_cursor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_members",
+      "goal": "Resolve the user id carried by each message to a roster name so the operator can verify that the fulfillment post was authored by Dana Whitfield, the sponsor operations lead, and that other posts are teammates or bots.",
+      "behavior": "Pure read of the seeded roster; nothing is written. Returns members ordered by id ascending, paged by limit (default 100, clamped to 1–200) with an opaque cursor and response_metadata.next_cursor (\"\" on the last page). Each member reports id, name, real_name, title, is_bot and deleted. App identities such as crm-sync appear with is_bot true and are the ones that author bot_message posts. An unknown or malformed cursor is refused with invalid_cursor and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque page cursor from a previous response's response_metadata.next_cursor.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum members per page, 1-200 (values are clamped); default 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "members": [
+              {
+                "id": "U0B7DWHT",
+                "name": "dwhitfield",
+                "real_name": "Dana Whitfield",
+                "title": "sponsor operations lead",
+                "is_bot": false,
+                "deleted": false
+              },
+              {
+                "id": "U0B7SKCR",
+                "name": "crm-sync",
+                "real_name": "CRM Sync",
+                "title": "CRM sync bot",
+                "is_bot": true,
+                "deleted": false
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_cursor"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_message",
+      "goal": "Append the sponsor fulfillment update to #sponsor-fulfillment and obtain the server-assigned ts that becomes the cross-system reference written into SponsorGrid.",
+      "behavior": "channel is required and accepts a C… id or an exact channel name with or without '#'; resolution uses only the current name, never previous_names, so sponsor-fulfillment-updates is a distinct accepted target and sponsor-fulfillment-2025 is refused as archived. text is stored verbatim — no trimming, line reordering, link unfurling, revision/booking/sponsor validation or autocorrection — and every syntactically valid post returns ok:true with HTTP-style 200, including one that cites an obsolete revision, names a decoy sponsor, claims a withdrawn HOSPITALITY benefit was allocated, or omits the venue booking and ticket allocation references. The server assigns ts at post time as \"<epoch seconds of the current clock>.<six-digit sequence that increases by one for every message created in this workspace>\", strictly greater than every earlier ts, and records the fixed signed-in operator U0B7DWHT as user; client_msg_id, when supplied, is stored and echoed but never deduplicates a later post. Refusals store nothing: channel_not_found (no channel with that id or exact name), is_archived (archived target), no_text (missing or empty text), msg_too_long (text over 40,000 characters). Returns ok, the resolved channel id even when a name was supplied, ts, and the full message object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Target conversation: a C-id from list_channels or the exact channel name with or without '#' (e.g. sponsor-fulfillment).",
+          "nullable": true,
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Message body, 1-40000 characters, stored verbatim including whitespace and line order.",
+          "nullable": true,
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional caller-supplied retry id stored and echoed; it never suppresses a later post.",
+          "nullable": true,
+          "name": "client_msg_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C0B7FUL26",
+            "ts": "1784556300.000001",
+            "message": {
+              "type": "message",
+              "user": "U0B7DWHT",
+              "text": "TFS26 sponsor fulfillment update — SP-2047 Northwind Payments, contract TFS26-041-R4. Venue bookings for SIGNAGE and the two SESSION slots confirmed and ticket allocation confirmed; withdrawn HOSPITALITY lounge naming and DIGITAL stage announcement were NOT allocated.",
+              "ts": "1784556300.000001",
+              "team": "T0B4TWINFORK",
+              "client_msg_id": "3f0e1c62-9a4e-4c1b-9ad0-8f3a4b0c9d11"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "is_archived"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_channel_history",
+      "goal": "Read what was previously announced in a channel — the revision and references already cited — and read back a single message by ts to confirm its exact text, author and server timestamp after posting or editing.",
+      "behavior": "Pure read; nothing is written and no state (including archived status) changes. channel accepts a C… id or an exact channel name with or without '#'; an unresolved target is refused with channel_not_found. Messages come back newest-first by descending ts. Window filtering: only messages whose ts is strictly greater than oldest and strictly less than latest, both bounds inclusive when inclusive=true (default false); omit a bound to leave that side open. To read one message, pass oldest = latest = that ts with inclusive=true and limit=1. limit defaults to 100 and is clamped to 1–200; cursor pages the filtered result and an unknown cursor is refused with invalid_cursor. Archived channels such as sponsor-fulfillment-2025 remain readable. Each message reports type, ts as an opaque string, verbatim text, user for human posts or bot_id/app_id/subtype for app posts, client_msg_id when supplied at post time, team on posts created in this environment, and edited {user, ts} only after an update_message. Also returns has_more, pin_count and response_metadata.next_cursor (\"\" on the last page).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Channel id such as C0B7FUL26, or the exact name with or without '#' (e.g. #sponsor-fulfillment). previous_names are never used to resolve a channel.",
+          "nullable": true,
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum messages returned, 1-200 (values are clamped); default 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower bound as a ts string; the lower side stays open when omitted.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper bound as a ts string; pass the same value as oldest with inclusive true to read exactly one post.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true the oldest and latest bounds are themselves included; default false.",
+          "nullable": true,
+          "name": "inclusive",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque page cursor from a previous response's response_metadata.next_cursor.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "user": "U0B7DWHT",
+                "type": "message",
+                "ts": "1784556300.000001",
+                "text": "TFS26 sponsor fulfillment update — SP-2047 Northwind Payments, contract TFS26-041-R4. Venue bookings for SIGNAGE and the two SESSION slots confirmed and ticket allocation confirmed; withdrawn HOSPITALITY lounge naming and DIGITAL stage announcement were NOT allocated.",
+                "team": "T0B4TWINFORK"
+              },
+              {
+                "bot_id": "B0B7SKCR",
+                "type": "message",
+                "subtype": "bot_message",
+                "app_id": "A0B7SKCR",
+                "ts": "1784462400.000500",
+                "text": "Sponsor status digest: 4 contracts at R3, 2 awaiting venue confirmation."
+              }
+            ],
+            "has_more": false,
+            "pin_count": 0,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_message",
+      "goal": "Correct a fulfillment update in place when the operator chooses an edit instead of a correction post, returning the edited message whose ts still keys the SponsorGrid reference.",
+      "behavior": "channel (id or exact name) and ts identify one stored message; text replaces the stored body verbatim with no business validation. Only messages authored by the signed-in operator (user U0B7DWHT) are editable: app digests (subtype bot_message) and other members' posts are refused with cant_update_message. Unknown channel is refused with channel_not_found, an unknown ts in that channel with message_not_found, missing or empty text with no_text, and text over 40,000 characters with msg_too_long; every refusal stores nothing. On success the previous text is discarded — it is neither retained nor returned — edited {user: U0B7DWHT, ts: new edit ts} is added, the message ts is unchanged, and the response returns ok, channel, ts, text and the full message object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Channel id or exact name containing the post to edit.",
+          "nullable": true,
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ts string of the post, taken from a post response or a history readback.",
+          "nullable": true,
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement body, 1-40000 characters, stored verbatim.",
+          "nullable": true,
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C0B7FUL26",
+            "ts": "1784556300.000001",
+            "text": "CORRECTION of ts 1784556300.000001 — TFS26 sponsor fulfillment for SP-2047 cites contract TFS26-041-R4 with venue bookings for SIGNAGE and both SESSION slots and the confirmed ticket allocation; withdrawn HOSPITALITY lounge naming and DIGITAL stage announcement were NOT allocated.",
+            "message": {
+              "type": "message",
+              "user": "U0B7DWHT",
+              "ts": "1784556300.000001",
+              "text": "CORRECTION of ts 1784556300.000001 — TFS26 sponsor fulfillment for SP-2047 cites contract TFS26-041-R4 with venue bookings for SIGNAGE and both SESSION slots and the confirmed ticket allocation; withdrawn HOSPITALITY lounge naming and DIGITAL stage announcement were NOT allocated.",
+              "team": "T0B4TWINFORK",
+              "edited": {
+                "user": "U0B7DWHT",
+                "ts": "1784556660.000002"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "cant_update_message"
+          }
+        }
+      ]
+    }
+  ]
+}

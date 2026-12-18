@@ -1,0 +1,424 @@
+{
+  "name": "GrantGrid",
+  "description": "Northbridge Research Institute's grant reconciliation workbook for the Office of Sponsored Programs. The coordinator reads and writes arbitrary rectangular ranges on the FY26 Sponsored Expense Reconciliation workbook's June 2026 tab, records claim EXP-2026-06-014's status, approved and excluded totals, ledger posting reference and reconciliation date, and proves every edit and its prior cell values through an append-only write log.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook",
+      "role": "Identifies the reconciliation workbook the coordinator is addressing and fixes its display metadata and tab inventory; read through get_workbook so the operator names the 'June 2026' tab explicitly instead of assuming an active tab.",
+      "visibility": "direct",
+      "lifecycle": "Seeded before opening with exactly one tab; never created, renamed, resized or deleted by any tool in this environment, and read-only.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Stable identifier 'wb-fy26-sponsored-expense-reconciliation', echoed by every range write and every write-log entry."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title 'FY26 Sponsored Expense Reconciliation'."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Display locale 'en_US'; no value parsing depends on it."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Sheet display time zone 'America/New_York'; display metadata only — no tool derives dates from it."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Display currency 'USD'; Grid performs no currency parsing, conversion or rounding."
+        }
+      ]
+    },
+    {
+      "name": "Worksheet",
+      "role": "The June 2026 tab holding the seeded claim rows; its grid bounds every legal range, and its column layout (A Claim Reference, B Investigator, C Period Start, D Period End, E Reconciliation Status, F Approved Total (USD), G Excluded Total (USD), H Ledger Posting Reference, I Reconciliation Date, J Notes) tells the operator which rectangle carries the reconciliation result.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with header row 1 and nine data rows (2-10), including the PENDING claim row for EXP-2026-06-014, PENDING, CANCELLED, same-investigator/same-window decoy and unrelated rows; afterwards its cells change only through write_range. No tool creates, renames or resizes a tab.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric tab id 1817064001 returned by get_workbook and used to identify the tab in reads."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Tab title 'June 2026'; must be supplied exactly to read_range, write_range and list_write_log. A1 references quote it because of the space."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Position of the tab in the workbook; 0, since June 2026 is the only tab."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "200 addressable rows; any range naming row 201 or beyond is refused."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "10 addressable columns A-J; any range naming column K or beyond is refused."
+        }
+      ]
+    },
+    {
+      "name": "Cell",
+      "role": "The addressable unit of worksheet state: one stored scalar at a row/column position, including every seeded decoy, cancelled, pending and unrelated value. Identity is purely positional; Grid infers no formula, type or business meaning from content.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening; replaced by write_range under last-write-wins (explicit null stores an empty cell, a short inner array leaves trailing addressed cells of that row untouched); observed verbatim through read_range; each change recorded as a WriteLogEntry with prior and new value.",
+      "fields": [
+        {
+          "name": "row",
+          "type": "integer",
+          "description": "1-based row index; row 1 is the header row and the claim rows begin at row 2."
+        },
+        {
+          "name": "column",
+          "type": "integer",
+          "description": "1-based column index, A=1 through J=10."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "A1-style address such as 'E2', derived from row and column."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Stored scalar: a string, number, boolean, or null for an empty cell. Strings are kept byte-identically — never trimmed, re-cased, re-typed or parsed as a number, date or formula."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only proof of every accepted write: which rectangle was hit, every touched cell's prior and new value, and when. It supplies the prior values for restoring a row hit by mistake and the independent evidence that decoy, cancelled, pending and unrelated rows were left untouched or restored.",
+      "visibility": "direct",
+      "lifecycle": "Created only by an accepted write_range call, never edited, reordered or deleted; read newest-first through list_write_log. Restoring cells is a fresh write_range call carrying the logged prior values, which appends another entry.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Sequence id 'wl-00000001', 'wl-00000002', ... increasing in write order, so entries can be listed or fetched singly."
+        },
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Workbook the write landed on: 'wb-fy26-sponsored-expense-reconciliation'."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab the write landed on: 'June 2026'."
+        },
+        {
+          "name": "requested_range",
+          "type": "string",
+          "description": "The addressed rectangle exactly as submitted, composed as a quoted A1 reference such as \"'June 2026'!E3:I3\"."
+        },
+        {
+          "name": "updated_range",
+          "type": "string",
+          "description": "The rectangle actually applied after clamping to the submitted data dimensions; differs from requested_range when the block is smaller than the request."
+        },
+        {
+          "name": "major_dimension",
+          "type": "string",
+          "description": "ROWS or COLUMNS, as submitted with the write."
+        },
+        {
+          "name": "updated_rows",
+          "type": "integer",
+          "description": "Number of rows the applied block covers."
+        },
+        {
+          "name": "updated_columns",
+          "type": "integer",
+          "description": "Number of columns the applied block covers."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "Count of cells actually stored; cells skipped because an inner array was short are not counted."
+        },
+        {
+          "name": "cells",
+          "type": "array",
+          "description": "One object per touched cell with row, column, address, prior_value and new_value; prior_value is null for a previously empty cell. This is the restoration source after a wrong-row write."
+        },
+        {
+          "name": "written_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant taken from current_time, e.g. 2026-07-20T14:22:05Z; the only clock-derived value Grid produces."
+        },
+        {
+          "name": "status",
+          "type": "integer",
+          "description": "HTTP-style status of the recorded write; always 200 because only accepted writes are logged."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_workbook",
+      "goal": "Establishes which workbook and tab the operator is addressing and the grid bounds every later range must fit; the returned sheetId, title, rowCount and columnCount feed read_range, write_range and list_write_log.",
+      "behavior": "Returns the single seeded workbook with its properties and one tab entry, including the 200x10 grid limits and the column count that bounds every legal A1 range. Pure read: no cell, no write-log entry and no timestamp changes. Takes no parameters and therefore never refuses; it never creates, renames or resizes a tab.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "wb-fy26-sponsored-expense-reconciliation",
+            "properties": {
+              "title": "FY26 Sponsored Expense Reconciliation",
+              "locale": "en_US",
+              "timeZone": "America/New_York",
+              "currency": "USD"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 1817064001,
+                  "title": "June 2026",
+                  "index": 0,
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 10
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_write_log",
+      "goal": "Proves which cells changed and what they held before, so the operator can confirm a write landed on the row whose column A reads EXP-2026-06-014, show that decoy, cancelled, pending and unrelated rows kept their prior values, and recover prior values after a wrong-row write.",
+      "behavior": "Returns write-log entries newest first, with totalEntries, optionally narrowed to a single entry_id and/or filtered by sheet_title and capped by limit. Each entry echoes the requested range, the applied updated range, dimensions, every touched cell's prior_value and new_value, the RFC 3339 writtenAt instant and status 200. Pure read: listing never restores, deletes or reorders anything; recovery re-submits the logged prior values through write_range, which appends a further entry while the erroneous entry stays as evidence. An entry_id that does not exist returns an empty entries list rather than a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact id such as 'wl-00000001' to fetch one logged write; an id that does not exist yields an empty entries list rather than a refusal.",
+          "nullable": true,
+          "name": "entry_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional tab filter, e.g. 'June 2026'; an unmatched title yields an empty entries list.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return, newest first; integer 1-100, default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "entryId": "wl-00000001",
+                "spreadsheetId": "wb-fy26-sponsored-expense-reconciliation",
+                "sheetTitle": "June 2026",
+                "requestedRange": "'June 2026'!E3:F3",
+                "updatedRange": "'June 2026'!E3:F3",
+                "majorDimension": "ROWS",
+                "updatedRows": 1,
+                "updatedColumns": 2,
+                "updatedCells": 2,
+                "cells": [
+                  {
+                    "row": 3,
+                    "column": 5,
+                    "address": "E3",
+                    "priorValue": "PENDING",
+                    "newValue": "RECONCILED"
+                  },
+                  {
+                    "row": 3,
+                    "column": 6,
+                    "address": "F3",
+                    "priorValue": null,
+                    "newValue": "1657.60"
+                  }
+                ],
+                "writtenAt": "2026-07-20T14:22:05Z",
+                "status": 200
+              }
+            ],
+            "totalEntries": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Reads any rectangle on the June 2026 tab: the A-column claim reference used to locate EXP-2026-06-014 without row matching, the pre-write baseline of all nine seeded rows, and the post-write readback that proves the intended row changed while decoy, cancelled, pending and unrelated rows did not.",
+      "behavior": "Composes the quoted range from sheet_title and a1_range (a redundant, exactly matching tab prefix on a1_range is stripped; any other prefix makes the range unparseable), validates the rectangle against the tab's 200x10 grid, and returns the stored values verbatim, with no normalization of amounts, dates or references. Trailing all-empty rows and columns at the edge of the requested rectangle are trimmed, short rows stay ragged, and empty interior cells are returned as null. major_dimension=COLUMNS transposes the nesting so the outer array is columns. Pure read: cells, write log and timestamps are unchanged. Refusals leave all state unchanged: unknown sheet_title -> 404 NOT_FOUND 'Sheet not found: <title>'; empty, non-rectangular or descending a1_range (e.g. B7:A2) -> 400 INVALID_ARGUMENT 'Unable to parse range: <composed range>'; rectangle outside the grid -> 400 INVALID_ARGUMENT 'Range <composed range> exceeds grid limits. Max rows: 200, max columns: 10'. No refusal ever encodes eligibility, row identity or a claim/reference mismatch.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tab title from get_workbook, 'June 2026'.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 rectangle relative to the tab, e.g. 'E2:I2'. A redundant exactly matching \"'June 2026'!\" prefix is accepted; rows 1-200 and columns A-J only; empty, non-rectangular or descending rectangles such as 'B7:A2' are refused.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'ROWS' (default) nests values by rows, 'COLUMNS' by columns.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'June 2026'!A2:E4",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "EXP-2026-06-014",
+                "Dr. Maya Chen",
+                "2026-06-01",
+                "2026-06-30",
+                "PENDING"
+              ],
+              [
+                "EXP-2026-06-041",
+                "Dr. Maya Chen",
+                "2026-06-01",
+                "2026-06-30",
+                "PENDING"
+              ],
+              [
+                "EXP-2026-05-021",
+                "Dr. Maya Chen",
+                "2026-05-01",
+                "2026-05-31",
+                "CANCELLED"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: 'June 2026'!B7:A2",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Records the reconciled result of EXP-2026-06-014 — reconciliation status, approved total, excluded total, the ledger posting reference copied verbatim from GrantLedger and the reconciliation date — into an addressed rectangle, stores whatever the operator submits at those coordinates, and reports exactly what was stored so the row can be verified by reading it back.",
+      "behavior": "RAW semantics: strings are stored byte-identically, numbers and booleans keep their JSON type, an explicit null stores an empty cell, and a leading '=' stays text because no formula is compiled or evaluated. Only the applied rectangle changes; every cell outside it keeps its value. When the submitted block is smaller than the addressed rectangle the applied area is clamped to the block's data dimensions (updatedRange/updatedRows/updatedColumns reflect the data, not the request); a short inner array leaves that row's remaining addressed cells untouched; a block larger than the rectangle is refused. There is no row matching, business validation, formula recalculation, deduplication or autocorrection: a syntactically valid write that hits a PENDING, CANCELLED, same-investigator decoy or unrelated row, writes a status outside any vocabulary, omits the posting reference or the totals, or repeats an identical value is stored exactly as submitted and returns HTTP-style 200 with UpdateValuesResponse. Each accepted write appends exactly one WriteLogEntry recording every touched cell's prior and new value and the current_time instant, and the entry is retrievable through list_write_log. Refusals are syntactic only and atomic, leaving all cells and the log unchanged: unknown sheet_title -> 404 NOT_FOUND 'Sheet not found: <title>'; empty, non-rectangular or descending a1_range -> 400 INVALID_ARGUMENT 'Unable to parse range: <composed range>'; rectangle outside the 200x10 grid -> 400 INVALID_ARGUMENT 'Range <composed range> exceeds grid limits. Max rows: 200, max columns: 10'; data block larger than the addressed rectangle or an empty block -> 400 INVALID_ARGUMENT 'Requested writing within range <composed range>, but data has <n> rows'.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tab title from get_workbook, 'June 2026'.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 rectangle to overwrite, e.g. 'E2:I2' for the claim row's status-through-date cells or 'E3:I3' for a decoy row; rows 1-200, columns A-J.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Two-dimensional block of cell scalars (string, number, boolean or null), outer array rows when major_dimension='ROWS' and columns when 'COLUMNS'.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the values block is read; 'ROWS' (default) or 'COLUMNS'.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "wb-fy26-sponsored-expense-reconciliation",
+            "updatedRange": "'June 2026'!E2:I2",
+            "updatedRows": 1,
+            "updatedColumns": 5,
+            "updatedCells": 5,
+            "updatedData": {
+              "range": "'June 2026'!E2:I2",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "RECONCILED",
+                  "1657.60",
+                  "1115.40",
+                  "GL-2026-07-0001",
+                  "2026-07-20"
+                ]
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

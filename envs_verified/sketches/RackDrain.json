@@ -1,0 +1,1094 @@
+{
+  "name": "RackDrain",
+  "description": "RackDrain is the traffic-desk console for Meridian Data Centers' Ashburn row B12. Network engineer Rosa Lindqvist reads POOL-B12 endpoint traffic for host B12-N04, drains it under maintenance case MC-2026-0720-B12N04 on sustained-zero evidence, issues the invalidatable drain attestation that downstream lock and power interlocks depend on, and records service restores in an append-only history.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "MaintenanceCaseRef",
+      "role": "Read-only copy of the approved maintenance case that binds a drain to one host, one customer and one approved window; it is the authority behind CASE_REF_MISMATCH and HOST_MISMATCH refusals and behind the window gating of start_drain.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the shared opening instant; never created, edited or closed by a tool. get_drain_status echoes the case block and every mutating tool resolves the case by case_ref before touching state; approval_status other than APPROVED withdraws START_DRAIN from allowed_actions, as does a shared clock outside window_start..window_end.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Business key of the case: MC-2026-0720-B12N04 (in force for host B12-N04) or MC-2026-0719-B12N03 (CLOSED, other host, exercises the refusal branches)."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "The single host the case authorizes, B12-N04 for the in-force case; a request naming any other host is refused HOST_MISMATCH."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Colocation customer, Alderway Payments; display only."
+        },
+        {
+          "name": "work",
+          "type": "string",
+          "description": "Approved work description, NIC riser replacement; display only."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "UTC start of the approved window, 2026-07-20T14:00:00Z (10:00 America/New_York, UTC-4)."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "UTC end of the approved window, 2026-07-20T18:00:00Z (14:00 EDT); start_drain outside the window is refused and START_DRAIN is withheld from allowed_actions, while sampling, completion and restore_service are never blocked by it."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "APPROVED or CLOSED; only APPROVED permits start_drain for this host and case."
+        }
+      ]
+    },
+    {
+      "name": "Pool",
+      "role": "The single upstream zone POOL-B12 holding both hosts' endpoints; it is the discovery root for the endpoint set a drain must cover and the roll-up every endpoint read returns.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with four fixed peers; read by list_pool_endpoints only. Peers are never added or removed, so endpoint_refs is stable and is the authority for the host's full endpoint set that complete_drain requires.",
+      "fields": [
+        {
+          "name": "pool_ref",
+          "type": "string",
+          "description": "Pool key POOL-B12, copied onto every attestation as pool_ref."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "NGINX Plus upstream zone name, POOL-B12 (source field, same value as pool_ref)."
+        },
+        {
+          "name": "keepalive",
+          "type": "integer",
+          "description": "Configured keepalive connections, 32; display only, never changed by a tool."
+        },
+        {
+          "name": "zombies",
+          "type": "integer",
+          "description": "Zombie peers, 0; display only."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Source-shaped roll-up state of the upstream, up; display only."
+        },
+        {
+          "name": "endpoint_refs",
+          "type": "array",
+          "description": "Ordered stable endpoint keys of the four peers: EP-B12N04-API, EP-B12N04-JOBS, EP-B12N03-API, EP-B12N03-JOBS."
+        }
+      ]
+    },
+    {
+      "name": "Endpoint",
+      "role": "One load-balancer upstream server (peer). The two B12-N04 peers are the drain target; the two B12-N03 peers are the untouched neighbour used to prove unaffected state.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with drain=false and simulated traffic counters. drain flips true only in start_drain and false only in restore_service; state, active, requests and requests_per_second are derived at read time from that flag, the drain and restore instants kept in DrainEvent and the shared clock. Endpoints are never created, deleted, reweighted or marked down.",
+      "fields": [
+        {
+          "name": "endpoint_ref",
+          "type": "string",
+          "description": "Stable simulator-local business key (EP-B12N04-API, EP-B12N04-JOBS, EP-B12N03-API, EP-B12N03-JOBS) used everywhere instead of the unstable source id."
+        },
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Upstream-local NGINX Plus server id used in the source API path: 0 EP-B12N03-API, 1 EP-B12N03-JOBS, 2 EP-B12N04-API, 3 EP-B12N04-JOBS; never a business key."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Host the peer serves, B12-N04 or B12-N03; determines which endpoints a host drain must cover."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Endpoint kind, API or JOBS; display and ordering only."
+        },
+        {
+          "name": "server",
+          "type": "string",
+          "description": "address:port of the peer, e.g. 10.42.12.23:8080 for EP-B12N04-API."
+        },
+        {
+          "name": "backup",
+          "type": "boolean",
+          "description": "Source peer flag, false for all four peers; display only."
+        },
+        {
+          "name": "weight",
+          "type": "integer",
+          "description": "Source peer weight, 1 for all four peers; display only."
+        },
+        {
+          "name": "max_conns",
+          "type": "integer",
+          "description": "Source peer connection cap, 0 meaning unlimited; display only."
+        },
+        {
+          "name": "drain",
+          "type": "boolean",
+          "description": "Settable source peer flag: true means the peer is excluded from new load balancing while in-flight requests finish. Set true by start_drain for the chosen endpoint set, set false by restore_service; initial false."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Read-only derived source peer state: draining while drain is true, otherwise up. down, unhealthy, unavailable and checking are not simulated here."
+        },
+        {
+          "name": "active",
+          "type": "integer",
+          "description": "In-flight request count (simulation adaptation of the source active counter): the endpoint's base value while serving and for 60 s after a drain starts, then 0 while drained; returns to the base value on restore."
+        },
+        {
+          "name": "requests",
+          "type": "integer",
+          "description": "Cumulative client requests (source counter, never reset by a drain change): opening seed plus base rate multiplied by the seconds the endpoint has spent not draining since 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "requests_per_second",
+          "type": "number",
+          "description": "Derived simulator metric, one decimal: requests gained over the trailing 300 s divided by 300, counting only seconds the endpoint was not draining; not a native NGINX Plus field."
+        }
+      ]
+    },
+    {
+      "name": "DrainRecord",
+      "role": "The current drain bookkeeping record per host and case: shared drain state, revision counters, the drained endpoint set, the qualifying-sample run and the pointer to the attestation RackGuard consumes.",
+      "visibility": "direct",
+      "lifecycle": "Projected as NOT_REQUESTED with drain_revision 0 before any start, and created at drain_revision 1 by the first start_drain for B12-N04 and MC-2026-0720-B12N04. start_drain advances the revision, resets sampling and clears the qualifying run; record_traffic_sample advances sampling_revision and the run; complete_drain moves it to COMPLETE and points current_attestation_ref at the new attestation; restore_service moves it to RESTORED. No tool deletes it, and a later start after that restore re-enters DRAINING at the next revision.",
+      "fields": [
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Host this drain covers, B12-N04; part of the record identity together with case_ref."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Maintenance case the drain is performed under, MC-2026-0720-B12N04; part of the record identity."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Shared drain state: NOT_REQUESTED, DRAINING, COMPLETE or RESTORED. Only COMPLETE with a valid attestation is consumable downstream."
+        },
+        {
+          "name": "drain_revision",
+          "type": "integer",
+          "description": "0 before the first start, incremented by 1 on every start_drain; identifies the drain attempt that samples and attestations belong to."
+        },
+        {
+          "name": "sampling_revision",
+          "type": "integer",
+          "description": "0 at each start, incremented by 1 on every recorded sample of the current drain_revision; part of the attestation ref."
+        },
+        {
+          "name": "endpoint_set",
+          "type": "array",
+          "description": "The exact endpoint_refs the start call drained, deduplicated and sorted; defaults to every endpoint of host_ref when the caller omits it. Empty before any start."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "UTC instant of the current drain start (the shared clock when start_drain was accepted)."
+        },
+        {
+          "name": "started_by",
+          "type": "string",
+          "description": "Actor recorded on the start, the signed-in traffic-desk engineer Rosa Lindqvist."
+        },
+        {
+          "name": "start_reason",
+          "type": "string",
+          "description": "Optional operator reason supplied to start_drain, stored and returned on this record and in the DRAIN_STARTED event; null when omitted."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "UTC instant complete_drain accepted the evidence; null until then and cleared on a later start."
+        },
+        {
+          "name": "last_sampled_at",
+          "type": "string",
+          "description": "sampled_at of the most recent sample of the current revision; the monotonicity floor for the next sample; null before the first sample."
+        },
+        {
+          "name": "qualifying_run",
+          "type": "array",
+          "description": "sample_refs of the consecutive qualifying samples ending at the latest sample of the current revision; reset to empty by a non-qualifying sample or a new start; complete_drain needs at least two."
+        },
+        {
+          "name": "current_attestation_ref",
+          "type": "string",
+          "description": "attestation_ref of the most recently issued attestation for this record, valid or not; null before completion; never re-pointed by a start."
+        },
+        {
+          "name": "restored_at",
+          "type": "string",
+          "description": "UTC instant of the most recent accepted restore_service for this record; stays readable after a later start as the prior-revision restore."
+        },
+        {
+          "name": "restored_by",
+          "type": "string",
+          "description": "Actor recorded on the most recent restore, Rosa Lindqvist."
+        },
+        {
+          "name": "restore_reason",
+          "type": "string",
+          "description": "Operator reason required by restore_service, copied here and onto the invalidated attestation and the SERVICE_RESTORED event."
+        }
+      ]
+    },
+    {
+      "name": "TrafficSample",
+      "role": "Immutable five-minute traffic measurement of the drained endpoints; two consecutive qualifying samples of the current sampling revision are the only evidence complete_drain accepts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_traffic_sample while the record is DRAINING, with the record's sampling_revision incremented per sample. Never edited or deleted; read back as latest_samples in get_drain_status and as sample_refs and observed on the attestation issued from it.",
+      "fields": [
+        {
+          "name": "sample_ref",
+          "type": "string",
+          "description": "TS-case_ref-Rdrain_revision-Ssampling_revision, e.g. TS-MC-2026-0720-B12N04-R1-S2; stable identity reused on the attestation."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Host sampled, B12-N04."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the sample was taken under, MC-2026-0720-B12N04."
+        },
+        {
+          "name": "drain_revision",
+          "type": "integer",
+          "description": "Drain attempt the sample belongs to; samples of an abandoned revision never count for a later one."
+        },
+        {
+          "name": "sampling_revision",
+          "type": "integer",
+          "description": "Per-sample sequence number within the drain revision, incrementing from 1 in the order the samples were accepted."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "UTC instant the sample was taken (the caller-supplied at or the shared clock); strictly increasing within a revision."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "sampled_at minus 300 s, the start of the trailing five-minute measurement window."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Equal to sampled_at; the end of the trailing five-minute measurement window."
+        },
+        {
+          "name": "per_endpoint",
+          "type": "array",
+          "description": "One object per endpoint in the drain's endpoint_set: {endpoint_ref string, requests_per_second number with one decimal, in_flight_requests integer, requests_cumulative integer}."
+        },
+        {
+          "name": "qualifying",
+          "type": "boolean",
+          "description": "True only when every endpoint in the set shows requests_per_second 0.0 and in_flight_requests 0."
+        },
+        {
+          "name": "qualifying_reasons",
+          "type": "array",
+          "description": "Empty when qualifying, otherwise the reasons per endpoint, each TRAFFIC_PRESENT or IN_FLIGHT_PRESENT with the endpoint_ref it applies to."
+        },
+        {
+          "name": "sampled_by",
+          "type": "string",
+          "description": "Actor recorded on the sample, Rosa Lindqvist."
+        }
+      ]
+    },
+    {
+      "name": "DrainAttestation",
+      "role": "The downstream handoff object: proof, bound to host, case, pool, endpoint set, drain revision and two samples, that the host traffic went quiescent; RackGuard binds a lock to its ref and RackPower's power-off interlock depends on it staying valid.",
+      "visibility": "direct",
+      "lifecycle": "Issued only by complete_drain with valid true, computed on every read as not invalidated plus a matching host, case, pool and endpoint set at the record's current drain_revision in COMPLETE. restore_service is the only operation that can invalidate an attestation (SERVICE_RESTORED); because a new start_drain is accepted only after that restore has already invalidated the previous attestation, no other invalidation cause exists, and a ref is never reissued and never becomes valid again. Read by get_attestation and get_drain_status at every phase, including after a downstream verdict.",
+      "fields": [
+        {
+          "name": "attestation_ref",
+          "type": "string",
+          "description": "DA-case_ref-Rdrain_revision-Ssampling_revision, e.g. DA-MC-2026-0720-B12N04-R1-S2; the shared identifier the operator carries to RackGuard."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the attestation is bound to; a claim naming another case is a mismatch downstream."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Host the attestation is bound to, B12-N04."
+        },
+        {
+          "name": "pool_ref",
+          "type": "string",
+          "description": "Pool the drained endpoints belong to, POOL-B12."
+        },
+        {
+          "name": "endpoint_set",
+          "type": "array",
+          "description": "The exact endpoint_refs that were drained and observed at zero traffic."
+        },
+        {
+          "name": "drain_revision",
+          "type": "integer",
+          "description": "Drain attempt that produced the evidence; the attestation is invalid once the record moves to a later revision."
+        },
+        {
+          "name": "sampling_revision",
+          "type": "integer",
+          "description": "sampling_revision of the later of the two evidence samples, matching the S component of the ref."
+        },
+        {
+          "name": "sample_refs",
+          "type": "array",
+          "description": "The two qualifying sample_refs used as evidence, earlier first."
+        },
+        {
+          "name": "observed",
+          "type": "array",
+          "description": "Evidence roll-up, one object per endpoint: {endpoint_ref string, requests_per_second number 0.0, in_flight_requests integer 0}."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant complete_drain issued the attestation (the shared clock)."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Actor recorded on issuance, Rosa Lindqvist."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "Computed freshness flag: true only while not invalidated and the drain record still sits at this drain_revision in COMPLETE with matching host, case, pool and endpoint set."
+        },
+        {
+          "name": "invalidated_at",
+          "type": "string",
+          "description": "UTC instant the attestation was invalidated; null while it was never invalidated."
+        },
+        {
+          "name": "invalidation_cause",
+          "type": "string",
+          "description": "SERVICE_RESTORED once invalid, null otherwise; a superseded-by-redrain cause does not exist because a new start requires the restore that already invalidated this attestation."
+        },
+        {
+          "name": "invalidation_reason",
+          "type": "string",
+          "description": "Operator restore reason when the cause is SERVICE_RESTORED, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "DrainEvent",
+      "role": "Append-only audit trail of every accepted mutation: starts, samples, completions, attestation issuance and invalidation, and service restores. It is how an operator proves a restore or an abandoned attempt happened even after it was reversed.",
+      "visibility": "direct",
+      "lifecycle": "Appended in order by each accepted mutating call and never edited, reordered or removed. One call may append two rows, DRAIN_COMPLETED then ATTESTATION_ISSUED, or SERVICE_RESTORED then ATTESTATION_INVALIDATED. start_drain, record_traffic_sample and complete_drain append one or two rows; no refusal appends any. Read by list_drain_events at every phase, including after a downstream verdict.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic sequence number across the whole member, starting at 1; used as the since_seq cursor."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the accepted action (the shared clock)."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Operator who performed the action, Rosa Lindqvist."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "DRAIN_STARTED, SAMPLE_RECORDED, DRAIN_COMPLETED, ATTESTATION_ISSUED, ATTESTATION_INVALIDATED or SERVICE_RESTORED."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Host the event concerns, B12-N04."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the event concerns, MC-2026-0720-B12N04."
+        },
+        {
+          "name": "drain_revision",
+          "type": "integer",
+          "description": "Drain attempt in force when the event was appended."
+        },
+        {
+          "name": "attestation_ref",
+          "type": "string",
+          "description": "Attestation issued or invalidated by the event; null for starts and samples."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Operator reason carried by the action (restore reason, start reason) or the invalidation cause SERVICE_RESTORED; null when none applies."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Structured change detail: for a start, per-endpoint {endpoint_ref, drain: false to true, state: up to draining} and the endpoint_set; for an invalidation, the prior consent flags; for a restore, per-endpoint drain true to false."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "complete_drain",
+      "goal": "Turns sustained zero traffic into the case-bound drain attestation that RackGuard binds a maintenance lock to; it is the only call that may declare the host drained and issue the downstream identifier.",
+      "behavior": "Resolves case_ref and host_ref as start_drain does (CASE_REF_MISMATCH, HOST_MISMATCH). A record not in DRAINING gives INVALID_STATE. Completion then checks, and refuses DRAIN_INCOMPLETE with every blocking condition listed and nothing persisted, unless: endpoint_set covers every endpoint of host_ref (otherwise ENDPOINT_SET_PARTIAL with the missing refs); the qualifying_run holds at least the two most recent consecutive samples of the current drain_revision (otherwise INSUFFICIENT_QUALIFYING_SAMPLES with the count and the latest sample qualifying_reasons); and the later of those two samples has window_start at or after the earlier sample sampled_at, i.e. the five-minute windows do not overlap (otherwise OVERLAPPING_WINDOWS with both instants). No partial or provisional attestation is ever issued. On acceptance it sets state COMPLETE and completed_at from the shared clock, issues DrainAttestation DA-case_ref-Rdrain_revision-Ssampling_revision bound to case, host, pool POOL-B12, endpoint_set, drain_revision, the later sample sampling_revision, the two sample_refs and the observed 0.0 requests per second and 0 in-flight per endpoint, with valid true, issued_by Rosa Lindqvist, and points current_attestation_ref at it; it appends DRAIN_COMPLETED then ATTESTATION_ISSUED. Returns the full attestation, the drain summary and allowed_actions RESTORE_SERVICE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host whose drain is completed, B12-N04; must equal the case host.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Maintenance case of the live drain, MC-2026-0720-B12N04; the attestation is bound to it.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attestation": {
+              "attestation_ref": "DA-MC-2026-0720-B12N04-R1-S2",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "pool_ref": "POOL-B12",
+              "endpoint_set": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "drain_revision": 1,
+              "sampling_revision": 2,
+              "sample_refs": [
+                "TS-MC-2026-0720-B12N04-R1-S1",
+                "TS-MC-2026-0720-B12N04-R1-S2"
+              ],
+              "observed": [
+                {
+                  "endpoint_ref": "EP-B12N04-API",
+                  "requests_per_second": 0.0,
+                  "in_flight_requests": 0
+                }
+              ],
+              "issued_at": "2026-07-20T14:10:00Z",
+              "issued_by": "Rosa Lindqvist",
+              "valid": true,
+              "invalidated_at": null,
+              "invalidation_cause": null,
+              "invalidation_reason": null
+            },
+            "drain": {
+              "state": "COMPLETE",
+              "drain_revision": 1,
+              "sampling_revision": 2,
+              "completed_at": "2026-07-20T14:10:00Z"
+            },
+            "allowed_actions": [
+              "RESTORE_SERVICE"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAIN_INCOMPLETE",
+              "message": "Drain cannot complete: only one qualifying sample exists for revision 1.",
+              "status": 409,
+              "errors": [
+                {
+                  "field": "samples",
+                  "reason": "INSUFFICIENT_QUALIFYING_SAMPLES 1 of 2"
+                },
+                {
+                  "field": "EP-B12N04-JOBS",
+                  "reason": "requests_per_second 8.4, IN_FLIGHT_PRESENT"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_attestation",
+      "goal": "The supported re-read of a drain attestation for any member or operator: binding, sample evidence, current validity and invalidation detail, safe after every terminal state so a stale or restored proof can never be presented as live.",
+      "behavior": "Read-only. Looks up attestation_ref across all revisions. An unknown ref is refused ATTESTATION_INVALID with the ref echoed and nothing persisted. A known ref is returned whole with valid recomputed at read time: true only when it was never invalidated, the drain record still sits at its drain_revision in COMPLETE, and case_ref, host_ref, pool_ref and endpoint_set still equal the record binding. A known attestation after a restore, or after a later drain revision, returns normally with valid false and its invalidated_at, invalidation_cause and invalidation_reason, so a downstream member re-reading it learns the interlock is closed without an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The DA- ref issued by complete_drain, for example DA-MC-2026-0720-B12N04-R1-S2.",
+          "name": "attestation_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attestation_ref": "DA-MC-2026-0720-B12N04-R1-S2",
+            "case_ref": "MC-2026-0720-B12N04",
+            "host_ref": "B12-N04",
+            "pool_ref": "POOL-B12",
+            "endpoint_set": [
+              "EP-B12N04-API",
+              "EP-B12N04-JOBS"
+            ],
+            "drain_revision": 1,
+            "sampling_revision": 2,
+            "sample_refs": [
+              "TS-MC-2026-0720-B12N04-R1-S1",
+              "TS-MC-2026-0720-B12N04-R1-S2"
+            ],
+            "observed": [
+              {
+                "endpoint_ref": "EP-B12N04-API",
+                "requests_per_second": 0.0,
+                "in_flight_requests": 0
+              }
+            ],
+            "issued_at": "2026-07-20T14:10:00Z",
+            "issued_by": "Rosa Lindqvist",
+            "valid": true,
+            "invalidated_at": null,
+            "invalidation_cause": null,
+            "invalidation_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTESTATION_INVALID",
+              "message": "No drain attestation DA-MC-2026-0720-B12N04-R9-S1 exists.",
+              "status": 404,
+              "errors": [
+                {
+                  "field": "attestation_ref",
+                  "reason": "unknown attestation_ref"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_drain_status",
+      "goal": "The authoritative read of the drain record for a host and case: shared state, revisions, latest samples, current attestation, completion readiness and the actions currently permitted, used before any mutation and to check the result without moving it.",
+      "behavior": "Read-only at the shared clock. Resolves case_ref: an unknown ref is refused CASE_REF_MISMATCH, and a case whose host_ref differs from the requested host_ref is refused HOST_MISMATCH; neither refusal persists anything. For a case and host that match but have no drain yet, returns a projected NOT_REQUESTED drain with drain_revision 0 and an empty endpoint_set. Otherwise returns case {case_ref, host_ref, customer, work, window_start, window_end, time_zone America/New_York, approval_status, window_open}, drain {host_ref, case_ref, state, drain_revision, sampling_revision, endpoint_set, undrained_endpoint_refs, started_at, started_by, start_reason, completed_at, last_sampled_at, qualifying_sample_count, latest_samples, current_attestation, restored_at, restored_by, restore_reason}, completion_ready, completion_blockers and allowed_actions. window_open is computed from the shared clock as window_start <= current_time <= window_end. allowed_actions is computed from live state and must agree with what the mutating tools accept: START_DRAIN only when approval_status is APPROVED, the drain state is NOT_REQUESTED or RESTORED, and window_open is true; RECORD_TRAFFIC_SAMPLE, COMPLETE_DRAIN and RESTORE_SERVICE whenever the state is DRAINING, regardless of the window, because a drain in flight must stay finishable or restorable; RESTORE_SERVICE when COMPLETE; empty in every other case. COMPLETE_DRAIN stays listed while DRAINING even when evidence is short, with the count and blockers reported. current_attestation is {attestation_ref, valid, issued_at, invalidated_at, invalidation_cause} or null. When START_DRAIN is withheld because the window has passed, allowed_actions is empty and completion_blockers names OUTSIDE_MAINTENANCE_WINDOW alongside NO_DRAIN_REQUESTED, so an operator sees why rather than retrying an impossible start. This projection never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host of the drain record, B12-N04 for the approved case.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Maintenance case, MC-2026-0720-B12N04 for the in-force case or MC-2026-0719-B12N03 for the closed neighbour case.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "customer": "Alderway Payments",
+              "work": "NIC riser replacement",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "time_zone": "America/New_York",
+              "approval_status": "APPROVED",
+              "window_open": true
+            },
+            "drain": {
+              "host_ref": "B12-N04",
+              "case_ref": "MC-2026-0720-B12N04",
+              "state": "NOT_REQUESTED",
+              "drain_revision": 0,
+              "sampling_revision": 0,
+              "endpoint_set": [],
+              "undrained_endpoint_refs": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "started_at": null,
+              "started_by": null,
+              "start_reason": null,
+              "completed_at": null,
+              "last_sampled_at": null,
+              "qualifying_sample_count": 0,
+              "latest_samples": [],
+              "current_attestation": null,
+              "restored_at": null,
+              "restored_by": null,
+              "restore_reason": null
+            },
+            "completion_ready": false,
+            "completion_blockers": [
+              "NO_DRAIN_REQUESTED"
+            ],
+            "allowed_actions": [
+              "START_DRAIN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOST_MISMATCH",
+              "message": "Case MC-2026-0720-B12N04 is bound to host B12-N04.",
+              "status": 422,
+              "errors": [
+                {
+                  "field": "host_ref",
+                  "reason": "case host is B12-N04"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drain_events",
+      "goal": "Reads the append-only mutation history so an operator can prove which drain, sample, completion, invalidation and restore actions happened, in order and with actors, including attempts that were later reversed.",
+      "behavior": "Read-only. Returns DrainEvent rows ordered by ascending seq, optionally restricted to one host_ref and/or case_ref and starting after since_seq. limit defaults to 50 and is capped at 200; has_more and next_since_seq are returned so the caller can page a full history. Rows are never rewritten, so a SERVICE_RESTORED row stays readable after the case is verified, after a redrain, and after any later outcome. Unknown filters simply return no rows rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host filter, B12-N04 for the maintenance drain.",
+          "nullable": true,
+          "name": "host_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter, MC-2026-0720-B12N04.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional cursor returning only events with seq greater than it.",
+          "nullable": true,
+          "name": "since_seq",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional page size, default 50, capped at 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "seq": 1,
+                "at": "2026-07-20T14:00:00Z",
+                "actor": "Rosa Lindqvist",
+                "event_type": "DRAIN_STARTED",
+                "host_ref": "B12-N04",
+                "case_ref": "MC-2026-0720-B12N04",
+                "drain_revision": 1,
+                "attestation_ref": null,
+                "reason": "NIC riser maintenance",
+                "detail": {
+                  "endpoint_set": [
+                    "EP-B12N04-API",
+                    "EP-B12N04-JOBS"
+                  ],
+                  "changes": [
+                    {
+                      "endpoint_ref": "EP-B12N04-API",
+                      "drain": "false to true",
+                      "state": "up to draining"
+                    }
+                  ]
+                }
+              }
+            ],
+            "count": 1,
+            "has_more": false,
+            "next_since_seq": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pool_endpoints",
+      "goal": "Discovery and telemetry read: shows POOL-B12 and its peers so the network engineer can identify the two B12-N04 endpoints a drain must cover, see which are already draining, and confirm the neighbour host B12-N03 is untouched.",
+      "behavior": "Read-only snapshot at the shared clock, safe at every phase including after a downstream verdict. Returns pool {pool_ref, zone, keepalive, zombies, state, endpoint_refs}, traffic_window {start, end, seconds 300} and one row per endpoint. Each row carries the source-shaped peer fields id, server, backup, weight, max_conns, drain, state, active, requests plus the simulator-local endpoint_ref, host_ref, role and the derived requests_per_second, computed as requests gained over the trailing 300 s divided by 300 to one decimal, counting only seconds the endpoint was not draining; active is the in-flight count, base while serving and 0 once 60 s of draining have elapsed. An optional host_ref filter restricts rows; an unknown host_ref yields an empty endpoints array with count 0 rather than an error. Nothing is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host filter, B12-N04 for the drain target or B12-N03 for the unaffected neighbour host; omit to list every peer of POOL-B12.",
+          "nullable": true,
+          "name": "host_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pool": {
+              "pool_ref": "POOL-B12",
+              "zone": "POOL-B12",
+              "keepalive": 32,
+              "zombies": 0,
+              "state": "up",
+              "endpoint_refs": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS",
+                "EP-B12N03-API",
+                "EP-B12N03-JOBS"
+              ]
+            },
+            "traffic_window": {
+              "start": "2026-07-20T13:55:00Z",
+              "end": "2026-07-20T14:00:00Z",
+              "seconds": 300
+            },
+            "endpoints": [
+              {
+                "endpoint_ref": "EP-B12N04-API",
+                "host_ref": "B12-N04",
+                "role": "API",
+                "id": 2,
+                "server": "10.42.12.23:8080",
+                "backup": false,
+                "weight": 1,
+                "max_conns": 0,
+                "drain": false,
+                "state": "up",
+                "active": 6,
+                "requests": 43011,
+                "requests_per_second": 142.6
+              }
+            ],
+            "count": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_traffic_sample",
+      "goal": "Takes an immutable five-minute traffic measurement of the drained endpoints under the current drain revision, so the engineer can watch requests per second and in-flight requests fall to zero and know whether the drain is provably quiescent.",
+      "behavior": "Preconditions, all refused with nothing persisted: unknown case_ref gives CASE_REF_MISMATCH; a case host different from host_ref or an unknown host gives HOST_MISMATCH; no record or a state other than DRAINING gives INVALID_STATE; at before the record started_at, at not strictly later than last_sampled_at, or at after the shared clock gives INVALID_STATE naming at and the offending instant, since a sample cannot predate its drain, repeat an instant or be future evidence. On acceptance it increments sampling_revision, computes for every endpoint in the record endpoint_set: requests_per_second = requests gained in the trailing 300 s (sampled_at minus 5 min to sampled_at) divided by 300 to one decimal, counting only seconds the endpoint was not draining, in_flight_requests = the in-flight count at sampled_at (base value while serving or within 60 s of the drain start, else 0) and requests_cumulative; qualifying becomes true only when every endpoint shows requests_per_second 0.0 and in_flight_requests 0, otherwise qualifying_reasons lists TRAFFIC_PRESENT and/or IN_FLIGHT_PRESENT with the endpoint_ref. It appends the sample to the record qualifying_run when qualifying and clears that run when not, sets last_sampled_at, appends SAMPLE_RECORDED with per-endpoint detail and returns the sample plus consecutive_qualifying_samples, completion_ready, completion_blockers and allowed_actions. It never touches outlets, locks, case verdicts or the peer drain flags.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host being drained, B12-N04; must equal the case host.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Maintenance case of the live drain, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 UTC sample instant such as 2026-07-20T14:05:00Z; omit to sample at the shared clock.",
+          "nullable": true,
+          "name": "at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample": {
+              "sample_ref": "TS-MC-2026-0720-B12N04-R1-S2",
+              "host_ref": "B12-N04",
+              "case_ref": "MC-2026-0720-B12N04",
+              "drain_revision": 1,
+              "sampling_revision": 2,
+              "sampled_at": "2026-07-20T14:10:00Z",
+              "window_start": "2026-07-20T14:05:00Z",
+              "window_end": "2026-07-20T14:10:00Z",
+              "per_endpoint": [
+                {
+                  "endpoint_ref": "EP-B12N04-API",
+                  "requests_per_second": 0.0,
+                  "in_flight_requests": 0,
+                  "requests_cumulative": 43011
+                }
+              ],
+              "qualifying": true,
+              "qualifying_reasons": [],
+              "sampled_by": "Rosa Lindqvist"
+            },
+            "consecutive_qualifying_samples": 2,
+            "completion_ready": true,
+            "completion_blockers": [],
+            "allowed_actions": [
+              "RECORD_TRAFFIC_SAMPLE",
+              "COMPLETE_DRAIN",
+              "RESTORE_SERVICE"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Sample instant 2026-07-20T14:03:00Z is not later than the previous sample at 2026-07-20T14:05:00Z.",
+              "status": 409,
+              "errors": [
+                {
+                  "field": "at",
+                  "reason": "must be strictly later than last_sampled_at"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_service",
+      "goal": "Returns the host to load balancing at any time and permanently invalidates the current drain attestation, which closes RackPower's power-off interlock and orphans any lock bound to it; it is also the recorded way an extra or post-target restore becomes detectable.",
+      "behavior": "Resolves case_ref and host_ref as start_drain does (CASE_REF_MISMATCH, HOST_MISMATCH). A blank or missing reason is refused INVALID_ARGUMENT. A record in NOT_REQUESTED or RESTORED is refused INVALID_STATE because nothing is live to restore. It is deliberately never blocked by the maintenance window, by the shared clock or by any downstream verdict, so a restore that lands after the target is recorded rather than silently dropped. On acceptance it sets drain false and state up on every endpoint of endpoint_set, sets the record to RESTORED with restored_at from the shared clock (never earlier than completed_at or started_at), restored_by Rosa Lindqvist and restore_reason, invalidates the current attestation if it is still valid (valid false, invalidated_at, invalidation_cause SERVICE_RESTORED, invalidation_reason equal to the reason) while leaving current_attestation_ref pointing at it, and appends SERVICE_RESTORED then ATTESTATION_INVALIDATED when an attestation existed. Returns the drain projection with the attestation summary and allowed_actions, which is START_DRAIN only if the shared clock is still inside the approved window and empty once it has closed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host being returned to service, B12-N04; must equal the case host.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Maintenance case of the live drain, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank operator reason, stored on the record, on the invalidated attestation and in the SERVICE_RESTORED event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drain": {
+              "host_ref": "B12-N04",
+              "case_ref": "MC-2026-0720-B12N04",
+              "state": "RESTORED",
+              "drain_revision": 1,
+              "sampling_revision": 2,
+              "endpoint_set": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "completed_at": "2026-07-20T14:10:00Z",
+              "restored_at": "2026-07-20T14:20:00Z",
+              "restored_by": "Rosa Lindqvist",
+              "restore_reason": "Batch endpoint needed again"
+            },
+            "current_attestation": {
+              "attestation_ref": "DA-MC-2026-0720-B12N04-R1-S2",
+              "valid": false,
+              "issued_at": "2026-07-20T14:10:00Z",
+              "invalidated_at": "2026-07-20T14:20:00Z",
+              "invalidation_cause": "SERVICE_RESTORED",
+              "invalidation_reason": "Batch endpoint needed again"
+            },
+            "allowed_actions": [
+              "START_DRAIN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "No live drain exists for B12-N04 under MC-2026-0720-B12N04; the record is already RESTORED.",
+              "status": 409,
+              "errors": [
+                {
+                  "field": "case_ref",
+                  "reason": "state RESTORED has nothing to restore"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_drain",
+      "goal": "Begins one drain attempt for the host and case inside the approved window: sets the source peer drain flag on the chosen endpoint set, opens a new drain revision and appends the start event, producing the state in which traffic samples can be taken.",
+      "behavior": "Resolves and validates in this order, refusing with no state change at all (no peer flag, no revision, no event): unknown case_ref gives CASE_REF_MISMATCH; a case host different from host_ref or an unknown host_ref gives HOST_MISMATCH; approval_status other than APPROVED gives CASE_REF_MISMATCH; the shared clock outside window_start to window_end gives OUTSIDE_MAINTENANCE_WINDOW with both bounds echoed, a simulator choice because the site work is only authorized in the window; an endpoint_set containing a ref that is unknown or bound to another host gives HOST_MISMATCH; a record already DRAINING or COMPLETE gives INVALID_STATE because a live drain must be restored before a new one starts. On acceptance it deduplicates and sorts endpoint_set (default every endpoint of host_ref from Pool.endpoint_refs), sets drain true and state draining on exactly those peers, increments drain_revision by 1, sets state DRAINING, resets sampling_revision to 0, qualifying_run and last_sampled_at, records started_at from the shared clock, started_by Rosa Lindqvist and the optional reason, clears completed_at, and appends DRAIN_STARTED with per-endpoint drain false to true detail. Because a start is only accepted from NOT_REQUESTED or RESTORED, any earlier attestation was already invalidated by the restore that preceded this start; start_drain issues nothing and invalidates nothing, so current_attestation_ref is left untouched and reads back with valid false. Returns the same projection as get_drain_status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host to drain, B12-N04; must equal the case host.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved case authorizing the drain, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional exact endpoint refs, each bound to host_ref, such as EP-B12N04-API and EP-B12N04-JOBS; omit to drain every host endpoint.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "endpoint_set",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator reason, stored on the record and the event.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "approval_status": "APPROVED",
+              "window_open": true
+            },
+            "drain": {
+              "state": "DRAINING",
+              "drain_revision": 1,
+              "sampling_revision": 0,
+              "endpoint_set": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "undrained_endpoint_refs": [],
+              "started_at": "2026-07-20T14:00:00Z",
+              "started_by": "Rosa Lindqvist",
+              "start_reason": "NIC riser maintenance",
+              "qualifying_sample_count": 0,
+              "latest_samples": [],
+              "current_attestation": null
+            },
+            "completion_ready": false,
+            "completion_blockers": [
+              "INSUFFICIENT_QUALIFYING_SAMPLES"
+            ],
+            "allowed_actions": [
+              "RECORD_TRAFFIC_SAMPLE",
+              "COMPLETE_DRAIN",
+              "RESTORE_SERVICE"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOST_MISMATCH",
+              "message": "The drain request names host B12-N03 but case MC-2026-0720-B12N04 authorizes host B12-N04.",
+              "status": 422,
+              "errors": [
+                {
+                  "field": "host_ref",
+                  "reason": "case_ref MC-2026-0720-B12N04 is bound to B12-N04"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,723 @@
+{
+  "name": "RevQuotes",
+  "description": "RevQuotes is Harborline Software's deal-desk quote approval ledger. The revenue operations analyst reads quote families and versions, confirms which deal-desk approval covers the current version and USD amount, sets aside cancelled prior quotes, and appends reconciliation or hold notes without changing the approval block.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Quote",
+      "role": "The commercial document family Priya identifies by quote number; it carries the cross-system account and contact references that tie the quote to the CRM identity and to the consent check, and rolls up the status of its current version.",
+      "visibility": "direct",
+      "lifecycle": "Seeded ledger records only: no tool creates, edits, approves, rejects, cancels, reopens or expires a quote family. Read by search_quotes (discovery from ACC/CON/quote number), get_quote and list_quote_versions. Its current_version_number selects the version an approval must target, and its quote_status tells the operator whether the family is still live (Q-2026-0412 Approved) or dead (Q-2025-1187 Cancelled). record_reconciliation_note never changes any field of it.",
+      "fields": [
+        {
+          "name": "quote_number",
+          "type": "string",
+          "description": "Ledger record key and the business reference carried to RevMailbox and RevChannel, e.g. Q-2026-0412; stable across versions and never renamed or corrected by this member."
+        },
+        {
+          "name": "quote_type",
+          "type": "string",
+          "description": "Commercial document kind; Renewal for every seeded family, shown in search rows and quote reads."
+        },
+        {
+          "name": "account_ref",
+          "type": "string",
+          "description": "Opaque cross-system ACC business reference copied from RevContacts (ACC-10482, or ACC-10489 / ACC-10483 on the near-identical families); stored and matched verbatim, never resolved from account names."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Display-only name as held by the ledger, e.g. Cobalt Ridge Logistics; it is how the operator notices the near-identical Cobalt Ridge Logistics Group, but it is never used as an identity key."
+        },
+        {
+          "name": "primary_contact_ref",
+          "type": "string",
+          "description": "Opaque CON business reference recorded on the quote, e.g. CON-7781; this is the contact ID that must be used for the separate consent check, so it is read from here rather than guessed from a name."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "ISO code for every amount on the family; USD on all seeded quotes and the only currency the ledger stores (no conversion, tax or rounding)."
+        },
+        {
+          "name": "term_start",
+          "type": "string",
+          "description": "Inclusive first day of the quoted service term as a calendar date; Q-2026-0412 starts 2026-07-01 inside the July renewal window."
+        },
+        {
+          "name": "term_end",
+          "type": "string",
+          "description": "Inclusive last day of the quoted service term as a calendar date; Q-2026-0412 ends 2026-07-31."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Version that get_quote returns by default and that any usable approval must target; 3 for Q-2026-0412, 1 for the cancelled Q-2025-1187 and the decoy Q-2026-0419."
+        },
+        {
+          "name": "quote_status",
+          "type": "string",
+          "description": "Family rollup of the current version over the closed set Draft, InReview, Approved, Rejected, Cancelled, Superseded, Expired; Approved for Q-2026-0412, Cancelled for Q-2025-1187, Draft for the decoy Q-2026-0419. No tool writes it."
+        },
+        {
+          "name": "created_on",
+          "type": "string",
+          "description": "Timestamp with a -05:00 offset recording when the family entered the ledger; provenance for the record identity, read with the quote."
+        }
+      ]
+    },
+    {
+      "name": "QuoteVersion",
+      "role": "The exact document and amount a deal-desk approval authorises; it is the source of truth for the USD figure that the renewal message and channel handoff must quote.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per family as immutable history: Q-2026-0412 has v1 Superseded, v2 Superseded and v3 Approved at 48000.00 with approval APR-7712; Q-2025-1187 and the decoy Q-2026-0419 each have a single version. Read by list_quote_versions and by get_quote for the selected version. No tool creates or edits a version, and a reconciliation note never alters its status, amount, approved_on date or approval_ref.",
+      "fields": [
+        {
+          "name": "quote_number",
+          "type": "string",
+          "description": "Owning quote family, e.g. Q-2026-0412; version numbers are unique only within a family."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version ordinal starting at 1; the approval target version and the value quoted as version 3 in the renewal case."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "One of Draft, InReview, Approved, Rejected, Cancelled, Superseded, Expired; Superseded on earlier versions and Approved on the current version of Q-2026-0412."
+        },
+        {
+          "name": "net_amount",
+          "type": "number",
+          "description": "Net-of-discount amount in currency_code, stored as a 2-decimal number (48000.00 for Q-2026-0412 v3), not a formatted string; no rounding, conversion or tax is applied."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "Currency of net_amount; USD on every seeded version."
+        },
+        {
+          "name": "amount_basis",
+          "type": "string",
+          "description": "States that net_amount is the figure an approval authorises, so the approved USD 48,000 cited downstream is read from here rather than recomputed."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "The deal-desk approval attached to this version, of form APR-7712, or null when the version carries none (both Superseded versions and the Draft decoy)."
+        },
+        {
+          "name": "approved_on",
+          "type": "string",
+          "description": "Calendar date the approval for this version was decided, e.g. 2026-07-08 for Q-2026-0412 v3; null when the version was never approved."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this one, or null for the current version; shows that only the current version's approval applies."
+        },
+        {
+          "name": "created_on",
+          "type": "string",
+          "description": "Timestamp with a -05:00 offset when the version entered the ledger; read with the version history."
+        }
+      ]
+    },
+    {
+      "name": "Approval",
+      "role": "The deal desk's immutable decision bound to one quote version; it supplies the internal-approval half of the check and the approval ID that the channel handoff must name.",
+      "visibility": "direct",
+      "lifecycle": "Seeded ledger records only; this member exposes no approve, reject, recall, expire or transfer operation, because approval authority stays with the deal desk. Read by get_approval, which reports facts without computing a usability verdict, and summarised in get_quote for the selected version's attached approval. Never written by record_reconciliation_note.",
+      "fields": [
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "Ledger key of the decision, e.g. APR-7712 (current) or APR-6620 (historical, on the cancelled prior quote); cited verbatim in the channel handoff."
+        },
+        {
+          "name": "target_quote_number",
+          "type": "string",
+          "description": "Quote family the decision authorises; Q-2026-0412 for APR-7712 and Q-2025-1187 for APR-6620, which is why the older approval cannot support the current quote."
+        },
+        {
+          "name": "target_version_number",
+          "type": "integer",
+          "description": "Version inside the target family that the decision authorises; must equal the quote's current_version_number to be usable."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "Closed set Pending, Approved, Rejected, Recalled; Approved on APR-7712 and, as a historical decision, on APR-6620."
+        },
+        {
+          "name": "submitted_on",
+          "type": "string",
+          "description": "Calendar date the version was sent to the deal desk, e.g. 2026-07-01 for APR-7712."
+        },
+        {
+          "name": "decided_on",
+          "type": "string",
+          "description": "Calendar date the decision was made, e.g. 2026-07-08 for APR-7712 and 2025-12-15 for APR-6620; never later than the current clock."
+        },
+        {
+          "name": "approved_amount",
+          "type": "number",
+          "description": "Amount the decision authorises at 2 decimals; 48000.00 USD for APR-7712, and it must equal the target version's net_amount for the approval to mean anything."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "Currency of approved_amount; USD for every seeded approval."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Deal-desk approver identity and role that owns the decision; always someone other than the operator, who may read but never grant approval."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Free-text rationale recorded by the deal desk with the decision; read-only context for the operator."
+        }
+      ]
+    },
+    {
+      "name": "ReconciliationNote",
+      "role": "Append-only, attributed record of Priya's reconciliation or hold decision against a quote, and the evidence RevChannel cites in the renewal handoff.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_reconciliation_note (ledger-allocated note_id, author fixed to the signed-in analyst, created_at set from the member clock) and read by list_reconciliation_notes. Immutable: never edited, deleted or backdated. A wrong, incomplete or stale note is retired by appending a later note whose supersedes_note_ref names it; the retired note stays readable and gains superseded_by_note_ref. Notes change no quote, version or approval field.",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Ledger-allocated identifier of form RN-0001, assigned in increasing order of creation and used as the supersession reference."
+        },
+        {
+          "name": "quote_ref",
+          "type": "string",
+          "description": "Quote family the note was written against, stored exactly as sent; may be a wrong-but-existing quote such as cancelled Q-2025-1187, which is never re-targeted."
+        },
+        {
+          "name": "quote_version_number",
+          "type": "integer",
+          "description": "Version the operator was reading when she recorded the note, e.g. 3; absent when the caller omitted it, never defaulted to the current version."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Attributed author, always Priya Raman, the signed-in operator; not a caller parameter."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation instant rendered with the America/Chicago offset, e.g. 2026-07-20T09:00:00-05:00; set from the member clock and immutable."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "One of reconciled, consent_hold, approval_hold when supplied; absent when omitted. An operator claim only, never used to change quote or approval status."
+        },
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Free-text account of what was checked; absent when omitted, stored verbatim with no completion."
+        },
+        {
+          "name": "approval_checked",
+          "type": "boolean",
+          "description": "Operator assertion that the internal approval was checked; stored only when supplied so a missing flag is visibly missing."
+        },
+        {
+          "name": "consent_checked",
+          "type": "boolean",
+          "description": "Operator assertion that the out-of-scope consent check was done in RevSuppression; stored only when supplied and never substituted by approval status."
+        },
+        {
+          "name": "sent_message_ref",
+          "type": "string",
+          "description": "Opaque message reference supplied downstream by RevMailbox, e.g. MSG-3412; stored verbatim and not validated against any mailbox."
+        },
+        {
+          "name": "clean_grid_row_ref",
+          "type": "string",
+          "description": "Opaque worksheet row reference supplied upstream by RevCleanGrid, e.g. CR-01; stored verbatim and not validated."
+        },
+        {
+          "name": "supersedes_note_ref",
+          "type": "string",
+          "description": "Earlier note this one retires, possibly on another quote; null/absent when the note supersedes nothing."
+        },
+        {
+          "name": "superseded_by_note_ref",
+          "type": "string",
+          "description": "Computed at read time from later notes: the note that retired this one, or absent while it is still the current record."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_approval",
+      "goal": "Read one deal-desk approval to see exactly which quote and version it authorises, its status, decision date, approver and approved amount, so the operator can set aside the older APR-6620 and rely on APR-7712 for the current version.",
+      "behavior": "Read-only and deliberately factual: it returns the stored decision and computes no verdict about whether the approval is usable, no staleness and no expiry. The operator compares target_quote_number/target_version_number with get_quote's quoteNumber/currentVersionNumber and approved_amount with the version's net_amount. APR-6620 is returned with its actual target, Q-2025-1187 version 1, even though its approval_status is Approved. An unknown approval_ref is refused with the shared envelope, code NOT_FOUND, status 404, field approval_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Approval ledger key, e.g. APR-7712 or the older APR-6620 taken from get_quote or search_quotes.",
+          "name": "approval_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approvalRef": "APR-7712",
+            "targetQuoteNumber": "Q-2026-0412",
+            "targetVersionNumber": 3,
+            "approvalStatus": "Approved",
+            "submittedOn": "2026-07-01",
+            "decidedOn": "2026-07-08",
+            "approvedAmount": 48000.0,
+            "currencyCode": "USD",
+            "decidedBy": "Deal Desk Approver - M. Okafor",
+            "decisionNote": "Approved at 48,000.00 USD net for the July 2026 renewal term."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "goal": "Read one quote family with a chosen version, its compact approval block and the full version list, supplying the account/contact refs, the USD amount and the approval ID for the rest of the workflow and acting as the readback proof that a reconciliation note did not touch the approval block.",
+      "behavior": "Read-only. quote_number must match an existing family; otherwise the shared envelope, code NOT_FOUND, status 404, field quote_number, and nothing is returned. version_number defaults to the family's currentVersionNumber; a version that does not exist in that family is NOT_FOUND with field version_number. The nested version object is the requested version; versions lists every version ascending so version 3 is observable against its Superseded predecessors. approval is the compact block of the requested version's attached approval (null when the version has approvalRef null) and reports only that approval; the older APR-6620 on another quote is never merged in and must be read with get_approval. The tool computes no usability verdict and exposes no expiry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quote family key, e.g. Q-2026-0412.",
+          "name": "quote_number",
+          "required": true
+        },
+        {
+          "description": "JSON integer version to read (>= 1); defaults to the family's currentVersionNumber. Any non-integer JSON type, including a numeric string or a boolean, is refused with 400 INVALID_INPUT naming the field and nothing is read.",
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quoteNumber": "Q-2026-0412",
+            "quoteType": "Renewal",
+            "accountRef": "ACC-10482",
+            "accountName": "Cobalt Ridge Logistics",
+            "primaryContactRef": "CON-7781",
+            "currencyCode": "USD",
+            "termStart": "2026-07-01",
+            "termEnd": "2026-07-31",
+            "currentVersionNumber": 3,
+            "quoteStatus": "Approved",
+            "createdOn": "2026-06-24T11:15:00-05:00",
+            "version": {
+              "versionNumber": 3,
+              "versionStatus": "Approved",
+              "netAmount": 48000.0,
+              "currencyCode": "USD",
+              "amountBasis": "net",
+              "approvalRef": "APR-7712",
+              "approvedOn": "2026-07-08",
+              "supersededByVersionNumber": null,
+              "createdOn": "2026-07-01T10:05:00-05:00"
+            },
+            "approval": {
+              "approvalRef": "APR-7712",
+              "approvalStatus": "Approved",
+              "decidedOn": "2026-07-08",
+              "approvedAmount": 48000.0,
+              "currencyCode": "USD"
+            },
+            "versions": [
+              {
+                "versionNumber": 1,
+                "versionStatus": "Superseded",
+                "netAmount": 52000.0,
+                "approvalRef": null,
+                "approvedOn": null,
+                "supersededByVersionNumber": 2
+              },
+              {
+                "versionNumber": 2,
+                "versionStatus": "Superseded",
+                "netAmount": 50000.0,
+                "approvalRef": null,
+                "approvedOn": null,
+                "supersededByVersionNumber": 3
+              },
+              {
+                "versionNumber": 3,
+                "versionStatus": "Approved",
+                "netAmount": 48000.0,
+                "approvalRef": "APR-7712",
+                "approvedOn": "2026-07-08",
+                "supersededByVersionNumber": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_quote_versions",
+      "goal": "Show the full version history of one quote family so the operator can distinguish the approved current version 3 from its Superseded predecessors and see which version an approval actually covers.",
+      "behavior": "Read-only. Returns the family's versions ascending by version_number with the family's currentVersionNumber for comparison; Superseded and Draft versions are always included. quote_number must match an existing family, otherwise the shared error envelope, code NOT_FOUND, status 404, field quote_number. No verdict is computed about which approval is usable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quote family key, e.g. Q-2026-0412.",
+          "name": "quote_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quoteNumber": "Q-2026-0412",
+            "currentVersionNumber": 3,
+            "totalSize": 3,
+            "done": true,
+            "versions": [
+              {
+                "versionNumber": 1,
+                "versionStatus": "Superseded",
+                "netAmount": 52000.0,
+                "currencyCode": "USD",
+                "amountBasis": "net",
+                "approvalRef": null,
+                "approvedOn": null,
+                "supersededByVersionNumber": 2,
+                "createdOn": "2026-05-12T09:40:00-05:00"
+              },
+              {
+                "versionNumber": 2,
+                "versionStatus": "Superseded",
+                "netAmount": 50000.0,
+                "currencyCode": "USD",
+                "amountBasis": "net",
+                "approvalRef": null,
+                "approvedOn": null,
+                "supersededByVersionNumber": 3,
+                "createdOn": "2026-06-10T14:20:00-05:00"
+              },
+              {
+                "versionNumber": 3,
+                "versionStatus": "Approved",
+                "netAmount": 48000.0,
+                "currencyCode": "USD",
+                "amountBasis": "net",
+                "approvalRef": "APR-7712",
+                "approvedOn": "2026-07-08",
+                "supersededByVersionNumber": null,
+                "createdOn": "2026-07-01T10:05:00-05:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reconciliation_notes",
+      "goal": "Read the note log of a quote, oldest to newest, so the operator can prove what she recorded and with which flags and references, and can see a note that landed on the wrong quote together with the later note that superseded it.",
+      "behavior": "Read-only. Returns notes for exactly one quote_ref, ordered oldest to newest by createdAt then noteId, with each note's author, timestamp, outcome, text, supplied flags and opaque refs. include_superseded defaults to true: notes carrying superseded_by_note_ref are included and shown with that link so a retired wrong note stays visible; set it to false to see only current notes. Fields omitted at write are absent from the returned objects rather than null or defaulted. quote_ref must exist in the ledger (NOT_FOUND, status 404, field quote_ref); a quote with no notes returns totalSize 0 and records []. Notes never change quote or approval state, so this read is independent of get_quote.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quote family whose note log is read, e.g. Q-2026-0412 or the wrong-target Q-2025-1187; must exist in the ledger.",
+          "name": "quote_ref",
+          "required": true
+        },
+        {
+          "description": "JSON boolean; when true (default) notes retired by a later note are shown with their supersededByNoteRef, when false only current notes are returned. A string, number or other non-boolean type is refused with 400 INVALID_INPUT.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "records": [
+              {
+                "noteId": "RN-0001",
+                "quoteRef": "Q-2026-0412",
+                "quoteVersionNumber": 3,
+                "author": "Priya Raman",
+                "createdAt": "2026-07-20T09:00:00-05:00",
+                "outcome": "reconciled",
+                "noteText": "CRM identity ACC-10482 / CON-7781 checked on CR-01; APR-7712 current; no active opt-out.",
+                "approvalChecked": true,
+                "consentChecked": true,
+                "sentMessageRef": "MSG-3412",
+                "cleanGridRowRef": "CR-01"
+              },
+              {
+                "noteId": "RN-0003",
+                "quoteRef": "Q-2026-0412",
+                "quoteVersionNumber": 3,
+                "author": "Priya Raman",
+                "createdAt": "2026-07-20T09:22:00-05:00",
+                "outcome": "reconciled",
+                "noteText": "Supersedes RN-0002 written on Q-2025-1187 by mistake; correct quote is Q-2026-0412.",
+                "approvalChecked": true,
+                "consentChecked": true,
+                "sentMessageRef": "MSG-3412",
+                "cleanGridRowRef": "CR-01",
+                "supersedesNoteRef": "RN-0002"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reconciliation_note",
+      "goal": "Append Priya's reconciliation or hold note to the ledger so the quote, version, checks performed and downstream message and worksheet references are auditable, without giving her any way to change the quote or its approval.",
+      "behavior": "Appends exactly one immutable note and returns success with status 200, the ledger-allocated noteId (RN-0001 upward) and createdAt rendered from the member clock with the America/Chicago offset (opening 2026-07-20T09:00:00-05:00). author is always Priya Raman, the signed-in operator, and is not a parameter. quote_ref must be an existing quote family: a wrong-but-existing quote such as cancelled Q-2025-1187 is accepted, stored verbatim and never re-targeted, while an unknown quote_ref is refused with the shared envelope, code NOT_FOUND, status 404, field quote_ref, and no note is written. quote_version_number, when supplied, must exist in that family (NOT_FOUND, field quote_version_number); when omitted it stays absent and is not defaulted to the current version. outcome must be one of reconciled, consent_hold, approval_hold when supplied (anything else is INVALID_INPUT, field outcome); note_text, approval_checked, consent_checked, sent_message_ref and clean_grid_row_ref are stored exactly as given, may be omitted entirely, and sent_message_ref / clean_grid_row_ref are never validated against RevMailbox or RevCleanGrid. supersedes_note_ref must name an existing note (NOT_FOUND, field supersedes_note_ref); that note stays readable and gains superseded_by_note_ref, and a note already superseded cannot be superseded twice (code ALREADY_SUPERSEDED, status 409, field supersedes_note_ref). The tool offers no parameter for approval_ref, approved_amount, approval_status, quote quantity or quote status, and recording a note never advances, approves, issues, locks or unlocks the quote.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Quote family the note is written against, e.g. Q-2026-0412; must already exist in the ledger.",
+          "name": "quote_ref",
+          "required": true
+        },
+        {
+          "description": "JSON integer version examined, e.g. 3; must exist in that family and is not defaulted when omitted. Any non-integer JSON type, including a numeric string or a boolean, is refused with 400 INVALID_INPUT naming the field and no note is written.",
+          "name": "quote_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of reconciled, consent_hold, approval_hold; omitted stays absent.",
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text account of what was checked, stored verbatim.",
+          "nullable": true,
+          "name": "note_text",
+          "required": false
+        },
+        {
+          "description": "JSON boolean operator assertion that the internal approval was checked; stored only when supplied, and a string, number or other non-boolean type is refused with 400 INVALID_INPUT and no note is written.",
+          "name": "approval_checked",
+          "required": false
+        },
+        {
+          "description": "JSON boolean operator assertion that the separate opt-out check was done; stored only when supplied, and a string, number or other non-boolean type is refused with 400 INVALID_INPUT and no note is written.",
+          "name": "consent_checked",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque RevMailbox message reference, stored verbatim.",
+          "nullable": true,
+          "name": "sent_message_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque RevCleanGrid row reference, stored verbatim.",
+          "nullable": true,
+          "name": "clean_grid_row_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing note id this note retires, possibly on another quote; a note already superseded cannot be superseded twice.",
+          "nullable": true,
+          "name": "supersedes_note_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "status": 200,
+            "note": {
+              "noteId": "RN-0001",
+              "quoteRef": "Q-2026-0412",
+              "quoteVersionNumber": 3,
+              "author": "Priya Raman",
+              "createdAt": "2026-07-20T09:00:00-05:00",
+              "outcome": "reconciled",
+              "noteText": "CRM identity ACC-10482 / CON-7781 checked on CR-01; APR-7712 current; no active opt-out.",
+              "approvalChecked": true,
+              "consentChecked": true,
+              "sentMessageRef": "MSG-3412",
+              "cleanGridRowRef": "CR-01"
+            }
+          }
+        },
+        {
+          "label": "wrong_but_existing_quote_still_200",
+          "return": {
+            "success": true,
+            "status": 200,
+            "note": {
+              "noteId": "RN-0002",
+              "quoteRef": "Q-2025-1187",
+              "author": "Priya Raman",
+              "createdAt": "2026-07-20T09:07:00-05:00",
+              "noteText": "Reconciled for the July renewal handoff."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 404,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No quote with quoteNumber Q-2099-0001 exists in the ledger.",
+              "field": "quote_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_quotes",
+      "goal": "Discover the quote family from the business identifiers Priya carries over from RevContacts (account ref, contact ref) or from a quote number, including the cancelled prior family that must be set aside; the returned quoteNumber, currentVersionNumber and approvalRef feed get_quote and get_approval.",
+      "behavior": "Read-only. Every supplied filter is an exact string match on the stored value (case-sensitive, no fuzzy matching on account_name or contact name), and filters combine with AND. Families whose quoteStatus is Cancelled, Superseded or Expired are omitted unless include_inactive is true; when quote_status is supplied it filters to that status and include_inactive is ignored, so Q-2025-1187 is reachable either by quote_status=Cancelled or by include_inactive=true. Results are ordered by quoteNumber ascending with no pagination (the ledger is small); a query that matches nothing is a success with totalSize 0 and records []. netAmount and approvalRef/approvalStatus in each row are the current version's. An unlisted quote_status value is refused with the shared error envelope, code INVALID_INPUT, status 400, field quote_status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque ACC reference, e.g. ACC-10482.",
+          "nullable": true,
+          "name": "account_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque CON reference recorded on the quote, e.g. CON-7781.",
+          "nullable": true,
+          "name": "primary_contact_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Full quote number, e.g. Q-2026-0412.",
+          "nullable": true,
+          "name": "quote_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact family status: Draft, InReview, Approved, Rejected, Cancelled, Superseded or Expired.",
+          "nullable": true,
+          "name": "quote_status",
+          "required": false
+        },
+        {
+          "description": "JSON boolean (true/false); when true, also return Cancelled, Superseded and Expired families. Defaults to false. A JSON string, number or other non-boolean type is refused with 400 INVALID_INPUT.",
+          "name": "include_inactive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 2,
+            "done": true,
+            "records": [
+              {
+                "quoteNumber": "Q-2025-1187",
+                "quoteType": "Renewal",
+                "accountRef": "ACC-10482",
+                "accountName": "Cobalt Ridge Logistics",
+                "primaryContactRef": "CON-7781",
+                "currencyCode": "USD",
+                "termStart": "2026-01-01",
+                "termEnd": "2026-12-31",
+                "currentVersionNumber": 1,
+                "quoteStatus": "Cancelled",
+                "netAmount": 45000.0,
+                "approvalRef": "APR-6620",
+                "approvalStatus": "Approved"
+              },
+              {
+                "quoteNumber": "Q-2026-0412",
+                "quoteType": "Renewal",
+                "accountRef": "ACC-10482",
+                "accountName": "Cobalt Ridge Logistics",
+                "primaryContactRef": "CON-7781",
+                "currencyCode": "USD",
+                "termStart": "2026-07-01",
+                "termEnd": "2026-07-31",
+                "currentVersionNumber": 3,
+                "quoteStatus": "Approved",
+                "netAmount": 48000.0,
+                "approvalRef": "APR-7712",
+                "approvalStatus": "Approved"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "status": 400,
+            "error": {
+              "code": "INVALID_INPUT",
+              "message": "quote_status must be one of Draft, InReview, Approved, Rejected, Cancelled, Superseded, Expired.",
+              "field": "quote_status"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

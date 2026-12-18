@@ -1,0 +1,690 @@
+{
+  "name": "PortCharge",
+  "description": "Offline charge-head interlock console for Marlowe Ridge Geomatics' Felton Yard. Technician Noor Haddad presents hatch-open evidence, clears or reconnects DOCK-B2's charging cable for UAV-07 on case PREP-2026-0720-B2, reads pack telemetry and cable-clear evidence, and audits every applied transition against a frozen target instant.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Dock"
+    },
+    {
+      "name": "Vehicle"
+    },
+    {
+      "name": "PreparationCase"
+    },
+    {
+      "name": "ChargeHead"
+    },
+    {
+      "name": "ChargingSession"
+    },
+    {
+      "name": "PackTelemetrySample"
+    },
+    {
+      "name": "HatchEvidenceReceipt"
+    },
+    {
+      "name": "CableClearEvidence"
+    },
+    {
+      "name": "ChargeEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_charge_predicate",
+      "goal": "Evaluate PortCharge's exact contribution to a READY or LOCKED target at a chosen instant so the operator can see every coupled flag without freezing a verdict or mutating anything.",
+      "behavior": "Precondition: dock_id exists and target is READY or LOCKED. Evaluates PortCharge's contribution at at (default current_time) without freezing or writing. READY checks dock_writable, case_binding_matches, cable_state_is_target (DISCONNECTED), clear_evidence_present, clear_evidence_binding_matches, clear_evidence_status_is_target (ACTIVE), clear_evidence_window_covers_at, hatch_evidence_receipt_present, charge_session_completed, pack_telemetry_present and pack_telemetry_not_future. LOCKED checks dock_writable, case_binding_matches, cable_state_is_target (CONNECTED) and clear_evidence_status_is_target (absent, withdrawn or expired), sets the clear-evidence-dependent checks to null, and leaves session and telemetry checks as informational booleans. Returns satisfied (all non-null checks true), case_id (null for DOCK-B1), checks, observed values (cable_state, clear_evidence_ref, clear_evidence_status_at, hatch_evidence_ref, charge_session_status, soc_percent, endurance_minutes, telemetry_measured_at) and blocking_conditions listing every false check. Appends nothing; an unknown dock_id or an unsupported target is an error response.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock whose contribution is evaluated; DOCK-B2 for the case or DOCK-B1.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target whose predicate is evaluated: READY or LOCKED.",
+          "enum": [
+            "READY",
+            "LOCKED"
+          ],
+          "name": "target",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant at which evidence status and telemetry freshness are evaluated; defaults to current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dock_id": "DOCK-B2",
+            "case_id": "PREP-2026-0720-B2",
+            "target": "READY",
+            "at": "2026-07-20T14:30:00Z",
+            "satisfied": true,
+            "checks": {
+              "dock_writable": true,
+              "case_binding_matches": true,
+              "cable_state_is_target": true,
+              "clear_evidence_present": true,
+              "clear_evidence_binding_matches": true,
+              "clear_evidence_status_is_target": true,
+              "clear_evidence_window_covers_at": true,
+              "hatch_evidence_receipt_present": true,
+              "charge_session_completed": true,
+              "pack_telemetry_present": true,
+              "pack_telemetry_not_future": true
+            },
+            "observed": {
+              "cable_state": "DISCONNECTED",
+              "clear_evidence_ref": "CCE-2026-0720-B2-01",
+              "clear_evidence_status_at": "ACTIVE",
+              "hatch_evidence_ref": "HOE-2026-0720-B2-01",
+              "charge_session_status": "COMPLETED",
+              "soc_percent": 96,
+              "endurance_minutes": 44,
+              "telemetry_measured_at": "2026-07-20T14:00:00Z"
+            },
+            "blocking_conditions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "target must be READY or LOCKED.",
+              "field": "target"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_charging_cable",
+      "goal": "Perform the READY-side cable interlock: disconnect DOCK-B2's charging cable against a still-valid hatch receipt and mint the cable-clear evidence carrying the 96% / 44-minute pack snapshot that the pilot registers downstream.",
+      "behavior": "Precondition: a hatch receipt has been presented for the same dock, vehicle and case. Checks deterministically in order: dock writable; charge-head and case binding; receipt exists; receipt binding; receipt source_status ACTIVE; receipt window covers current_time; cable CONNECTED; no ACTIVE clear evidence for the case at current_time; referenced session COMPLETED; latest telemetry present with sampled_at <= current_time and known soc_percent and endurance_minutes. On success the cable becomes DISCONNECTED, last_changed_at updates, a CableClearEvidence is created with cleared_at = current_time, valid_until = current_time + 240 minutes, the pack snapshot, the hatch ref and session id, active_clear_evidence_ref is set, CABLE_CLEARED is appended, and the result returns success true, cable_state_before, cable_state_after, the evidence and event_seq. A failed precondition returns the shared error envelope with the refusal code, message and offending field, and changes no cable, evidence, receipt, binding or ledger value. An unknown dock_id is also an error response.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock to clear; must be DOCK-B2 and match the charge head and case.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle on the berth; must be UAV-07 and match the charge head and case.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case being prepared; must be PREP-2026-0720-B2.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference previously accepted by present_hatch_evidence.",
+          "name": "hatch_evidence_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "applied": true,
+            "dock_id": "DOCK-B2",
+            "vehicle_id": "UAV-07",
+            "case_id": "PREP-2026-0720-B2",
+            "cable_state_before": "CONNECTED",
+            "cable_state_after": "DISCONNECTED",
+            "clear_evidence": {
+              "evidence_ref": "CCE-2026-0720-B2-01",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "cleared_at": "2026-07-20T14:06:00Z",
+              "valid_until": "2026-07-20T18:06:00Z",
+              "status": "ACTIVE",
+              "hatch_evidence_ref": "HOE-2026-0720-B2-01",
+              "session_id": "CHG-2026-0719-07",
+              "soc_percent": 96,
+              "endurance_minutes": 44,
+              "telemetry_measured_at": "2026-07-20T14:00:00Z",
+              "created_by": "noor.haddad"
+            },
+            "event_seq": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HATCH_EVIDENCE_EXPIRED",
+              "message": "The hatch evidence window had closed before the clear instant.",
+              "field": "hatch_evidence_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_charge_head",
+      "goal": "Give Noor Haddad the complete charge-head state for DOCK-B2 or DOCK-B1: binding, cable, session, latest pack telemetry, latest hatch receipt, clear evidence and which of the three actions is currently permitted.",
+      "behavior": "Precondition: dock_id is DOCK-B2 or DOCK-B1. Returns dock, vehicle, case (null for DOCK-B1), charge_head, session, latest_telemetry, latest_hatch_receipt, clear_evidence and allowed_actions. latest_hatch_receipt is the case's most recently presented receipt with status_at evaluated at current_time (EXPIRED when current_time >= valid_until, otherwise its presented source_status). clear_evidence is the active record, or the most recent record for the case, with status_at evaluated by the precedence withdrawn_at, then valid_until, then cleared_at. allowed_actions lists PRESENT_HATCH_EVIDENCE, CLEAR_CABLE and RECONNECT_CABLE, each with permitted and blocking_condition (the first failing code or null). Appends no ChargeEvent and changes nothing; an unknown dock_id returns error DOCK_NOT_FOUND with field dock_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock to read; DOCK-B2 for the case or DOCK-B1 for the untouched neighbour.",
+          "name": "dock_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dock": {
+              "dock_id": "DOCK-B2",
+              "berth_vehicle_id": "UAV-07",
+              "writable": true
+            },
+            "vehicle": {
+              "vehicle_id": "UAV-07",
+              "display_name": "Sanderling",
+              "current_dock_id": "DOCK-B2"
+            },
+            "case": {
+              "case_id": "PREP-2026-0720-B2",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "mission_id": "MSN-2026-0720-11",
+              "volume_id": "VOL-WESTBLUFF",
+              "target": "READY",
+              "opened_at": "2026-07-20T13:40:00Z"
+            },
+            "charge_head": {
+              "connector_id": 1,
+              "cable_state": "CONNECTED",
+              "session_id": "CHG-2026-0719-07",
+              "active_clear_evidence_ref": null,
+              "last_changed_at": "2026-07-20T12:40:00Z"
+            },
+            "session": {
+              "session_id": "CHG-2026-0719-07",
+              "status": "COMPLETED",
+              "started_at": "2026-07-20T05:40:00Z",
+              "completed_at": "2026-07-20T12:40:00Z",
+              "end_soc_percent": 96,
+              "end_endurance_minutes": 44
+            },
+            "latest_telemetry": {
+              "sample_id": "PKT-2026-0720-B2-0001",
+              "sampled_at": "2026-07-20T14:00:00Z",
+              "session_id": "CHG-2026-0719-07",
+              "soc_percent": 96,
+              "endurance_minutes": 44,
+              "source": "MAVLink_BATTERY_STATUS"
+            },
+            "latest_hatch_receipt": null,
+            "clear_evidence": null,
+            "allowed_actions": [
+              {
+                "action": "PRESENT_HATCH_EVIDENCE",
+                "permitted": true,
+                "blocking_condition": null
+              },
+              {
+                "action": "CLEAR_CABLE",
+                "permitted": false,
+                "blocking_condition": "HATCH_EVIDENCE_NOT_PRESENTED"
+              },
+              {
+                "action": "RECONNECT_CABLE",
+                "permitted": false,
+                "blocking_condition": "CABLE_ALREADY_CONNECTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOCK_NOT_FOUND",
+              "message": "No charge head is registered for dock 'DOCK-X'.",
+              "field": "dock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_clear_evidence",
+      "goal": "Resolve one cable-clear evidence record and its status at a chosen instant, which is the read the pilot uses before registering the reference with PortFlight.",
+      "behavior": "Precondition: evidence_ref names a stored CableClearEvidence. Returns its binding, cleared_at, valid_until, status_at at the requested instant (WITHDRAWN when withdrawn_at <= at, otherwise EXPIRED when at >= valid_until, otherwise NOT_YET_VALID when at < cleared_at, otherwise ACTIVE), stored status, withdrawn_at, withdrawal_reason, hatch_evidence_ref, session_id, soc_percent, endurance_minutes, telemetry_measured_at and created_by. at defaults to current_time. Appends nothing and changes nothing; an unknown ref returns error EVIDENCE_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cable-clear reference returned by clear_charging_cable, e.g. CCE-2026-0720-B2-01.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant at which status is evaluated; defaults to current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_ref": "CCE-2026-0720-B2-01",
+            "dock_id": "DOCK-B2",
+            "vehicle_id": "UAV-07",
+            "case_id": "PREP-2026-0720-B2",
+            "cleared_at": "2026-07-20T14:06:00Z",
+            "valid_until": "2026-07-20T18:06:00Z",
+            "status_at": "ACTIVE",
+            "status_evaluated_at": "2026-07-20T14:30:00Z",
+            "stored_status": "ACTIVE",
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "hatch_evidence_ref": "HOE-2026-0720-B2-01",
+            "session_id": "CHG-2026-0719-07",
+            "soc_percent": 96,
+            "endurance_minutes": 44,
+            "telemetry_measured_at": "2026-07-20T14:00:00Z",
+            "created_by": "noor.haddad"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_NOT_FOUND",
+              "message": "No cable-clear evidence exists for ref 'CCE-UNKNOWN'.",
+              "field": "evidence_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Resolve one retained hatch-open receipt by reference, including a superseded one.",
+      "name": "get_hatch_receipt",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hatch-open reference previously accepted by present_hatch_evidence, e.g. HOE-2026-0720-B2-01.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant at which the receipt status is evaluated; defaults to current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_charge_events",
+      "goal": "Read the append-only charge-head ledger so the operator can confirm every applied transition and detect any event after PortFlight's frozen target instant.",
+      "behavior": "Precondition: dock_id exists. Returns applied events in ascending seq order with seq, event_id, occurred_at, kind, dock_id, vehicle_id, case_id, hatch_evidence_ref, clear_evidence_ref, cable_state_before, cable_state_after, session_id, soc_percent, endurance_minutes and actor. after is an exclusive lower bound on occurred_at; case_id filters one case; cursor_seq returns events with seq greater than it and defaults to 0; limit defaults to 50 and accepts 1-200. When audit_cutoff is supplied each event carries post_target = occurred_at > audit_cutoff and the response carries post_target_count; otherwise post_target is null and the count is 0. has_more and next_cursor_seq page the result. Reads append nothing and change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock whose ledger is read; DOCK-B2 for the case or DOCK-B1 for the neighbour.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exclusive UTC lower bound on occurred_at; omit to start at the first event.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "after",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to events naming this case; omit for all cases.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum events to return, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return events with seq greater than this value; defaults to 0.",
+          "nullable": true,
+          "name": "cursor_seq",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Target instant from PortFlight's readiness verification.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "audit_cutoff",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dock_id": "DOCK-B2",
+            "events": [
+              {
+                "seq": 1,
+                "event_id": "CEV-2026-0720-B2-0001",
+                "occurred_at": "2026-07-20T12:40:00Z",
+                "kind": "SESSION_COMPLETED",
+                "dock_id": "DOCK-B2",
+                "vehicle_id": "UAV-07",
+                "case_id": null,
+                "hatch_evidence_ref": null,
+                "clear_evidence_ref": null,
+                "cable_state_before": "CONNECTED",
+                "cable_state_after": "CONNECTED",
+                "session_id": "CHG-2026-0719-07",
+                "soc_percent": 96,
+                "endurance_minutes": 44,
+                "actor": "noor.haddad",
+                "post_target": false
+              }
+            ],
+            "post_target_count": 0,
+            "has_more": false,
+            "next_cursor_seq": 1,
+            "audit_cutoff": "2026-07-20T14:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOCK_NOT_FOUND",
+              "message": "No charge head is registered for dock 'DOCK-X'.",
+              "field": "dock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pack_telemetry",
+      "goal": "Serve the read-only pack telemetry the airspace coordinator and charging technician use to obtain UAV-07's 96% state of charge and 44-minute endurance declaration without touching the cable.",
+      "behavior": "Precondition: dock_id exists. Returns the berth vehicle's samples newest first with sample_id, sampled_at, session_id, soc_percent, endurance_minutes, source, battery_remaining and time_remaining_s. before is an exclusive upper bound on sampled_at; limit defaults to 20 and accepts 1-100; has_more and next_before page the result. soc_percent is null when battery_remaining is -1 and endurance_minutes is null when time_remaining_s is 0. Appends no event and changes nothing; an unknown dock_id returns error DOCK_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock whose berth vehicle telemetry is read; DOCK-B2 or DOCK-B1.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum samples to return, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exclusive UTC instant upper bound on sampled_at, for paging older samples.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "before",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dock_id": "DOCK-B2",
+            "vehicle_id": "UAV-07",
+            "samples": [
+              {
+                "sample_id": "PKT-2026-0720-B2-0001",
+                "sampled_at": "2026-07-20T14:00:00Z",
+                "session_id": "CHG-2026-0719-07",
+                "soc_percent": 96,
+                "endurance_minutes": 44,
+                "source": "MAVLink_BATTERY_STATUS",
+                "battery_remaining": 96,
+                "time_remaining_s": 2640
+              }
+            ],
+            "has_more": false,
+            "next_before": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOCK_NOT_FOUND",
+              "message": "No charge head is registered for dock 'DOCK-X'.",
+              "field": "dock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "present_hatch_evidence",
+      "goal": "Record the hatch-open evidence that PortHatch handed to the charging technician as an immutable local receipt bound to DOCK-B2, UAV-07 and PREP-2026-0720-B2 so the cable-clear command has something to validate.",
+      "behavior": "Precondition: the operator has received a hatch-open evidence record from PortHatch. Checks in order: dock writable; charge-head/case/vehicle binding; cable CONNECTED; valid_until after opened_at; opened_at <= current_time < valid_until; source_status ACTIVE; and the evidence_ref is new or an identical repeat. A new ref stores an immutable receipt and appends HATCH_EVIDENCE_PRESENTED, returning applied true, duplicate false, the receipt, cable_state and event_seq; an identical repeat returns the stored receipt with applied true and duplicate true and appends nothing. A failed check returns the shared error envelope with the refusal code, message and offending field, and leaves the receipt set, cable state, clear evidence, binding and ledger unchanged. A same ref with different claims is refused EVIDENCE_REF_CONFLICT. An unknown dock_id is also an error response.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque hatch-open evidence reference supplied by PortHatch, e.g. HOE-2026-0720-B2-01.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dock named by the hatch evidence; must be DOCK-B2 and match the charge head.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle named by the hatch evidence; must be UAV-07.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case named by the hatch evidence; must be PREP-2026-0720-B2.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the hatch opened according to PortHatch.",
+          "format": "date-time",
+          "name": "opened_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive UTC instant the hatch evidence stops being valid; must be after opened_at and after current_time.",
+          "format": "date-time",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Status presented by the technician; only ACTIVE is accepted.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "EXPIRED"
+          ],
+          "name": "source_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applied": true,
+            "duplicate": false,
+            "receipt": {
+              "evidence_ref": "HOE-2026-0720-B2-01",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "opened_at": "2026-07-20T14:02:00Z",
+              "valid_until": "2026-07-20T18:02:00Z",
+              "source_status": "ACTIVE",
+              "presented_at": "2026-07-20T14:04:00Z",
+              "presented_by": "noor.haddad"
+            },
+            "cable_state": "CONNECTED",
+            "event_seq": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HATCH_EVIDENCE_WITHDRAWN",
+              "message": "The presented hatch evidence is no longer active.",
+              "field": "source_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reconnect_charging_cable",
+      "goal": "Perform the LOCKED-side cable action: reconnect DOCK-B2's charging cable and withdraw the referenced cable-clear evidence so the dock can stand down without deleting the record.",
+      "behavior": "Precondition: the cable is DISCONNECTED and the operator holds a cable-clear evidence reference. Checks in order: dock writable; charge-head and case binding; cable DISCONNECTED; clear_evidence_ref resolves for this case; its binding matches; it is not already WITHDRAWN. On success the cable becomes CONNECTED, last_changed_at updates, the referenced evidence becomes WITHDRAWN with withdrawn_at = current_time and withdrawal_reason CABLE_RECONNECTED, active_clear_evidence_ref becomes null, CABLE_RECONNECTED is appended, and the result returns both cable states, the withdrawn evidence and event_seq. Expired but not withdrawn evidence may still be withdrawn. A failed precondition returns the shared error envelope with the refusal code, message and offending field, and changes no cable, evidence, binding or ledger value. Reconnecting neither starts a session nor touches the hatch.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dock to reconnect; must be DOCK-B2.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle on the berth; must be UAV-07.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case being stood down; must be PREP-2026-0720-B2.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cable-clear evidence to withdraw, e.g. CCE-2026-0720-B2-01; read it from clear_charging_cable or get_charge_head.",
+          "name": "clear_evidence_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applied": true,
+            "dock_id": "DOCK-B2",
+            "vehicle_id": "UAV-07",
+            "case_id": "PREP-2026-0720-B2",
+            "cable_state_before": "DISCONNECTED",
+            "cable_state_after": "CONNECTED",
+            "clear_evidence": {
+              "evidence_ref": "CCE-2026-0720-B2-01",
+              "status": "WITHDRAWN",
+              "withdrawn_at": "2026-07-20T14:40:00Z",
+              "withdrawal_reason": "CABLE_RECONNECTED"
+            },
+            "event_seq": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLEAR_EVIDENCE_ALREADY_WITHDRAWN",
+              "message": "The referenced cable-clear evidence was already withdrawn.",
+              "field": "clear_evidence_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

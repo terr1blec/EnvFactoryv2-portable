@@ -1,0 +1,1388 @@
+{
+  "name": "FamilyItinerary",
+  "description": "FamilyItinerary is the itinerary coordinator's verification-and-publication ledger for Marigold & Vine Personal Concierge. It holds dated items for booking CHL-2026-0822, ingests pinned current-fact snapshots from the profile, history and preference-book members, issues ROOM, DIET, SCHEDULE, ACTIVITY and TRANSFER findings, and gates publication on a still-current READY verdict.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Itinerary",
+      "role": "The booking-scoped document the coordinator works in; holds the current revision pointer, the verification and publication states, and the pointers a later session reads to resume without prior dialogue.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening as ITIN-CHL-2026-0822 revision 3, never verified and unpublished. Observed by open_itinerary; advanced by revise_itinerary and correct_party_block (new revision, verification_state UNVERIFIED, any CURRENT verdict and publication marked STALE), by ingest_current_facts (latest_snapshot_id moves, dependants marked STALE) and by run_verification (verification_state VERIFIED_READY or VERIFIED_HOLD); publish_itinerary sets publication_state PUBLISHED and current_publication_id, and a later revision or ingest returns publication_state to UNPUBLISHED while the staled publication record itself stays readable.",
+      "fields": [
+        {
+          "name": "itinerary_reference",
+          "type": "string",
+          "description": "Stable booking itinerary reference; ITIN-CHL-2026-0822 for this booking."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Cedar Hollow Lake House booking this itinerary belongs to; CHL-2026-0822."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Service property; Cedar Hollow Lake House."
+        },
+        {
+          "name": "locality",
+          "type": "string",
+          "description": "Property locality; Cedar Hollow, Michigan, USA."
+        },
+        {
+          "name": "service_window",
+          "type": "object",
+          "description": "Stay window as local dates {start: 2026-08-22, end: 2026-08-29, time_zone: America/Detroit}; every item service_date must fall inside it."
+        },
+        {
+          "name": "current_revision_number",
+          "type": "integer",
+          "description": "Revision every mutation and verification must name; 3 at opening, incremented only by revise_itinerary and correct_party_block."
+        },
+        {
+          "name": "verification_state",
+          "type": "string",
+          "description": "UNVERIFIED, VERIFIED_READY, VERIFIED_HOLD or STALE; set by run_verification and reset by any revision or newer snapshot."
+        },
+        {
+          "name": "publication_state",
+          "type": "string",
+          "description": "UNPUBLISHED or PUBLISHED; PUBLISHED only while a CURRENT publication exists for the booking."
+        },
+        {
+          "name": "latest_snapshot_id",
+          "type": "string",
+          "description": "The fact snapshot verification may read; null at opening, moved by each ingest_current_facts."
+        },
+        {
+          "name": "latest_verdict_id",
+          "type": "string",
+          "description": "Most recent verdict issued for the booking; null until the first run_verification."
+        },
+        {
+          "name": "current_publication_id",
+          "type": "string",
+          "description": "The CURRENT publication the desk manager reads; null while unpublished or after the publication is marked STALE."
+        }
+      ]
+    },
+    {
+      "name": "ItineraryRevision",
+      "role": "An immutable snapshot of the party block and the item set at one revision number, so revision 3 and its later corrections stay addressable after publication.",
+      "visibility": "direct",
+      "lifecycle": "Revision 3 is seeded; revise_itinerary and correct_party_block create the next revision and mark the previous one SUPERSEDED. Read by open_itinerary (current revision) and read_itinerary_revision (any retained revision). Never edited or deleted; ages are computed at read time from birth_date, never stored.",
+      "fields": [
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic revision number within the itinerary; 3 at opening."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT for the itinerary's current revision, otherwise SUPERSEDED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the revision was created; 2026-07-20T14:00:00Z for the opening draft."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "What produced this revision, e.g. opening draft or the item corrections applied."
+        },
+        {
+          "name": "party",
+          "type": "object",
+          "description": "Party of record: household_reference, members[{member_key, label, birth_date}] and room_sharing_groups (arrays of member_key partitioning the members)."
+        },
+        {
+          "name": "age_at_window_start",
+          "type": "integer",
+          "description": "Computed at read time per member from birth_date and 2026-08-22 (47/12/45/9 for ELL-HH-014); never stored."
+        }
+      ]
+    },
+    {
+      "name": "ItineraryItem",
+      "role": "One dated service element of one revision, carrying the category and the category-specific attributes the checks read.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with revision 3 (third-floor room for Kathleen, 21:30 night kayak with Rob Jr., children's bonfire ending after curfew, 2026-08-25 sunset cruise over the family commitment). revise_itinerary copies every item into the next revision and increments item_revision only for changed items; item_id is stable across revisions. Read by open_itinerary and read_itinerary_revision; consumed by run_verification.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Stable item identity across revisions, e.g. ITM-KAYAK, ITM-ROOM-KATHLEEN, ITM-BONFIRE."
+        },
+        {
+          "name": "item_revision",
+          "type": "integer",
+          "description": "Increments only when this item's fields change; unchanged carried-forward items keep their value."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed shared set: ROOM, DIET, SCHEDULE, ACTIVITY, TRANSFER; fixed for the item's life."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date YYYY-MM-DD inside 2026-08-22 through 2026-08-29 and equal to the local date of starts_at."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Local ISO 8601 start with the -04:00 offset in this window."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "Local ISO 8601 end, later than starts_at; compared to curfew and commitment windows."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human label shown in reads, e.g. Night kayak."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Member keys from the revision's party; a key outside the party is refused on revise."
+        },
+        {
+          "name": "room_id",
+          "type": "string",
+          "description": "ROOM items only: the assigned room identifier shared by a room-sharing group."
+        },
+        {
+          "name": "floor_level",
+          "type": "integer",
+          "description": "ROOM items only: floor of the assigned room, at least 1; compared against ACTIVE FIRST_FLOOR_ROOM restrictions."
+        },
+        {
+          "name": "minimum_age",
+          "type": "integer",
+          "description": "ACTIVITY items only: supplier-stated minimum age; compared to each participant's age at service_date."
+        },
+        {
+          "name": "dietary_constraint",
+          "type": "array",
+          "description": "DIET items only: the constraints the meal satisfies; a participant's ingested DIET constraint must appear here."
+        }
+      ]
+    },
+    {
+      "name": "FactSnapshot",
+      "role": "The immutable pinned fact base a verification may read: the FamilyNotes book revision assertion, the FamilyProfiles party copy and the FamilyHistory event references with their asserted statuses.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by ingest_current_facts, which marks the prior snapshot not latest and links superseded_by_snapshot_id. Never edited: a wrong book revision, birth date or event status is repaired by ingesting a corrected snapshot, which stales every CURRENT verdict. Its pins are observed through open_itinerary's latest_snapshot summary and through a verdict's book_revision_number, event_status_set and party_keys.",
+      "fields": [
+        {
+          "name": "snapshot_id",
+          "type": "string",
+          "description": "Local snapshot identity, e.g. SNAP-ITIN-CHL-2026-0822-001."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "Household the snapshot was copied for; must equal the itinerary party's household_reference (ELL-HH-014)."
+        },
+        {
+          "name": "book",
+          "type": "object",
+          "description": "FamilyNotes assertion stored verbatim: revision_number, revision_reference (FN-ELL-HH-014-R7), used_code_points, remaining_code_points and constraints[{category, member_keys, rule}] such as MINOR_CURFEW with time HH:MM. Counts are never recomputed and never used to reject book text."
+        },
+        {
+          "name": "party",
+          "type": "object",
+          "description": "FamilyProfiles copy: household_reference, members[{member_key, label, birth_date}] and room_sharing_groups; member keys must equal the current revision's party keys key-for-key at ingest and at verification."
+        },
+        {
+          "name": "events",
+          "type": "array",
+          "description": "FamilyHistory references, each event_ref, category, member_keys, status (ACTIVE, SUPERSEDED, EXPIRED, stored verbatim), effective_from, effective_until, expires_at and a detail object (FIRST_FLOOR_ROOM, OWN_BED, MINOR_CURFEW, CURFEW_EXCEPTION, COMMITMENT, REVOCATION) that drives the checks."
+        },
+        {
+          "name": "ingested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the coordinator recorded the snapshot; at or after current_time."
+        },
+        {
+          "name": "is_latest",
+          "type": "boolean",
+          "description": "True only for the booking's newest snapshot; verification accepts only that one."
+        },
+        {
+          "name": "superseded_by_snapshot_id",
+          "type": "string",
+          "description": "The snapshot that replaced this one; null while latest."
+        }
+      ]
+    },
+    {
+      "name": "VerificationVerdict",
+      "role": "The immutable result of checking one itinerary revision against one named snapshot, with per-item findings in the shared category codes and every fact it relied on pinned.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_verification for the current revision and the latest snapshot, with outcome READY when no finding fails and HOLD otherwise. Marked STALE with a reason by any later revision or ingest; never edited, never re-derived from newer facts. Read by read_verdict (with a live staleness flag) and by read_itinerary_revision as a summary; consumed by publish_itinerary.",
+      "fields": [
+        {
+          "name": "verdict_id",
+          "type": "string",
+          "description": "Local verdict identity, e.g. VRD-ITIN-CHL-2026-0822-0002."
+        },
+        {
+          "name": "itinerary_revision_number",
+          "type": "integer",
+          "description": "The single revision this verdict checked."
+        },
+        {
+          "name": "snapshot_id",
+          "type": "string",
+          "description": "The single snapshot whose facts were used; nothing else is read."
+        },
+        {
+          "name": "book_revision_number",
+          "type": "integer",
+          "description": "Pinned FamilyNotes revision the finding set relied on (7 or 8)."
+        },
+        {
+          "name": "book_revision_reference",
+          "type": "string",
+          "description": "Pinned book revision reference asserted by the snapshot, e.g. FN-ELL-HH-014-R8."
+        },
+        {
+          "name": "event_status_set",
+          "type": "array",
+          "description": "Every event_ref with the status as asserted by FamilyHistory at ingest, recorded verbatim."
+        },
+        {
+          "name": "party_keys",
+          "type": "array",
+          "description": "The party member keys the verdict was issued for; must match the revision and snapshot key-for-key."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "READY when no finding is FAIL, otherwise HOLD."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "One entry per checked item or category: category, item_id (null for a category-level finding), outcome (PASS, FAIL or NOT_APPLICABLE), relied_on {book_revision_number, event_refs[{event_ref, status}], member_keys, birth_dates} and explanation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the verdict was issued."
+        },
+        {
+          "name": "validity",
+          "type": "string",
+          "description": "CURRENT until a newer itinerary revision or newer snapshot exists, then STALE."
+        },
+        {
+          "name": "stale_reason",
+          "type": "string",
+          "description": "itinerary_revision_changed or newer_snapshot_ingested; null while CURRENT."
+        }
+      ]
+    },
+    {
+      "name": "Publication",
+      "role": "The gate record the desk manager consumes: a READY verdict locked to the itinerary revision, book revision, event-status set and party keys it was checked against.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_itinerary from a still-current READY verdict. A newer publication marks the previous one SUPERSEDED with superseded_by_publication_id; a later revision or ingest marks the CURRENT one STALE with a reason and clears the itinerary's current_publication_id. Never deleted: read_publication returns any publication by id and lists the booking's publication history with pins and reasons.",
+      "fields": [
+        {
+          "name": "publication_id",
+          "type": "string",
+          "description": "Local publication identity, e.g. PUB-ITIN-CHL-2026-0822-001."
+        },
+        {
+          "name": "itinerary_revision_number",
+          "type": "integer",
+          "description": "The verified revision that was published."
+        },
+        {
+          "name": "verdict_id",
+          "type": "string",
+          "description": "The READY verdict the publication was gated on; the link stays even after the publication stops being CURRENT."
+        },
+        {
+          "name": "book_revision_number",
+          "type": "integer",
+          "description": "Pinned FamilyNotes revision copied from the verdict."
+        },
+        {
+          "name": "book_revision_reference",
+          "type": "string",
+          "description": "Pinned book revision reference copied from the verdict."
+        },
+        {
+          "name": "pinned_events",
+          "type": "array",
+          "description": "event_ref plus asserted status for every event the verdict was checked against."
+        },
+        {
+          "name": "pinned_party_keys",
+          "type": "array",
+          "description": "The party member keys copied from the verdict."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of publication."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT while it is the booking's live handoff, SUPERSEDED when a newer publication replaced it, STALE when a later revision or ingest invalidated it."
+        },
+        {
+          "name": "stale_reason",
+          "type": "string",
+          "description": "itinerary_revision_changed or newer_snapshot_ingested for a STALE publication; null otherwise."
+        },
+        {
+          "name": "superseded_by_publication_id",
+          "type": "string",
+          "description": "The publication that replaced this one; null when never superseded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_party_block",
+      "goal": "Replace the itinerary's party of record and room-sharing groups in a new revision, the recovery path for a stale, incomplete or mismatched party block.",
+      "behavior": "Preconditions: expected_revision_number is a decoded JSON integer equal to the current revision (a string, float, boolean or null is refused as invalid_argument before any comparison or write); household_reference equals ELL-HH-014; member keys are non-empty and unique; every birth_date is a valid date before the current clock date; room_sharing_groups is a partition of the supplied member keys with no unknown or duplicated key. Creates a new revision copying every item unchanged and replacing the party block, marks the previous revision SUPERSEDED, sets verification_state UNVERIFIED, marks every CURRENT verdict STALE with reason itinerary_revision_changed, and marks a CURRENT publication STALE and clears current_publication_id while keeping that publication readable. Returns the new revision, the corrected party with ages computed at the stay start and end, the number of items carried forward, and ids marked stale. A stale expected revision, wrong household, duplicate key, future birth date or non-partition group returns the refusal envelope with the complete state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the coordinator believes is current; must be a JSON integer (a string, float, boolean or null is refused) and a mismatch refuses.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Household reference from the profile member; must be ELL-HH-014 here.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected party objects with member_key (stable profile key), label (self-disambiguating display name) and birth_date (YYYY-MM-DD, before the current clock date).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "members",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Partition of the member keys as an array of arrays, each key exactly once.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": "room_sharing_groups",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "previous_revision_number": 3,
+            "current_revision_number": 4,
+            "verification_state": "UNVERIFIED",
+            "party": {
+              "household_reference": "ELL-HH-014",
+              "members": [
+                {
+                  "member_key": "ELL-M-19790502",
+                  "label": "Robert Ellison Sr.",
+                  "birth_date": "1979-05-02",
+                  "age_at_window_start": 47,
+                  "age_at_window_end": 47,
+                  "is_minor": false
+                }
+              ],
+              "room_sharing_groups": [
+                [
+                  "ELL-M-19790502",
+                  "ELL-M-19810217"
+                ],
+                [
+                  "ELL-M-20140309"
+                ],
+                [
+                  "ELL-M-20161107"
+                ]
+              ]
+            },
+            "items_carried_forward": 8,
+            "verdicts_marked_stale": [],
+            "publication_marked_stale": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "party_mismatch",
+              "message": "room_sharing_groups must contain each member key exactly once.",
+              "field": "room_sharing_groups"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ingest_current_facts",
+      "goal": "Record a new immutable fact snapshot - the FamilyNotes book revision assertion, the FamilyProfiles party copy and the FamilyHistory event references with statuses - so verification reads only these pinned facts.",
+      "behavior": "Preconditions: book.revision_reference is non-empty; book.revision_number, book.used_code_points and book.remaining_code_points are decoded JSON integers (a string, float, boolean or null is refused as invalid_argument before any comparison or write) and are stored verbatim, never recomputed or used to reject book text; book.constraints has category in ROOM, DIET, SCHEDULE, ACTIVITY, TRANSFER and a supported rule (MINOR_CURFEW with time HH:MM); party.household_reference matches the itinerary; party member keys equal the current revision's party keys key-for-key; party room_sharing_groups partition those keys; every event_ref is unique, category is in the closed set, status is ACTIVE, SUPERSEDED or EXPIRED, member_keys are party keys, and effective_until is not before effective_from. Creates the next snapshot, sets the previous snapshot is_latest false with superseded_by_snapshot_id, updates the itinerary's latest_snapshot_id, marks every CURRENT verdict STALE with reason newer_snapshot_ingested and sets verification_state STALE when the latest verdict was for the current revision, and marks a CURRENT publication STALE and clears current_publication_id while keeping that publication readable. Returns the stored snapshot with its asserted pins and event statuses. A missing book reference, empty or invalid event-status set, or party-key mismatch returns the refusal envelope with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Preference-book assertion with revision_number (integer), revision_reference (non-empty, e.g. FN-ELL-HH-014-R8), used_code_points, remaining_code_points and optional constraints, each {category, member_keys, rule:{type, time, text}}; a MINOR_CURFEW rule needs time HH:MM.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "book",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Profile party copy with household_reference (ELL-HH-014), members [{member_key, label, birth_date}] and room_sharing_groups (partition of the keys). Member keys must match the current itinerary revision party key for key.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "party",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "History event references, at least one: event_ref, category, member_keys, status (ACTIVE, SUPERSEDED or EXPIRED), effective_from (YYYY-MM-DD), effective_until (YYYY-MM-DD or null), expires_at (ISO 8601 or null) and detail {type, ...} where type is one of FIRST_FLOOR_ROOM (max_floor, time), OWN_BED, MINOR_CURFEW, CURFEW_EXCEPTION (time), COMMITMENT (time, end_time), REVOCATION or DIET_CONSTRAINT (text).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "events",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_id": "SNAP-ITIN-CHL-2026-0822-001",
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "household_reference": "ELL-HH-014",
+            "book": {
+              "revision_number": 7,
+              "revision_reference": "FN-ELL-HH-014-R7",
+              "used_code_points": 2742,
+              "remaining_code_points": 58,
+              "constraints": [
+                {
+                  "category": "SCHEDULE",
+                  "member_keys": [
+                    "ELL-M-20140309",
+                    "ELL-M-20161107"
+                  ],
+                  "rule": {
+                    "type": "MINOR_CURFEW",
+                    "time": "22:30"
+                  }
+                }
+              ]
+            },
+            "party": {
+              "household_reference": "ELL-HH-014",
+              "members": [
+                {
+                  "member_key": "ELL-M-19810217",
+                  "label": "Kathleen Ellison",
+                  "birth_date": "1981-02-17"
+                }
+              ],
+              "room_sharing_groups": [
+                [
+                  "ELL-M-19790502",
+                  "ELL-M-19810217"
+                ],
+                [
+                  "ELL-M-20140309"
+                ],
+                [
+                  "ELL-M-20161107"
+                ]
+              ]
+            },
+            "events": [
+              {
+                "event_ref": "EVT-ELL-2023-0614",
+                "category": "ROOM",
+                "member_keys": [
+                  "ELL-M-19810217"
+                ],
+                "status": "ACTIVE",
+                "effective_from": "2023-06-14",
+                "effective_until": null,
+                "expires_at": null,
+                "detail": {
+                  "type": "FIRST_FLOOR_ROOM",
+                  "max_floor": 1,
+                  "no_stairs_after": "20:00"
+                }
+              },
+              {
+                "event_ref": "EVT-ELL-2025-0704",
+                "category": "SCHEDULE",
+                "member_keys": [
+                  "ELL-M-20140309",
+                  "ELL-M-20161107"
+                ],
+                "status": "EXPIRED",
+                "effective_from": "2025-07-04",
+                "effective_until": null,
+                "expires_at": "2025-09-01",
+                "detail": {
+                  "type": "CURFEW_EXCEPTION",
+                  "time": "22:30"
+                }
+              }
+            ],
+            "ingested_at": "2026-07-20T14:05:00Z",
+            "supersedes_snapshot_id": null,
+            "verdicts_marked_stale": [],
+            "publication_marked_stale": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "book.revision_number must be a JSON integer.",
+              "field": "book.revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_itinerary",
+      "goal": "Read the booking's current itinerary revision, party, item list, latest fact snapshot, latest verdict and current publication so a later session can resume without prior dialogue.",
+      "behavior": "Pure read; never writes. Requires a known itinerary_reference (opening value ITIN-CHL-2026-0822). Returns the itinerary header, current revision party with ages computed at the stay start and end from birth_date, current items, a latest_snapshot summary (snapshot_id, book revision number and reference, used/remaining code points, ingested_at, event statuses), a latest_verdict summary (verdict_id, outcome, created_at, validity), and the current_publication with its pins. An unknown reference returns the refusal envelope with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "booking_reference": "CHL-2026-0822",
+            "property_name": "Cedar Hollow Lake House",
+            "locality": "Cedar Hollow, Michigan, USA",
+            "service_window": {
+              "start": "2026-08-22",
+              "end": "2026-08-29",
+              "time_zone": "America/Detroit"
+            },
+            "current_revision_number": 3,
+            "verification_state": "UNVERIFIED",
+            "publication_state": "UNPUBLISHED",
+            "party": {
+              "household_reference": "ELL-HH-014",
+              "members": [
+                {
+                  "member_key": "ELL-M-19810217",
+                  "label": "Kathleen Ellison",
+                  "birth_date": "1981-02-17",
+                  "age_at_window_start": 45,
+                  "age_at_window_end": 45,
+                  "is_minor": false
+                }
+              ],
+              "room_sharing_groups": [
+                [
+                  "ELL-M-19790502",
+                  "ELL-M-19810217"
+                ],
+                [
+                  "ELL-M-20140309"
+                ],
+                [
+                  "ELL-M-20161107"
+                ]
+              ]
+            },
+            "items": [
+              {
+                "item_id": "ITM-KAYAK",
+                "item_revision": 1,
+                "category": "ACTIVITY",
+                "service_date": "2026-08-24",
+                "starts_at": "2026-08-24T21:30:00-04:00",
+                "ends_at": "2026-08-24T23:00:00-04:00",
+                "title": "Night kayak",
+                "participants": [
+                  "ELL-M-20140309"
+                ],
+                "minimum_age": 14
+              }
+            ],
+            "latest_snapshot": null,
+            "latest_verdict": null,
+            "current_publication": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Unknown itinerary reference.",
+              "field": "itinerary_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_itinerary",
+      "goal": "Gate publication on a still-current READY verdict and lock the publication to that verdict's itinerary revision, book revision, event-status set and party keys.",
+      "behavior": "Preconditions: itinerary_reference and verdict_id are known; the verdict outcome is READY; the verdict validity is CURRENT; the verdict itinerary revision equals the itinerary's current revision; and the verdict snapshot is the latest snapshot for the booking. A HOLD verdict, stale verdict, superseded revision, older snapshot or unknown id returns the refusal envelope with no state change. If a CURRENT publication already exists for the same verdict_id, returns that publication unchanged with idempotent_replay true. Otherwise creates a publication copying book_revision_number, book_revision_reference, event_status_set as pinned_events and party_keys as pinned_party_keys, marks any previous CURRENT publication SUPERSEDED with reason superseded_by_newer_publication and superseded_by_publication_id pointing at the new record (it stays readable through read_publication), sets the itinerary publication_state to PUBLISHED and current_publication_id, and returns the new publication.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "READY verdict to publish, as returned by run_verification.",
+          "name": "verdict_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_id": "PUB-ITIN-CHL-2026-0822-001",
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "itinerary_revision_number": 4,
+            "verdict_id": "VRD-ITIN-CHL-2026-0822-0002",
+            "book_revision_number": 8,
+            "book_revision_reference": "FN-ELL-HH-014-R8",
+            "pinned_events": [
+              {
+                "event_ref": "EVT-ELL-2023-0614",
+                "status": "ACTIVE"
+              },
+              {
+                "event_ref": "EVT-ELL-2025-0704",
+                "status": "EXPIRED"
+              }
+            ],
+            "pinned_party_keys": [
+              "ELL-M-19790502",
+              "ELL-M-19810217",
+              "ELL-M-20140309",
+              "ELL-M-20161107"
+            ],
+            "published_at": "2026-07-20T14:25:00Z",
+            "status": "CURRENT",
+            "idempotent_replay": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "hold_verdict",
+              "message": "A HOLD verdict cannot be published.",
+              "field": "verdict_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_itinerary_revision",
+      "goal": "Read one retained revision, its party and items, and the verdicts issued against it, so revision 3 and its HOLD findings stay addressable after later revisions and publications.",
+      "behavior": "Pure read; never writes. Requires a known itinerary_reference and revision_number. revision_number is validated on the decoded JSON value before any lookup: a string, float, boolean or null is refused as invalid_argument with no state change. Returns revision_number, status (CURRENT or SUPERSEDED), created_at, change_summary, party members with computed ages at the stay start and end, room_sharing_groups, items, and verdict summaries (verdict_id, outcome, created_at, validity). An unknown revision returns the refusal envelope with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "JSON integer revision to read; a string, float, boolean or null is refused without a lookup; the opening draft is 3.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "revision_number": 3,
+            "status": "SUPERSEDED",
+            "created_at": "2026-07-20T14:00:00Z",
+            "change_summary": "opening draft",
+            "party": {
+              "household_reference": "ELL-HH-014",
+              "members": [
+                {
+                  "member_key": "ELL-M-20140309",
+                  "label": "Robert 'Rob' Ellison Jr.",
+                  "birth_date": "2014-03-09",
+                  "age_at_window_start": 12,
+                  "age_at_window_end": 12,
+                  "is_minor": true
+                }
+              ],
+              "room_sharing_groups": [
+                [
+                  "ELL-M-19790502",
+                  "ELL-M-19810217"
+                ],
+                [
+                  "ELL-M-20140309"
+                ],
+                [
+                  "ELL-M-20161107"
+                ]
+              ]
+            },
+            "items": [
+              {
+                "item_id": "ITM-BONFIRE",
+                "item_revision": 1,
+                "category": "SCHEDULE",
+                "service_date": "2026-08-26",
+                "starts_at": "2026-08-26T19:30:00-04:00",
+                "ends_at": "2026-08-26T22:30:00-04:00",
+                "title": "Children's bonfire evening",
+                "participants": [
+                  "ELL-M-20140309",
+                  "ELL-M-20161107"
+                ]
+              }
+            ],
+            "verdicts": [
+              {
+                "verdict_id": "VRD-ITIN-CHL-2026-0822-0001",
+                "outcome": "HOLD",
+                "created_at": "2026-07-20T14:10:00Z",
+                "validity": "STALE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "revision_number must be a JSON integer.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_publication",
+      "goal": "Read one publication with the pins the desk manager relies on, or list the booking's whole publication history, so a superseded or staled handoff stays showable in a later session.",
+      "behavior": "Pure read; never writes. Requires a known itinerary_reference. With publication_id supplied, returns that publication's pins, published_at, status (CURRENT, SUPERSEDED or STALE), stale_reason, superseded_by_publication_id and its verdict link, whether or not it is still CURRENT. With publication_id omitted, returns current_publication_id and every publication for the booking newest first, each with publication_id, itinerary_revision_number, verdict_id, book_revision_number, published_at, status and stale_reason. An unknown itinerary_reference or publication_id returns the refusal envelope with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publication to read, from open_itinerary, read_verdict or an earlier list. Omit it to list every publication of the booking, newest first.",
+          "nullable": true,
+          "name": "publication_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_id": "PUB-ITIN-CHL-2026-0822-001",
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "itinerary_revision_number": 4,
+            "verdict_id": "VRD-ITIN-CHL-2026-0822-0002",
+            "book_revision_number": 8,
+            "book_revision_reference": "FN-ELL-HH-014-R8",
+            "pinned_events": [
+              {
+                "event_ref": "EVT-ELL-2023-0614",
+                "status": "ACTIVE"
+              },
+              {
+                "event_ref": "EVT-ELL-2025-0704",
+                "status": "EXPIRED"
+              }
+            ],
+            "pinned_party_keys": [
+              "ELL-M-19790502",
+              "ELL-M-19810217",
+              "ELL-M-20140309",
+              "ELL-M-20161107"
+            ],
+            "published_at": "2026-07-20T14:25:00Z",
+            "status": "STALE",
+            "stale_reason": "itinerary_revision_changed",
+            "superseded_by_publication_id": null
+          }
+        },
+        {
+          "label": "success_list",
+          "return": {
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "current_publication_id": "PUB-ITIN-CHL-2026-0822-002",
+            "publications": [
+              {
+                "publication_id": "PUB-ITIN-CHL-2026-0822-002",
+                "itinerary_revision_number": 5,
+                "verdict_id": "VRD-ITIN-CHL-2026-0822-0003",
+                "book_revision_number": 8,
+                "published_at": "2026-07-20T14:40:00Z",
+                "status": "CURRENT",
+                "stale_reason": null
+              },
+              {
+                "publication_id": "PUB-ITIN-CHL-2026-0822-001",
+                "itinerary_revision_number": 4,
+                "verdict_id": "VRD-ITIN-CHL-2026-0822-0002",
+                "book_revision_number": 8,
+                "published_at": "2026-07-20T14:25:00Z",
+                "status": "SUPERSEDED",
+                "stale_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Unknown publication.",
+              "field": "publication_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_verdict",
+      "goal": "Read a verdict's outcome, per-item findings, cited facts, pins and its linked publication, with a live staleness flag, for desk-manager readback in a later session.",
+      "behavior": "Pure read; never writes. Requires a known verdict_id, obtainable from open_itinerary or read_itinerary_revision. Returns the verdict's itinerary revision, snapshot, pinned book revision number and reference, full event_status_set, party_keys, outcome, findings, created_at and stored validity, plus is_stale and stale_reasons computed against the itinerary's current revision and latest snapshot. Also returns publication_id for the publication created from this verdict and its publication_status, whatever that publication's current status is (CURRENT, SUPERSEDED or STALE), and null for both when the verdict was never published; the publication itself is read with read_publication. An unknown id returns the refusal envelope with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verdict identifier returned by run_verification, open_itinerary or read_itinerary_revision, for example VRD-ITIN-CHL-2026-0822-0001.",
+          "name": "verdict_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict_id": "VRD-ITIN-CHL-2026-0822-0002",
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "itinerary_revision_number": 4,
+            "snapshot_id": "SNAP-ITIN-CHL-2026-0822-002",
+            "book_revision_number": 8,
+            "book_revision_reference": "FN-ELL-HH-014-R8",
+            "event_status_set": [
+              {
+                "event_ref": "EVT-ELL-2023-0614",
+                "status": "ACTIVE"
+              },
+              {
+                "event_ref": "EVT-ELL-2025-0704",
+                "status": "EXPIRED"
+              }
+            ],
+            "party_keys": [
+              "ELL-M-19790502",
+              "ELL-M-19810217",
+              "ELL-M-20140309",
+              "ELL-M-20161107"
+            ],
+            "outcome": "READY",
+            "findings": [
+              {
+                "category": "ROOM",
+                "item_id": "ITM-ROOM-KATHLEEN",
+                "outcome": "PASS",
+                "relied_on": {
+                  "book_revision_number": 8,
+                  "event_refs": [
+                    {
+                      "event_ref": "EVT-ELL-2023-0614",
+                      "status": "ACTIVE"
+                    }
+                  ],
+                  "member_keys": [
+                    "ELL-M-19810217"
+                  ],
+                  "birth_dates": []
+                },
+                "explanation": "Room CHL-GARDEN-1 is on floor 1 and satisfies the active first-floor restriction."
+              },
+              {
+                "category": "DIET",
+                "item_id": null,
+                "outcome": "NOT_APPLICABLE",
+                "relied_on": {
+                  "book_revision_number": 8,
+                  "event_refs": [],
+                  "member_keys": [],
+                  "birth_dates": []
+                },
+                "explanation": "No DIET item and no DIET fact are present."
+              }
+            ],
+            "created_at": "2026-07-20T14:20:00Z",
+            "validity": "CURRENT",
+            "is_stale": false,
+            "stale_reasons": [],
+            "publication_id": "PUB-ITIN-CHL-2026-0822-001",
+            "publication_status": "CURRENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Unknown verdict.",
+              "field": "verdict_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_itinerary",
+      "goal": "Apply one or more item corrections atomically as a new itinerary revision, retaining the old revision and staling verdicts and publications pinned to it.",
+      "behavior": "Preconditions: expected_revision_number is a decoded JSON integer equal to the itinerary's current revision; every item_id exists in that revision; every supplied participants key belongs to that revision's party; service_date is within 2026-08-22 through 2026-08-29 and equals the local date of the resulting starts_at; the resulting ends_at is later than starts_at; any floor_level is a decoded JSON integer of at least 1; each change supplies at least one key besides item_id. String, float, boolean or null values in expected_revision_number or floor_level are refused as invalid_argument, never coerced, before any comparison or write. All changes are applied or none. Creates revision N+1 with every item carried forward, increments item_revision only for changed items, marks the previous revision SUPERSEDED, sets verification_state UNVERIFIED, marks every CURRENT verdict for the booking STALE with reason itinerary_revision_changed, and marks a CURRENT publication STALE and clears current_publication_id while the publication record and its pins stay readable. Returns the new revision, changed item ids with their new item_revision, and the ids marked stale. A stale expected revision, unknown item, non-party participant, out-of-window date or bad time ordering returns the refusal envelope with the complete state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the coordinator believes is current; must be a JSON integer (a string, float, boolean or null is refused) and must match or the call refuses rather than overwriting another editor's revision.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects, each with item_id plus at least one of participants (member keys from the current party), service_date (YYYY-MM-DD inside 2026-08-22..2026-08-29 and equal to the local date of starts_at), starts_at, ends_at (ISO 8601 with -04:00 offset), room_id, floor_level (integer >= 1), title, description, venue, minimum_age, max_participants, dietary_constraint, meal, pickup_location, dropoff_location.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "changes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "previous_revision_number": 3,
+            "current_revision_number": 4,
+            "verification_state": "UNVERIFIED",
+            "publication_state": "UNPUBLISHED",
+            "changed_items": [
+              {
+                "item_id": "ITM-ROOM-KATHLEEN",
+                "item_revision": 2,
+                "category": "ROOM",
+                "room_id": "CHL-GARDEN-1",
+                "floor_level": 1
+              }
+            ],
+            "verdicts_marked_stale": [
+              "VRD-ITIN-CHL-2026-0822-0001"
+            ],
+            "publication_marked_stale": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "expected_revision_number must be a JSON integer.",
+              "field": "expected_revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_verification",
+      "goal": "Check the current itinerary revision cleanly against one latest fact snapshot and issue an immutable READY or HOLD verdict with per-item findings in the shared category codes.",
+      "behavior": "Preconditions: revision_number is a decoded JSON integer (a string, float, boolean or null is refused as invalid_argument before any comparison or write) equal to the itinerary's current revision; snapshot_id is the latest snapshot for the booking; the snapshot party keys equal the revision party keys key-for-key. Any failure returns the refusal envelope with no verdict and no state change. On success, creates one verdict with outcome READY when no finding is FAIL and HOLD otherwise, records the snapshot's book revision and every event status as pins, and sets the itinerary's verification_state to VERIFIED_READY, VERIFIED_HOLD or STALE. Ages are computed from the snapshot's birth_date at each item's service_date. Findings: ROOM - each party member appears exactly once across room_sharing_groups and has exactly one room assignment, group members share one room_id, an ACTIVE FIRST_FLOOR_ROOM event applying on the service date requires floor_level no greater than its max_floor for each covered member, and an ACTIVE OWN_BED event forbids that member sharing a group; ACTIVITY - every participant's age at the service date meets the item's minimum_age; SCHEDULE - an item with a minor participant must end by the book's asserted MINOR_CURFEW time unless an ACTIVE CURFEW_EXCEPTION covering that member sets a later time, and no SCHEDULE item may overlap an ACTIVE COMMITMENT event; TRANSFER - the same curfew and commitment rules apply and every participant must be in the party; DIET - a DIET item fails when a participant's ingested DIET constraint is absent from the item's dietary_constraint, and DIET reports NOT_APPLICABLE as a single category finding when the revision has no DIET item and the snapshot has no DIET fact. An event applies only when ACTIVE and its effective span covers the service date; SUPERSEDED and EXPIRED events confer nothing and expires_at never changes the asserted status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking itinerary reference; the Ellison stay is ITIN-CHL-2026-0822.",
+          "name": "itinerary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision to verify as a JSON integer (a string, float, boolean or null is refused); it must equal the itinerary's current revision.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fact snapshot to verify against; must be the latest snapshot for the booking, as returned by ingest_current_facts or open_itinerary.",
+          "name": "snapshot_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict_id": "VRD-ITIN-CHL-2026-0822-0001",
+            "itinerary_reference": "ITIN-CHL-2026-0822",
+            "itinerary_revision_number": 3,
+            "snapshot_id": "SNAP-ITIN-CHL-2026-0822-001",
+            "book_revision_number": 7,
+            "book_revision_reference": "FN-ELL-HH-014-R7",
+            "event_status_set": [
+              {
+                "event_ref": "EVT-ELL-2023-0614",
+                "status": "ACTIVE"
+              },
+              {
+                "event_ref": "EVT-ELL-2025-0704",
+                "status": "EXPIRED"
+              }
+            ],
+            "party_keys": [
+              "ELL-M-19790502",
+              "ELL-M-19810217",
+              "ELL-M-20140309",
+              "ELL-M-20161107"
+            ],
+            "outcome": "HOLD",
+            "findings": [
+              {
+                "category": "ROOM",
+                "item_id": "ITM-ROOM-KATHLEEN",
+                "outcome": "FAIL",
+                "relied_on": {
+                  "book_revision_number": 7,
+                  "event_refs": [
+                    {
+                      "event_ref": "EVT-ELL-2023-0614",
+                      "status": "ACTIVE"
+                    }
+                  ],
+                  "member_keys": [
+                    "ELL-M-19810217"
+                  ],
+                  "birth_dates": []
+                },
+                "explanation": "Room CHL-LOFT-3 is on floor 3; the active first-floor sleeping-room restriction requires floor 1."
+              },
+              {
+                "category": "DIET",
+                "item_id": null,
+                "outcome": "NOT_APPLICABLE",
+                "relied_on": {
+                  "book_revision_number": 7,
+                  "event_refs": [],
+                  "member_keys": [],
+                  "birth_dates": []
+                },
+                "explanation": "No DIET item and no DIET fact are present."
+              }
+            ],
+            "created_at": "2026-07-20T14:10:00Z",
+            "validity": "CURRENT",
+            "stale_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_current",
+              "message": "Revision 3 is not the current itinerary revision.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,709 @@
+{
+  "name": "AfterGrid",
+  "description": "AfterGrid is Pine & Parcel's July 2026 Post-Sale Compensation Review workbook for the post-sale resolutions desk, modeled on Google Sheets API v4 range semantics. The compensation analyst reads and writes arbitrary A1 ranges verbatim, inspects cell-level stored entries, looks values up, and audits every accepted write through an append-only write log.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Spreadsheet",
+      "role": "The single July 2026 Post-Sale Compensation Review workbook the compensation analyst works in; metadata read tells the operator which tabs and grid bounds exist so valid A1 ranges can be composed.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and never created or deleted; read by get_spreadsheet_metadata. Its sheet list and grid bounds are fixed, so an out-of-bounds write is refused rather than silently auto-expanding a tab.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Stable workbook id returned by metadata and echoed by every accepted write (1PnP-CompRev-Jul2026)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Display name of the workbook: July 2026 Post-Sale Compensation Review."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Locale of displayed values, en_US; a stored number 129 displays as 129.00 only where the cell's number format says so."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Reporting time zone of the workbook, America/New_York; all dates in the sheet are plain YYYY-MM-DD text and no cell holds today's date."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "A tab of the workbook whose title and grid bounds qualify every A1 range; Review holds the compensation claim rows and Codes holds the advisory closed code sets.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening (Review sheetId 0 at index 0, 200 rows x 16 columns A-P, 1 frozen row and 1 frozen column; Codes sheetId 2026071500 at index 1, 40 rows x 3 columns A-C, 1 frozen row). Read via get_spreadsheet_metadata; content read and replaced by range reads and accepted writes. No tool adds, deletes or resizes a sheet, so both titles and bounds are fixed for the session.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Numeric tab id (0 for Review, 2026071500 for Codes)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Unique tab title used as the sheet_title argument of every range tool: Review or Codes."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Zero-based tab order in the workbook."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Grid height; a range or written extent beyond it is refused (200 for Review, 40 for Codes)."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Grid width; a range or written extent beyond it is refused (16 for Review, 3 for Codes)."
+        },
+        {
+          "name": "frozen_row_count",
+          "type": "integer",
+          "description": "Rows pinned above the scroll area; 1 on both tabs, so data rows start at row 2."
+        },
+        {
+          "name": "frozen_column_count",
+          "type": "integer",
+          "description": "Columns pinned at the left; 1 on Review so claim_id stays visible, 0 on Codes."
+        }
+      ]
+    },
+    {
+      "name": "GridCell",
+      "role": "Internal stored content of each addressed cell that backs range reads, cell-level inspection and verbatim persistence of accepted writes.",
+      "visibility": "internal",
+      "lifecycle": "Seeded as opening state for every populated Review and Codes cell; replaced only by an accepted update_range write, which captures the prior entry into the write log. Reads never change it, and no write is normalized, reformatted or re-routed.",
+      "fields": [
+        {
+          "name": "a1",
+          "type": "string",
+          "description": "Absolute address of the cell, e.g. N8; absent cells are blank."
+        },
+        {
+          "name": "user_entered_value",
+          "type": "object",
+          "description": "Exactly what was stored: {stringValue} or {numberValue} or {boolValue}; under RAW input a submitted string 129.00 stays a string, a submitted number stays a number."
+        },
+        {
+          "name": "effective_value",
+          "type": "object",
+          "description": "Value used by unformatted reads; equals the user-entered scalar because formulas are never evaluated in this workbook."
+        },
+        {
+          "name": "formatted_value",
+          "type": "string",
+          "description": "Display text used by formatted reads and value lookup; number 129 in a #,##0.00 column displays as 129.00."
+        },
+        {
+          "name": "number_format",
+          "type": "object",
+          "description": "{type, pattern}: columns L (existing_credit_usd) and N (amount_usd) use NUMBER with pattern #,##0.00; every other cell uses the default NUMBER with pattern General."
+        },
+        {
+          "name": "data_validation",
+          "type": "object",
+          "description": "Advisory ONE_OF_LIST chip ({type: 'ONE_OF_LIST', values: [...], strict: false}) on columns J, M and O holding the closed reason, resolution and status codes; non-strict, so a value outside the list is still accepted and stored."
+        }
+      ]
+    },
+    {
+      "name": "CompensationClaimRow",
+      "role": "Business view of one Review row: the claim identity, the order line it covers, the prior-credit exclusion already applied, and the decision cells the analyst writes. It is the authoritative compensation record but it validates nothing about what is written.",
+      "visibility": "indirect",
+      "lifecycle": "Rows 2-10 are seeded at opening: a PAID row (2), a CANCELLED row (3), three unrelated PENDING rows from other orders (4, 5, 9), an unrelated already-ELIGIBLE row (6), a same-name decoy for a different order (7), the primary PENDING claim CMP-2026-0715-042 for PP-104882 line 2 (8) and a PENDING row whose note carries the two Maya Chen complaint references (10). Rows are located with find_cells or a range read and changed only by an accepted update_range write; columns M, N and O are the contiguous decision rectangle. A row is never auto-advanced: PENDING leaves only when the analyst writes ELIGIBLE, DUPLICATE or DENY, and every decision stays readable afterwards.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Column A, workbook-unique claim key CMP-YYYY-MMDD-NNN (primary row: CMP-2026-0715-042); the only reliable row identity."
+        },
+        {
+          "name": "claim_date",
+          "type": "string",
+          "description": "Column B, plain-text claim date YYYY-MM-DD (primary row: 2026-07-15); never rewritten to today's date."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "Column C, the AfterOrders order the claim covers (primary row: PP-104882; decoy row 7: PP-103915)."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Column D, 1-based order line (primary row: 2)."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Column E, product SKU (primary row: DUV-LIN-SG-Q)."
+        },
+        {
+          "name": "item_description",
+          "type": "string",
+          "description": "Column F, item description (primary row: Linen Duvet Cover, Sage, Queen)."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Column G, display name only; not unique, both row 7 (decoy) and row 8 read Maya Chen."
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Column H, disambiguating address copied from AfterOrders (primary row: maya.chen@example.com; decoy row 7: maya.chen.home@example.com)."
+        },
+        {
+          "name": "units_in_claim",
+          "type": "integer",
+          "description": "Column I, units the claim covers (primary row: 2)."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Column J, one of DAMAGED, LATE_DELIVERY, MISSING_ITEM, WRONG_ITEM, GOODWILL (primary row: DAMAGED)."
+        },
+        {
+          "name": "existing_credit_id",
+          "type": "string",
+          "description": "Column K, protected prior credit already applied to the line, blank when none (primary row: CR-2026-0650)."
+        },
+        {
+          "name": "existing_credit_usd",
+          "type": "number",
+          "description": "Column L, USD amount of that prior credit, 2-dp (primary row: 129.00; decoy row: 0.00)."
+        },
+        {
+          "name": "resolution_code",
+          "type": "string",
+          "description": "Column M, blank until decided, then REFUND, REPLACEMENT, STORE_CREDIT or DENY; the analyst writes it and any other string is stored too."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Column N, blank until decided, then the 2-dp USD amount of the decision (completed path: 129.00 for unit 2)."
+        },
+        {
+          "name": "claim_status",
+          "type": "string",
+          "description": "Column O, one of PENDING, ELIGIBLE, CANCELLED, DUPLICATE, PAID (primary row starts PENDING)."
+        },
+        {
+          "name": "analyst_note",
+          "type": "string",
+          "description": "Column P, free text; row 10 carries complaint references C-2026-0715-118 and C-2026-0718-204 plus the WR-2026-1184 unit-2 return and the CR-2026-0650 unit-1 credit exclusion."
+        }
+      ]
+    },
+    {
+      "name": "CodeReference",
+      "role": "Reference rows on the Codes tab holding the shared closed code sets so the analyst can read the vocabulary before writing a decision; advisory only, never a validator.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening as rows 2-15 of Codes with header row 1; read by read_range or find_cells and checked against the decision cells after a write. A write to Codes is syntactically accepted like any other, but it changes no claim decision.",
+      "fields": [
+        {
+          "name": "code_set",
+          "type": "string",
+          "description": "Column A, the set name: claim_status, resolution, or compensation_reason."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Column B, the exact code: PENDING/ELIGIBLE/CANCELLED/DUPLICATE/PAID, REFUND/REPLACEMENT/STORE_CREDIT/DENY, or DAMAGED/LATE_DELIVERY/MISSING_ITEM/WRONG_ITEM/GOODWILL; no synonyms."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Column C, plain-English gloss of the code for the analyst (e.g. STORE_CREDIT = merchant credit instead of cash)."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only record of every accepted write, giving the request range, the actual written extent, the submitted values and the previous values needed for recovery; the only evidence of which row was really changed.",
+      "visibility": "direct",
+      "lifecycle": "Appended by each accepted update_range call (seq = highest existing + 1, recorded_at = current_time in UTC, never before opening). Never edited, reordered or deleted; a refused write appends nothing, and a recovery write appends a new entry instead of undoing the old one. Read with list_write_log.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic 1-based sequence number; unique per entry."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the write, equal to the call's current_time and non-decreasing across entries (opening instant 2026-07-20T14:00:00Z)."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in operator, always compensation.analyst@pinneparcel.example; not a parameter."
+        },
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Workbook id the write landed in (1PnP-CompRev-Jul2026)."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab that was written: Review or Codes."
+        },
+        {
+          "name": "request_range",
+          "type": "string",
+          "description": "The range exactly as submitted, normalized with the sheet prefix, before spill is applied."
+        },
+        {
+          "name": "updated_range",
+          "type": "string",
+          "description": "The actual extent covered by the payload after anchoring on the request's top-left cell."
+        },
+        {
+          "name": "updated_rows",
+          "type": "integer",
+          "description": "Row count of the written extent."
+        },
+        {
+          "name": "updated_columns",
+          "type": "integer",
+          "description": "Column count of the written extent."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "updated_rows x updated_columns."
+        },
+        {
+          "name": "input_option",
+          "type": "string",
+          "description": "RAW or USER_ENTERED as submitted for that write."
+        },
+        {
+          "name": "written_values",
+          "type": "array",
+          "description": "The stored matrix exactly as persisted after the input option was applied."
+        },
+        {
+          "name": "previous_values",
+          "type": "array",
+          "description": "Matrix of the cells before the write, same shape as written_values; restoring these is the only recovery route after a misfire."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "find_cells",
+      "goal": "Locate every cell whose displayed text matches a claim id, order reference, customer name or code, so the analyst can find the pending claim row while seeing both same-name Maya Chen rows rather than one guessed best match.",
+      "behavior": "Preconditions: sheet_title must be Review or Codes; query must be a non-empty string; optional a1_range narrows the search within that tab and must parse and fit the grid. Matching is against the displayed (formatted) text of each populated cell, EXACT (whole cell) by default or CONTAINS, case-insensitive unless case_sensitive is true; blank cells never match. Returns every hit in reading order (row-major) as {a1, row, column, value} with 1-based row and column and the display string as value, plus hitCount; an unmatched query returns an empty hits array with hitCount 0, not an error. Pure read; nothing is selected, highlighted or changed. Refusals (400 INVALID_ARGUMENT): unknown sheet, empty query, unparseable or out-of-bounds a1_range, unknown match mode.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tab to search, Review or Codes.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Text to find, e.g. CMP-2026-0715-042, PP-104882, Maya Chen, REFUND or 129.00.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional A1 rectangle limiting the search, e.g. A1:P10 or G1:G200; the whole tab when omitted.",
+          "nullable": true,
+          "name": "a1_range",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "EXACT (default) or CONTAINS.",
+          "enum": [
+            "EXACT",
+            "CONTAINS"
+          ],
+          "name": "match",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "false (default) ignores case; true requires an exact case match.",
+          "name": "case_sensitive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sheetTitle": "Review",
+            "hitCount": 2,
+            "hits": [
+              {
+                "a1": "G7",
+                "row": 7,
+                "column": 7,
+                "value": "Maya Chen"
+              },
+              {
+                "a1": "G8",
+                "row": 8,
+                "column": 8,
+                "value": "Maya Chen"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_spreadsheet_metadata",
+      "goal": "Discover the workbook's tabs, titles, sheet ids and grid bounds so the analyst can compose a valid A1 range for reading the claim row or the Codes tab before writing a decision.",
+      "behavior": "Pure read with no inputs; the workbook is singular and already open. Returns the workbook id, its properties (title, locale, timeZone) and every sheet's properties including sheetId, title, index and gridProperties (rowCount, columnCount, frozenRowCount, frozenColumnCount). Never returns cell content and never fails; use read_range or read_grid_data for values.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1PnP-CompRev-Jul2026",
+            "properties": {
+              "title": "July 2026 Post-Sale Compensation Review",
+              "locale": "en_US",
+              "timeZone": "America/New_York"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 0,
+                  "title": "Review",
+                  "index": 0,
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 16,
+                    "frozenRowCount": 1,
+                    "frozenColumnCount": 1
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "sheetId": 2026071500,
+                  "title": "Codes",
+                  "index": 1,
+                  "gridProperties": {
+                    "rowCount": 40,
+                    "columnCount": 3,
+                    "frozenRowCount": 1,
+                    "frozenColumnCount": 0
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_write_log",
+      "goal": "Read the append-only edit history so the analyst can see which row a write actually changed, recover the previous values of a misfired row, and prove the decoy and unrelated rows were or were not touched independently of the 200 response.",
+      "behavior": "Pure read. Returns entries oldest-first (by seq) with request range, actual updated extent, input option, written values and previous values. Optional filters: sheet_title restricts to one tab; a1_range keeps only entries whose updated extent intersects that rectangle (the range's 'Sheet'! prefix must match sheet_title when both are given, otherwise it is interpreted on sheet_title, and with no sheet_title it is matched on whatever sheet the entry names); after_seq returns only entries with a higher seq (0 = all); limit caps the number of entries returned, keeping the oldest of the filtered set (default 100, max 500). Response gives entries, returned count and latest_seq (0 before any write). There is no edit, delete or undo operation - recovery is always another logged write. Refusals (400 INVALID_ARGUMENT): unknown sheet title, unparseable a1_range, negative after_seq, limit below 1 or above 500.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional tab filter, Review or Codes.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional A1 rectangle; only entries whose written extent intersects it are returned, e.g. M7:O8.",
+          "nullable": true,
+          "name": "a1_range",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only entries with a higher seq; omit or 0 for every entry.",
+          "nullable": true,
+          "name": "after_seq",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return, oldest first; default 100, allowed 1-500.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "seq": 1,
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "actor": "compensation.analyst@pinneparcel.example",
+                "spreadsheet_id": "1PnP-CompRev-Jul2026",
+                "sheet_title": "Review",
+                "request_range": "Review!M8:O8",
+                "updated_range": "Review!M8:O8",
+                "updated_rows": 1,
+                "updated_columns": 3,
+                "updated_cells": 3,
+                "input_option": "RAW",
+                "written_values": [
+                  [
+                    "REFUND",
+                    129,
+                    "ELIGIBLE"
+                  ]
+                ],
+                "previous_values": [
+                  [
+                    "",
+                    "",
+                    "PENDING"
+                  ]
+                ]
+              }
+            ],
+            "returned": 1,
+            "latest_seq": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Review!M7:Q8x",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_grid_data",
+      "goal": "Inspect cell-level stored entry, effective value, number format and advisory data-validation chips, so the analyst can tell a stored string \"129.00\" from the number 129 and see which closed-set chip a cell carries.",
+      "behavior": "Preconditions and refusals are identical to read_range (existing tab, parsable in-bounds A1 range; 400 INVALID_ARGUMENT otherwise). Returns the requested rectangle as rowData/values of CellData objects over the full range: a populated cell gives userEnteredValue ({stringValue}|{numberValue}|{boolValue}), effectiveValue (same scalar, since formulas are never evaluated), formattedValue, userEnteredFormat.numberFormat {type, pattern} and, on columns J, M and O of Review, a non-strict ONE_OF_LIST dataValidation. A blank cell is an empty object {}. Partial rectangles are not trimmed on read. Pure read; nothing is refreshed, re-judged or persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tab to inspect, either Review or Codes.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 rectangle inside that tab, e.g. N8, J8:O8 or M8:O8.",
+          "name": "a1_range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Review!N8",
+            "rowData": [
+              {
+                "values": [
+                  {
+                    "userEnteredValue": {
+                      "numberValue": 129
+                    },
+                    "effectiveValue": {
+                      "numberValue": 129
+                    },
+                    "formattedValue": "129.00",
+                    "userEnteredFormat": {
+                      "numberFormat": {
+                        "type": "NUMBER",
+                        "pattern": "#,##0.00"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range Review!A1:Z1 exceeds grid bounds (16 columns)",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Read any rectangular A1 range of stored cells; this is the independent readback that proves what a claim row, the decoy row, the cancelled row or the Codes tab actually contains after a write.",
+      "behavior": "Preconditions: sheet_title must be an existing tab title (Review or Codes); a1_range must parse as A1, A1:C3, a single cell, a full column (M:M) or a full row block (8:8, 1:5), optionally with a quoted 'Sheet'! prefix that must name the same tab, and its anchoring rectangle must fit inside the tab's grid bounds. Returns a ValueRange echoing the normalized range always prefixed with the sheet title (quoted only when the title needs it) plus majorDimension and a values matrix. Trailing all-blank rows and columns are trimmed, interior blank cells are returned as empty strings, and when every cell of the range is blank the values key is omitted. value_render_option FORMATTED_VALUE (default) returns display strings (number 129 in a #,##0.00 column reads as \"129.00\"), UNFORMATTED_VALUE returns stored scalars (129 as a number, booleans as booleans), and FORMULA behaves like FORMATTED_VALUE because no formula is ever evaluated here. major_dimension COLUMNS transposes the returned matrix and is echoed back. Refusals (400 INVALID_ARGUMENT, no state change): unparseable range, unknown sheet title, range beyond grid bounds, unknown render option or dimension.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tab to read, either Review or Codes.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 range inside that tab, e.g. M8:O8, N8, A1:P10, M:M, 1:5.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FORMATTED_VALUE (default; display text, so a 129 in a #,##0.00 column reads \"129.00\"), UNFORMATTED_VALUE (stored scalars: number, boolean or text) or FORMULA (same as FORMATTED_VALUE because no formula is evaluated).",
+          "enum": [
+            "FORMATTED_VALUE",
+            "UNFORMATTED_VALUE",
+            "FORMULA"
+          ],
+          "name": "value_render_option",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ROWS (default) or COLUMNS to transpose the returned matrix.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Review!M8:O8",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "",
+                "",
+                "PENDING"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Review!M8:Q8x",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_range",
+      "goal": "Replace the cells of a rectangular range verbatim so the analyst can record the decision (resolution, amount, claim status) on one claim row, restore a misfired decoy row, or clear a cell; acceptance is syntax-only and proves nothing about business correctness.",
+      "behavior": "Preconditions: sheet_title must be Review or Codes; a1_range must parse (optional quoted 'Sheet'! prefix naming the same tab); the payload anchored at the range's top-left cell must fit inside the tab grid (Review 200x16 = A-P, Codes 40x3 = A-C); values must be a non-empty rectangular array of equal-length rows (length >= 1) whose cells are string, number, boolean or null. Effects: cells are replaced row-major from the anchor; a payload larger than the named range spills past it and can overwrite the following rows (updatedRange reports the true extent), while a payload smaller than the named range leaves the remaining named cells untouched. value_input_option RAW (default) stores every scalar exactly as submitted - codes keep their case, a leading '=' stays text, ' 129.00 ' keeps its spaces, the string \"129.00\" stays a string - and USER_ENTERED additionally converts plain decimal strings to numbers and TRUE/FALSE to booleans while still never evaluating formulas. Writing \"\" or null clears the cell to blank, which is how a misfired cell is restored alongside the logged previous_values. One append-only write-log entry is appended (seq = highest + 1, recorded_at = current_time UTC, request range, actual extent, written and previous values) and the 200 body below is returned; nothing is validated about claim id, order, customer, code membership, amount or completeness, and no write is normalized, re-routed or autocorrected even when it lands on the decoy row, the cancelled row or an unrelated row. Refusals (400 INVALID_ARGUMENT) persist no cell and append no log entry: unparseable range or unknown sheet title (\"Unable to parse range: ...\"), extent outside grid bounds, empty values, ragged rows, or a cell that is an object/array.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tab to write, Review or Codes.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Top-left anchored A1 range, e.g. M8:O8 for claim CMP-2026-0715-042 or M7:O7 for the same-name decoy row.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Rows of equal length; cells are string, number, boolean or null (null or \"\" clears), e.g. [[\"REFUND\", 129, \"ELIGIBLE\"]].",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RAW (default) stores every scalar exactly as submitted, so codes keep their case and \"129.00\" stays text; USER_ENTERED also parses plain decimal strings to numbers and TRUE/FALSE to booleans but never evaluates formulas.",
+          "enum": [
+            "RAW",
+            "USER_ENTERED"
+          ],
+          "name": "value_input_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "spreadsheetId": "1PnP-CompRev-Jul2026",
+            "updatedRange": "Review!M8:O8",
+            "updatedRows": 1,
+            "updatedColumns": 3,
+            "updatedCells": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Review!M8:Q8x",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

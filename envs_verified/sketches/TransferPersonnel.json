@@ -1,0 +1,255 @@
+{
+  "name": "TransferPersonnel",
+  "description": "Restricted, read-only People staff grid for the PeopleTransferHub transfer handover. A People data steward confirms one staff identity and assignment window by exact staff key or by a selective department, post and effective-date composite, with no enumeration, export or peer mirror.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StaffAssignment",
+      "role": "The restricted, effective-dated staff grid row that lets the People data steward confirm one real person, department, site and assignment window behind a transfer case without exposing the wider workforce.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at opening (2026-07-20T14:00:00Z) with exactly two rows: SN-2849176, Priya Raman, Senior Physiotherapist, Physiotherapy, North Quay, start 2024-02-01, end null, ACTIVE; and the namesake SN-1904652, Priya Raman, Senior Physiotherapist, Rehabilitation, Elmfield, start 2025-11-10, end null, ACTIVE. No tool creates, edits, terminates or deletes a row; every lookup is read-only and leaves both rows unchanged. get_staff_assignment evaluates a row against as_of_date and returns MATCH or NOT_IN_FORCE; find_staff_by_composite admits only rows that are ACTIVE and in force on effective_date. Rows carry no case, approval, notice or transfer-effective field and never mirror another member.",
+      "fields": [
+        {
+          "name": "staff_key",
+          "type": "string",
+          "description": "Exact staff identifier in the form SN- followed by seven digits; immutable and the only unambiguous handle. It is supplied from the current transfer slip, never derived from a name."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Full displayed name; deliberately non-unique (the two opening rows share the same name) and never accepted as a lookup key."
+        },
+        {
+          "name": "post",
+          "type": "string",
+          "description": "Exact job title of the assignment, such as Senior Physiotherapist; one of the post reference values and a required composite component."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Exact owning department, Physiotherapy or Rehabilitation; the independent business attribute that separates same-named holders of the same post and the discriminating composite component."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Current business site, North Quay or Elmfield; returned for identity confirmation and disambiguation, but never accepted as a composite input."
+        },
+        {
+          "name": "assignment_start_date",
+          "type": "string",
+          "description": "Local ISO date (YYYY-MM-DD) on which the assignment began; inclusive lower bound of the in-force window."
+        },
+        {
+          "name": "assignment_end_date",
+          "type": "string",
+          "description": "Local ISO date of the last in-force day, or null when the assignment is open-ended; both opening rows are null (open-ended)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Employment status, ACTIVE or TERMINATED; only ACTIVE rows can be in force, and TERMINATED rows are excluded from composite candidates and returned only as NOT_IN_FORCE to a caller holding the exact key."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "find_staff_by_composite",
+      "goal": "Resolve exactly one staff key when the key is not yet known or a key lookup looks wrong, using the selective combination of department, post and effective date, and echo the same effective date the coordinator must carry into the approval scope.",
+      "behavior": "Read-only. Requires all three of department, post and effective_date; a blank component is rejected with 400 INCOMPLETE_SCOPE naming that field and is never broadened into a partial filter. department must exactly equal Physiotherapy or Rehabilitation and post must exactly equal Senior Physiotherapist; any other value is rejected with 400 UNKNOWN_VALUE naming only the offending field, with no valid-value list and no staff data. A malformed effective_date is rejected with 400 INVALID_DATE. Candidates are rows with status ACTIVE, the exact department and post, assignment_start_date <= effective_date and assignment_end_date null or effective_date <= assignment_end_date. Zero candidates return 200 with result NO_MATCH, match_count 0, candidates [] and the query echoed; one candidate returns 200 with result MATCH, match_count 1 and the full assignment; more than one candidate (a non-selective grid state) returns 200 with result NOT_SELECTIVE, match_count n and at most three minimal candidate rows containing only staff_key, department, site and assignment_start_date, never a full grid, further page, legal name or headcount. The query is echoed in every response and nothing is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact department reference value, readable with get_reference_values(field=\"department\"). A blank value is refused as an incomplete scope and an unrecognised value is refused without listing staff.",
+          "name": "department",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact post reference value, readable with get_reference_values(field=\"post\"); blank or unrecognised values are refused.",
+          "name": "post",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local ISO date ``YYYY-MM-DD`` taken from the current signed transfer slip; it is echoed with the result so the same date can be carried into the approval scope. It is a validity probe only and proves no transfer.",
+          "name": "effective_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "MATCH",
+            "query": {
+              "department": "Physiotherapy",
+              "post": "Senior Physiotherapist",
+              "effective_date": "2026-08-03"
+            },
+            "match_count": 1,
+            "assignment": {
+              "staff_key": "SN-1234567",
+              "legal_name": "Sample Worker",
+              "post": "Senior Physiotherapist",
+              "department": "Physiotherapy",
+              "site": "North Quay",
+              "assignment_start_date": "2024-02-01",
+              "assignment_end_date": null,
+              "status": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "result": "NO_MATCH",
+            "query": {
+              "department": "Physiotherapy",
+              "post": "Senior Physiotherapist",
+              "effective_date": "2020-01-01"
+            },
+            "match_count": 0,
+            "candidates": [],
+            "assignment": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_VALUE",
+              "message": "department is not a recognised reference value.",
+              "field": "department"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_values",
+      "goal": "Read the exact department, post or site strings used by the composite and result views so the coordinator can build a selective query without guessing and without enumerating staff.",
+      "behavior": "Read-only. field must be department, post or site; any other value is rejected with 400 INVALID_FIELD naming only the field. Returns the distinct sorted values in use: department -> [\"Physiotherapy\", \"Rehabilitation\"], post -> [\"Senior Physiotherapist\"], site -> [\"Elmfield\", \"North Quay\"]. This is a reference code list, not a people list: the response contains no staff_key, legal_name, record count, per-value headcount, pagination or export. Nothing is persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference field to read: \"department\", \"post\" or \"site\". These are the exact strings the composite lookup accepts and the result views return; any other value is refused.",
+          "enum": [
+            "department",
+            "post",
+            "site"
+          ],
+          "name": "field",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "field": "department",
+            "values": [
+              "Physiotherapy",
+              "Rehabilitation"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "field must be one of department, post or site.",
+              "field": "field"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_staff_assignment",
+      "goal": "Confirm the one staff assignment behind an exact staff key from the case's current transfer slip, optionally as it reads on a chosen date, so the coordinator can carry the same identity and effective date into the approval scope.",
+      "behavior": "Read-only. Accepts exactly one staff_key in the form SN- followed by seven digits; a blank, wildcard (* or %), ALL sentinel, comma-separated list or a person's name is rejected with 400 INVALID_STAFF_KEY naming only the field and offering no near-miss suggestion. A malformed as_of_date is rejected with 400 INVALID_DATE; when omitted, as_of_date is the Europe/London date of current_time (2026-07-20 at opening). An unknown but well-formed key returns 200 with result NO_MATCH, match_count 0, assignment null and the lookup echoed, and never suggests a similar key. A known key is evaluated against as_of_date: it is in force when status is ACTIVE, assignment_start_date <= as_of_date and assignment_end_date is null or as_of_date <= assignment_end_date. In force returns result MATCH, in_force true, match_count 1 and the full assignment; a known row outside the window or TERMINATED returns result NOT_IN_FORCE, in_force false, match_count 1 and the same full record so the dates or status that caused it remain visible. Never returns more than one assignment and persists nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact staff identifier from the case's current signed transfer slip, in the form ``SN-`` followed by seven digits. A name, blank, wildcard, ``ALL`` sentinel or comma-separated list is refused; an unknown but well-formed key returns NO_MATCH without suggesting a similar key.",
+          "name": "staff_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local ISO date ``YYYY-MM-DD`` on which to evaluate the assignment window; omit it to use today's date in the Europe/London business timezone. A probe before the assignment start returns NOT_IN_FORCE with the stored dates still visible, so the coordinator can see why.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "MATCH",
+            "lookup": {
+              "staff_key": "SN-1234567",
+              "as_of_date": "2026-08-03"
+            },
+            "in_force": true,
+            "match_count": 1,
+            "assignment": {
+              "staff_key": "SN-1234567",
+              "legal_name": "Sample Worker",
+              "post": "Senior Physiotherapist",
+              "department": "Physiotherapy",
+              "site": "North Quay",
+              "assignment_start_date": "2024-02-01",
+              "assignment_end_date": null,
+              "status": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "not_in_force",
+          "return": {
+            "result": "NOT_IN_FORCE",
+            "lookup": {
+              "staff_key": "SN-1234567",
+              "as_of_date": "2023-12-01"
+            },
+            "in_force": false,
+            "match_count": 1,
+            "assignment": {
+              "staff_key": "SN-1234567",
+              "legal_name": "Sample Worker",
+              "post": "Senior Physiotherapist",
+              "department": "Physiotherapy",
+              "site": "North Quay",
+              "assignment_start_date": "2024-02-01",
+              "assignment_end_date": null,
+              "status": "ACTIVE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STAFF_KEY",
+              "message": "staff_key must be exactly one staff identifier in the form SN- followed by seven digits.",
+              "field": "staff_key"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

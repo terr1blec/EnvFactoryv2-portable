@@ -1,0 +1,1135 @@
+{
+  "env_name": "AfterChannel",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-EcomAfterSales-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "0a6c9d85cf7a29c1547a4cf331c097155967a897a9c8f8bcd15359a111465e5f",
+  "finished_at": "2026-12-17T21:27:39Z",
+  "operation_id": "58c2a801390841488a0f91e43bfe7ac0",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/AfterChannel.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "0a6c9d85cf7a29c1547a4cf331c097155967a897a9c8f8bcd15359a111465e5f",
+        "sketch_sha256": "4f44bbccbd789d09ab89d42edaa2ec246e59e102e6060065e04e69e5ba52d075",
+        "default_state_sha256": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent staff-only workspace (T0PINEPARCEL, host pineandparcel) with four seeded channels, two staff users and six seede[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "list_channels (both type sets, plus limit=1 cursor page → second page → next_cursor ''), get_channel_info C0AFTRSLS, read_cha[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "No non-terminal status exists: messages are appended only, channels/users are fixed. Highest-risk one-way transition (a wrong[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "History is append-only: an accepted post's text and ts are fixed forever, so a misfire (wrong channel, wrong case, missing amount) is corrected only by a new top-level post that names the original ts taken from the post response or get_permalink, and the original stays readable in read_channel_history.",
+    "read_channel_history returns newest-first and treats oldest and latest as exclusive, so confirming one specific post requires oldest = latest = ts with inclusive=true, and proving every earlier post is byte-identical requires following has_more and response_metadata.next_cursor until next_cursor is empty.",
+    "Business content is never examined, so post_message answers ok:true and stores identical characters for a wrong case, wrong customer or missing resolution, while a transport refusal (channel_not_found, not_in_channel, is_archived, no_text) stores nothing and leaves channel latest and the full history unchanged.",
+    "Each accepted post is stamped from current_time with a per-channel increasing ts, so two posts of the same text at the same instant become two distinct messages ordered by ts, and the desk lead's tz_offset of -14400 is how those epoch ts read locally as Eastern Daylight Time.",
+    "Author readback is two-step: post_message and read_channel_history return only a user id (U0DESKLEAD), which get_user_info resolves to real_name, profile.title and tz_label, so a message list alone never proves who posted the closure handoff."
+  ],
+  "draft_sketch": {
+    "name": "AfterChannel",
+    "description": "Staff-only Slack-style workspace for Pine & Parcel's post-sale resolutions desk lead: discover and inspect internal service channels, post free-text case handoffs verbatim, and read them back with exact text, author and timestamp.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Workspace",
+        "role": "The single Slack-style tenant that owns every channel and staff user in AfterChannel; it supplies the team identity stamped on user records and the host used in message permalinks.",
+        "visibility": "indirect",
+        "lifecycle": "Fixed fixture. Never created, renamed or changed by any tool; observed through the team_id on a users.info result and the domain embedded in a chat.getPermalink URL.",
+        "fields": [
+          {
+            "name": "team_id",
+            "type": "string",
+            "description": "Tenant id 'T0PINEPARCEL', returned on every user record."
+          },
+          {
+            "name": "domain",
+            "type": "string",
+            "description": "Workspace host prefix 'pineandparcel', used as pineandparcel.slack.com in chat.getPermalink URLs."
+          }
+        ]
+      },
+      {
+        "name": "Channel",
+        "role": "A staff-only or public workspace channel. #after-sales-resolutions (C0AFTRSLS) is the target that receives the free-text closure handoff; #payout-run, #cs-desk and the archived #returns-legacy are untouched distractors.",
+        "visibility": "direct",
+        "lifecycle": "Seeded with four channels: C0AFTRSLS after-sales-resolutions (private, member, purpose 'Post-sale case handoffs to the payout team'), C0PAYOUT1 payout-run (private, member), C0CSDESK01 cs-desk (public, member) and C0LEGACY01 returns-legacy (public, archived, desk lead not a member). Read through list_channels and get_channel_info; post_message appends a message and advances latest. No tool creates, archives, joins or leaves a channel, so is_archived and is_member only ever hold their seeded values.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "'C'-prefixed channel id such as C0AFTRSLS; the channel argument of every other tool."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Channel name without '#', e.g. after-sales-resolutions, payout-run, cs-desk, returns-legacy."
+          },
+          {
+            "name": "name_normalized",
+            "type": "string",
+            "description": "Normalized name used for matching; identical to name in this workspace."
+          },
+          {
+            "name": "is_channel",
+            "type": "boolean",
+            "description": "True for every channel in this workspace."
+          },
+          {
+            "name": "is_private",
+            "type": "boolean",
+            "description": "True for the two staff-only channels (after-sales-resolutions, payout-run); staff-only is expressed as private."
+          },
+          {
+            "name": "is_archived",
+            "type": "boolean",
+            "description": "True only for the seeded returns-legacy channel; posting or reading its history is refused."
+          },
+          {
+            "name": "is_member",
+            "type": "boolean",
+            "description": "Whether the signed-in desk lead belongs to the channel; true for all except returns-legacy, where false drives not_in_channel."
+          },
+          {
+            "name": "created",
+            "type": "integer",
+            "description": "Unix seconds the channel was created; fixture 1783000000 for the three staff channels."
+          },
+          {
+            "name": "creator",
+            "type": "string",
+            "description": "User id of the channel creator, U0OPSADMIN; resolvable with get_user_info."
+          },
+          {
+            "name": "topic",
+            "type": "object",
+            "description": "Object {value, creator, last_set}; empty value on the staff channels."
+          },
+          {
+            "name": "purpose",
+            "type": "object",
+            "description": "Object {value, creator, last_set}; after-sales-resolutions carries 'Post-sale case handoffs to the payout team'."
+          },
+          {
+            "name": "latest",
+            "type": "string",
+            "description": "ts of the newest message in the channel, advancing on each accepted post; omitted when the channel has no messages."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "One top-level channel post. It is the only carrier of case facts inside AfterChannel, and those facts exist purely as unparsed characters in text.",
+        "visibility": "direct",
+        "lifecycle": "Six posts are seeded before opening: 1783699500.000100 cancelled claim CMP-2026-0629-017 on PP-104733 (CANCELLED, no action); 1784059800.000100 unrelated PP-104511 GOODWILL USD 25.00 STORE_CREDIT closed; 1784128920.000100 intake of CMP-2026-0715-042 on PP-104882 line 2; 1784212200.000100 same-name decoy on PP-104903 (must stay untouched); 1784295600.000100 recording WR-2026-1184 unit 2 DAMAGED and CR-2026-0650 USD 129.00 already on unit 1; 1784401500.000100 recording C-2026-0718-204 as a duplicate follow-up. New messages are appended only by post_message at current_time. No tool edits, deletes, threads, deduplicates or reformats a message, so seeded posts and misfires remain readable exactly as written.",
+        "fields": [
+          {
+            "name": "type",
+            "type": "string",
+            "description": "Always 'message'; AfterChannel exposes no other message types."
+          },
+          {
+            "name": "ts",
+            "type": "string",
+            "description": "Message identity and sort key, '<unix seconds>.<six-digit suffix>' e.g. 1784556000.000100; assigned at post time, immutable, increasing per channel."
+          },
+          {
+            "name": "user",
+            "type": "string",
+            "description": "Id of the author, U0DESKLEAD for the seeded and closing posts; resolve with get_user_info."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "The submitted characters stored verbatim, including whitespace and newlines; order, line, unit, claim, amount, resolution, customer and customer-message reference live here as free text and are never parsed or validated."
+          }
+        ]
+      },
+      {
+        "name": "StaffUser",
+        "role": "Workspace member record used to turn a message's user id into a readable author (name, job title, time-zone label) for the closure readback.",
+        "visibility": "direct",
+        "lifecycle": "Fixed fixture seeded with U0DESKLEAD (Jordan Rivera, Post-Sale Resolutions Desk Lead) and U0OPSADMIN (Priya Raman, Operations Systems Admin, channel creator). Read by get_user_info using an id taken from message.user or a channel's creator; never created or modified.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "User id, 'U'-prefixed, e.g. U0DESKLEAD."
+          },
+          {
+            "name": "team_id",
+            "type": "string",
+            "description": "Owning workspace T0PINEPARCEL."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Handle, e.g. 'jrivera'."
+          },
+          {
+            "name": "deleted",
+            "type": "boolean",
+            "description": "False for every seeded staff user."
+          },
+          {
+            "name": "real_name",
+            "type": "string",
+            "description": "Full name, e.g. 'Jordan Rivera'."
+          },
+          {
+            "name": "tz",
+            "type": "string",
+            "description": "IANA zone, 'America/New_York'."
+          },
+          {
+            "name": "tz_label",
+            "type": "string",
+            "description": "'Eastern Daylight Time' in July 2026."
+          },
+          {
+            "name": "tz_offset",
+            "type": "integer",
+            "description": "Offset in seconds, -14400 in EDT; how the desk reads the epoch ts the API returns."
+          },
+          {
+            "name": "is_bot",
+            "type": "boolean",
+            "description": "False for every seeded staff user."
+          },
+          {
+            "name": "profile",
+            "type": "object",
+            "description": "Object {display_name, real_name, title}; title is 'Post-Sale Resolutions Desk Lead' for U0DESKLEAD."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_channels",
+        "goal": "Discover which channels exist and obtain their ids, so the desk lead can tell the staff-only #after-sales-resolutions target apart from #payout-run, #cs-desk and the archived #returns-legacy before posting the closure handoff.",
+        "behavior": "Read-only. Returns channel objects filtered by types: the default public_channel hides both private staff channels, so types must include private_channel to surface #after-sales-resolutions. exclude_archived=true drops returns-legacy. Ordered by created ascending, at most limit rows per page (default 100; values above 1000 are capped at 1000). When further channels remain, response_metadata.next_cursor is a non-empty opaque string to pass back as cursor; it is '' on the last page. Refuses with invalid_types when a value outside {public_channel, private_channel} is requested and invalid_cursor for an unknown cursor; refusals change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "types",
+            "type": "string",
+            "description": "Comma-separated channel types to include: any combination of public_channel and private_channel. Default 'public_channel', which excludes the private staff channels.",
+            "required": false,
+            "default": "public_channel"
+          },
+          {
+            "name": "exclude_archived",
+            "type": "boolean",
+            "description": "When true, omit archived channels such as C0LEGACY01 returns-legacy. Default false.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum channels to return per page. Default 100; values above 1000 are capped at 1000.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque next_cursor from a previous page; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "channels": [
+                {
+                  "id": "C0AFTRSLS",
+                  "name": "after-sales-resolutions",
+                  "name_normalized": "after-sales-resolutions",
+                  "is_channel": true,
+                  "is_private": true,
+                  "is_archived": false,
+                  "is_member": true,
+                  "created": 1783000000,
+                  "creator": "U0OPSADMIN",
+                  "topic": {
+                    "value": "",
+                    "creator": "",
+                    "last_set": 0
+                  },
+                  "purpose": {
+                    "value": "Post-sale case handoffs to the payout team",
+                    "creator": "U0OPSADMIN",
+                    "last_set": 1783000000
+                  },
+                  "latest": "1784401500.000100"
+                }
+              ],
+              "response_metadata": {
+                "next_cursor": ""
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "invalid_types"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_channel_info",
+        "goal": "Confirm one channel's identity, staff-only and archived state and read the ts of its newest post, so the desk lead knows the target is private, unarchived and what the latest handoff is before adding another.",
+        "behavior": "Read-only. Looks up a channel by id and returns its full channel object, including latest (the newest message ts) when the channel has posts and omitting latest when it is empty. Refuses with channel_not_found for an unknown id; refusals change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "channel",
+            "type": "string",
+            "description": "Channel id such as C0AFTRSLS, obtained from list_channels.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "channel": {
+                "id": "C0AFTRSLS",
+                "name": "after-sales-resolutions",
+                "name_normalized": "after-sales-resolutions",
+                "is_channel": true,
+                "is_private": true,
+                "is_archived": false,
+                "is_member": true,
+                "created": 1783000000,
+                "creator": "U0OPSADMIN",
+                "topic": {
+                  "value": "",
+                  "creator": "",
+                  "last_set": 0
+                },
+                "purpose": {
+                  "value": "Post-sale case handoffs to the payout team",
+                  "creator": "U0OPSADMIN",
+                  "last_set": 1783000000
+                },
+                "latest": "1784401500.000100"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "channel_not_found"
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_channel_history",
+        "goal": "Read a channel's posts newest-first to re-establish the case from the seeded notes and, after posting, to read back the exact closure text, author and ts while proving earlier posts are unchanged.",
+        "behavior": "Read-only. Returns top-level messages only, newest ts first, at most limit rows (default 100; above 1000 capped at 1000). oldest and latest are ts bounds and are exclusive by default: a message whose ts equals a bound is returned only when inclusive=true, so reading back one specific post requires oldest = latest = ts with inclusive=true. has_more plus response_metadata.next_cursor ('' when the history is exhausted) page through the older posts. A read never records anything and never changes latest. Refuses with channel_not_found (unknown id), not_in_channel (channel where the desk lead is not a member, e.g. returns-legacy), invalid_ts_oldest / invalid_ts_latest (malformed bound) and invalid_cursor; refusals change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "channel",
+            "type": "string",
+            "description": "Channel id such as C0AFTRSLS, obtained from list_channels.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum messages to return per page; newest first. Default 100; values above 1000 are capped at 1000.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "oldest",
+            "type": "string",
+            "description": "Lower ts bound in '<unix seconds>.<suffix>' form, e.g. 1784556000.000100. Exclusive unless inclusive is true.",
+            "required": false
+          },
+          {
+            "name": "latest",
+            "type": "string",
+            "description": "Upper ts bound in '<unix seconds>.<suffix>' form. Exclusive unless inclusive is true.",
+            "required": false
+          },
+          {
+            "name": "inclusive",
+            "type": "boolean",
+            "description": "When true, a message whose ts exactly equals oldest or latest is included. Default false, which silently omits the boundary message.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque next_cursor from a previous page; omit for the newest page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "messages": [
+                {
+                  "type": "message",
+                  "user": "U0DESKLEAD",
+                  "ts": "1784556000.000100",
+                  "text": "CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref <AfterMail sent copy> - unit 1 excluded, CR-2026-0650 USD 129.00 already credited"
+                },
+                {
+                  "type": "message",
+                  "user": "U0DESKLEAD",
+                  "ts": "1784401500.000100",
+                  "text": "C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim."
+                }
+              ],
+              "has_more": true,
+              "response_metadata": {
+                "next_cursor": "dGVhbTpDMEVYVE5M"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "not_in_channel"
+            }
+          }
+        ]
+      },
+      {
+        "name": "post_message",
+        "goal": "Post the free-text closure handoff, or a correction, retraction or superseding note, to a channel, and return the stored message and its ts so the desk lead can read it back and cite it later.",
+        "behavior": "Appends one top-level message authored by the signed-in desk lead (U0DESKLEAD) to the given channel at current_time. text is stored byte-for-byte: whitespace, newlines, casing, and any order, line, unit, claim, amount, resolution, customer or customer-message reference are kept exactly as submitted and are never parsed, checked, reformatted, deduplicated or retracted; two posts of identical text are two messages with distinct ts. The returned ts is '<unix seconds of current_time>.<six-digit suffix>', starting at 000100 for the first post within that second in that channel and rising by 000100 per further post, and always forced to exceed the newest ts already in the channel, so posting order equals ts order and a post at the 2026-07-20T14:00:00Z opening is 1784556000.000100. Business content is never validated: a wrong case, wrong customer, missing amount or missing resolution still answers with HTTP-style 200 and ok:true and is stored verbatim. Preconditions are transport only: the channel must exist, the desk lead must be a member, the channel must not be archived, and text must be non-empty (whitespace-only text is accepted). Any refusal stores nothing and leaves history and channel latest unchanged. Rate limiting is not modelled.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "channel",
+            "type": "string",
+            "description": "Channel id to post into, such as C0AFTRSLS from list_channels; must exist, must not be archived and the desk lead must be a member.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "The exact message body to store, up to 40000 characters; sent as written, with no validation of the case facts it mentions. Empty string is refused with no_text.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "channel": "C0AFTRSLS",
+              "ts": "1784556000.000100",
+              "message": {
+                "type": "message",
+                "user": "U0DESKLEAD",
+                "text": "CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref <AfterMail sent copy> - unit 1 excluded, CR-2026-0650 USD 129.00 already credited",
+                "ts": "1784556000.000100"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "no_text"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_user_info",
+        "goal": "Resolve the user id carried on a message or channel into a readable author, so the readback proves who posted the closure and in which zone the epoch ts is read.",
+        "behavior": "Read-only. Looks up one seeded staff user by id and returns the user object with real_name, profile.title, tz, tz_label, tz_offset and team_id. Refuses with user_not_found for an unknown id; refusals change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "user",
+            "type": "string",
+            "description": "User id such as U0DESKLEAD or U0OPSADMIN, taken from a message's user field or a channel's creator field.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "user": {
+                "id": "U0DESKLEAD",
+                "team_id": "T0PINEPARCEL",
+                "name": "jrivera",
+                "deleted": false,
+                "real_name": "Jordan Rivera",
+                "tz": "America/New_York",
+                "tz_label": "Eastern Daylight Time",
+                "tz_offset": -14400,
+                "is_bot": false,
+                "profile": {
+                  "display_name": "Jordan Rivera",
+                  "real_name": "Jordan Rivera",
+                  "title": "Post-Sale Resolutions Desk Lead"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "user_not_found"
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_permalink",
+        "goal": "Turn a post's ts into a stable workspace link so a correction or retraction can name the original misfire precisely without editing or deleting it.",
+        "behavior": "Read-only. Returns a permalink of the form https://pineandparcel.slack.com/archives/<channel>/p<ts with the dot removed> for an existing message in an existing channel. Refuses with channel_not_found for an unknown channel and message_not_found when no message in that channel carries the supplied ts; refusals change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "channel",
+            "type": "string",
+            "description": "Channel id containing the message, such as C0AFTRSLS.",
+            "required": true
+          },
+          {
+            "name": "message_ts",
+            "type": "string",
+            "description": "Exact ts of the message, e.g. 1784556000.000100, as returned by post_message or read_channel_history.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ok": true,
+              "channel": "C0AFTRSLS",
+              "permalink": "https://pineandparcel.slack.com/archives/C0AFTRSLS/p1784556000000100"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "ok": false,
+              "error": "message_not_found"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "workspace": {
+          "team_id": "T0PINEPARCEL",
+          "domain": "pineandparcel"
+        },
+        "channels": {
+          "C0AFTRSLS": {
+            "id": "C0AFTRSLS",
+            "name": "after-sales-resolutions",
+            "name_normalized": "after-sales-resolutions",
+            "is_channel": true,
+            "is_private": true,
+            "is_archived": false,
+            "is_member": true,
+            "created": 1783000000,
+            "creator": "U0OPSADMIN",
+            "topic": {
+              "value": "",
+              "creator": "",
+              "last_set": 0
+            },
+            "purpose": {
+              "value": "Post-sale case handoffs to the payout team",
+              "creator": "U0OPSADMIN",
+              "last_set": 1783000000
+            },
+            "latest": "1784401500.000100"
+          },
+          "C0PAYOUT1": {
+            "id": "C0PAYOUT1",
+            "name": "payout-run",
+            "name_normalized": "payout-run",
+            "is_channel": true,
+            "is_private": true,
+            "is_archived": false,
+            "is_member": true,
+            "created": 1783000000,
+            "creator": "U0OPSADMIN",
+            "topic": {
+              "value": "",
+              "creator": "",
+              "last_set": 0
+            },
+            "purpose": {
+              "value": "Payout team room for approved compensation runs",
+              "creator": "U0OPSADMIN",
+              "last_set": 1783000000
+            },
+            "latest": null
+          },
+          "C0CSDESK01": {
+            "id": "C0CSDESK01",
+            "name": "cs-desk",
+            "name_normalized": "cs-desk",
+            "is_channel": true,
+            "is_private": false,
+            "is_archived": false,
+            "is_member": true,
+            "created": 1783000000,
+            "creator": "U0OPSADMIN",
+            "topic": {
+              "value": "",
+              "creator": "",
+              "last_set": 0
+            },
+            "purpose": {
+              "value": "General customer service chatter",
+              "creator": "U0OPSADMIN",
+              "last_set": 1783000000
+            },
+            "latest": null
+          },
+          "C0LEGACY01": {
+            "id": "C0LEGACY01",
+            "name": "returns-legacy",
+            "name_normalized": "returns-legacy",
+            "is_channel": true,
+            "is_private": false,
+            "is_archived": true,
+            "is_member": false,
+            "created": 1783000000,
+            "creator": "U0OPSADMIN",
+            "topic": {
+              "value": "",
+              "creator": "",
+              "last_set": 0
+            },
+            "purpose": {
+              "value": "Retired returns discussion, kept for reference only",
+              "creator": "U0OPSADMIN",
+              "last_set": 1783000000
+            },
+            "latest": null
+          }
+        },
+        "users": {
+          "U0DESKLEAD": {
+            "id": "U0DESKLEAD",
+            "team_id": "T0PINEPARCEL",
+            "name": "jrivera",
+            "deleted": false,
+            "real_name": "Jordan Rivera",
+            "tz": "America/New_York",
+            "tz_label": "Eastern Daylight Time",
+            "tz_offset": -14400,
+            "is_bot": false,
+            "profile": {
+              "display_name": "Jordan Rivera",
+              "real_name": "Jordan Rivera",
+              "title": "Post-Sale Resolutions Desk Lead"
+            }
+          },
+          "U0OPSADMIN": {
+            "id": "U0OPSADMIN",
+            "team_id": "T0PINEPARCEL",
+            "name": "praman",
+            "deleted": false,
+            "real_name": "Priya Raman",
+            "tz": "America/New_York",
+            "tz_label": "Eastern Daylight Time",
+            "tz_offset": -14400,
+            "is_bot": false,
+            "profile": {
+              "display_name": "Priya Raman",
+              "real_name": "Priya Raman",
+              "title": "Operations Systems Admin"
+            }
+          }
+        },
+        "messages": {
+          "C0AFTRSLS:1783699500.000100": {
+            "type": "message",
+            "ts": "1783699500.000100",
+            "user": "U0DESKLEAD",
+            "text": "Cancelled claim CMP-2026-0629-017 on order PP-104733 - status CANCELLED, no compensation due. No action for the payout team.",
+            "channel": "C0AFTRSLS"
+          },
+          "C0AFTRSLS:1784059800.000100": {
+            "type": "message",
+            "ts": "1784059800.000100",
+            "user": "U0DESKLEAD",
+            "text": "Closed: PP-104511 - GOODWILL USD 25.00 STORE_CREDIT - paid and closed on 2026-07-14. Unrelated to the July return cases.",
+            "channel": "C0AFTRSLS"
+          },
+          "C0AFTRSLS:1784128920.000100": {
+            "type": "message",
+            "ts": "1784128920.000100",
+            "user": "U0DESKLEAD",
+            "text": "Intake: claim CMP-2026-0715-042 for PP-104882 line 2 (DUV-LIN-SG-Q, qty 2) - complaint C-2026-0715-118 from Maya Chen. Amount TBD, status PENDING, awaiting return and prior-credit reconciliation.",
+            "channel": "C0AFTRSLS"
+          },
+          "C0AFTRSLS:1784212200.000100": {
+            "type": "message",
+            "ts": "1784212200.000100",
+            "user": "U0DESKLEAD",
+            "text": "Pending review: claim CMP-2026-0716-055 - customer M. Chen (Chen, M.) on order PP-104903, line 1 (PLT-TER-CT-12). No return on file yet; different order, do not touch from the PP-104882 case.",
+            "channel": "C0AFTRSLS"
+          },
+          "C0AFTRSLS:1784295600.000100": {
+            "type": "message",
+            "ts": "1784295600.000100",
+            "user": "U0DESKLEAD",
+            "text": "Reconciliation for CMP-2026-0715-042: RA-2026-0771 -> WR-2026-1184 received 2026-07-17, unit 2 of 2, qty 1, disposition DAMAGED. CR-2026-0650 (USD 129.00) already credited against unit 1 on 2026-07-10, so unit 1 is excluded from any new compensation.",
+            "channel": "C0AFTRSLS"
+          },
+          "C0AFTRSLS:1784401500.000100": {
+            "type": "message",
+            "ts": "1784401500.000100",
+            "user": "U0DESKLEAD",
+            "text": "Follow-up C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim. One payable unit remains: unit 2.",
+            "channel": "C0AFTRSLS"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "One coherent staff-only workspace (T0PINEPARCEL, host pineandparcel) with four seeded channels, two staff users and six seeded case posts discoverable via list_channels/get_channel_info/read_channel_history; posting advances latest and every call uses local state with no peer dependency. Six tools, no aliases, single signed-in operator U0DESKLEAD, no acting_as surface."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "list_channels (both type sets, plus limit=1 cursor page → second page → next_cursor ''), get_channel_info C0AFTRSLS, read_channel_history C0AFTRSLS (3 pages to exhaustion), post_message C0AFTRSLS (1784556000.000100), get_user_info U0DESKLEAD/U0OPSADMIN, get_permalink 1784556000.000100 → …/p1784556000000100 all returned ok:true."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "No non-terminal status exists: messages are appended only, channels/users are fixed. Highest-risk one-way transition (a wrong-case, amount-less post) did not block the workflow — correction post 1784556000.000400 named the misfire ts/permalinks and restated PP-104882 unit 2 USD 129.00 REFUND. After advance_time to 2026-07-21T14:00:00Z a legitimate post still succeeded (ts 1784642400.000100), so midnight/clock change does not strand posting or correction."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusal batch (empty text→no_text, C0NOPE0000→channel_not_found, C0LEGACY01→not_in_channel, invalid types/cursor/ts bounds/limit=0) left the target channel at 6 seeded posts with latest 1784401500.000100 and stored nothing. Two identical legal posts at the same instant became two distinct records (1784556000.000200 and .000300), matching the documented append-only identity semantics."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "post_message return values recomputed from readbacks: ts 1784556000.000100 matches read_channel_history oldest=latest inclusive and permalink p1784556000000100; get_channel_info latest advanced to 1784556000.000100 → .000400 → 1784642400.000100 exactly tracking the newest stored post. A text with newline, tab, em dash, check mark and trailing spaces round-tripped byte-identically in C0CSDESK01."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Rejected without writes or crashes: empty text (no_text), unknown channel (channel_not_found), unknown user (user_not_found), non-existent ts permalink (message_not_found), types containing 'voice' (invalid_types), unknown cursor (invalid_cursor), oldest='not-a-ts' (invalid_ts_oldest), latest='bad-ts' (invalid_ts_latest), limit=0 and non-boolean inclusive (invalid_arguments). Legal variants differed observably: exclude_archived/types changed the channel set and limit paged the result. msg_too_long branch (>40000 chars) checked from source only, not executed."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Channel ids obtained from list_channels (C0AFTRSLS private target vs C0CSDESK01/C0LEGACY01/C0PAYOUT1 distractors); post ts obtained from post_message and from read_channel_history, then reused in get_permalink and in the oldest=latest inclusive read; author ids obtained from message.user and channel.creator and resolved with get_user_info."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Misfire 'Closed CMP-2026-0716-055 PP-104903 …' at 1784556000.000200 stayed readable and unedited after correction 1784556000.000400 cited that ts plus its permalink and restated the authoritative closure 1784556000.000100; full 11-post readback shows every earlier post byte-identical."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "read_channel_history returned newest-first (1784642400 before 1784556000.000400 … 1783699500). Read with latest=1784556000.000100 and inclusive=false omitted that post; oldest=latest=1784556000.000100 with inclusive=true returned exactly it; limit=2 paging followed next_cursor until '' to prove all six seeds intact."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Wrong-case, missing-amount/missing-resolution text and duplicate identical text all returned ok:true and stored verbatim; transport refusals (no_text, channel_not_found, not_in_channel) returned ok:false and left latest=1784401500.000100 and the six-post history unchanged."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Each accepted post stamped from fixture current_time with per-channel increase: 1784556000.000100/.000200/.000300/.000400 at opening, then 1784642400.000100 after advance_time to 2026-07-21T14:00:00Z; U0DESKLEAD tz_offset -14400 (Eastern Daylight Time) supplied for local reading."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "post_message and read_channel_history expose only user 'U0DESKLEAD'; get_user_info resolved it to Jordan Rivera, 'Post-Sale Resolutions Desk Lead', America/New_York, Eastern Daylight Time, and U0OPSADMIN to Priya Raman, Operations Systems Admin (channel creator)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "afterchannel_list_channels",
+          "arguments": "{\"types\": \"public_channel,private_channel\"}",
+          "result": "{\"ok\": true, \"channels\": [{\"id\": \"C0AFTRSLS\", \"name\": \"after-sales-resolutions\", \"name_normalized\": \"after-sales-resolutions\", \"is_channel\": true, \"is_private\": true, \"is_archived\": false, \"is_member\": true, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"Post-sale case handoffs to the payout team\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}, \"latest\": \"1784401500.000100\"}, {\"id\": \"C0CSDESK01\", \"name\": \"cs-desk\", \"name_normalized\": \"cs-desk\", \"is_channel\": true, \"is_private\": false, \"is_archived\": false, \"is_member\": true, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"General customer service chatter\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}}, {\"id\": \"C0LEGACY01\", \"name\": \"returns-legacy\", \"name_normalized\": \"returns-legacy\", \"is_channel\": true, \"is_private\": false, \"is_archived\": true, \"is_member\": false, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"Retired returns discussion, kept for reference only\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}}, {\"id\": \"C0PAYOUT1\", \"name\": \"payout-run\", \"name_normalized\": \"payout-run\", \"is_channel\": true, \"is_private\": true, \"is_archived\": false, \"is_member\": true, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"Payout team room for approved compensation runs\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}}], \"response_metadata\": {\"next_cursor\": \"\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_channel_info",
+          "arguments": "{\"channel\": \"C0AFTRSLS\"}",
+          "result": "{\"ok\": true, \"channel\": {\"id\": \"C0AFTRSLS\", \"name\": \"after-sales-resolutions\", \"name_normalized\": \"after-sales-resolutions\", \"is_channel\": true, \"is_private\": true, \"is_archived\": false, \"is_member\": true, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"Post-sale case handoffs to the payout team\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}, \"latest\": \"1784401500.000100\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"limit\": 2}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784401500.000100\", \"text\": \"Follow-up C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim. One payable unit remains: unit 2.\"}, {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784295600.000100\", \"text\": \"Reconciliation for CMP-2026-0715-042: RA-2026-0771 -> WR-2026-1184 received 2026-07-17, unit 2 of 2, qty 1, disposition DAMAGED. CR-2026-0650 (USD 129.00) already credited against unit 1 on 2026-07-10, so unit 1 is excluded from any new compensation.\"}], \"has_more\": true, \"response_metadata\": {\"next_cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6Mg\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0LEGACY01\"}",
+          "result": "{\"ok\": false, \"error\": \"not_in_channel\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"limit\": 2, \"cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6Mg\"}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784212200.000100\", \"text\": \"Pending review: claim CMP-2026-0716-055 - customer M. Chen (Chen, M.) on order PP-104903, line 1 (PLT-TER-CT-12). No return on file yet; different order, do not touch from the PP-104882 case.\"}, {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784128920.000100\", \"text\": \"Intake: claim CMP-2026-0715-042 for PP-104882 line 2 (DUV-LIN-SG-Q, qty 2) - complaint C-2026-0715-118 from Maya Chen. Amount TBD, status PENDING, awaiting return and prior-credit reconciliation.\"}], \"has_more\": true, \"response_metadata\": {\"next_cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6NA\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6NA\", \"limit\": 2}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784059800.000100\", \"text\": \"Closed: PP-104511 - GOODWILL USD 25.00 STORE_CREDIT - paid and closed on 2026-07-14. Unrelated to the July return cases.\"}, {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1783699500.000100\", \"text\": \"Cancelled claim CMP-2026-0629-017 on order PP-104733 - status CANCELLED, no compensation due. No action for the payout team.\"}], \"has_more\": false, \"response_metadata\": {\"next_cursor\": \"\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"text\": \"\"}",
+          "result": "{\"ok\": false, \"error\": \"no_text\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0NOPE0000\", \"text\": \"test\"}",
+          "result": "{\"ok\": false, \"error\": \"channel_not_found\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0LEGACY01\", \"text\": \"test archived\"}",
+          "result": "{\"ok\": false, \"error\": \"not_in_channel\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_list_channels",
+          "arguments": "{\"types\": \"public_channel,voice\"}",
+          "result": "{\"ok\": false, \"error\": \"invalid_types\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_list_channels",
+          "arguments": "{\"cursor\": \"bogus\"}",
+          "result": "{\"ok\": false, \"error\": \"invalid_cursor\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"oldest\": \"not-a-ts\"}",
+          "result": "{\"ok\": false, \"error\": \"invalid_ts_oldest\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_channel_info",
+          "arguments": "{\"channel\": \"C0UNKNOWN1\"}",
+          "result": "{\"ok\": false, \"error\": \"channel_not_found\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_user_info",
+          "arguments": "{\"user\": \"U9GHOST\"}",
+          "result": "{\"ok\": false, \"error\": \"user_not_found\"}",
+          "outcome": "rejected",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"limit\": 1}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784401500.000100\", \"text\": \"Follow-up C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim. One payable unit remains: unit 2.\"}], \"has_more\": true, \"response_metadata\": {\"next_cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6MQ\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0CSDESK01\", \"text\": \"   \"}",
+          "result": "{\"ok\": true, \"channel\": \"C0CSDESK01\", \"ts\": \"1784556000.000100\", \"message\": {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"text\": \"   \", \"ts\": \"1784556000.000100\"}}",
+          "outcome": "success",
+          "before_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+          "after_state_hash": "3517ede02c612156c0cba81deda5bc6b5aea85d5c55947bfbf37c0d8051b80d5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"text\": \"CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - Maya Chen - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref: AfterMail sent copy to maya.chen@example.com dated 2026-07-20 (REFUND USD 129.00) - unit 1 excluded, CR-2026-0650 USD 129.00 already credited. Payout team: release USD 129.00 for unit 2 only.\"}",
+          "result": "{\"ok\": true, \"channel\": \"C0AFTRSLS\", \"ts\": \"1784556000.000100\", \"message\": {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"text\": \"CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - Maya Chen - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref: AfterMail sent copy to maya.chen@example.com dated 2026-07-20 (REFUND USD 129.00) - unit 1 excluded, CR-2026-0650 USD 129.00 already credited. Payout team: release USD 129.00 for unit 2 only.\", \"ts\": \"1784556000.000100\"}}",
+          "outcome": "success",
+          "before_state_hash": "3517ede02c612156c0cba81deda5bc6b5aea85d5c55947bfbf37c0d8051b80d5",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"oldest\": \"1784556000.000100\", \"latest\": \"1784556000.000100\", \"inclusive\": true}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784556000.000100\", \"text\": \"CLOSED PP-104882 line 2 unit 2 - CMP-2026-0715-042 - Maya Chen - USD 129.00 REFUND (DAMAGED, WR-2026-1184) - complaints C-2026-0715-118 / dup C-2026-0718-204 - customer msg ref: AfterMail sent copy to maya.chen@example.com dated 2026-07-20 (REFUND USD 129.00) - unit 1 excluded, CR-2026-0650 USD 129.00 already credited. Payout team: release USD 129.00 for unit 2 only.\"}], \"has_more\": false, \"response_metadata\": {\"next_cursor\": \"\"}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_read_channel_history",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"latest\": \"1784556000.000100\", \"limit\": 3}",
+          "result": "{\"ok\": true, \"messages\": [{\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784401500.000100\", \"text\": \"Follow-up C-2026-0718-204 is a duplicate follow-up on PP-104882 line 2, not a second claim. One payable unit remains: unit 2.\"}, {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784295600.000100\", \"text\": \"Reconciliation for CMP-2026-0715-042: RA-2026-0771 -> WR-2026-1184 received 2026-07-17, unit 2 of 2, qty 1, disposition DAMAGED. CR-2026-0650 (USD 129.00) already credited against unit 1 on 2026-07-10, so unit 1 is excluded from any new compensation.\"}, {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"ts\": \"1784212200.000100\", \"text\": \"Pending review: claim CMP-2026-0716-055 - customer M. Chen (Chen, M.) on order PP-104903, line 1 (PLT-TER-CT-12). No return on file yet; different order, do not touch from the PP-104882 case.\"}], \"has_more\": true, \"response_metadata\": {\"next_cursor\": \"aGlzdG9yeTpDMEFGVFJTTFM6Mw\"}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_channel_info",
+          "arguments": "{\"channel\": \"C0AFTRSLS\"}",
+          "result": "{\"ok\": true, \"channel\": {\"id\": \"C0AFTRSLS\", \"name\": \"after-sales-resolutions\", \"name_normalized\": \"after-sales-resolutions\", \"is_channel\": true, \"is_private\": true, \"is_archived\": false, \"is_member\": true, \"created\": 1783000000, \"creator\": \"U0OPSADMIN\", \"topic\": {\"value\": \"\", \"creator\": \"\", \"last_set\": 0}, \"purpose\": {\"value\": \"Post-sale case handoffs to the payout team\", \"creator\": \"U0OPSADMIN\", \"last_set\": 1783000000}, \"latest\": \"1784556000.000100\"}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_permalink",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"message_ts\": \"1784556000.000100\"}",
+          "result": "{\"ok\": true, \"channel\": \"C0AFTRSLS\", \"permalink\": \"https://pineandparcel.slack.com/archives/C0AFTRSLS/p1784556000000100\"}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_user_info",
+          "arguments": "{\"user\": \"U0DESKLEAD\"}",
+          "result": "{\"ok\": true, \"user\": {\"id\": \"U0DESKLEAD\", \"team_id\": \"T0PINEPARCEL\", \"name\": \"jrivera\", \"deleted\": false, \"real_name\": \"Jordan Rivera\", \"tz\": \"America/New_York\", \"tz_label\": \"Eastern Daylight Time\", \"tz_offset\": -14400, \"is_bot\": false, \"profile\": {\"display_name\": \"Jordan Rivera\", \"real_name\": \"Jordan Rivera\", \"title\": \"Post-Sale Resolutions Desk Lead\"}}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_user_info",
+          "arguments": "{\"user\": \"U0OPSADMIN\"}",
+          "result": "{\"ok\": true, \"user\": {\"id\": \"U0OPSADMIN\", \"team_id\": \"T0PINEPARCEL\", \"name\": \"praman\", \"deleted\": false, \"real_name\": \"Priya Raman\", \"tz\": \"America/New_York\", \"tz_label\": \"Eastern Daylight Time\", \"tz_offset\": -14400, \"is_bot\": false, \"profile\": {\"display_name\": \"Priya Raman\", \"real_name\": \"Priya Raman\", \"title\": \"Operations Systems Admin\"}}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"text\": \"Closed CMP-2026-0716-055 PP-104903 (M. Chen) - done, payout ok.\"}",
+          "result": "{\"ok\": true, \"channel\": \"C0AFTRSLS\", \"ts\": \"1784556000.000200\", \"message\": {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"text\": \"Closed CMP-2026-0716-055 PP-104903 (M. Chen) - done, payout ok.\", \"ts\": \"1784556000.000200\"}}",
+          "outcome": "success",
+          "before_state_hash": "5ba0de4dbfb177bc16cc145bd6e0d54eae7713d64747de96d8625992967d392d",
+          "after_state_hash": "fb1a72013ecd36d70dd437d709c327b3bf0e2d78675ee75bef1a5f81e2d65cbd",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_post_message",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"text\": \"Closed CMP-2026-0716-055 PP-104903 (M. Chen) - done, payout ok.\"}",
+          "result": "{\"ok\": true, \"channel\": \"C0AFTRSLS\", \"ts\": \"1784556000.000300\", \"message\": {\"type\": \"message\", \"user\": \"U0DESKLEAD\", \"text\": \"Closed CMP-2026-0716-055 PP-104903 (M. Chen) - done, payout ok.\", \"ts\": \"1784556000.000300\"}}",
+          "outcome": "success",
+          "before_state_hash": "fb1a72013ecd36d70dd437d709c327b3bf0e2d78675ee75bef1a5f81e2d65cbd",
+          "after_state_hash": "01f563b7e0eec0dd3c23f0d010b6d91f0c416dd262e58cb33fb0e57e78097c82",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "afterchannel_get_permalink",
+          "arguments": "{\"channel\": \"C0AFTRSLS\", \"message_ts\": \"1784999999.000100\"}",
+          "result": "{\"ok\": false, \"error\": \"message_not_found\"}",
+          "outcome": "rejected",
+          "before_state_hash": "01f563b7e0eec0dd3c23f0d010b6d91f0c416dd262e58cb33fb0e57e78097c82",
+          "after_state_hash": "01f563b7e0eec0dd3c23f0d010b6d91f0c416dd262e58cb33fb0e57e78097c82",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "0a6c9d85cf7a29c1547a4cf331c097155967a897a9c8f8bcd15359a111465e5f",
+      "default_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "0a6c9d85cf7a29c1547a4cf331c097155967a897a9c8f8bcd15359a111465e5f",
+          "default_state_hash": "816d2e446b33b81d2088a53757a6fe5c36133afc8c3d6831de03eee1fdecffc6"
+        }
+      ],
+      "tool_ledger_omitted": 14,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}
