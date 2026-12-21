@@ -18,6 +18,7 @@ from src.data.sft_messages import (
     failed_tool_result as _failed_tool_result,
     has_supervised_final_reply as _has_supervised_final_reply,
     reasoning_and_content as _reasoning_and_content,
+    text_defects,
 )
 from src.utils.qwen_tool_serialization import serialize_tool_call
 from src.gen.evidence import current_time_note
@@ -982,11 +983,38 @@ def _has_replacement_character(*parts) -> bool:
     return any(isinstance(part, str) and "\ufffd" in part for part in parts)
 
 
+def _text_mask_plan(trajectory: list, *, strict_ra: bool = True) -> dict:
+    """Map supervised assistant steps to garbled or non-English reasoning or content.
+
+    Runs quoted verbatim from earlier prompts and tool responses are data, so
+    only text the model introduced itself is masked.
+    """
+    plan, context = {}, ""
+    for index, step in enumerate(trajectory):
+        if step.get("role") != "assistant":
+            context += f"{step.get('content') or ''}{json.dumps(step.get('tools') or '', ensure_ascii=False, default=str)}"
+            continue
+        if step.get("loss") is False:
+            continue
+        reasoning, content = (_reasoning_and_content(step) if strict_ra else
+                             (step.get("reasoning_content"), step.get("content")))
+        for field, text in (("reasoning", reasoning), ("content", content)):
+            if isinstance(text, str) and (issues := text_defects(text, context)):
+                plan.setdefault(index, {})[field] = issues
+    return plan
+
+
+def _text_defect_reason(issues: list[str]) -> str:
+    garbled = any(issue.startswith(("garbled", "mojibake")) for issue in issues)
+    return "corrupt_current_text" if garbled else "foreign_language_current_text"
+
+
 def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tuple[str | None, dict]:
     """Require genuine current reasoning, schema-valid actions and a visible final reply."""
     trajectory = attempt.get("trajectory") or []
     audit = {"schema": "reasoning-action", "masked_tool_batches": [], "masked_tool_calls": [],
-             "supervised_tool_calls": 0, "tool_call_loss_policy": "any-masked-call-masks-batch-and-reasoning-v2"}
+             "masked_text_messages": [], "supervised_tool_calls": 0,
+             "tool_call_loss_policy": "any-masked-call-masks-batch-and-reasoning-v2"}
     if not any(_reasoning_and_content(step)[0] for step in trajectory
                if step.get("role") == "assistant" and step.get("loss") is not False):
         return "missing_current_reasoning", audit
@@ -1017,14 +1045,18 @@ def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tupl
     if not audit["supervised_tool_calls"]:
         return "no_valid_current_supervised_action", audit
     masked_reasoning = _masked_reasoning_steps(trajectory, mask_plan)
+    text_masks = _text_mask_plan(trajectory)
+    audit["masked_text_messages"] = [
+        {"trajectory_step": index, "field": field, "issues": issues}
+        for index, fields in text_masks.items() for field, issues in fields.items()]
+    # The final reply must stay supervised, so defective text there rejects the attempt.
+    if "content" in text_masks.get(len(trajectory) - 1, {}):
+        return _text_defect_reason(text_masks[len(trajectory) - 1]["content"]), audit
+    masked_reasoning.update(index for index, fields in text_masks.items() if "reasoning" in fields)
     if not any(_reasoning_and_content(step)[0] for index, step in enumerate(trajectory)
                if step.get("role") == "assistant" and step.get("loss") is not False
                and index not in masked_reasoning):
         return "no_valid_current_supervised_reasoning", audit
-    if any(_has_replacement_character(*_reasoning_and_content(step)) for index, step in enumerate(trajectory)
-           if step.get("role") == "assistant" and step.get("loss") is not False
-           and index not in masked_reasoning):
-        return "corrupt_current_text", audit
     return None, audit
 
 
@@ -1054,7 +1086,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
         raise ValueError("SFT requires tools, a system prompt, and a final assistant reply")
     if not _has_supervised_final_reply(messages) or messages[-1].get("loss") is not True:
         raise ValueError("SFT final assistant reply must carry loss")
-    batch_loss, reasoning = None, []
+    batch_loss, reasoning, context = None, [], ""
     for message in messages:
         role = message["role"]
         if role in {"assistant", "tool_call"} and type(message.get("loss")) is not bool:
@@ -1071,6 +1103,8 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
                 if message["loss"] and (weight == 0 or scale != weight):
                     raise ValueError("SFT reasoning loss does not match reasoning_loss_weight")
                 reasoning.append(message)
+            if message["loss"] and (issues := text_defects(message["content"], context)):
+                raise ValueError(f"SFT supervised text is garbled or non-English: {issues[:3]}")
         elif role == "tool_call":
             if batch_loss is not None and message["loss"] != batch_loss:
                 raise ValueError("SFT parallel tool calls must share batch loss")
@@ -1088,6 +1122,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
                     raise ValueError(f"Invalid supervised SFT tool call: {issue}")
         else:
             batch_loss, reasoning = None, []
+            context += message["content"]
             if role == "tool_response":
                 json.loads(message["content"])
     if sft_schema == "reasoning-action":
@@ -1570,6 +1605,7 @@ def convert_to_swift_format(
         # Match emitted text boundaries in both schemas, including empty think blocks.
         mask_plan = _tool_call_mask_plan(trajectory, strict_ra=think)
         masked_reasoning = _masked_reasoning_steps(trajectory, mask_plan)
+        text_masks = _text_mask_plan(trajectory, strict_ra=think) if loss else {}
         for index, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             assert isinstance(content, str)
@@ -1584,14 +1620,16 @@ def convert_to_swift_format(
                 # Mask the reasoning associated with a rejected batch, not later recovery.
                 if reasoning_content and think:
                     assert isinstance(reasoning_content, str)
-                    reasoning_loss = step_loss and index not in masked_reasoning
+                    reasoning_loss = (step_loss and index not in masked_reasoning
+                                     and "reasoning" not in text_masks.get(index, {}))
                     reasoning_message = {"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n",
                                          "loss": reasoning_loss and reasoning_weight > 0}
                     if reasoning_weight != 1:
                         reasoning_message["loss_scale"] = reasoning_weight if reasoning_loss else 0.0
                     messages.append(reasoning_message)
                 if content:
-                    messages.append({"role": "assistant", "content": content, "loss": step_loss})
+                    messages.append({"role": "assistant", "content": content,
+                                     "loss": step_loss and "content" not in text_masks.get(index, {})})
                 tools = step.get("tools")
                 if tools:
                     call_loss = step_loss and mask_plan[index]["loss"]

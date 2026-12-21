@@ -15,7 +15,9 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from src.data.sft_messages import failed_tool_result, has_supervised_final_reply, reasoning_and_content
+from src.data.sft_messages import (
+    failed_tool_result, has_supervised_final_reply, reasoning_and_content, text_defects,
+)
 
 
 def unique_object(pairs):
@@ -180,6 +182,7 @@ def validate_sft(path, report, *, sft_format="swift"):
             validate_messages(messages, {"system", "user", "assistant", "tool_call", "tool_response"}, "assistant")
             require(messages[-1].get("loss") is True and has_supervised_final_reply(messages),
                     "final assistant reply must have visible content and carry loss")
+            context = ""  # Prompts and tool responses: text the model may legitimately quote.
             for index, message in enumerate(messages, 1):
                 require(("loss" not in message and message["role"] not in {"assistant", "tool_call"})
                         or type(message.get("loss")) is bool, "expected boolean loss")
@@ -191,7 +194,12 @@ def validate_sft(path, report, *, sft_format="swift"):
                             f"message {index}: only reasoning may use a non-unit loss_scale")
                     require(scale > 0 or message["loss"] is False,
                             f"message {index}: zero-weight reasoning must have loss=false")
-                if message["role"] in {"assistant", "tool_call"} and message.get("loss") is True:
+                if message["role"] in {"system", "user", "tool_response"}:
+                    context += message["content"]
+                if message["role"] == "assistant" and message.get("loss") is True:
+                    issues = text_defects(message["content"], context)
+                    require(not issues, f"message {index}: supervised text is garbled or non-English: {issues[:3]}")
+                if message["role"] == "tool_call" and message.get("loss") is True:
                     require("\ufffd" not in message["content"],
                             f"message {index}: supervised text contains a replacement character")
 

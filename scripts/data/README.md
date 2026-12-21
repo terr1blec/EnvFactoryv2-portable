@@ -66,9 +66,15 @@ student attempt or an audited reference. Signatures use ordered tool names and
 canonical JSON arguments. Strict reasoning-action admission runs before ranking
 and deduplication. Failed, already masked, adjacent identical, or malformed tool
 batches mask their tool calls and corresponding reasoning together.
-Supervised reasoning, replies, or call arguments containing U+FFFD (text lost to a
-decoding failure) fail admission; masked history and tool responses may still carry
-it as context.
+Generated reasoning and replies are checked on Unicode characters, so the rule does
+not depend on a tokenizer. A message is masked (`loss=false`) when it contains garbled
+text (U+FFFD, private-use or unassigned characters, mojibake), a run from another
+script (for example Chinese words or Cyrillic look-alikes), or fullwidth/CJK
+punctuation. Runs quoted verbatim from earlier prompts or tool responses are data and
+stay supervised, and single Greek letters such as Δ are symbols. An attempt is rejected
+when its final reply is affected, because the final reply must carry loss, or when no
+supervised reasoning remains. U+FFFD in supervised tool-call arguments also rejects
+the attempt. Latin-script languages other than English are not detected.
 
 RL retains one admitted task row with its prompt/history, states, grader source
 and bundled frozen environment files. Assignment can produce zero rows when
@@ -128,11 +134,11 @@ not overwrite training files, environment files, the manifest, or other dataset 
 
 SFT checks strict JSON, native message roles, visible supervised final replies,
 loss/weight semantics, call/response pairing, batch masks, tool schemas/arguments,
-replacement characters in supervised text and exact duplicate trajectories. RL checks
-prompt/history pairing, unique IDs, states, grader hashes and local frozen environment
-paths/hashes. Whole-package validation also checks recorded split rules, per-phase row
-counts, ownership, SFT/RL phase disjointness, manifest hashes and the exact Swift
-projection.
+garbled or non-English text in supervised messages and exact duplicate trajectories.
+RL checks prompt/history pairing, unique IDs, states, grader hashes and local frozen
+environment paths/hashes. Whole-package validation also checks recorded split rules,
+per-phase row counts, ownership, SFT/RL phase disjointness, manifest hashes and the
+exact Swift projection.
 
 ## Files used
 

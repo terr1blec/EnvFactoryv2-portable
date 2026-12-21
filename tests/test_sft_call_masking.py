@@ -369,8 +369,9 @@ def test_only_masked_reasoning_cannot_satisfy_strict_admission(exporter):
     assert audit["supervised_tool_calls"] == 1
 
 
-@pytest.mark.parametrize("where", ["reasoning", "final", "arguments"])
-def test_replacement_character_in_supervised_text_fails_admission(exporter, where):
+@pytest.mark.parametrize("where, issue", [("reasoning", None), ("final", "corrupt_current_text"),
+                                           ("arguments", "corrupt_current_text")])
+def test_replacement_character_is_masked_or_rejects_the_attempt(exporter, where, issue):
     value = attempt(batch([call(3)], [response({"value": 3})]))
     if where == "reasoning":
         value["trajectory"][1]["reasoning_content"] = "Read the \ufffd value."
@@ -378,8 +379,62 @@ def test_replacement_character_in_supervised_text_fails_admission(exporter, wher
         value["trajectory"][-1]["content"] = "Completed with \ufffd."
     else:
         value["trajectory"][1]["tools"] = [call(arguments={"value": 3, "items": ["a\ufffdb"]})]
+    problem, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert problem == issue
+    garbled = ["garbled:\ufffd"]
+    assert audit["masked_text_messages"] == {
+        "reasoning": [{"trajectory_step": 1, "field": "reasoning", "issues": garbled}],
+        "final": [{"trajectory_step": 3, "field": "content", "issues": garbled}],
+        "arguments": [],
+    }[where]
+
+
+def test_stray_foreign_text_masks_only_the_affected_message(exporter, monkeypatch):
+    mixed = batch([call(1)], [response({"value": 1})])
+    mixed[0]["reasoning_content"] = "Check the st\u9a6c\u62c9eness of the record."
+    value = attempt(mixed, batch([call(3)], [response({"value": 3})]))
+    before = deepcopy(value)
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue is None and audit["supervised_tool_calls"] == 2
+    assert audit["masked_text_messages"] == [
+        {"trajectory_step": 1, "field": "reasoning", "issues": ["foreign:\u9a6c\u62c9"]}]
+    messages = convert(exporter, monkeypatch, value)["messages"]
+    assert [m["loss"] for m in messages if m["role"] == "assistant"] == [False, True, True, True]
+    assert [m["loss"] for m in messages if m["role"] == "tool_call"] == [True, True]
+    assert value == before
+
+
+def test_foreign_text_in_final_reply_or_only_reasoning_rejects_the_attempt(exporter):
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    value["trajectory"][-1]["content"] = "Done, \u5b8c\u6210."
     issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
-    assert issue == "corrupt_current_text"
+    assert issue == "foreign_language_current_text"
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    value["trajectory"][1].pop("reasoning_content")
+    value["trajectory"][-1].pop("reasoning_content")
+    value["trajectory"][1]["content"] = "<think>\u9700\u8981\u67e5\u8be2</think>"
+    issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "no_valid_current_supervised_reasoning"
+
+
+def test_quoted_foreign_text_and_symbols_are_not_defects(exporter):
+    assert exporter.text_defects("Use \u0394 and \u03b2-lactam; M\u00fcller caf\u00e9") == []
+    assert exporter.text_defects("Wait 30 \u00b5s for 5 \u00b5g") == []
+    assert exporter.text_defects("\u03ba\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1") == ["greek:\u03ba\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1"]
+    assert exporter.text_defects("Q\u0421-0003") == ["foreign:\u0421"]
+    assert exporter.text_defects("</\uff5cDSML\uff5c parameter>") == ["look_alike:\uff5c", "look_alike:\uff5c"]
+    assert exporter.text_defects("\u00c3\u00a9 and \u00e2\u20ac\u2122") == ["mojibake:\u00c3\u00a9", "mojibake:\u00e2\u20ac\u2122"]
+    assert exporter.text_defects("\u53f0\u7063\u516c\u53f8", "\u53f0\u7063\u516c\u53f8") == []
+    quoted = batch([call(3)], [response({"value": "\u53f0\u7063\u516c\u53f8"})])
+    quoted[0]["reasoning_content"] = "The desk is \u53f0\u7063\u516c\u53f8."
+    # Reasoning can only quote responses that precede it, never the one its own call returns.
+    issue, audit = exporter._validate_reasoning_action_attempt(attempt(quoted), TOOLS)
+    assert issue is None and audit["masked_text_messages"] == [
+        {"trajectory_step": 1, "field": "reasoning", "issues": ["foreign:\u53f0\u7063\u516c\u53f8"]}]
+    echo = batch([call(3)], [response({"value": 3})])
+    echo[0]["reasoning_content"] = "The desk is \u53f0\u7063\u516c\u53f8."
+    issue, audit = exporter._validate_reasoning_action_attempt(attempt(quoted, echo), TOOLS)
+    assert issue is None and [m["trajectory_step"] for m in audit["masked_text_messages"]] == [1]
 
 
 def test_replacement_character_in_masked_or_environment_text_is_only_context(exporter):

@@ -1,6 +1,79 @@
 """Message and tool-result checks shared by SFT export and validation."""
 
+import functools
 import json
+import re
+import unicodedata
+
+
+# Latin-1 Supplement plus the characters that only CP1252 maps to bytes below 0x80.
+_LATIN1_RUN = re.compile("[\u0080-\u00ff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc"
+                        "\u2013\u2014\u2018\u2019\u201a\u201c\u201d\u201e\u2020\u2021\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]{2,}")
+
+
+@functools.lru_cache(maxsize=None)
+def _script(character: str) -> str:
+    """Classify one non-ASCII character as garbled, a language, a look-alike or plain text."""
+    point = ord(character)
+    category = unicodedata.category(character)
+    if character == "\ufffd" or category in ("Co", "Cn", "Cs"):
+        return "garbled"
+    # Latin-1 Supplement holds accented Latin letters and unit signs such as µ.
+    if point <= 0xFF:
+        return ""
+    # CJK punctuation and fullwidth ASCII variants are look-alikes, never English text.
+    if 0x3000 <= point <= 0x303F or 0xFF01 <= point <= 0xFF60 or 0xFFE0 <= point <= 0xFFE6:
+        return "look_alike"
+    # Mathematical alphanumerics and letterlike symbols are notation, not language.
+    if 0x1D400 <= point <= 0x1D7FF or 0x2100 <= point <= 0x214F or not category.startswith("L"):
+        return ""
+    name = unicodedata.name(character, "")
+    if "GREEK" in name:
+        return "greek"
+    return "" if "LATIN" in name else "foreign"
+
+
+def _mojibake(run: str) -> bool:
+    """Detect UTF-8 text that was decoded as Latin-1 or CP1252."""
+    for encoding in ("cp1252", "latin-1"):
+        try:
+            decoded = run.encode(encoding).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        if not decoded.isascii():
+            return True
+    return False
+
+
+def text_defects(text: str, context: str = "") -> list[str]:
+    """Describe garbled or non-English runs in generated text.
+
+    Detection reads Unicode characters rather than tokens, so it does not depend
+    on a tokenizer. A language or look-alike run copied verbatim from ``context``
+    (prompts and tool responses) is quoted data rather than language mixing. Single
+    Greek letters are symbols such as Δ or β; only Greek words count as a language.
+    """
+    if text.isascii():
+        return []
+    defects, run, kind = [], "", ""
+
+    def flush():
+        nonlocal run, kind
+        if run and kind and not (kind == "greek" and len(run) < 2) and not (
+                kind in {"foreign", "look_alike"} and run in context):
+            defects.append(f"{kind}:{run[:20]}")
+        run, kind = "", ""
+
+    for character in text:
+        current = _script(character)
+        if current != kind:
+            flush()
+            kind = current
+        run += character
+    flush()
+    defects.extend(f"mojibake:{match.group()[:20]}" for match in _LATIN1_RUN.finditer(text)
+                   if _mojibake(match.group()))
+    return defects
 
 
 def reasoning_and_content(step: dict) -> tuple[str, str]:

@@ -137,18 +137,36 @@ def test_unknown_kwargs_are_rejected_even_without_additional_properties(row, run
     assert "Additional properties" in result.stdout
 
 
-@pytest.mark.parametrize("index, content", [
-    (2, '{"name":"lookup","arguments":{"value":"\ufffd"}}'),
-    (4, "Done with \ufffd."),
+@pytest.mark.parametrize("index, content, diagnostic", [
+    (2, '{"name":"lookup","arguments":{"value":"\ufffd"}}',
+     "message 3: supervised text contains a replacement character"),
+    (4, "Done with \ufffd.", "message 5: supervised text is garbled or non-English: ['garbled:\ufffd']"),
 ])
-def test_supervised_text_rejects_replacement_characters(row, run_sft, index, content):
+def test_supervised_text_rejects_replacement_characters(row, run_sft, index, content, diagnostic):
     tools = json.loads(row["tools"])
     tools[0]["function"]["parameters"] = {"type": "object", "properties": {"value": {"type": "string"}}}
     row.update(tools=json.dumps(tools))
     row["messages"][index]["content"] = content
     result = run_sft(row)
     assert result.returncode == 1
-    assert f"message {index + 1}: supervised text contains a replacement character" in result.stdout
+    assert diagnostic in result.stdout
+
+
+def test_supervised_assistant_text_rejects_stray_foreign_script(row, run_sft):
+    row["messages"].insert(2, {
+        "role": "assistant", "content": "<think>Check the \u534a\u65e5 horizon.</think>", "loss": True,
+    })
+    result = run_sft(row)
+    assert result.returncode == 1
+    assert "message 3: supervised text is garbled or non-English: ['foreign:\u534a\u65e5']" in result.stdout
+    row["messages"][2]["loss"] = False
+    assert run_sft(row).returncode == 0
+
+
+def test_quoted_foreign_text_and_single_greek_letters_are_valid(row, run_sft):
+    row["messages"][3]["content"] = '{"result":"\u53f0\u7063\u516c\u53f8"}'
+    row["messages"].insert(4, {"role": "assistant", "content": "Use \u0394 and \u53f0\u7063\u516c\u53f8.", "loss": True})
+    assert run_sft(row).returncode == 0
 
 
 def test_masked_text_and_responses_may_carry_replacement_characters(row, run_sft):
