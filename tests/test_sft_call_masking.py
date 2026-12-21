@@ -369,6 +369,29 @@ def test_only_masked_reasoning_cannot_satisfy_strict_admission(exporter):
     assert audit["supervised_tool_calls"] == 1
 
 
+@pytest.mark.parametrize("where", ["reasoning", "final", "arguments"])
+def test_replacement_character_in_supervised_text_fails_admission(exporter, where):
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    if where == "reasoning":
+        value["trajectory"][1]["reasoning_content"] = "Read the \ufffd value."
+    elif where == "final":
+        value["trajectory"][-1]["content"] = "Completed with \ufffd."
+    else:
+        value["trajectory"][1]["tools"] = [call(arguments={"value": 3, "items": ["a\ufffdb"]})]
+    issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "corrupt_current_text"
+
+
+def test_replacement_character_in_masked_or_environment_text_is_only_context(exporter):
+    failed = batch([call("bad")], [response({"error": "invalid type"})])
+    failed[0]["reasoning_content"] = "Read the \ufffd value."
+    history = {"role": "assistant", "content": "Earlier \ufffd reply.", "reasoning_content": "Earlier plan",
+               "loss": False}
+    value = attempt([history], failed, batch([call(3)], [response({"value": "a\ufffdb"})]))
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue is None and audit["supervised_tool_calls"] == 1
+
+
 def test_user_and_observation_boundaries_do_not_mask_unrelated_reasoning(exporter):
     for boundary in [{"role": "user", "content": "NEXT_TASK"},
                      {"role": "tool", "content": "", "tools": [response()]}]:

@@ -3,6 +3,7 @@ import json
 import re
 import types
 import typing
+from functools import lru_cache
 from threading import RLock
 from typing import Any, Callable, Optional
 
@@ -12,6 +13,48 @@ from typing_extensions import is_typeddict
 
 
 _TYPE_HINT_LOCK = RLock()
+
+
+def normalize_schema_for_validation(schema):
+    """Normalize validation-only nullable/type unions without walking literal data."""
+    if not isinstance(schema, dict):
+        return schema
+    result = {key: value for key, value in schema.items() if key != "nullable"}
+    # Native Transformers can emit repeated primitive types for distinct list[T]
+    # union branches. They mean the same allowed types, but fail check_schema.
+    # Copy only schema nodes: advertised tools and enum/const/default stay intact.
+    kind = result.get("type")
+    if isinstance(kind, list) and all(isinstance(value, str) for value in kind):
+        result["type"] = list(dict.fromkeys(kind))
+    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        if isinstance(result.get(key), dict):
+            result[key] = {name: normalize_schema_for_validation(value) for name, value in result[key].items()}
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if isinstance(result.get(key), list):
+            result[key] = [normalize_schema_for_validation(value) for value in result[key]]
+    for key in ("items", "additionalItems", "additionalProperties", "unevaluatedItems",
+                "unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else",
+                "contentSchema"):
+        value = result.get(key)
+        if isinstance(value, (dict, bool)):
+            result[key] = normalize_schema_for_validation(value)
+        elif key == "items" and isinstance(value, list):
+            result[key] = [normalize_schema_for_validation(item) for item in value]
+    if schema.get("nullable") is True:
+        return {"anyOf": [result, {"type": "null"}]}
+    return result
+
+
+@lru_cache(maxsize=2048)
+def schema_validator(schema_json):
+    """Compile and cache a validator for an advertised JSON schema."""
+    from jsonschema.validators import validator_for
+    from referencing import Registry
+
+    schema = normalize_schema_for_validation(json.loads(schema_json))
+    validator = validator_for(schema)
+    validator.check_schema(schema)
+    return validator(schema, registry=Registry())
 
 
 def _clear_type_cache():

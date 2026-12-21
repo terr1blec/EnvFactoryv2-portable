@@ -956,7 +956,7 @@ def test_custom_manifest_does_not_move_the_bundle_root(tmp_path, monkeypatch, qu
 
 
 @pytest.mark.parametrize("output_dir", [None, "data/custom rl"])
-def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, qualified_task, output_dir):
+def test_process_script_forwards_folders_and_target_from_caller(tmp_path, output_dir):
     import os
     import subprocess
     import sys
@@ -966,31 +966,28 @@ def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, 
     script = project / "scripts/data/process_data.sh"
     script.parent.mkdir(parents=True)
     script.write_bytes((root / "scripts/data/process_data.sh").read_bytes())
-    env = {**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)}
+    capture = tmp_path / "capture.py"
+    capture.write_text("import json, os, sys\nprint(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}))\n")
+    runner = tmp_path / "python"
+    runner.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "{capture}" "$@"\n')
+    runner.chmod(0o755)
+    env = {**os.environ, "PYTHON_BIN": str(runner), "PYTHONPATH": str(root)}
     env.pop("OUTPUT_DIR", None)
     if output_dir is not None:
         env["OUTPUT_DIR"] = output_dir
-    subprocess.run(["bash", str(script), str(qualified_task)], env=env,
-                   capture_output=True, text=True, check=True)
-    destination = project / (output_dir or "data/slime_rl")
-    assert {path.name for path in destination.iterdir()} == {"train.jsonl", "manifest.json", "envs"}
-    rows = [json.loads(line) for line in (destination / "train.jsonl").read_text().splitlines()]
-    assert len(rows) == 1
-    binding = rows[0]["metadata"]["envs"]["Counter"]
-    assert binding["path"] == f"envs/Counter_{binding['sha256']}.py"
-    assert hashlib.sha256((destination / binding["path"]).read_bytes()).hexdigest() == binding["sha256"]
-    manifest = json.loads((destination / "manifest.json").read_text())
-    assert manifest["files"][str(destination / "train.jsonl")]["rows"] == 1
-    assert manifest["files"][str(destination / "train.jsonl")]["sha256"] == hashlib.sha256(
-        (destination / "train.jsonl").read_bytes()).hexdigest()
-    monkeypatch.setenv("TOOLAGENT_ROOT", str(destination))
-    from src.tools.tool_manager import get_snapshot_tool_manager
-
-    manager = get_snapshot_tool_manager(rows[0]["metadata"]["envs"])
-    try:
-        assert manager.filter_tools(["Counter"])[0]["function"]["name"] == "counter_complete"
-    finally:
-        manager.shutdown()
+    result = subprocess.run(["bash", str(script), "tasks one", "tasks_hard"], env=env, cwd=tmp_path,
+                            capture_output=True, text=True, check=True)
+    observed = json.loads(result.stdout)
+    expected = ["-m", "src.data.process_data", "tasks one", "tasks_hard"]
+    if output_dir is not None:
+        expected += ["--output-dir", output_dir]
+    assert observed == {"args": expected, "cwd": str(tmp_path)}
+    explicit = subprocess.run(["bash", str(script), "tasks one", "--target-folder", "explicit"],
+                              env={**env, "OUTPUT_DIR": "environment target"}, cwd=tmp_path,
+                              capture_output=True, text=True, check=True)
+    assert json.loads(explicit.stdout)["args"] == [
+        "-m", "src.data.process_data", "tasks one", "--target-folder", "explicit",
+    ]
 
 @pytest.mark.parametrize("arguments, message", [
     (["--raw_data_folder", "{missing}", "--bundle_envs"], "No task folders"),
@@ -1079,8 +1076,8 @@ def test_direct_strict_sft_keeps_recovery_and_hard_schema_pin(qualified_task, we
         assert [m["loss_scale"] for m in reasoning] == [0.0, weight, weight]
 
 
-@pytest.mark.parametrize("options", [{"trajectory_source": "eval"}, {"require_grade": True},
-                                        {"all_distinct_teacher": "teacher"}])
+@pytest.mark.parametrize("options", [{"unknown_selection": "eval"}, {"require_reward": True},
+                                        {"donor_teacher": "teacher"}])
 def test_unsupported_donor_selection_fails_before_loading_or_writing(tmp_path, monkeypatch, options):
     destination = tmp_path / "previous.jsonl"
     destination.write_text("previous export\n")

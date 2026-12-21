@@ -1,0 +1,245 @@
+import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.data import process_data as data
+from src.data.validate_data import validate_package
+
+
+@pytest.mark.parametrize("student", range(9))
+@pytest.mark.parametrize("teacher", range(9))
+def test_all_success_count_routes(student, teacher):
+    expected = "sft" if student >= 6 or student == 0 and teacher > 0 else "rl"
+    assert data.success_count_split(student, teacher) == expected
+
+
+@pytest.mark.parametrize("counts", [(True, 1), (-1, 1), (9, 1), (1, .5)])
+def test_invalid_success_counts_fail(counts):
+    with pytest.raises(ValueError):
+        data.success_count_split(*counts)
+
+
+def evaluation():
+    samples = [{"sample_index": i, "status": "complete", "session_id": f"s{i}",
+                "success": i == 0, "grade_reward": float(i == 0), "clean_for_sft": i == 0}
+               for i in range(8)]
+    return {"n_samples": 8, "successes": 1, "success_rate": 1 / 8, "complete": True,
+            "complete_attempts": 8, "valid_judgments": 8, "samples": samples,
+            "clean_passing_samples": [0], "judge_id": "grade", "mean_grade_reward": 1 / 8}
+
+
+@pytest.mark.parametrize("damage", ["session", "success", "fingerprint", "reward", "missing",
+                                  "attempt_shape", "verdict_shape", None])
+def test_raw_evaluations_are_bound_to_summary(tmp_path, monkeypatch, damage):
+    info = evaluation()
+    monkeypatch.setattr(data, "_load_solver_eval", lambda *args: info)
+    for i in range(8):
+        stem = f"student__{i:03d}.json"
+        attempt = {"session_id": f"s{i}", "solver": "student", "sample_index": i,
+                   "status": "complete", "task_fingerprints": {"prompt": "current"}}
+        judgment = {"attempt_session_id": f"s{i}", "solver": "student", "sample_index": i,
+                    "status": "complete", "verdict": {"success": i == 0, "task_issues": []},
+                    "grade_report": {"reward": float(i == 0), "error": ""}}
+        if i == 0:
+            if damage == "session":
+                judgment["attempt_session_id"] = "another"
+            elif damage == "success":
+                judgment["verdict"]["success"] = False
+            elif damage == "fingerprint":
+                attempt["task_fingerprints"]["prompt"] = "stale"
+            elif damage == "reward":
+                judgment["grade_report"]["reward"] = .5
+            elif damage == "attempt_shape":
+                attempt = ["not an object"]
+            elif damage == "verdict_shape":
+                judgment["verdict"] = ["not an object"]
+        for directory, value in [("attempts", attempt), ("judgments/grade", judgment)]:
+            path = tmp_path / "eval" / directory / stem
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not (damage == "missing" and i == 7 and directory == "attempts"):
+                path.write_text(json.dumps(value))
+    if damage is None:
+        assert data._checked_solver_evaluation(tmp_path, "student", {"prompt": "current"}) is info
+    else:
+        with pytest.raises((ValueError, FileNotFoundError)):
+            data._checked_solver_evaluation(tmp_path, "student", {"prompt": "current"})
+
+
+@pytest.mark.parametrize("student_count,teacher_count,expected", [(0, 0, "rl"), (0, 1, "sft"), (6, 0, "sft"), (5, 8, "rl")])
+def test_phase_routes_use_first_valid_student_alias(tmp_path, monkeypatch, student_count, teacher_count, expected):
+    monkeypatch.setattr(data, "load_query_sample", lambda path: {"id": "lifecycle"})
+    grade = {"input_sha256": "input", "decision": {"status": "passed", "eval_grade_safe": True,
+                                                 "sft_reference_safe": False}}
+    monkeypatch.setattr(data, "_load_fresh_phase_grade", lambda *args, **kwargs: grade)
+    monkeypatch.setattr(data, "_current_fingerprints", lambda *args: {})
+    def checked(folder, solver, fingerprints):
+        if solver == "qwen9b":
+            raise ValueError("stale primary")
+        return {"successes": teacher_count if solver == "deepseek41" else student_count,
+                "mean_grade_reward": 0, "model": solver}
+    monkeypatch.setattr(data, "_checked_solver_evaluation", checked)
+    monkeypatch.setattr(data, "convert_to_slime_format", lambda *args, **kwargs: [])
+    record, rows = data.process_task_phase(tmp_path, ["qwen9b", "qwen9b_base"], "deepseek41")
+    assert record["split"] == expected
+    assert record["student_solver_actual"] == "qwen9b_base"
+    assert record["student_alias_rejections"] == {"qwen9b": "stale primary"}
+    assert rows == []
+
+
+def sft_row():
+    return {"messages": [
+        {"role": "system", "content": "System"}, {"role": "user", "content": "Request"},
+        {"role": "tool_call", "content": '{"name":"lookup","arguments":{}}', "loss": True},
+        {"role": "tool_response", "content": '{"ok":true}'},
+        {"role": "assistant", "content": "Done", "loss": True},
+    ], "tools": json.dumps([{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]),
+       "metadata": {"lifecycle_id": "life", "phase": "phase_0", "example_id": "example", "solver_actual": "teacher"}}
+
+
+@pytest.fixture
+def fake_export(monkeypatch, tmp_path):
+    import src.grade.scanner
+    phase = SimpleNamespace(folder=tmp_path / "source/phase_0", selected=True, phase="phase_0",
+                            lifecycle_id="life", mirror_folders=[])
+    monkeypatch.setattr(src.grade.scanner, "scan_task_phases", lambda *args, **kwargs: [phase])
+    record = {"lifecycle_id": "life", "phase": "phase_0", "split": "sft", "row_count": 1,
+              "student_successes": 6, "teacher_successes": 1, "student_samples": 8, "teacher_samples": 8,
+              "path": str(phase.folder), "grade_safe": True}
+    monkeypatch.setattr(data, "_process_canonical_phase", lambda job: (copy.deepcopy(record), [sft_row()]))
+    return tmp_path / "source", tmp_path / "package"
+
+
+def test_package_projection_membership_and_empty_rl(fake_export):
+    source, target = fake_export
+    manifest = data.export_task_folders([source], target, workers=1)
+    assert manifest["row_counts"] == {"sft": 1, "rl": 0}
+    assert validate_package(target)["errors"] == 0
+    swift = json.loads((target / "sft/swift_train.jsonl").read_text())
+    assert set(swift) == {"messages", "tools"}
+    swift["messages"][-1]["content"] = "Changed"
+    path = target / "sft/swift_train.jsonl"
+    path.write_text(json.dumps(swift) + "\n")
+    assert validate_package(target)["errors"] >= 2  # Hash and projection both detect drift.
+
+
+def test_existing_target_is_preserved(fake_export):
+    source, target = fake_export
+    target.mkdir()
+    sentinel = target / "keep"
+    sentinel.write_text("previous")
+    with pytest.raises(ValueError, match="already exists"):
+        data.export_task_folders([source], target, workers=1)
+    assert sentinel.read_text() == "previous"
+
+
+def test_failed_validation_does_not_publish(fake_export, monkeypatch):
+    source, target = fake_export
+    import src.data.validate_data
+    monkeypatch.setattr(src.data.validate_data, "validate_package", lambda *args, **kwargs: {"errors": 1})
+    with pytest.raises(ValueError, match="validation failed"):
+        data.export_task_folders([source], target, workers=1)
+    assert not target.exists()
+    assert not list(target.parent.glob(".package-*"))
+
+
+def test_empty_export_does_not_publish(fake_export, monkeypatch):
+    source, target = fake_export
+    monkeypatch.setattr(data, "_process_canonical_phase", lambda job: (
+        {"lifecycle_id": "life", "phase": "phase_0", "split": "excluded_stale_grade", "row_count": 0}, []))
+    with pytest.raises(ValueError, match="No trainable rows"):
+        data.export_task_folders([source], target, workers=1)
+    assert not target.exists()
+
+
+def test_malformed_audit_metadata_is_reported(fake_export):
+    source, target = fake_export
+    data.export_task_folders([source], target, workers=1)
+    audit = target / "sft/train.jsonl"
+    row = json.loads(audit.read_text())
+    row["metadata"] = ["bad metadata"]
+    audit.write_text(json.dumps(row) + "\n")
+    summary = validate_package(target)
+    assert summary["errors"] > 0
+    assert summary["issues"]["error:membership"] == 1
+
+
+def test_invalid_package_split_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="split must be"):
+        validate_package(tmp_path, split="typo")
+
+
+def test_custom_solver_name_is_not_mislabeled(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "load_query_sample", lambda path: {"id": "life"})
+    grade = {"input_sha256": "input", "decision": {
+        "status": "passed", "eval_grade_safe": True, "sft_reference_safe": True,
+    }}
+    monkeypatch.setattr(data, "_load_fresh_phase_grade", lambda *args, **kwargs: grade)
+    monkeypatch.setattr(data, "_current_fingerprints", lambda *args: {})
+    monkeypatch.setattr(data, "_checked_solver_evaluation", lambda *args: {
+        "successes": 8, "mean_grade_reward": 1, "model": "custom-model",
+    })
+    monkeypatch.setattr(data, "_sample_tool_manager", lambda *args, **kwargs:
+                        SimpleNamespace(shutdown=lambda: None))
+    row = sft_row()
+    row["metadata"].update(solver="custom_teacher", sft_selection={"tool_call_sha256": "signature"})
+    monkeypatch.setattr(data, "convert_to_swift_format", lambda *args, **kwargs: [copy.deepcopy(row)])
+    monkeypatch.setattr(data, "validate_swift_row", lambda *args, **kwargs: None)
+    _, rows = data.process_task_phase(tmp_path, ["custom_student"], "custom_teacher")
+    assert rows[0]["metadata"]["solver"] == "custom_teacher"
+    assert rows[0]["metadata"]["solver_actual"] == "custom_teacher"
+    assert rows[0]["metadata"]["solver_model_actual"] == "custom-model"
+
+
+@pytest.mark.parametrize("steps", [["bad step"], {"bad": "steps"}, [
+    {"assistant_message": ["bad message"], "tool_calls": [], "tool_results": []},
+]])
+def test_malformed_rollout_steps_are_excluded(steps):
+    assert data._eval_attempt_to_sft_attempt("Request", {
+        "status": "complete", "termination_reason": "assistant_final",
+        "final_reply": "Done", "steps": steps,
+    }) is None
+
+
+@pytest.mark.parametrize("teacher_valid", [True, False])
+def test_sft_selects_distinct_teacher_before_student(tmp_path, monkeypatch, teacher_valid):
+    folder = tmp_path / "phase_0"
+    solvers = folder / "eval/solvers"
+    solvers.mkdir(parents=True)
+    for name in ("teacher", "student"):
+        (solvers / f"{name}.json").write_text("{}")
+    grade = {"decision": {"status": "passed", "eval_grade_safe": True, "sft_reference_safe": True}}
+    monkeypatch.setattr(data, "_bundle_phase_context", lambda *args: (tmp_path, "phase_0"))
+    monkeypatch.setattr(data, "_load_fresh_phase_grade", lambda *args, **kwargs: grade)
+    monkeypatch.setattr(data, "_current_fingerprints", lambda *args: {})
+    monkeypatch.setattr(data, "_load_solver_eval", lambda folder, name, fps: {
+        "clean_passing_samples": [0, 1, 2] if name == "teacher" else [0]})
+    def attempt(folder, solver, index, info, **kwargs):
+        value = 1 if index < 2 else 2
+        return {
+            "status": "complete", "termination_reason": "assistant_final", "final_reply": "Done",
+            "solver": solver, "sample_index": index, "sft_selection": {"source": "eval"},
+            "steps": [{"assistant_message": {"reasoning_content": "Look up", "content": ""},
+                       "tool_calls": [{"name": "lookup", "arguments": {"n": value}}],
+                       "tool_results": [{"name": "lookup", "visible": {"ok": True}}]},
+                      {"assistant_message": {"content": "Done"}, "tool_calls": [], "tool_results": []}],
+        }
+    monkeypatch.setattr(data, "_load_sft_attempt", attempt)
+    original = data._validate_reasoning_action_attempt
+    monkeypatch.setattr(data, "_validate_reasoning_action_attempt", lambda attempt, tools:
+        ("missing_current_reasoning", {"masked_tool_batches": [], "masked_tool_calls": []})
+        if not teacher_valid and attempt.get("eval_solver") == "teacher" else original(attempt, tools))
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {
+        "type": "object", "properties": {"n": {"type": "integer"}}}}}]
+    selected = data._load_bound_sft_attempts(
+        {"id": "life"}, [], {}, {"query": "Request"}, {
+            "trajectory_source": "eval_then_reference", "solver_order": ["teacher", "student"],
+            "all_distinct_teacher": "teacher", "sft_schema": "reasoning-action", "require_grade": True,
+        }, lambda *args: None, tool_names={"lookup"}, tools=tools,
+    )
+    assert len(selected) == (2 if teacher_valid else 1)
+    assert {attempt["eval_solver"] for attempt in selected} == ({"teacher"} if teacher_valid else {"student"})
+    if teacher_valid:
+        assert selected[0]["sft_selection"]["duplicate_sample_indices"] == [0, 1]
