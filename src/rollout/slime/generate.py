@@ -30,6 +30,7 @@ from src.rollout.slime.format_mask import align_token_spans, locate_malformed_to
 from src.rollout.slime.local_feedback import feedback_enabled
 from src.rollout.slime.repetition import RepetitionTracker, state_digest
 from src.rollout.slime.step_feedback import step_settings
+from src.rollout.slime.calibrated_gae import calibrated_gae_settings, turn_balance_settings
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -289,7 +290,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Never reconstruct reward evidence from assistant-written tool markup.
     metadata["executed_trajectory"] = []
     for name in ("failure_reason", "reward_error", "eval_error", "format_alignment_error",
-                 "repetition_alignment_error", "termination_reason", "_step_trace", "step_credit"):
+                 "repetition_alignment_error", "termination_reason", "_step_trace", "step_credit",
+                 "_prefix_features", "calibrated_gae", "calibrated_gae_prefix_seconds"):
         metadata.pop(name, None)
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
@@ -300,10 +302,17 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Training rows declare exactly the frozen environments exposed to this task.
     initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
     step_trace = None
-    if not evaluation and metadata.get("grade_fcn") and step_settings(args)[0] != "off":
+    use_gae = not evaluation and calibrated_gae_settings(args)[0] != "off"
+    record_turns = use_gae or (not evaluation and turn_balance_settings(args)[0] != "off")
+    if record_turns:
+        sample.train_metadata["turn_token_spans"] = []
+    use_step = not evaluation and metadata.get("grade_fcn") and step_settings(args)[0] != "off"
+    if use_step or (use_gae and metadata.get("grade_fcn")):
         from src.rewards.step_credit import StepTrace
 
         step_trace = StepTrace(initial_state)
+        if use_gae:
+            step_trace.turn_call_counts = []
     envs = (metadata.get("envs") or []) if evaluation else metadata.get("envs")
     if not evaluation:
         assert isinstance(envs, dict) and envs, (
@@ -407,7 +416,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
     read_share = _cfg(args, "reward_step_link_share", 0)
     prerequisite_share = _cfg(args, "reward_step_prerequisite_share", 0)
-    if step_trace is not None and (read_share or prerequisite_share) and not max_tool_response_length:
+    if use_step and (read_share or prerequisite_share) and not max_tool_response_length:
         from src.rewards.step_credit import mentioned_ids
 
         step_trace.link_context = dict(share=read_share, prerequisite_share=prerequisite_share,
@@ -511,6 +520,12 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             )
             stats["num_turns"] += 1
             stats["num_generated_tokens"] += len(gen_ids)
+            if record_turns:
+                sample.train_metadata["turn_token_spans"].append((response_start, response_start + len(gen_ids)))
+            if use_gae and step_trace is not None:
+                # Leave zero for malformed, unexecuted, and final replies.
+                step_trace.turn_call_counts.append(0)
+                before_calls = len(step_trace.updates)
 
             # Local policy supervision never changes benchmark parsing/grading.
             # Completed bad calls retain feedback even when later text hits a
@@ -578,7 +593,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 metadata["termination_reason"] = "completed"
                 if eval_manager is None and not malformed and (reply := _final_reply(content)):
                     metadata["executed_trajectory"].append({"role": "assistant", "content": reply})
-                    if step_trace is not None and not step_trace.error:
+                    if use_step and not step_trace.error:
                         # Qwen may prefill the opening think tag in the prompt.
                         full = "<think>" + content if "</think>" in content and "<think>" not in content else content
                         try:
@@ -589,9 +604,15 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                                                                [(left, left + len(reply))])
                             step_trace.spans.append((response_start + start, response_start + end))
                         except Exception:
-                            step_trace.error = "final_alignment"
-                elif step_trace is not None:
-                    step_trace.error = "no_final"
+                            if use_gae:
+                                step_trace.alignment_error = "final_alignment"
+                            else:
+                                step_trace.error = "final_alignment"
+                elif use_step:
+                    if use_gae:
+                        step_trace.alignment_error = "no_final"
+                    else:
+                        step_trace.error = "no_final"
                 break
 
             # Match StatefulToolEnv's model-round budget: the final assistant
@@ -626,7 +647,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
                 if eval_manager is None:
-                    if step_trace is not None and not step_trace.error:
+                    if use_gae and step_trace is not None:
+                        step_trace.turn_call_counts[-1] = len(step_trace.updates) - before_calls
+                    if use_step and not step_trace.error:
                         try:
                             spans = locate_tool_call_token_spans(
                                 tool_parser, tokenizer, gen_ids, gen_text, tool_schemas,
@@ -645,7 +668,11 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                                 context["turns"].extend([len(context["actions"])] * len(spans))
                                 context["actions"].append(mentioned_ids(content) if read_share else [])
                         except Exception:
-                            step_trace.error = "call_alignment"
+                            if use_gae:
+                                # A call-token alignment failure must not stop turn-level snapshots.
+                                step_trace.alignment_error = "call_alignment"
+                            else:
+                                step_trace.error = "call_alignment"
                     metadata["executed_trajectory"].extend([
                         {"role": "assistant", "tools": copy.deepcopy(attempted_tool_calls[-1])},
                         {"role": "tool", "tools": [
@@ -704,7 +731,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         metadata["attempted_tool_calls"] = attempted_tool_calls
         if close_errors:
             _mark_failed(sample, "Environment close failed: " + "; ".join(close_errors))
-        elif step_trace is not None and sample.status is Sample.Status.COMPLETED:
+        elif step_trace is not None and (sample.status is Sample.Status.COMPLETED
+                                         or (use_gae and sample.status is Sample.Status.TRUNCATED)):
             # Host-only scratch space. The reward worker consumes it before BatchBuilder.
             sample._step_trace = step_trace
 

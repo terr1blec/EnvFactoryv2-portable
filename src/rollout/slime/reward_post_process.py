@@ -166,6 +166,19 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         passed = sum(bool((s.reward or {}).get("success")) for s in valid_samples)
         if passed and len(lengths) == len(samples):
             metrics["rollout/generated_tokens_per_success"] = sum(lengths) / passed
+    gae = [s.metadata["calibrated_gae"] for s in valid_samples if (s.metadata or {}).get("calibrated_gae")]
+    if gae:
+        metrics["rollout/gae_active_fraction"] = statistics.fmean(g.get("active", False) for g in gae)
+        metrics["rollout/gae_fallback_fraction"] = statistics.fmean("fallback_reason" in g for g in gae)
+        metrics["rollout/gae_final_turn_neg_count"] = sum(g.get("final_turn_neg", False) for g in gae)
+        for key in ("brier_loo", "brier_model", "brier_rel_gain_pct"):
+            values = [g[key] for g in gae if key in g]
+            if values:
+                metrics[f"rollout/gae_{key}"] = statistics.fmean(values)
+        times = sorted(s.metadata["calibrated_gae_prefix_seconds"] for s in valid_samples
+                       if "calibrated_gae_prefix_seconds" in (s.metadata or {}))
+        if times:
+            metrics["rollout/gae_prefix_seconds_p95"] = times[math.ceil(.95 * len(times)) - 1]
     summaries = [(s.metadata or {}).get("step_credit") for s in valid_samples]
     summaries = [summary for summary in summaries if summary]
     if summaries:

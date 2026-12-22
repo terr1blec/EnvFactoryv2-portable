@@ -16,6 +16,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from src.rollout.slime.calibrated_gae import calibrated_gae_settings, turn_balance_settings
 from src.rollout.slime.step_feedback import step_settings
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ _FROZEN = {
     "input_key", "label_key", "metadata_key", "tool_key",
     "apply_chat_template", "apply_chat_template_kwargs",
     "dynamic_sampling_filter_path", "over_sampling_batch_size",
+    "rollout_all_samples_process_path",
     "calculate_per_token_loss", "custom_advantage_function_path",
     "normalize_advantages", "gamma", "lambd", "kl_coef", "use_kl_loss",
     "kl_loss_coef", "kl_loss_type", "entropy_coef", "eps_clip", "eps_clip_high",
@@ -78,7 +80,10 @@ def _validate_configuration(args, launch, journal):
     if not isinstance(expected_hash, str) or _sha256(args.prompt_data) != expected_hash:
         raise ValueError("First-batch replay requires the original dataset SHA256")
     configuration = journal["configuration"]
-    frozen = _FROZEN | {name for name in configuration if name.startswith("reward_")}
+    frozen = _FROZEN | {
+        name for name in configuration
+        if name.startswith("reward_") or name.startswith("calibrated_gae_")
+    }
     changed = [name for name in sorted(frozen & configuration.keys())
                if getattr(args, name, None) != configuration[name]]
     if getattr(args, "group_rm", False) and "group_rm" not in configuration:
@@ -89,6 +94,16 @@ def _validate_configuration(args, launch, journal):
                                "reward_step_link_share"} - configuration.keys()))
         if getattr(args, "reward_step_prerequisite_share", 0) and "reward_step_prerequisite_share" not in configuration:
             changed.append("reward_step_prerequisite_share")
+    if calibrated_gae_settings(args)[0] != "off":
+        changed.extend(sorted({
+            "calibrated_gae_mode", "calibrated_gae_lambda",
+            "calibrated_gae_model", "calibrated_gae_reg",
+            "rollout_all_samples_process_path",
+        } - configuration.keys()))
+    if turn_balance_settings(args)[0] != "off":
+        changed.extend(sorted({
+            "calibrated_gae_turn_balance", "calibrated_gae_turn_balance_max",
+        } - configuration.keys()))
     if changed:
         raise ValueError("First-batch replay configuration differs: " + ", ".join(changed))
     boundary = journal["resume_configuration"]
@@ -136,7 +151,9 @@ def _validate_conversion(args, samples, converted):
             raise ValueError(f"First-batch converted {key} differs")
     if converted.get("sample_indices") != [sample.index for sample in samples]:
         raise ValueError("First-batch converted sample indices differ")
-    if step_settings(args)[0] == "apply":
+    if (step_settings(args)[0] == "apply"
+            or calibrated_gae_settings(args)[0] == "apply"
+            or turn_balance_settings(args)[0] != "off"):
         expected = [getattr(sample, "train_metadata", None) for sample in samples]
         if not all(isinstance(meta, dict) for meta in expected) or converted.get("metadata") != expected:
             raise ValueError("First-batch converted step metadata differs")

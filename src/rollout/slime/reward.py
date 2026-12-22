@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import inspect
 import logging
 import math
@@ -21,6 +22,7 @@ from src.eval.backend import grade_eval_sample
 from src.utils.parser import to_JSON
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, feedback_budget
 from src.rollout.slime.step_feedback import evidence_tilt, step_settings, supported_spans
+from src.rollout.slime.calibrated_gae import calibrated_gae_settings
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -68,6 +70,45 @@ def _is_eval_sample(sample: Sample) -> bool:
     return isinstance(eval_name, str) and bool(eval_name)
 
 
+@lru_cache(maxsize=None)
+def _prefix_workers(count):
+    from src.rewards.prefix_features import PrefixWorkerPool
+
+    return ThreadPoolExecutor(count, thread_name_prefix="turn-prefix"), PrefixWorkerPool(count)
+
+
+async def _attach_prefix(sample, trace, info, args, workers):
+    from src.rewards.grade_runtime import GRADE_TIMEOUT
+
+    started = time.monotonic()
+    deadline = started + GRADE_TIMEOUT
+
+    def run():
+        initial, final = get_grade_states(info)
+        payload = dict(
+            code=info["grade_fcn"], initial=initial,
+            final=final if sample.status is Sample.Status.COMPLETED else None,
+            trajectory=info["executed_trajectory"], updates=trace.updates,
+            turn_call_counts=trace.turn_call_counts, max_turns=_cfg(args, "max_interaction_turns", 16),
+        )
+        return pool.run(payload, deadline=deadline)
+
+    try:
+        if trace is None or trace.error:
+            result = {"status": trace.error if trace else "missing_trace"}
+        else:
+            executor, pool = _prefix_workers(workers)
+            pending = asyncio.get_running_loop().run_in_executor(executor, run)
+            result = await asyncio.wait_for(pending, timeout=deadline - time.monotonic())
+    except (asyncio.TimeoutError, subprocess.TimeoutExpired):
+        result = {"status": "timeout"}
+    except Exception as exc:
+        logger.warning("Turn prefixes skipped for sample %s: %s", sample.index, type(exc).__name__)
+        result = {"status": "worker_error"}
+    sample.metadata["_prefix_features"] = result
+    sample.metadata["calibrated_gae_prefix_seconds"] = time.monotonic() - started
+
+
 async def _credit(sample, trace, info, outcome, shaped, mode, weight, *, flat=False):
     from src.rewards.grade_runtime import GRADE_TIMEOUT
     from src.rewards.step_credit import in_worker
@@ -80,6 +121,8 @@ async def _credit(sample, trace, info, outcome, shaped, mode, weight, *, flat=Fa
         return {"status": "zero"}
     if trace is None or trace.error:
         return {"status": trace.error if trace else "missing_trace"}
+    if getattr(trace, "alignment_error", None):
+        return {"status": trace.alignment_error}
     if info.get("expected_action_mode") == "readonly_reply" and any(trace.updates):
         return {"status": "readonly_effect"}
     if not outcome.get("grade_report_sha256"):
@@ -152,8 +195,12 @@ async def _reward(args, sample, pending, **kwargs):
     trace = vars(sample).pop("_step_trace", None)
     if isinstance(sample.metadata, dict):
         sample.metadata.pop("step_credit", None)
+        sample.metadata.pop("_prefix_features", None)
+        sample.metadata.pop("calibrated_gae", None)
+        sample.metadata.pop("calibrated_gae_prefix_seconds", None)
     if isinstance(getattr(sample, "train_metadata", None), dict):
         sample.train_metadata.pop("step_credit_spans", None)
+        sample.train_metadata.pop("calibrated_gae_spans", None)
     if _is_eval_sample(sample):
         try:
             # Benchmark simulators/checkers can block; keep the rollout event loop free.
@@ -216,6 +263,9 @@ async def _reward(args, sample, pending, **kwargs):
             sample.metadata["reward_error"] = "The generated grader did not complete successfully."
         return {**_ZERO_REWARD, "grader_error": result.get("grader_error", 0.0)}
 
+    gae_mode, _, _, _, workers = calibrated_gae_settings(args)
+    if gae_mode != "off" and extra_info.get("grade_fcn"):
+        await _attach_prefix(sample, trace, extra_info, args, workers)
     if step_mode != "off" and extra_info.get("grade_fcn"):
         # Keep a private snapshot of the terminal grade, before scalar penalties
         # and digest removal. Never put the trace in serialized Sample metadata.

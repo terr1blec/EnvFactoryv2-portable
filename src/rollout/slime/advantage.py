@@ -5,8 +5,13 @@ uniform critic bias from every action token, including EOS. Context-parallel
 ranks reduce masked statistics together even when a rank has no action tokens.
 """
 
+import math
+
 import torch
 
+from src.rollout.slime.calibrated_gae import (
+    calibrated_gae_settings, compute_turn_balance_weights, turn_balance_settings,
+)
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_settings
 from src.rollout.slime.step_feedback import evidence_tilt, step_settings
 
@@ -120,6 +125,24 @@ def compute_decoupled_gae(args, rollout_data):
     rollout_data["returns"] = returns
 
 
+def _local_turn_tensor(spans, full, action_mask, total_length, cp_size, advantage):
+    end = 0
+    selected = torch.zeros_like(full, dtype=torch.bool)
+    for start, stop, value in spans:
+        if (type(start) is not int or type(stop) is not int or not end <= start < stop <= len(full)
+                or not math.isfinite(value)):
+            raise ValueError("Invalid turn span or value")
+        full[start:stop] = value
+        selected[start:stop] = True
+        end = stop
+    if torch.any(selected & (action_mask != 1)):
+        raise ValueError("Turn spans must contain only generated assistant tokens.")
+    local = _cp_local_mask_chunks([full], [total_length], [len(full)], cp_size, full.device)[0]
+    if local.shape != advantage.shape:
+        raise ValueError("Turn spans do not match the context-parallel advantage layout.")
+    return local
+
+
 def compute_advantages(args, rollout_data):
     """Compute task advantages, add optional bounded evidence, then apply local penalties.
 
@@ -133,6 +156,8 @@ def compute_advantages(args, rollout_data):
 
     step_mode, step_weight = step_settings(args)
     use_step = step_mode == "apply" and step_weight > 0
+    use_gae = calibrated_gae_settings(args)[0] == "apply"
+    balance, cap = turn_balance_settings(args)
     if getattr(args, "normalize_advantages", False):
         raise ValueError("Local format feedback requires normalize_advantages=False; whitening could reverse its sign.")
     if getattr(args, "use_opd", False):
@@ -152,7 +177,7 @@ def compute_advantages(args, rollout_data):
 
     settings = {kind: feedback_settings(args, kind) for kind in FEEDBACK_SPANS}
     enabled = {kind: values for kind, values in settings.items() if all(values)}
-    if not enabled and not use_step:
+    if not enabled and not use_step and not use_gae and balance == "off":
         return
 
     advantages = rollout_data["advantages"]
@@ -170,8 +195,10 @@ def compute_advantages(args, rollout_data):
                 continue
             raise ValueError(f"Missing {missing[0]}; use the tool-agent rollout generator.")
         credit = (meta or {}).get("step_credit_spans", ()) if use_step else ()
+        gae = (meta or {}).get("calibrated_gae_spans") if use_gae else None
+        turns = (meta or {}).get("turn_token_spans") if balance == "sqrt" else None
         has_negative = any(meta[FEEDBACK_SPANS[kind]] for kind in enabled)
-        if not credit and not has_negative:
+        if not credit and not has_negative and not gae and not turns:
             continue
         action_mask = loss_mask.to(device=advantage.device, dtype=advantage.dtype)
         # A bf16 reduction can round a long response below its supported span
@@ -181,6 +208,21 @@ def compute_advantages(args, rollout_data):
             # Infrastructure failures are excluded by BatchBuilder even if the
             # generator recorded a malformed call before the failure occurred.
             continue
+        if gae:
+            # GRPO is constant over the response, including observation tokens.
+            base = advantage[0].float() if advantage.numel() else rewards[index]
+            full = base.expand(response_length).clone()
+            advantage = _local_turn_tensor(
+                gae, full, action_mask, rollout_data["total_lengths"][index], cp_size, advantage,
+            )
+            advantages[index] = advantage
+        if turns:
+            weights = compute_turn_balance_weights([(s, e) for s, e in turns if e != s], cap)
+            full = torch.ones(response_length, device=advantage.device, dtype=torch.float32)
+            advantage = advantage * _local_turn_tensor(
+                weights, full, action_mask, rollout_data["total_lengths"][index], cp_size, advantage,
+            )
+            advantages[index] = advantage
         if credit:
             tilt = torch.zeros(response_length, device=advantage.device, dtype=torch.float32)
             blocked = [span for field in FEEDBACK_SPANS.values() for span in meta.get(field, ())]

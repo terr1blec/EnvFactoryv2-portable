@@ -165,7 +165,33 @@ PY
 }
 
 launch_training() {
-    local runtime_env_json
+    local runtime_env_json gae_hook
+    # Slime retains pre-filter groups only when the all-samples hook is set.
+    # Do not change the default rollout transport or replace an unrelated hook.
+    gae_hook=$("$PYTHON_BIN" - "$custom_config" "${TRAIN_ARGS[@]}" <<'PY'
+import argparse
+import sys
+import yaml
+
+parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+parser.add_argument("--custom-config-path", action="append", default=[])
+parser.add_argument("--rollout-all-samples-process-path")
+cli, _ = parser.parse_known_args(sys.argv[2:])
+cfg_path = cli.custom_config_path[-1] if cli.custom_config_path else sys.argv[1]
+with open(cfg_path) as stream:
+    cfg = yaml.safe_load(stream) or {}
+if cfg.get("calibrated_gae_mode", "off") != "off":
+    hook = "src.rollout.slime.calibrated_gae.process_all_samples"
+    existing = cfg.get("rollout_all_samples_process_path", cli.rollout_all_samples_process_path)
+    if existing is None and "rollout_all_samples_process_path" not in cfg:
+        print(hook)
+    elif existing != hook:
+        raise ValueError("Calibrated GAE requires --rollout-all-samples-process-path " + hook)
+PY
+    ) || return 1
+    if [ -n "$gae_hook" ]; then
+        TRAIN_ARGS+=(--rollout-all-samples-process-path "$gae_hook")
+    fi
     runtime_env_json=$(make_runtime_env "${1:-grpo}")
     if [ "${TOOLAGENT_PREFLIGHT_ONLY:-0}" = "1" ]; then
         "$PYTHON_BIN" -c '
@@ -176,7 +202,10 @@ os.environ.update(json.loads(sys.argv.pop(1))["env_vars"])
 from slime.utils.arguments import parse_args
 from slime.ray.training_recovery import training_recovery_enabled
 from src.rollout.slime.step_feedback import step_settings
+from src.rollout.slime.calibrated_gae import calibrated_gae_settings, turn_balance_settings
 args = parse_args()
+calibrated_gae_settings(args)
+turn_balance_settings(args)
 step_settings(args)
 keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel_size",
         "context_parallel_size", "rollout_batch_size", "n_samples_per_prompt",
@@ -186,6 +215,9 @@ keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel
         "reward_length_penalty_per_call", "reward_repetition_penalty_per_call",
         "reward_use_shaped", "reward_step_mode", "reward_step_weight", "reward_step_link_share",
         "reward_step_prerequisite_share",
+        "calibrated_gae_mode", "calibrated_gae_lambda", "calibrated_gae_model", "calibrated_gae_reg",
+        "calibrated_gae_turn_balance", "calibrated_gae_turn_balance_max", "calibrated_gae_worker_count",
+        "rollout_all_samples_process_path", "grpo_std_normalization", "use_opd",
         "advantage_estimator", "rewards_normalization", "normalize_advantages",
         "custom_advantage_function_path", "custom_reward_post_process_path", "custom_rm_path", "group_rm",
         "reward_repetition_min_repeats", "reward_validate_tool_schema", "no_save_optim")
