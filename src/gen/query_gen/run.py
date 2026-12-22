@@ -132,6 +132,7 @@ class QueryGenConfig(GenConfig):
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
     max_contract_repairs: Optional[int] = 1 # Lightweight post-valid binding repair; explicit None uses max_repairs
+    max_binding_repairs: int = 5 # Binding/format repairs on an executed proposal before construction gives up
 
     # Task evolution before GradeGen: each round evolves the last accepted child
     max_task_evolve: Optional[int] = None # Resolved by difficulty tier; 0 disables evolution
@@ -163,8 +164,15 @@ class QueryGenConfig(GenConfig):
         for name, value in positive.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive.")
-        if min(self.max_repairs, self.max_evidence_item_chars, self.max_tool_result_chars, self.max_history_chars) < 0:
-            raise ValueError("max_repairs and character limits must be non-negative.")
+        for name, value in {
+            "max_repairs": self.max_repairs,
+            "max_binding_repairs": self.max_binding_repairs,
+            "max_evidence_item_chars": self.max_evidence_item_chars,
+            "max_tool_result_chars": self.max_tool_result_chars,
+            "max_history_chars": self.max_history_chars,
+        }.items():
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer.")
         if self.max_contract_repairs is not None and (type(self.max_contract_repairs) is not int or self.max_contract_repairs < 0):
             raise ValueError("max_contract_repairs must be a non-negative integer when set.")
         if self.max_repeated_results < 1:
@@ -1317,6 +1325,8 @@ class QueryGen(Gen):
                 if "rejection" in packet:
                     rejection = packet["rejection"]
                     self._reject(candidate, rejection["reason"], rejection["evidence"])
+                    if rejection["reason"] == "inaccessible_evidence":
+                        break
                     previous_rejection = deepcopy(candidate.construction["rejection"])
                     continue
                 if (
@@ -1342,6 +1352,8 @@ class QueryGen(Gen):
                             "status": "infra_error", "stage": "binding", "error": task.grade_error,
                             **({"failure_kind": reviewed["failure_kind"]} if reviewed.get("failure_kind") else {}),
                         }
+                        break
+                    if reviewed["route"] == "design":
                         break
                     previous_rejection = deepcopy(candidate.construction["rejection"])
                     continue

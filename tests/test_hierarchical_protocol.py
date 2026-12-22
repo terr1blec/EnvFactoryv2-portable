@@ -1,0 +1,129 @@
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from src.data.discovery import render_phase, validate_protocol
+from src.eval.toolagent.runtime.session import Session
+from src.tools.discovery import CALL, LEGACY_TOOLS, LOAD_ENVIRONMENT, PROTOCOL, TOOLS, UNLOCK, instructions
+from src.tools.tool_parser import ToolCall
+
+
+NAME = "ledger_record"
+PARAMETERS = {"type": "object", "properties": {"count": {"type": "integer"}}, "required": ["count"]}
+TARGET = {"type": "function", "function": {"name": NAME, "description": "Record count.", "parameters": PARAMETERS}}
+GROUPS = {"Ledger": [TARGET]}
+
+
+def call(name, **args):
+    return ToolCall(name=name, arguments=json.dumps(args))
+
+
+@pytest.mark.parametrize(("menu", "environment_tool", "unlock_tool"), [
+    (TOOLS, "load_environment_tools", "unlock_agent_tool"),
+    (LEGACY_TOOLS, "list_environment_tools", "load_agent_tool"),
+])
+def test_only_previously_unlocked_valid_calls_reach_manager(menu, environment_tool, unlock_tool):
+    assert [entry["function"]["name"] for entry in menu] == [environment_tool, unlock_tool, "call_agent_tool"]
+    manager = Mock()
+    manager.resolve_server.return_value = "Ledger"
+    manager.discovery_groups.return_value = GROUPS
+    manager.call_tool.return_value = "recorded"
+    task = {"envs": ["Ledger"], "tools": menu, "business_tools": [TARGET],
+            "initial_state": {"Ledger": {}}, "tool_protocol": PROTOCOL}
+    session = Session(manager, task)
+    unlock = call(unlock_tool, agent_tool_name=NAME)
+    execute = call(CALL, agent_tool_name=NAME, arguments='{"count":2}')
+    listed, events = session.execute([call(environment_tool, environment_name="Ledger")])
+    assert json.loads(listed[0]) == [{"name": NAME, "summary": "Record count."}]
+    assert not events
+    other_unlock = "load_agent_tool" if unlock_tool == UNLOCK else UNLOCK
+    for batch in ([execute], [call(NAME, count=2)], [call(other_unlock, agent_tool_name=NAME), execute], [unlock, execute]):
+        results, events = session.execute(batch)
+        assert results[-1].startswith("Error calling") and not events
+    for invalid in ('{"count":"2"}', '{"count":2,"count":3}', '{"count":NaN}', '[]'):
+        _, events = session.execute([call(CALL, agent_tool_name=NAME, arguments=invalid)])
+        assert not events
+    manager.call_tool.assert_not_called()
+    assert session.execute([execute])[1] == [{"name": NAME, "arguments": {"count": 2}, "raw_result": "recorded"}]
+    assert not Session(manager, task).execute([execute])[1]
+
+
+def test_swift_validation_requires_observed_contract_and_typed_payload():
+    source = [{"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+              {"role": "tool_response", "content": '{"ok":true}'}]
+    phase, mapping = render_phase(source, GROUPS)
+    assert mapping[0] == 4
+    assert [json.loads(m["content"])["name"] for m in phase if m["role"] == "tool_call"] == [
+        LOAD_ENVIRONMENT, UNLOCK, CALL,
+    ]
+    prefix = [{"role": "system", "content": ""}, {"role": "user", "content": "Record two"}]
+    row = {"tools": json.dumps(TOOLS), "messages": prefix + phase}
+    meta = {"discovery_phases": [{"start": 1, "groups": GROUPS}]}
+    validate_protocol(row, meta)
+    legacy_names = dict(zip((LOAD_ENVIRONMENT, UNLOCK), ("list_environment_tools", "load_agent_tool")))
+    legacy_messages = []
+    for message in row["messages"]:
+        if message["role"] == "tool_call":
+            payload = json.loads(message["content"])
+            payload["name"] = legacy_names.get(payload["name"], payload["name"])
+            message = {**message, "content": json.dumps(payload)}
+        legacy_messages.append(message)
+    validate_protocol({"tools": json.dumps(LEGACY_TOOLS), "messages": legacy_messages}, meta)
+    with pytest.raises(ValueError, match="advertised"):
+        validate_protocol({**row, "messages": legacy_messages}, meta)
+    with pytest.raises(ValueError, match="earlier turn"):
+        validate_protocol({**row, "messages": prefix + phase[:2] + phase[4:]}, meta)
+    phase[4]["content"] = json.dumps({"name": CALL, "arguments": {"agent_tool_name": NAME, "arguments": '{"count":"2"}'}})
+    with pytest.raises(ValueError, match="count"):
+        validate_protocol(row, meta)
+
+
+def test_instruction_distinguishes_browsing_from_unlocking_the_current_attempt():
+    prompt = instructions("Ledger", {"Ledger": "Records entries"})
+    assert all(name in prompt for name in (LOAD_ENVIRONMENT, UNLOCK, CALL))
+    assert "current attempt" in prompt and "later turn" in prompt
+
+
+def test_hierarchical_package_resets_unlocks_and_verifies_audit(tmp_path):
+    from src.data.process_data import validate_swift_row
+    from src.data.validate_data import file_sha256, validate_package
+
+    def phase(count, loss):
+        return render_phase([
+            {"role": "user", "content": f"Record {count}"},
+            {"role": "tool_call", "loss": loss, "content": json.dumps({"name": NAME, "arguments": {"count": count}})},
+            {"role": "tool_response", "content": '{"ok":true}'},
+            {"role": "assistant", "content": "Recorded", "loss": loss},
+        ], GROUPS)[0]
+
+    history = [{"role": "system", "content": "Ledger"}] + phase(1, False)
+    current = phase(2, True)
+    contracts = [{"start": index, "groups": GROUPS} for index in (1, len(history))]
+    metadata = {"tool_protocol": PROTOCOL, "discovery_phases": contracts,
+                "sft_validation": {"current_message_start": len(history)}}
+    projection = {"messages": history + current, "tools": json.dumps(TOOLS)}
+    validate_swift_row({**projection, "metadata": metadata})
+    missing_unlock = {**projection, "messages": history + current[:1] + current[5:]}
+    with pytest.raises(ValueError, match="earlier turn"):
+        validate_swift_row({**missing_unlock, "metadata": metadata})
+    for starts in ([1], [1, len(history) + 1]):
+        with pytest.raises(ValueError, match="phase boundaries"):
+            validate_protocol(missing_unlock, {"discovery_phases": [{"start": i, "groups": GROUPS} for i in starts]})
+    with pytest.raises(ValueError, match="current_message_start"):
+        validate_protocol(projection, {**metadata, "sft_validation": {"current_message_start": 1}})
+
+    audit = tmp_path / "sft/train.jsonl"
+    audit.parent.mkdir()
+    audit.write_text(json.dumps({**projection, "metadata": metadata}) + "\n")
+    (audit.parent / "swift_train.jsonl").write_text(json.dumps(projection) + "\n")
+    manifest = {"policy": {"sft_tool_protocol": PROTOCOL}, "files": {"sft/train.jsonl": {"sha256": file_sha256(audit)}}}
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    assert validate_package(tmp_path, split="sft")["errors"] == 0
+    audit.write_text(json.dumps({**projection, "metadata": {**metadata, "discovery_phases": contracts[:1]}}) + "\n")
+    issues = validate_package(tmp_path, split="sft")["issues"]
+    assert issues["error:sft_row"] == issues["error:manifest"] == 1
+    for damage in ({"policy": ["bad"]}, {"files": {"sft/train.jsonl": []}}):
+        path.write_text(json.dumps({**manifest, **damage}))
+        assert validate_package(tmp_path, split="sft")["issues"]["error:manifest"] == 1

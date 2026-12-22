@@ -469,7 +469,8 @@ def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
     assert "<decision>" not in parsed["evidence"]
 
 
-def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
+@pytest.mark.parametrize("route", ["propose", "design", "inaccessible_evidence"])
+def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch, route):
     import asyncio
     from types import SimpleNamespace
     import yaml
@@ -487,8 +488,11 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
         QueryGenConfig(max_repairs=1, max_contract_repairs=-1)
 
     loaded_cfg = Gen.load_config(QueryGenConfig, Path("configs/gen/gen.yaml"))
-    assert loaded_cfg.max_repairs == 1
-    assert loaded_cfg.max_contract_repairs == 1
+    assert loaded_cfg.max_repairs == 2
+    assert loaded_cfg.max_contract_repairs == 2
+    assert loaded_cfg.max_binding_repairs == 5
+    with pytest.raises(ValueError, match="max_binding_repairs"):
+        QueryGenConfig(max_binding_repairs=-1)
 
     # 2. _repair_grade_contract runs Round 2 with previous_rejection when max_repairs=1, max_contract_repairs=2
     gen = object.__new__(QueryGen)
@@ -517,6 +521,8 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     async def fake_propose(self_gen, context, candidate, *, sub_id, preserved_evidence, feedback):
         seen_feedbacks.append(feedback)
         round_num = len(seen_feedbacks)
+        if route == "inaccessible_evidence":
+            return {"rejection": {"reason": route, "evidence": "Unavailable in this world"}}
         return {
             "task": {"request": parent.query, "reference_reply": "Done."},
             "tool_calls": [{"name": "approve", "arguments": {"id": 1}}],
@@ -528,7 +534,8 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     async def fake_judge(self_gen, context, candidate):
         judge_calls["n"] += 1
         if judge_calls["n"] == 1:
-            return {"accepted": False, "reason": "defect", "route": "review", "feedback": [{"check_id": "c1", "evidence": "Round 1 missed scope"}]}
+            return {"accepted": False, "reason": "defect", "route": route, "feedback": [
+                {"check_id": "c1", "evidence": "Round 1 missed scope, not inaccessible_evidence"}]}
         return {"accepted": True}
 
     async def fake_qualify(context, candidate):
@@ -540,6 +547,10 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     gen._qualify_grade = fake_qualify
 
     result = asyncio.run(gen._repair_grade_contract(ctx, parent))
+    if route != "propose":
+        assert result is parent and len(seen_feedbacks) == 1
+        assert judge_calls["n"] == int(route == "design")
+        return
     assert len(seen_feedbacks) == 2
     assert "Round 1 missed scope" in seen_feedbacks[1]
     assert "Address every finding in both the Grade audit defect and the previous candidate-judge rejection" in seen_feedbacks[1]
@@ -722,9 +733,6 @@ def test_readonly_variant_zero_write_gate_and_step_mutation_tracking():
     assert "mutated_steps" not in stale_task.construction["execution"]
     assert "mutated_envs" not in stale_task.construction["execution"]
     assert stale_task.construction["execution"]["readonly_checked"] is True
-
-
-
 
 
 

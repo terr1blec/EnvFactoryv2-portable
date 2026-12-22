@@ -339,6 +339,13 @@ class ToolManager:
     # Client lifecycle
     # ------------------------------------------------------------------
 
+    def discovery_groups(self, environments, tools):
+        """Group a frozen menu by the server that will execute each call."""
+        groups = {name: [] for name in environments}
+        for schema in tools:
+            groups[self.resolve_server(schema["function"]["name"])].append(schema)
+        return groups
+
     def get_config_schema(self, servers: str | List[str]) -> str:
         """Render the database models of one or more servers as labeled Python source.
 

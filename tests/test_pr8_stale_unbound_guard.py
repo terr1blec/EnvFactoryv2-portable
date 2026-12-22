@@ -111,7 +111,7 @@ def test_require_disposed_choices_records_pruned_fields():
     assert "unbound_fields" not in evidence["c"]["binding"]
 
 
-def test_require_disposed_choices_rejects_record_exposed_by_pruning():
+def test_require_disposed_choices_preserves_waiver_needed_by_sibling_record():
     initial = {"ClientBilling": {"invoices": {"A": {"status": "open"}, "B": {"status": "open"}}}}
     final = {"ClientBilling": {"invoices": {"A": {"status": "closed"}, "B": {"status": "closed"}}}}
     trace = [{"role": "assistant", "tools": [{"name": "close", "arguments": {"status": "closed"}}]},
@@ -119,11 +119,10 @@ def test_require_disposed_choices_rejects_record_exposed_by_pruning():
     assertion = row("invoices", "id", "status", expected=[{"id": "A", "status": "closed"}])
     evidence = {"c": entry([assertion], "invoices.status")}
     assert undisposed_choices(evidence, initial, final, trace) == []
-    with pytest.raises(ModelOutputValidationError, match=r"ClientBilling\.invoices\.status") as exc:
-        propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state=initial)),
-                                         {"evidence": evidence}, "repair", reference=NS(final_state=final, trajectory=trace))
-    assert '"B": "closed"' in str(exc.value)
-    assert "unbound_fields" not in evidence["c"]["binding"]
+    reference = NS(final_state=final, trajectory=trace)
+    assert propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state=initial)),
+                                             {"evidence": evidence}, "repair", reference=reference) is reference
+    assert evidence["c"]["binding"]["unbound_fields"] == {"ClientBilling.invoices.status": "Not required"}
 
 
 def test_prompt_requires_assertion_local_sources():

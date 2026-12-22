@@ -515,7 +515,53 @@ def _load_query_tasks(selections):
     return tasks
 
 
-def freeze_tasks(tasks, run_dir):
+def _freeze_discovery(task, run_dir, manager, registry, ecosystems, verified, ecosystem_name):
+    from ..runtime.discovery import render_history
+    from src.tools.discovery import PROTOCOL, TOOLS, select_ecosystem, instructions
+
+    active = set(task['envs'])
+    name, members = select_ecosystem(ecosystems, active, ecosystem_name)
+    if any(not ENVIRONMENT_NAME.fullmatch(env) for env in members):
+        raise ValueError(f"Invalid environment name in {name}")
+    for env in sorted(set(members) - active):
+        # Prefer the lifecycle snapshot, including for previously inactive members.
+        info = registry.get(env) or verified.get(env)
+        if not info:
+            raise ValueError(f"Missing environment source: {env}")
+        source = ROOT / info['path']
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != str(info.get('sha256') or info.get('code_sha256', '')).lower():
+            raise ValueError(f"Environment hash mismatch: {env}")
+        target = Path('environments') / task['id'] / f'{env}.py'
+        (run_dir / target).write_bytes(data)
+        if not manager.register_server(env, str(run_dir / target), source_code=data):
+            raise ValueError(f"Cannot load environment: {env}")
+        task['registry'][env] = {'path': str(target), 'source_path': str(source), 'sha256': digest}
+        if env not in task['initial_state']:
+            task['initial_state'][env] = manager.default_world(env)
+        result = manager.validate_config(env, task['initial_state'][env])
+        if not result.startswith('Successfully'):
+            raise ValueError(result)
+    task['envs'] = sorted(members)
+    task['business_tools'] = manager.filter_tools(task['envs'], exporter_version=task['schema_exporter_version'])
+    task['tools'] = TOOLS
+    task['tool_protocol'] = PROTOCOL
+    if task.get('task_binding'):
+        task['task_binding']['tool_protocol'] = PROTOCOL
+    task['ecosystem'] = name
+    prompt = instructions(name, members)
+    task['messages'] = messages = render_history(task['messages'], manager, task)
+    if messages and messages[0]['role'] == 'system':
+        messages[0] = {**messages[0], 'content': messages[0]['content'] + '\n\n' + prompt}
+    else:
+        messages.insert(0, {'role': 'system', 'content': prompt})
+
+
+def freeze_tasks(tasks, run_dir, *, discovery=False, ecosystem=None):
+    if discovery:
+        ecosystems = read(ROOT / 'configs/ecosystem_config.json')
+        verified = read(ROOT / 'configs/environment_config.json')
     for task in tasks:
         source = task['registry_source']
         direct_paths = isinstance(source, dict)
@@ -574,6 +620,8 @@ def freeze_tasks(tasks, run_dir):
                     'eligible': matches, 'input_status': 'verified' if matches else 'rejected',
                     'reasons': [] if matches else ['stale_standalone_grade_inputs'],
                 }
+            if discovery:
+                _freeze_discovery(task, run_dir, manager, registry, ecosystems, verified, ecosystem)
         finally:
             manager.shutdown()
         task.pop('registry_source')

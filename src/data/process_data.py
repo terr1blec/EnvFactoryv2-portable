@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 import csv
 from concurrent.futures import ProcessPoolExecutor
 
+from src.data.discovery import ecosystem_catalog, render_phase, validate_protocol
+from src.tools.discovery import LOAD_ENVIRONMENT, PROTOCOL, TOOLS, UNLOCK, instructions
 from src.grade.admission import QUARANTINED_SOURCES, quarantined_reference
 from src.data.task_bundle import phase_name
 
@@ -406,6 +408,29 @@ def _load_fresh_phase_grade(
     return grade
 
 
+def _evaluation_inputs(folder, sample, protocol, ecosystem, eval_root=None):
+    """Select one receipt location and reconstruct its identity from the source bundle."""
+    from src.eval.toolagent.core.task_eval_store import phase_eval_dir
+
+    binding = {"task_dir": folder.parent, "phase": folder.name, "lifecycle_id": sample.get("id")}
+    if protocol == PROTOCOL:
+        native = phase_eval_dir({**binding, "tool_protocol": PROTOCOL}, eval_root)
+        if native.is_dir():
+            return native, _hierarchical_fingerprints(folder, ecosystem)
+    return phase_eval_dir(binding, eval_root), _current_fingerprints(folder, sample)
+
+
+def _hierarchical_fingerprints(folder, ecosystem):
+    from src.eval.toolagent.core.task_eval_store import task_fingerprints
+    from src.eval.toolagent.core.tasks import freeze_tasks, load_tasks
+
+    tasks = load_tasks([{"task_dir": str(folder)}])
+    task = next(t for t in tasks if t["source"]["phase"] == folder.name)
+    with TemporaryDirectory() as temporary:
+        frozen = freeze_tasks([task], Path(temporary), discovery=True, ecosystem=ecosystem)[0]
+        return task_fingerprints(frozen, task["private"])
+
+
 def _current_fingerprints(folder: Path, sample: dict) -> dict:
     """Rebuild the same frozen prompt/state/source identity used by task evaluation."""
     from src.eval.toolagent.core.task_eval_store import task_fingerprints
@@ -426,11 +451,11 @@ def _current_fingerprints(folder: Path, sample: dict) -> dict:
     raise ValueError(f"No committed task: {folder}")
 
 
-def _load_solver_eval(folder: Path, name: str, fingerprints: dict) -> dict:
+def _load_solver_eval(directory: Path, name: str, fingerprints: dict) -> dict:
     from src.eval.toolagent.core.task_eval_store import _safe_name
 
     _safe_name(name, "solver")
-    info = json.loads((folder / "eval" / "solvers" / f"{name}.json").read_bytes())
+    info = json.loads((directory / "solvers" / f"{name}.json").read_bytes())
     n = info.get("n_samples") if isinstance(info, dict) else None
     if (type(n) is not int or n < 1 or info.get("solver") != name
             or info.get("complete") is not True
@@ -438,6 +463,8 @@ def _load_solver_eval(folder: Path, name: str, fingerprints: dict) -> dict:
             or info.get("complete_attempts") != n or info.get("valid_judgments") != n):
         raise ValueError(f"Incomplete grade evaluation: {name}")
     _safe_name(info["judge_id"], "judge")
+    if info.get("tool_protocol") != fingerprints.get("tool_protocol"):
+        raise ValueError(f"Stale {name} evaluation: tool_protocol")
     for key, value in fingerprints.items():
         if info.get(key) != value:
             raise ValueError(f"Stale {name} evaluation: {key}")
@@ -449,17 +476,18 @@ def _load_solver_eval(folder: Path, name: str, fingerprints: dict) -> dict:
 
 
 def _load_sft_attempt(
-    folder: Path, solver: str, index: int, info: dict, *, include_provenance: bool = False,
+    directory: Path, solver: str, index: int, info: dict, *, include_provenance: bool = False,
 ) -> dict:
     """A cached passing index must still identify the successfully judged rollout."""
     stem = f"{solver}__{index:03d}.json"
-    attempt_bytes = (folder / "eval" / "attempts" / stem).read_bytes()
-    judgment_bytes = (folder / "eval" / "judgments" / info["judge_id"] / stem).read_bytes()
+    attempt_bytes = (directory / "attempts" / stem).read_bytes()
+    judgment_bytes = (directory / "judgments" / info["judge_id"] / stem).read_bytes()
     attempt = json.loads(attempt_bytes)
     judgment = json.loads(judgment_bytes)
     verdict, report = judgment.get("verdict") or {}, judgment.get("grade_report") or {}
     sample = next((row for row in info.get("samples", []) if row.get("sample_index") == index), {})
     if (not attempt.get("session_id") or attempt.get("solver") != solver
+            or attempt.get("tool_protocol", "direct") != info.get("tool_protocol", "direct")
             or attempt.get("sample_index") != index
             or judgment.get("attempt_session_id") != attempt["session_id"]
             or ("session_id" in sample and sample["session_id"] != attempt["session_id"])
@@ -575,7 +603,7 @@ def _load_bound_sft_attempts(
                 reject(f"sft_candidate_excluded:{source}:missing_current_supervised_final_reply")
                 return False
             return True
-        problem, audit = _validate_reasoning_action_attempt(attempt, tools)
+        problem, audit = _validate_reasoning_action_attempt(attempt, TOOLS if attempt.get("tool_protocol") == PROTOCOL else tools)
         if log is not None:
             log.masked.extend({"task": _task_folder(sample), "phase": folder_phase, "candidate": source,
                                "mask_scope": "batch", "disposition": "candidate_excluded" if problem else "eligible_masked_context", **batch}
@@ -624,53 +652,47 @@ def _load_bound_sft_attempts(
         or (grade is not None and decision.get("eval_grade_safe", decision.get("status") == "passed") is False)
     )
     if bundle_dir is not None and folder_phase and not precision_blocked:
-        phase_eval = bundle_dir / folder_phase / "eval"
-        solvers_dir = phase_eval / "solvers"
+        directory, fingerprints = _evaluation_inputs(
+            bundle_dir / folder_phase, sample, sft_options.get("tool_protocol"),
+            sft_options.get("ecosystem"), sft_options.get("eval_root"),
+        )
+        solvers_dir = directory / "solvers"
         solvers_map = {}
-        fingerprints = _current_fingerprints(bundle_dir / folder_phase, sample)
         if solvers_dir.is_dir():
             for sf in sorted(solvers_dir.glob("*.json")):
                 try:
-                    solvers_map[sf.stem] = _load_solver_eval(bundle_dir / folder_phase, sf.stem, fingerprints)
+                    solvers_map[sf.stem] = _load_solver_eval(directory, sf.stem, fingerprints)
                 except (OSError, ValueError):
                     continue
 
-        student_name = sft_options.get("student_solver")
-        max_student_r = sft_options.get("max_student_reward")
-        max_student_sr = sft_options.get("max_student_pass_rate")
-        if student_name and (max_student_r is not None or max_student_sr is not None):
-            s_info = solvers_map.get(student_name)
-            if s_info is None:
-                reject("sft_eval_student_missing")
-                return None
-            s_r, s_sr = s_info.get("mean_grade_reward"), s_info.get("success_rate")
-            if max_student_r is not None and isinstance(s_r, (int, float)) and float(s_r) > float(max_student_r):
-                reject("sft_student_reward_above_cap")
-                return None
-            if max_student_sr is not None and isinstance(s_sr, (int, float)) and float(s_sr) > float(max_student_sr):
-                reject("sft_student_pass_rate_above_cap")
-                return None
-
-        teacher_name = sft_options.get("teacher_solver")
-        chosen_solvers = (
-            ([teacher_name] if teacher_name in solvers_map else []) if teacher_name else
-            [name for name, _ in sorted(
-                solvers_map.items(),
-                key=lambda kv: (-(kv[1].get("mean_grade_reward") or kv[1].get("success_rate") or 0.0), kv[0]),
-            )]
-        )
         if sft_options.get("solver_order"):
             chosen_solvers = [name for name in sft_options["solver_order"] if name in solvers_map]
+        else:
+            chosen_solvers = sorted(solvers_map, key=lambda name: (
+                -(solvers_map[name].get("mean_grade_reward") or solvers_map[name].get("success_rate") or 0.0), name))
         max_samples = max(1, int(sft_options.get("max_samples_per_task", 1)))
         query = task.get("query", "")
         ranked_attempts: list[tuple[tuple, dict]] = []
         for s_name in chosen_solvers:
             for sample_idx in solvers_map[s_name].get("clean_passing_samples") or []:
                 raw_att = _load_sft_attempt(
-                    bundle_dir / folder_phase, s_name, int(sample_idx), solvers_map[s_name],
+                    directory, s_name, int(sample_idx), solvers_map[s_name],
                     include_provenance=bool(distinct_teacher),
                 )
-                converted = _eval_attempt_to_sft_attempt(query, raw_att, tool_names=tool_names)
+                native = raw_att.get("tool_protocol") == PROTOCOL
+                # Never substitute a full catalog the solver did not actually see.
+                if native and any(
+                    result.get("name") in {LOAD_ENVIRONMENT, UNLOCK} and result.get("visible") is not None
+                    and "raw" in result and result["visible"] != result["raw"]
+                    for step in raw_att.get("steps") or [] if isinstance(step, dict)
+                    for result in step.get("tool_results") or [] if isinstance(result, dict)
+                ):
+                    reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:truncated_discovery_result")
+                    continue
+                allowed = {t["function"]["name"] for t in TOOLS} if native else tool_names
+                converted = _eval_attempt_to_sft_attempt(query, raw_att, tool_names=allowed)
+                if native and converted:
+                    converted["tool_protocol"] = PROTOCOL
                 if converted is None:
                     if strict_ra:
                         reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_eval_structure")
@@ -693,7 +715,7 @@ def _load_bound_sft_attempts(
                         int(sample_idx),
                     )
                     ranked_attempts.append((rank_key, converted))
-            if ranked_attempts and (teacher_name is None or distinct_teacher):
+            if ranked_attempts:
                 break
         ranked_attempts.sort(key=lambda pair: pair[0])
         if distinct_teacher:
@@ -1086,6 +1108,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
         raise ValueError("SFT requires tools, a system prompt, and a final assistant reply")
     if not _has_supervised_final_reply(messages) or messages[-1].get("loss") is not True:
         raise ValueError("SFT final assistant reply must carry loss")
+    validate_protocol(row, row.get("metadata"))
     batch_loss, reasoning, context = None, [], ""
     for message in messages:
         role = message["role"]
@@ -1575,12 +1598,14 @@ def _validate_direct_sft_options(options: dict | None) -> None:
     """Reject unsupported selection policies before loading sources or writing output."""
     unsupported = set(options or {}) - {
         "sft_schema", "reasoning_loss_weight", "trajectory_source", "solver_order",
-        "max_samples_per_task", "require_grade", "all_distinct_teacher", "exclusions",
+        "max_samples_per_task", "require_grade", "all_distinct_teacher", "exclusions", "tool_protocol", "ecosystem", "eval_root",
     }
     if unsupported:
         raise ValueError("Unsupported direct SFT options: " + ", ".join(sorted(unsupported)))
     if (options or {}).get("trajectory_source", "reference") not in {"reference", "eval", "eval_then_reference"}:
         raise ValueError("trajectory_source must be reference, eval, or eval_then_reference")
+    if (options or {}).get("tool_protocol", "direct") not in {"direct", PROTOCOL}:
+        raise ValueError("Unknown tool_protocol")
     teacher = (options or {}).get("all_distinct_teacher")
     if teacher is not None and (not isinstance(teacher, str) or not teacher.strip()):
         raise ValueError("all_distinct_teacher must be a nonempty solver name")
@@ -1670,6 +1695,8 @@ def convert_to_swift_format(
     _validate_direct_sft_options(sft_options)
     rows = []
     history = []
+    history_contracts = []
+    hierarchical = (sft_options or {}).get("tool_protocol") == PROTOCOL
     strict_ra = sft_schema_mode(sft_options) == "reasoning-action"
     reasoning_weight = validate_reasoning_loss_weight((sft_options or {}).get("reasoning_loss_weight", 1.0))
     for turn, phases, exportable in _training_turns(
@@ -1677,11 +1704,17 @@ def convert_to_swift_format(
     ):
         # Tools must match the toolset the turn's gold trace actually ran under
         unlocked = unlocked_envs(phases, turn, turn.get("init_state") or {})
+        if hierarchical:
+            name, members, groups = ecosystem_catalog(
+                tool_manager, sample.get("envs") or unlocked,
+                task_schema_exporter_version(turn.get("best_task") or {}), sft_options.get("ecosystem"),
+            )
+            phase_contract = {"start": 1 + len(history), "groups": groups}
         for task, attempts in exportable:
             tool_schemas = tool_manager.filter_tools(
                 unlocked or sample["envs"], exporter_version=task_schema_exporter_version(task),
             )
-            tools = json.dumps(tool_schemas, ensure_ascii=False)
+            tools = json.dumps(TOOLS if hierarchical else tool_schemas, ensure_ascii=False)
             # Each trainable attempt is a SFT sample
             for attempt in attempts:
                 if not _is_trainable(attempt):
@@ -1690,21 +1723,26 @@ def convert_to_swift_format(
                     continue
                 if strict_ra:
                     # Also cover direct reference conversion, which does not use eval admission.
-                    problem, audit = _validate_reasoning_action_attempt(attempt, tool_schemas)
+                    problem, audit = _validate_reasoning_action_attempt(attempt, TOOLS if attempt.get("tool_protocol") == PROTOCOL else tool_schemas)
                     if problem:
                         if log is not None:
                             log.reject(sample, turn, f"sft_candidate_excluded:reference:{problem}")
                         continue
                     audit["current_message_start"] = 1 + len(history)
                 call_mask_records = []
-                messages = (
-                    [_system_message(turn)]
-                    + history
-                    + _trajectory_to_swift_messages(
-                        trajectory=attempt["trajectory"], mask_records=call_mask_records,
-                        message_offset=1 + len(history),
-                    )
+                current = _trajectory_to_swift_messages(
+                    trajectory=attempt["trajectory"], mask_records=call_mask_records,
+                    message_offset=1 + len(history),
                 )
+                system = _system_message(turn)
+                if hierarchical:
+                    system = {**system, "content": system["content"] + "\n\n" + instructions(name, members)}
+                    if attempt.get("tool_protocol") != PROTOCOL:
+                        current, positions = render_phase(current, groups)
+                        for mask in call_mask_records:
+                            start = phase_contract["start"]
+                            mask["message_index"] = start + positions[mask["message_index"] - start]
+                messages = [system] + history + current
                 if log is not None:
                     log.counts["exported"] += 1
                 rows.append({"messages": messages, "tools": tools, "metadata": {
@@ -1723,6 +1761,10 @@ def convert_to_swift_format(
                         "granularity": "tool_call_batch_and_reasoning", "masked_calls": call_mask_records,
                     },
                 }})
+                if hierarchical:
+                    metadata = rows[-1]["metadata"]
+                    metadata.update(tool_protocol=PROTOCOL, discovery_phases=[*history_contracts, phase_contract])
+                    validate_protocol(rows[-1], metadata)
                 if (sft_options or {}).get("all_distinct_teacher"):
                     rows[-1]["metadata"]["sft_selection"] = attempt.get("sft_selection") or {
                         "policy": "all_distinct_teacher", "source": "reference",
@@ -1738,16 +1780,18 @@ def convert_to_swift_format(
                          "scope": "historical_context" if i < audit["current_message_start"] else "masked_current_action"}
                         for i, message in enumerate(messages)
                         if message["role"] == "tool_call" and message.get("loss") is False
-                        if (issue := _sft_call_schema_issue(json.loads(message["content"]), tool_schemas))
+                        if (issue := _sft_call_schema_issue(json.loads(message["content"]), TOOLS if hierarchical else tool_schemas))
                     ]
 
         # Add best attempt messages to history
         best_task = turn.get("best_task") or {}
         reference = best_task.get("reference")
         if isinstance(reference, dict) and reference.get("trajectory"):
-            history.extend(_trajectory_to_swift_messages(
-                trajectory=reference["trajectory"], think=False, loss=False,
-            ))
+            previous = _trajectory_to_swift_messages(trajectory=reference["trajectory"], think=False, loss=False)
+            if hierarchical and previous:
+                previous, _ = render_phase(previous, groups)
+                history_contracts.append(phase_contract)
+            history.extend(previous)
     return rows
 
 
@@ -2026,11 +2070,11 @@ def _solver_success_count(info: dict, name: str) -> int:
     return successes
 
 
-def _checked_solver_evaluation(folder: Path, solver: str, fingerprints: dict) -> dict:
+def _checked_solver_evaluation(directory: Path, solver: str, fingerprints: dict) -> dict:
     """Verify all eight raw sessions/judgments against the current summary."""
     from src.eval.toolagent.core.task_eval_store import _safe_name
 
-    info = _load_solver_eval(folder, solver, fingerprints)
+    info = _load_solver_eval(directory, solver, fingerprints)
     _solver_success_count(info, solver)
     _safe_name(info["judge_id"], "judge")
     sessions = set()
@@ -2038,8 +2082,8 @@ def _checked_solver_evaluation(folder: Path, solver: str, fingerprints: dict) ->
     for cached in info["samples"]:
         index = cached["sample_index"]
         stem = f"{solver}__{index:03d}.json"
-        attempt = json.loads((folder / "eval" / "attempts" / stem).read_bytes())
-        judgment = json.loads((folder / "eval" / "judgments" / info["judge_id"] / stem).read_bytes())
+        attempt = json.loads((directory / "attempts" / stem).read_bytes())
+        judgment = json.loads((directory / "judgments" / info["judge_id"] / stem).read_bytes())
         if not isinstance(attempt, dict) or not isinstance(judgment, dict):
             raise ValueError(f"{solver}: attempt and judgment must be objects at sample {index}")
         session = attempt.get("session_id")
@@ -2048,6 +2092,7 @@ def _checked_solver_evaluation(folder: Path, solver: str, fingerprints: dict) ->
         if not isinstance(verdict, dict) or not isinstance(report, dict):
             raise ValueError(f"{solver}: verdict and grade report must be objects at sample {index}")
         if (not isinstance(session, str) or not session or session in sessions
+                or attempt.get("tool_protocol", "direct") != fingerprints.get("tool_protocol", "direct")
                 or attempt.get("solver") != solver or type(attempt.get("sample_index")) is not int
                 or attempt["sample_index"] != index
                 or attempt.get("status") != "complete"
@@ -2076,7 +2121,8 @@ def _checked_solver_evaluation(folder: Path, solver: str, fingerprints: dict) ->
 
 
 def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
-                       *, reasoning_loss_weight: float = 1.0) -> tuple[dict, list]:
+                       *, reasoning_loss_weight: float = 1.0, tool_protocol="direct", ecosystem=None,
+                       eval_root=None) -> tuple[dict, list]:
     """Route one canonical phase, preserving zero-row admission diagnostics."""
     folder = Path(folder)
     sample = load_query_sample(folder)
@@ -2088,16 +2134,16 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
     decision = grade.get("decision") or {}
     if decision.get("status") != "passed" or decision.get("eval_grade_safe") is not True:
         return {**record, "split": "excluded_not_grade_safe", "exclusion_reason": "not_grade_safe"}, []
-    fingerprints = _current_fingerprints(folder, sample)
+    directory, fingerprints = _evaluation_inputs(folder, sample, tool_protocol, ecosystem, eval_root)
     record.update(input_sha256=grade["input_sha256"], fingerprints=fingerprints, grade_safe=True)
     try:
-        teacher_info = _checked_solver_evaluation(folder, teacher, fingerprints)
+        teacher_info = _checked_solver_evaluation(directory, teacher, fingerprints)
     except (OSError, ValueError) as error:
         return {**record, "split": "excluded_invalid_eval", "exclusion_reason": str(error)}, []
     rejected = {}
     for student in student_solvers:
         try:
-            student_info = _checked_solver_evaluation(folder, student, fingerprints)
+            student_info = _checked_solver_evaluation(directory, student, fingerprints)
         except (OSError, ValueError) as error:
             rejected[student] = str(error)
         else:
@@ -2128,7 +2174,8 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
                     "trajectory_source": "eval_then_reference", "solver_order": [teacher, student],
                     "max_samples_per_task": 1, "require_grade": True,
                     "all_distinct_teacher": teacher, "sft_schema": "reasoning-action",
-                    "reasoning_loss_weight": reasoning_loss_weight,
+                    "reasoning_loss_weight": reasoning_loss_weight, "tool_protocol": tool_protocol, "ecosystem": ecosystem,
+                    "eval_root": eval_root,
                 })
             finally:
                 manager.shutdown()
@@ -2141,7 +2188,7 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
         return record, []
     if _load_fresh_phase_grade(folder.parent, folder.name, sample=sample) != grade:
         raise ValueError(f"Grade changed while exporting {folder}")
-    if _current_fingerprints(folder, sample) != fingerprints:
+    if _evaluation_inputs(folder, sample, tool_protocol, ecosystem, eval_root) != (directory, fingerprints):
         raise ValueError(f"Frozen inputs changed while exporting {folder}")
     record.update(row_count=len(rows), exclusions=log.excluded, filter_counts=dict(log.counts))
     if not rows:
@@ -2165,6 +2212,8 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
             signatures.add(signature)
             source = metadata.get("solver") or "reference"
             metadata["example_id"] = f"{sample['id']}:{folder.name}:{source}:{signature}"
+            if tool_protocol == PROTOCOL:
+                metadata["example_id"] += ":" + PROTOCOL
             metadata["sft_selection"].update(task_example_count=len(rows), uniform_task_weight=1 / len(rows))
             metadata["solver_actual"] = metadata.get("solver")
             metadata["solver"] = {
@@ -2177,9 +2226,9 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
 
 
 def _process_canonical_phase(job):
-    phase, students, teacher, weight = job
+    phase, students, teacher, weight, options = job
     folder = phase.folder
-    record, rows = process_task_phase(folder, students, teacher, reasoning_loss_weight=weight)
+    record, rows = process_task_phase(folder, students, teacher, reasoning_loss_weight=weight, **options)
     if record["split"] == "excluded_invalid_eval":
         grade = _load_fresh_phase_grade(folder.parent, folder.name)
         if grade is not None:
@@ -2188,7 +2237,7 @@ def _process_canonical_phase(job):
                 if mirror_grade is None or mirror_grade.get("input_sha256") != grade.get("input_sha256"):
                     continue
                 alternative, alternative_rows = process_task_phase(
-                    mirror, students, teacher, reasoning_loss_weight=weight,
+                    mirror, students, teacher, reasoning_loss_weight=weight, **options,
                 )
                 if alternative["split"] in {"sft", "rl"}:
                     return alternative, alternative_rows
@@ -2196,12 +2245,19 @@ def _process_canonical_phase(job):
 
 
 def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher_solver="deepseek41",
-                        reasoning_loss_weight=1.0, seed=42, workers=8) -> dict:
+                        reasoning_loss_weight=1.0, seed=42, workers=8, tool_protocol="direct", ecosystem=None,
+                        eval_root=None) -> dict:
     """Write a validated SFT/RL package atomically; never overwrite an existing target."""
     from src.grade.scanner import scan_task_phases
     from src.data.validate_data import validate_package
     from src.utils.provenance import run_record, utc_now
 
+    if tool_protocol not in ("direct", PROTOCOL):
+        raise ValueError("Unknown tool_protocol")
+    if eval_root is not None:
+        eval_root = Path(eval_root).expanduser().resolve()
+        if not (eval_root / "tasks").is_dir():
+            raise ValueError("Expected an evaluation root containing tasks/")
     student_solvers = student_solvers or ["qwen9b", "qwen9b_base"]
     from src.eval.toolagent.core.task_eval_store import _safe_name
     for name in [*student_solvers, teacher_solver]:
@@ -2231,7 +2287,8 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                 path.parent.mkdir(parents=True, exist_ok=True)
                 streams[relative] = stack.enter_context(path.open("w", encoding="utf-8"))
             (staging / "rl/envs").mkdir()
-            jobs = [(phase, student_solvers, teacher_solver, weight) for phase in phases]
+            options = {"tool_protocol": tool_protocol, "ecosystem": ecosystem, "eval_root": eval_root}
+            jobs = [(phase, student_solvers, teacher_solver, weight, options) for phase in phases]
             if workers == 1:
                 results = map(_process_canonical_phase, jobs)
             else:
@@ -2261,6 +2318,7 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
         manifest = {
             "created_at": utc_now(), "exporter": {key: source_record[key] for key in ("commit", "dirty_files", "diff_sha256")},
             "task_roots": [str(root) for root in roots], "canonical_phases": len(phases),
+            **({"eval_root": str(eval_root)} if eval_root is not None else {}),
             "grade_safe_phases": sum(record.get("grade_safe", False) for record in records),
             "counts": dict(Counter(record["split"] for record in records)),
             "row_counts": {"sft": counts["sft"], "rl": counts["rl"]}, "sft_sources": dict(sources),
@@ -2268,7 +2326,7 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                        "student_solvers": student_solvers, "teacher_solver": teacher_solver,
                        "sft_student_successes": [6, 7, 8], "sft_student_zero_requires_teacher_positive": True,
                        "rl_all_other_grade_safe": True, "sft_policy": "all-distinct-teacher",
-                       "sft_schema": "reasoning-action", "reasoning_loss_weight": weight,
+                       "sft_schema": "reasoning-action", "reasoning_loss_weight": weight, "sft_tool_protocol": tool_protocol,
                        "sft_source_priority": [teacher_solver, *student_solvers, "audited_reference"],
                        "seed": seed, "ordering": "seeded_shuffle"},
             "files": {}, "phases": records, "rejected_bundles": [vars(item) for item in rejected],
@@ -2323,6 +2381,9 @@ def parse_args():
     parser.add_argument("--output-dir", "--target-folder", "--output_dir", type=Path,
                         help="Target SFT/RL package directory; defaults to data/data_<valid count>.")
     parser.add_argument("--student-solvers", nargs="+", default=["qwen9b", "qwen9b_base"])
+    parser.add_argument("--tool-protocol", choices=("direct", PROTOCOL), default="direct", help="SFT tool protocol")
+    parser.add_argument("--ecosystem", help="Select an ecosystem when membership is ambiguous")
+    parser.add_argument("--eval-root", type=Path, help="Read phase eval evidence from this external root")
     parser.add_argument("--teacher-solver", default="deepseek41")
     parser.add_argument("--workers", type=int, default=8, help="Local conversion processes (default: 8).")
     parser.add_argument("--slime_output_train_path", type=str, default=None)
@@ -2363,6 +2424,8 @@ def main():
     if args.raw_data_folder and args.task_folders:
         raise ValueError("Use positional task folders or --task-root, not both")
     legacy = any((args.slime_output_train_path, args.slime_output_val_path, args.swift_sft_output_path))
+    if legacy and args.eval_root is not None:
+        raise ValueError("--eval-root requires folder export")
     if args.output_dir is not None and legacy:
         raise ValueError("--output-dir cannot be combined with legacy output-file options")
     if not legacy:
@@ -2382,7 +2445,8 @@ def main():
                 valid += decision.get("status") == "passed" and decision.get("eval_grade_safe") is True
             destination = Path("data") / f"data_{valid}"
         export_task_folders(roots, destination, student_solvers=args.student_solvers,
-                            teacher_solver=args.teacher_solver,
+                            teacher_solver=args.teacher_solver, tool_protocol=args.tool_protocol, ecosystem=args.ecosystem,
+                            eval_root=args.eval_root,
                             reasoning_loss_weight=args.reasoning_loss_weight, seed=args.seed, workers=args.workers)
         return
     args.raw_data_folder = roots
@@ -2424,7 +2488,7 @@ def main():
 
     if args.swift_sft_output_path:
         sft_log = logs["sft"] = ExportLog()
-        sft_options = {"reasoning_loss_weight": args.reasoning_loss_weight}
+        sft_options = {"reasoning_loss_weight": args.reasoning_loss_weight, "tool_protocol": args.tool_protocol, "ecosystem": args.ecosystem}
         swift_rows = convert_to_swift_data(
             samples, args.swift_sft_output_path, args.environment_config_path,
             shuffle=args.shuffle, seed=args.seed, sft_options=sft_options, log=sft_log,

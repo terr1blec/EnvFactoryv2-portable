@@ -26,6 +26,7 @@ class ReviewContext:
     tools: str
     source_facts: dict | None = None
     previous: list | None = None # Blocking findings on the candidate this one repairs
+    grade_feedback: list | None = None # Compact current Grade contract findings
     preserved_check_ids: list[str] | None = None
 
 
@@ -60,6 +61,9 @@ def get_review_agent_instructions(context, agent) -> str:
 # Previous Review Findings (quotes refer to the prior request; verify against the current one)
 {json.dumps(getattr(ctx, "previous", None), ensure_ascii=False) if getattr(ctx, "previous", None) else "None: first review of this Design."}
 
+# Current Grade Contract Findings (diagnostic only, verify against the frozen evidence)
+{json.dumps(getattr(ctx, "grade_feedback", None), ensure_ascii=False) if getattr(ctx, "grade_feedback", None) else "None"}
+
 # Committed Conversation
 {ctx.history}
 
@@ -89,7 +93,7 @@ def _unbound_citation_errors(check_id: str, problem: str, summary: dict[str, lis
     # incidental paths elsewhere in the finding. An explicit owner must be this check.
     owner = rf"(?-i:{re.escape(check_id)})"
     verb = r"(?:declares|lists|waives|marks|sets|includes|contains)"
-    field = r"([A-Za-z_]\w*(?:\.(?:\w+|\*)){2,})"
+    field = r"([A-Za-z_]\w*(?:\.(?:\w+|\*)){1,})"
     subject = rf"(?:{owner}\.(?:binding\.)?)?unbound_fields"
     start = r"(?:^|(?<=[.;:!?,])\s+|\b(?:but|yet|and|because)\s+)(?:(?:the|its)\s+)?"
     finding = problem.strip().translate(str.maketrans("", "", "`'\""))
@@ -204,6 +208,11 @@ def previous_findings(context, task: Task) -> list:
     earlier = getattr(getattr(context, "current_turn", None), "tasks", None) or []
     for item in reversed([candidate for candidate in earlier if candidate is not task]):
         review_result = (item.construction.get("judges") or {}).get("review") or {}
+        if item.spec == task.spec and review_result.get("accepted") is True:
+            # An accepted same-Design candidate establishes a new review boundary.
+            # Findings before it belong to a superseded contract and must not be
+            # resurrected on a later mechanical or binding repair.
+            break
         if item.spec == task.spec and review_result.get("feedback"):
             return [
                 {key: finding[key] for key in ("check_id", "owner", "category", "quote", "problem") if key in finding}
@@ -222,6 +231,12 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
     active = gen._active_envs(context)
     from src.gen.grade_gen.bindings import resolved_binding_sources
     entries = task.construction["evidence"]
+    diagnosis = task.construction.get("contract_repair") or task.construction.get("grade_feedback") or {}
+    grade_feedback = [
+        {key: item[key] for key in ("check_id", "quote", "problem", "kind") if key in item}
+        for item in diagnosis.get("feedback") or []
+        if isinstance(item, dict)
+    ][:12]
     review_context = ReviewContext(
         id=context.id,
         query=task.query,
@@ -235,6 +250,7 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         tools=render_tools(gen.tool_manager.filter_tools(active, exporter_version=exporter_version),
                            mode="md", exporter_version=exporter_version),
         previous=previous_findings(context, task),
+        grade_feedback=grade_feedback,
         preserved_check_ids=task.construction.get("evolution", {}).get("preserved_check_ids", []),
     )
     result = await gen._run_stage(

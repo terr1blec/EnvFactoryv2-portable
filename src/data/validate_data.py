@@ -6,7 +6,6 @@ from functools import lru_cache
 import hashlib
 import itertools
 import json
-import math
 from pathlib import Path
 import sys
 
@@ -15,34 +14,13 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from src.data.discovery import validate_protocol
+from src.tools.discovery import PROTOCOL
+from src.utils.strict_json import parse_json
 from src.data.sft_messages import (
     failed_tool_result, has_supervised_final_reply, reasoning_and_content, text_defects,
 )
 
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
-
-
-def reject_constant(value):
-    raise ValueError(f"non-JSON number {value}")
-
-
-def finite_float(value):
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"number out of range {value}")
-    return number
-
-
-def parse_json(value):
-    return json.loads(value, object_pairs_hook=unique_object,
-                      parse_constant=reject_constant, parse_float=finite_float)
 
 
 def require(condition, message):
@@ -168,18 +146,27 @@ def duplicates(groups, report, path, code, level):
     report.stats.setdefault(f"{code} extra rows", 0)
 
 
-def validate_sft(path, report, *, sft_format="swift"):
+def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
     exact, names = {}, {}
     for number, row in read_rows(path, report):
         report.stats["SFT rows"] += 1
         location = f"{path}:{number}"
         try:
+            metadata = row.get("metadata")
+            if audit_rows is not None:
+                audit_number, audit = next(audit_rows, (None, {}))
+                require(audit_number == number, "Missing or misaligned SFT audit row")
+                metadata = audit.get("metadata")
             require(isinstance(row.get("tools"), str), "tools must be a JSON string")
             if sft_format == "swift":
                 require(set(row) == {"messages", "tools"}, "Swift rows must contain only messages and tools")
             validators = tool_menu(row["tools"])
             messages = row.get("messages")
             validate_messages(messages, {"system", "user", "assistant", "tool_call", "tool_response"}, "assistant")
+            try:
+                validate_protocol(row, metadata)
+            except (KeyError, TypeError, AttributeError, SchemaError, Unresolvable) as error:
+                raise ValueError(f"Invalid discovery contract or message: {error}") from error
             require(messages[-1].get("loss") is True and has_supervised_final_reply(messages),
                     "final assistant reply must have visible content and carry loss")
             context = ""  # Prompts and tool responses: text the model may legitimately quote.
@@ -340,6 +327,9 @@ def validate_manifest(root, selected, report):
         require(isinstance(manifest, dict), "expected an object")
         counts = manifest.get("row_counts", {})
         files = manifest.get("files", {})
+        policy = manifest.get("policy", {})
+        require(isinstance(policy, dict), "manifest policy must be an object")
+        require(policy.get("sft_tool_protocol", "direct") in ("direct", PROTOCOL), "invalid SFT tool protocol")
         require(isinstance(counts, dict) and isinstance(files, dict), "invalid counts or files object")
         for kind, training_path in selected.items():
             if kind in counts:
@@ -355,6 +345,12 @@ def validate_manifest(root, selected, report):
                         f"{relative} manifest row count mismatch")
             if "sha256" in entry:
                 require(file_sha256(training_path) == entry["sha256"], f"{relative} SHA-256 mismatch")
+            if kind == "sft" and policy.get("sft_tool_protocol") == PROTOCOL:
+                audit = root / "sft/train.jsonl"
+                audit_entry = files.get("sft/train.jsonl", {})
+                require(isinstance(audit_entry, dict), "invalid SFT audit manifest entry")
+                digest = audit_entry.get("sha256")
+                require(digest and file_sha256(audit) == digest, "SFT audit contract SHA-256 mismatch")
             if kind == "rl":
                 expected = bundle.get("bundled_environments", manifest.get("bundled_environments"))
                 if expected is not None:
@@ -408,6 +404,9 @@ def validate_membership(root, selected, report):
             for number, row in read_rows(audit, report):
                 metadata = row.get("metadata") or {}
                 require(isinstance(metadata, dict), f"{kind} row {number} metadata must be an object")
+                if kind == "sft" and "sft_tool_protocol" in policy:
+                    require(metadata.get("tool_protocol", "direct") == policy["sft_tool_protocol"],
+                            "SFT tool protocol differs from the manifest")
                 key = (metadata.get("lifecycle_id"), metadata.get("phase"))
                 require(key in membership, f"{kind} row {number} has unknown phase {key}")
                 require(membership[key]["split"] == kind, f"{kind} row {number} belongs to another split")
@@ -442,7 +441,10 @@ def validate_package(root, *, split="all", max_issues=12, sft_format=None, envs_
         selected["rl"] = root / "rl/train.jsonl"
     for kind, path in selected.items():
         if kind == "sft":
-            validate_sft(path, report, sft_format=sft_format or ("swift" if path.name == "swift_train.jsonl" else "export"))
+            audit = root / "sft/train.jsonl"
+            audit_rows = read_rows(audit, report) if path != audit and audit.is_file() else None
+            validate_sft(path, report, audit_rows=audit_rows,
+                         sft_format=sft_format or ("swift" if path.name == "swift_train.jsonl" else "export"))
         else:
             validate_rl(path, envs_dir or path.parent / "envs", report)
         # A recorded empty split is valid; a bare empty file is a likely bad input.

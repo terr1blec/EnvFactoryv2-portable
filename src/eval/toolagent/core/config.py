@@ -1,6 +1,7 @@
 """Resolve one experiment before any attempts run; never persist credentials."""
 import os
 import re
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -9,7 +10,14 @@ from dotenv import load_dotenv
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE_DIR.parents[2]
 CONFIG_DIR = ROOT / 'configs/eval'
-OUTPUT_DIR = ROOT / 'outputs/eval'
+
+
+def default_run_root():
+    """Execution scratch root; canonical eval evidence stays in each task phase."""
+    configured = os.environ.get('TOOLAGENT_EVAL_WORK_DIR')
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return Path(tempfile.gettempdir()) / 'toolagent-eval-runs'
 
 
 def expand(value):
@@ -33,7 +41,7 @@ def _as_str_list(value):
 
 def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, task_roots=None,
          bind_tasks=None, require_grade=None, ignore_grade=None, row=None, samples=None, judge_modes=None,
-         solver_backend=None):
+         solver_backend=None, tool_protocol=None, output_dir=None):
     load_dotenv(ROOT / '.env')
     raw = yaml.safe_load(Path(path).read_text())
     sglang_solver = raw.pop('sglang_solver', None)
@@ -59,6 +67,8 @@ def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, ta
             raw[flag] = bool(value)
     if judge_modes is not None:
         raw['judge_modes'] = judge_modes
+    if output_dir is not None:
+        raw['output_dir'] = str(output_dir)
     cfg = expand(raw)
     for selection in cfg['tasks']:
         for field in ('rl_jsonl', 'checkpoint', 'task_dir', 'environment_config'):
@@ -66,6 +76,8 @@ def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, ta
                 selection[field] = str(ROOT / selection[field])
     if 'task_roots' in cfg:
         cfg['task_roots'] = [str(ROOT / item) for item in _as_str_list(cfg['task_roots'])]
+    if cfg.get('output_dir') is not None:
+        cfg['output_dir'] = str((ROOT / cfg['output_dir']).resolve())
     cfg.setdefault('bind_tasks', True)
     cfg.setdefault('require_grade', False)
     cfg.setdefault('ignore_grade', False)
@@ -75,6 +87,10 @@ def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, ta
         for model in cfg['solvers']:
             model['n_samples'] = samples
     runtime = cfg.setdefault('runtime', {})
+    if tool_protocol is not None:
+        runtime['tool_protocol'] = tool_protocol
+    if runtime.get('tool_protocol', 'direct') not in ('direct', 'hierarchical'):
+        raise ValueError('tool_protocol must be direct or hierarchical')
     if 'profile' in runtime:
         raise ValueError('ToolAgent evaluation runtime is independent; set overrides in this config instead of using a training profile')
     defaults = yaml.safe_load(Path(__file__).with_name('runtime_defaults.yaml').read_text())

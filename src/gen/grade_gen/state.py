@@ -967,22 +967,9 @@ def _perturb_scalar(value: object) -> object:
     return "__gg_probe"
 
 
-def _declared_unbound_fields(evidence: dict) -> set[tuple[str, str, str]]:
-    declared: set[tuple[str, str, str]] = set()
-    for entry in (evidence or {}).values():
-        binding = entry.get("binding") if isinstance(entry, dict) else None
-        if not isinstance(binding, dict):
-            continue
-        for path in binding.get("unbound_fields") or {}:
-            parts = path.split(".")
-            if len(parts) == 3:
-                declared.add(tuple(parts))
-    return declared
-
-
 def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     """Zero-LLM CPU diagnostics for AuditAgent: single-field sensitivity and call-order sensitivity."""
-    from src.gen.grade_gen.bindings import bound_evidence
+    from src.gen.grade_gen.bindings import bound_evidence, effective_unbound_fields
     from src.gen.grade_gen.helpers import _GG_READ_FLAGS, _GG_VOLATILE, _gg_records, _gg_unclaimed
 
     reference = next((trial for trial in development_trials(context) if trial.get("provenance") == "reference"), None)
@@ -995,7 +982,7 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     ref_final = reference.get("final_state") or {}
     ref_traj = reference.get("trajectory") or []
     drift = context.collateral_seed if bound_evidence(getattr(context, "evidence", None) or {}) else {}
-    unbound = _declared_unbound_fields(getattr(context, "evidence", None) or {})
+    unbound = effective_unbound_fields(getattr(context, "evidence", None) or {}, context.initial_state, ref_final)
     changed_entries = _gg_unclaimed(set(), drift, context.initial_state, ref_final)
 
     insensitive: list[str] = []
@@ -1018,7 +1005,7 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
                 break
             if field in ("*", "id") or str(field).endswith(_GG_VOLATILE) or field in _GG_READ_FLAGS:
                 continue
-            if (env, collection, field) in unbound or field not in record:
+            if f"{env}.{collection}" in unbound or f"{env}.{collection}.{field}" in unbound or field not in record:
                 continue
             if isinstance(record[field], (str, int)) and str(record[field]) == rec_id:
                 continue

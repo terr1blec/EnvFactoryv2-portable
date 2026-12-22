@@ -481,6 +481,18 @@ def review_verifier():
     gen.context_manager.close_session(context.id)
 
 
+def test_contract_repair_review_receives_parent_grade_diagnosis(review_verifier):
+    gen, context, task = review_verifier
+    task.construction["contract_repair"] = {"parent": 0, "feedback": [
+        {"kind": "contract_defect", "quote": "Alice", "problem": "Missing subject join", "owner": "query_gen"},
+    ]}
+    gen._run_stage = AsyncMock(return_value={"review": _review()})
+    asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+    ctx = gen._run_stage.await_args.kwargs["context"]
+    prompt = review_stage.get_review_agent_instructions(SimpleNamespace(context=ctx), None)
+    assert '"quote": "Alice", "problem": "Missing subject join"' in prompt
+
+
 @pytest.mark.parametrize("payload", _MALFORMED_REVIEWS)
 def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, payload):
     gen, context, task = review_verifier
@@ -2538,6 +2550,21 @@ def test_a_repaired_candidate_is_reviewed_against_its_predecessor_findings():
     assert review_stage.previous_findings(SimpleNamespace(current_turn=SimpleNamespace(tasks=[old, fresh])), fresh) == []
 
 
+def test_previous_findings_stop_at_accepted_same_design_boundary():
+    design = _design()
+    gap = {"check_id": "old", "quote": "leave Bob alone", "owner": "propose",
+           "category": "ungraded_ask", "problem": "Bob is not protected"}
+    rejected = Task(query="Mark Alice done.", spec=design, construction={"judges": {"review": {
+        "feedback": [{**gap, "suggestion": "Repair the quoted defect"}],
+    }}})
+    accepted = Task(query="Mark Alice done.", spec=design, construction={"judges": {"review": {
+        "accepted": True, "feedback": [],
+    }}})
+    repair = Task(query="Mark Alice done.", spec=design)
+    context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[rejected, accepted, repair]))
+    assert review_stage.previous_findings(context, repair) == []
+
+
 def _trajectory(results):
     steps = [{"role": "user", "content": "Do the work."}]
     for index, result in enumerate(results):
@@ -3037,7 +3064,7 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
     context.start_turn()
     packet = _bound_proposal()
     gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"),
-        config=SimpleNamespace(max_plan_calls=3), context_manager=GenContextManager(),
+        config=SimpleNamespace(max_plan_calls=3, max_binding_repairs=5), context_manager=GenContextManager(),
         tool_manager=SimpleNamespace(_servers={
             "Env": {"tool_names": ["Env_mark"]}, "Policy": {"tool_names": ["read"]},
         }))
@@ -3079,8 +3106,8 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
     task = Task(spec=_design())
     with pytest.raises(ModelOutputValidationError, match="Policy"):
         await propose_stage.propose(gen, context, task, sub_id="bounded")
-    assert len(prompts) == 4
-    assert task.construction["_binding_retries_used"] == 3
+    assert len(prompts) == 6
+    assert task.construction["_binding_retries_used"] == 5
 
 
 @pytest.mark.asyncio
@@ -3090,7 +3117,7 @@ async def test_failed_binding_draft_only_reaches_next_same_design_repair(monkeyp
         start_time="2026-01-01T00:00:00", state={"Env": {}}, phases=[Phase(id="phase")],
     )], assistant_tools=[{"function": {"name": "Env_mark"}}])
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=1, max_repairs=1, max_plan_calls=3),
+        config=SimpleNamespace(max_designs=1, max_repairs=1, max_plan_calls=3, max_binding_repairs=5),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         propose_agent=SimpleNamespace(name="Propose"), context_manager=GenContextManager(),
     )
@@ -3109,7 +3136,7 @@ async def test_failed_binding_draft_only_reaches_next_same_design_repair(monkeyp
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
     monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
     assert await QueryGen.construct_task(gen, context, spec=_design()) is None
-    assert len(prompts) == 2 and choices.call_count == 8
+    assert len(prompts) == 2 and choices.call_count == 12
     assert "# Failed proposal" not in prompts[0]
     assert "missing field Env.items.name" in prompts[1]
     assert json.loads(prompts[1].split("# Failed proposal\n")[1].splitlines()[0]) == packet

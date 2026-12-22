@@ -69,13 +69,20 @@ full Review scrutiny on every newly added or widened check.
   lead time, unit, flag, destination) cannot be arbitrary merely because its API type is string
   or optional. Required document/message meaning needs substantive independent structured facts
   or an authoritative public template with supported equivalence; otherwise design.
+  For free-text notes, reasons, or message bodies with no public template fixing exact wording:
+  accept unbound_fields when the field is incidental/optional, or a non_empty / contains_tokens
+  predicate when the request requires a stored reason or specific publicly fixed terms. Never
+  demand exact literal prose pinning, and never flip between demanding binding and rejecting
+  pinning; if unverified prose meaning is essential without structured facts or a public
+  template, route owner="design" on first review. Append-only audit/log/event echo collections
+  may be waived at collection level ("Env.collection") unless the request requires an audit entry.
   unbound_fields is strictly per-check: verify each key against the # Per-Check Unbound Fields Summary
   before attributing it to a check.
-- Across systems (whenever the task writes to >= 2 environments, producer A -> recipient B),
-  require explicit join assertions linking each intended recipient to its actual authoritative
-  source: producer identity, current version/instant, and all required copied payload fields.
-  Independently current records or a shared version number alone do not prove that join. Compare
-  generated IDs dynamically, not against reference literals.
+- Whenever an effect depends on a source, including same-system reads and read-only sources,
+   require an explicit join assertion linking each intended recipient to its authoritative source:
+   producer identity, current version/instant, and all required copied payload fields.
+   Independently current records or a shared version number alone do not prove that join. Compare
+   generated IDs dynamically, not against reference literals.
 - Distinguish initiation/emission from completion/recipient receipt and respect delegated
   authority. Bind the actual requested effect, not a promise in the reference reply.
   Compare the intended target with the affected record returned by each write. If a job names
@@ -208,14 +215,16 @@ Before binding, account for the whole compound request: subject AND required val
 artifact, reason/evidence, dependent context, source restrictions, business order, all/each/only/no/
 unchanged, deadlines and permitted choices. Bind every material dimension, not just the mistake.
 For a requested reason/note, bind the stored field (e.g. hold_reason with a non_empty predicate,
-or contains_tokens for publicly required terms). For "that same" record/version,
+or contains_tokens for publicly required terms) rather than pinning arbitrary literal prose; leave
+optional/incidental notes in unbound_fields. For "that same" record/version,
 join shared substantive payload fields, not just ID/version; use rows_equal for exclusive recipients.
 Every evidence entry also needs binding = {"assertions": [...], "allowed_variation": "supported routes,
 generated IDs, bookkeeping/normalization permitted by the outcome"}, and optionally
-"unbound_fields": {"Env.collection.field": "why any value of this field is acceptable"}.
-The host fails any record an attempt adds, changes or deletes that no assertion's observed rows
-select (bookkeeping fields and append-only logs aside), so do not bind unrelated records merely to
-protect them: bind the requested work and the protections inside its scope. The authoring lint
+"unbound_fields": {"Env.collection.field": "why any value of this field is acceptable"} (or
+"Env.collection" for an entire incidental append-only log/event echo collection).
+The host checks for unclaimed additions, changes and deletions beyond bookkeeping and opening drift.
+A waiver only relaxes field comparisons. Observed rows still need to claim added log records.
+Bind the requested work and the protections inside its scope. The authoring lint
 checks call-supplied values, but cannot prove observer coverage or source/subject authority.
 Every value your reference chooses on a record (including supplied identities, nulls and nested
 children) needs a substantive comparison or an explicit unbound_fields disposition. Correct

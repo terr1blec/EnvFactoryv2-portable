@@ -16,7 +16,7 @@ For read-only recovery of saved scores, use [saved score reconciliation](<SCORE_
 | `ui/` | Terminal progress and trajectory display |
 | `configs/eval/` | General presets for DeepSeek 4.1 and Qwen 9B |
 | `src/app/eval_viewer/` | React viewer for saved results |
-| `outputs/eval/runs/` | Generated runs and frozen evidence |
+| `outputs/eval/runs/` | Legacy saved runs; new runs default to system temp scratch |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
 
 Repository paths resolve from the ToolAgent root. The neighboring
@@ -84,21 +84,24 @@ judging records; a valid unsuccessful solution is still a completed sample.
 
 ## Evidence and resume
 
-New runs default to `outputs/eval/runs/<timestamp>/`. Each run contains
-`README.md`, full `results.json`, compact `report.json`, live `progress.json`,
-summary Markdown and `console.log`. The `details/` directory holds frozen tasks,
-private grading inputs, attempts, judgments, environment source and implementation
-snapshots. Snapshots include both `src/eval/toolagent/` and `configs/eval/`.
+New runs use a temporary run workspace by default (override with
+`TOOLAGENT_EVAL_WORK_DIR`); canonical phase evidence still writes to each task's
+`<phase>/eval/`. Passing `--run-dir` keeps the complete run workspace explicitly.
+Each workspace contains `README.md`, full `results.json`, compact `report.json`,
+live `progress.json`, summary Markdown and `console.log`. The `details/` directory
+holds frozen tasks, private grading inputs, attempts, judgments, environment source
+and implementation snapshots. Snapshots include both `src/eval/toolagent/` and
+`configs/eval/`.
 
 ```bash
 python -m src.eval.toolagent prepare --input data/slime_rl/train.jsonl \
-  --run-dir outputs/eval/runs/check
-python -m src.eval.toolagent --run-dir outputs/eval/runs/check
-python -m src.eval.toolagent inspect --run-dir outputs/eval/runs/check
-python -m src.eval.toolagent replay --run-dir outputs/eval/runs/check --sample 0
-python -m src.eval.toolagent judge --run-dir outputs/eval/runs/check \
+  --run-dir /tmp/toolagent-eval/check
+python -m src.eval.toolagent --run-dir /tmp/toolagent-eval/check
+python -m src.eval.toolagent inspect --run-dir /tmp/toolagent-eval/check
+python -m src.eval.toolagent replay --run-dir /tmp/toolagent-eval/check --sample 0
+python -m src.eval.toolagent judge --run-dir /tmp/toolagent-eval/check \
   --judge-mode llm --judge-id review2 --judge-config /path/to/judge.yaml
-python -m src.eval.toolagent summarize --run-dir outputs/eval/runs/check
+python -m src.eval.toolagent summarize --run-dir /tmp/toolagent-eval/check
 ```
 
 Prepare freezes the run settings without calling a model. Resume reuses completed
@@ -129,6 +132,20 @@ sample denominators; `summary.json` combines only compatible fingerprints. Optio
 training data. `--no-bind-tasks` disables both task-local reuse and writes.
 QueryGen checkpoints with saved lifecycle and phase IDs can also bind through
 `--task-root`, even when the checkpoint is outside its task bundle.
+
+Set `--output-dir <output_dir>` to store phase evidence separately under
+`<output_dir>/tasks/<lifecycle_id>/<phase>/eval/`. It uses the same `attempts/`,
+`judgments/`, `solvers/`, and `summary.json` layout. Hierarchical runs use
+`eval_hierarchical/`. The corresponding YAML and Python API option is `output_dir`.
+New runs freeze this setting for resume. To export a saved run to a different
+root without sampling or judging, use
+`bind --run-dir <run_dir> --output-dir <output_dir>`.
+
+For folder exports, pass `--eval-root <output_dir>` to `src.data.process_data`
+to read receipts exclusively from that root. Grade and environment inputs still
+come from the original task bundles. With `--tool-protocol hierarchical`, export
+uses native hierarchical receipts when the phase has an `eval_hierarchical/`
+directory and otherwise converts direct evidence from the same root.
 
 Saved attempts are immutable within a session. If you manually change a trajectory,
 state or reply, create a new attempt session and rejudge it; session matching cannot

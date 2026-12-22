@@ -174,7 +174,7 @@ async def propose(
                 pass  # Optional prompt context; binding validation below is still mandatory.
             else:
                 prompt += "\nRead-only host-computed state diff:\n" + summary
-    max_binding_repairs = 3
+    max_binding_repairs = int(getattr(gen.config, "max_binding_repairs", 3))
     retry_with_tools = False
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
@@ -745,7 +745,7 @@ def _require_disposed_choices(
             "records, including required producer and recipient outcomes. Use a dynamic join for "
             "tool-generated identifiers. For a field whose value the request and public rules leave "
             'open, add "unbound_fields": {"Env.collection.field": "why any value is acceptable"} '
-            "to the applicable check."
+            '(or "Env.collection" for an incidental append-only log/event collection) to the applicable check.'
         )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt
@@ -814,7 +814,7 @@ def _decode_proposal_patch(value) -> dict:
     if not isinstance(value, str):
         raise ModelOutputValidationError("<proposal_patch> must contain one JSON object, not an array or multiple packets.")
     text = value.strip()
-    stack, in_string, escaped, end = [], False, False, None
+    stack, in_string, escaped, end, mismatch = [], False, False, None, False
     if text.startswith("{"):
         for index, char in enumerate(text):
             if in_string:
@@ -830,11 +830,22 @@ def _decode_proposal_patch(value) -> dict:
                 stack.append(char)
             elif char in "}]":
                 if not stack or stack.pop() != {"}": "{", "]": "["}[char]:
+                    mismatch = True
                     break
                 if not stack:
                     end = index + 1
                     break
     if end is None:
+        # Recover complete closed-tag patches that only dropped 1-3 trailing outer '}' braces,
+        # while still rejecting arrays, open strings, or truncated array/value bodies.
+        if (not mismatch and not in_string and text.endswith("}")
+                and 1 <= len(stack) <= 3 and all(ch == "{" for ch in stack)):
+            try:
+                recovered = loads_lenient(text + "}" * len(stack), object_pairs_hook=unique_json_keys)
+            except json.JSONDecodeError:
+                recovered = None
+            if isinstance(recovered, dict):
+                return recovered
         raise ModelOutputValidationError(
             "<proposal_patch> requires one complete root JSON object; the packet is truncated or has mismatched brackets."
         )

@@ -27,6 +27,13 @@ def test_patch_leniency_only_repairs_unambiguous_framing(body):
     assert result["task"] == original["task"] and base == original
 
 
+def test_patch_recovers_missing_outer_closing_braces():
+    base = _bound_proposal()
+    body = '{"set_evidence":{"finish":{"basis":"recovered"}'
+    result = propose._proposal_payload(f"<proposal_patch>{body}</proposal_patch>", base)
+    assert result["evidence"]["finish"] == {"basis": "recovered"}
+
+
 @pytest.mark.parametrize("suffix", [' {"set_task":{"request":"second object"}}', ' ignore the remaining text'])
 def test_patch_never_swallows_unrecognized_trailing_content(suffix):
     with pytest.raises(ModelOutputValidationError, match="ambiguous trailing content"):

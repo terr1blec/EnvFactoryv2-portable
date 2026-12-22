@@ -4,7 +4,18 @@ from copy import deepcopy
 
 import pytest
 
-from src.gen.grade_gen.bindings import clause_binding_problems, format_undisposed_choices, validate_binding, validate_binding_paths
+from src.gen.grade_gen.bindings import (
+    _gg_choices,
+    _scope_mentions_collection,
+    _version_base,
+    _waived_matches,
+    clause_binding_problems,
+    format_undisposed_choices,
+    undisposed_choices,
+    unchanged_unbound_field_conflicts,
+    validate_binding,
+    validate_binding_paths,
+)
 from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn
 from src.gen.grade_gen.helpers import _gg_preserved
 from src.utils.decorator import ModelOutputValidationError
@@ -30,6 +41,131 @@ def binding(op="rows_equal"):
         "expected": [{"subject": "Alice", "amount": 1500, "currency": "USD", "phone": "+15551234567"}],
         "sources": [{"kind": "request", "quote": "Pay Alice"}],
     }], "allowed_variation": "Generated ids and row ordering may vary."}
+
+
+def test_binding_accepts_collection_level_unbound_fields_and_names_bad_key():
+    value = binding()
+    value["unbound_fields"] = {"Env.audit_log": "Append-only echo is incidental."}
+    validate_binding(value, "Pay Alice")
+    value["unbound_fields"] = {"invalid": "missing collection"}
+    with pytest.raises(ModelOutputValidationError, match="invalid"):
+        validate_binding(value, "Pay Alice")
+
+
+@pytest.mark.parametrize(("record_key", "expected"), [
+    ("ANF-2026-0001#v2", "ANF-2026-0001"),
+    ("SO-2026-0009\x1f2", "SO-2026-0009"),
+])
+def test_versioned_keys_and_collection_waivers_are_normalized(record_key, expected):
+    assert _version_base(record_key) == expected
+    assert _waived_matches("Env.audit_log.0.message", "Env.audit_log")
+    assert _waived_matches("Env.rows.2.value", "Env.rows[*].value")
+    assert _waived_matches("SponsorGrid.rows.2.value", "Env.SponsorGrid.rows[*].value")
+
+
+def test_scope_matching_accepts_humanized_collection_names():
+    assert _scope_mentions_collection("CallDesk callback requests", "CallDesk", "callback_requests")
+
+
+def test_collection_waiver_is_concrete_and_applies_only_to_additions():
+    for path in ("Shop.*", "*.orders", "Shop.[*]"):
+        with pytest.raises(ModelOutputValidationError, match="unbound_fields"):
+            validate_binding({**binding(), "unbound_fields": {path: "incidental"}}, "Pay Alice")
+    assert not _waived_matches("Shop.orders.status", "Env.Shop")
+    final = {"Shop": {"orders": {"A": {"status": "closed"}}}}
+    trace = [{"name": "Shop_close", "call_id": 0, "arguments": {"status": "closed"}, "result": {}}]
+    evidence = {"c": {"binding": {"unbound_fields": {"Shop.orders": "echo"}}}}
+    assert undisposed_choices(evidence, {}, final, trace) == []
+    initial = {"Shop": {"orders": {"A": {"status": "open"}}}}
+    assert undisposed_choices(evidence, initial, final, trace) == [
+        {"field": "Shop.orders.status", "record": "A", "value": "closed"}]
+
+
+@pytest.mark.parametrize("primary,alternative", [("status", "amount"), ("amount", "status")])
+def test_all_accepted_branches_must_cover_a_choice(primary, alternative):
+    final = {"Shop": {"orders": {"A": {"status": "closed"}}}}
+    trace = [{"name": "Shop_close", "call_id": 0, "arguments": {"status": "closed"}, "result": {}}]
+    contract = {"assertions": [{"fields": [primary]}], "any_of": [[{"fields": [alternative]}]]}
+    evidence = {"c": {"binding": contract}}
+    assert undisposed_choices(evidence, {}, final, trace)
+    mandatory = {"required": {"binding": {"assertions": [{"fields": ["status"]}]}}}
+    assert not undisposed_choices({**evidence, **mandatory}, {}, final, trace)
+    contract.update(assertions=[{"fields": ["status"]}], any_of=[[{"fields": ["status"]}]])
+    assert not undisposed_choices(evidence, {}, final, trace)
+
+
+def test_unmatched_parent_identity_does_not_cover_sibling_but_child_key_can_be_flattened():
+    final = {"Shop": {"orders": {"1": {"status": "closed", "changes": [{"key": "item", "qty": 2}]}}}}
+    trace = [{"name": "Shop_close", "call_id": 0, "arguments": {"status": "closed", "qty": 2}, "result": {}}]
+    parent = {"fields": ["id", "status"], "expected": [{"id": 2, "status": "open"}]}
+    child = {"fields": ["key", "qty"], "expected": [{"key": "item", "qty": 2}]}
+    evidence = {"c": {"binding": {"assertions": [parent, child]}}}
+    assert undisposed_choices(evidence, {}, final, trace) == [
+        {"field": "Shop.orders.status", "record": "1", "value": "closed"}]
+    parent["expected"] = [{"id": 1, "status": "closed"}]
+    assert not undisposed_choices(evidence, {}, final, trace)
+
+
+def test_unchanged_nested_version_leaves_are_not_choices():
+    initial = {"Shop": {"orders": {"A": [{"details": {"name": "Alice", "qty": 1}}]}}}
+    final = deepcopy(initial)
+    final["Shop"]["orders"]["A"][0]["details"]["qty"] = 3
+    assert list(_gg_choices(initial, final, [{"arguments": {"name": "Alice", "qty": 3}}])) == [
+        ("Shop", "orders", "A", "details.qty", 3)]
+
+
+def test_choices_ignore_unchanged_nested_container_leaves():
+    initial = {"Env": {"orders": {"A": {"rows": [{"name": "Alice", "qty": 1}]}}}}
+    final = {"Env": {"orders": {"A": {"rows": [{"name": "Alice", "qty": 3}]}}}}
+    trajectory = [{"arguments": {"name": "Alice", "qty": 3}}]
+    choices = list(_gg_choices(initial, final, trajectory))
+    assert [(env, collection, record, path, value) for env, collection, record, path, value in choices] == [
+        ("Env", "orders", "A", "rows.0.qty", 3),
+    ]
+
+
+def test_read_filters_do_not_dispose_matching_written_strings():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    initial = {"Env": {"orders": {"A": {"status": "open"}}}}
+    final = {"Env": {"orders": {"A": {"status": "closed", "note": "From"}}}}
+    trajectory = [
+        {"role": "assistant", "tools": [{"name": "Env_search", "arguments": {"query": "From"}}]},
+        {"role": "tool", "tools": [{"name": "Env_search", "result": {}}]},
+        {"role": "assistant", "tools": [{"name": "Env_close", "arguments": {"status": "closed"}}]},
+    ]
+    evidence = {"finish": {"binding": _unbound_binding({})}}
+    choices = undisposed_choices(evidence, initial, final, trajectory)
+    assert not any(item["field"] == "Env.orders.note" for item in choices)
+
+
+def test_object_preservation_can_coexist_with_sibling_rows_assertion_and_waiver():
+    evidence = {"check": {"binding": {
+        "assertions": [
+            {"id": "keep_other", "op": "unchanged", "scope": "keep other contact",
+             "env": "Env", "path": ["contacts", "C2"], "shape": "object", "where": {},
+             "ignore_fields": [], "sources": []},
+            {"id": "updated", "op": "rows_equal", "scope": "changed contacts", "fields": ["notes"],
+             "expected": [{"notes": "new"}], "sources": [{"env": "Env", "path": ["contacts"]}]},
+        ],
+        "unbound_fields": {"Env.contacts.notes": "Sibling notes may vary."},
+    }}}
+    assert unchanged_unbound_field_conflicts(evidence) == []
+
+
+@pytest.mark.parametrize("ignored", [[], ["*"]])
+def test_collection_waiver_conflicts_with_whole_collection_unchanged(ignored):
+    evidence = {"check": {"binding": {
+        "assertions": [{
+            "id": "keep_log", "op": "unchanged", "scope": "audit log",
+            "env": "Env", "path": ["audit_log"], "shape": "collection",
+            "where": {}, "ignore_fields": ignored, "sources": [],
+        }],
+        "unbound_fields": {"Env.audit_log": "Append-only echo is incidental."},
+    }}}
+    conflicts = unchanged_unbound_field_conflicts(evidence)
+    assert conflicts == [{
+        "check": "check", "assertion": "keep_log", "unbound_field": "Env.audit_log", "field": "*",
+    }]
 
 
 def spec(value=None):

@@ -20,7 +20,7 @@ from src.utils.hashing import sha256_json, sha256_text
 
 _SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 _FINGERPRINT_KEYS = ("prompt_sha256", "initial_state_sha256", "grade_fcn_sha256", "env_sha256",
-                     "schema_exporter_version")
+                     "schema_exporter_version", "tool_protocol", "tool_catalog_sha256")
 _ROLLOUT_FINGERPRINT_KEYS = tuple(k for k in _FINGERPRINT_KEYS if k != "grade_fcn_sha256")
 
 _SUMMARY_SOLVER_KEYS = (
@@ -253,11 +253,16 @@ def resolve_task_binding(
     return None
 
 
-def phase_eval_dir(binding: dict) -> Path:
-    """Return tasks/<name>/<phase>/eval/ with strict path-traversal containment."""
-    task_dir = Path(binding["task_dir"]).resolve()
-    target = (task_dir / _safe_name(binding["phase"], "phase") / "eval").resolve()
-    if not target.is_relative_to(task_dir):
+def phase_eval_dir(binding: dict, output_dir: str | Path | None = None) -> Path:
+    """Resolve phase evidence inside the source bundle or the configured output root."""
+    if output_dir is None:
+        root = task_dir = Path(binding["task_dir"]).resolve()
+    else:
+        root = Path(output_dir).resolve()
+        task_dir = root / "tasks" / _safe_name(binding["lifecycle_id"], "lifecycle_id")
+    directory = "eval_hierarchical" if binding.get("tool_protocol") == "hierarchical" else "eval"
+    target = (task_dir / _safe_name(binding["phase"], "phase") / directory).resolve()
+    if not target.is_relative_to(root):
         raise ValueError(f"Escaping phase eval directory: {target}")
     return target
 
@@ -273,6 +278,8 @@ def task_fingerprints(task: dict, private: dict | None = None) -> dict:
     return {
         # Unmarked/v1 tasks keep the exact historical fingerprint dictionary.
         **({"schema_exporter_version": version} if version != LEGACY_SCHEMA_EXPORTER_VERSION else {}),
+        **({"tool_protocol": task["tool_protocol"], "tool_catalog_sha256": sha256_json(task["business_tools"])}
+           if task.get("tool_protocol") == "hierarchical" else {}),
         "prompt_sha256": sha256_json(task.get("messages") or []),
         "initial_state_sha256": sha256_json(task.get("initial_state") or {}),
         "grade_fcn_sha256": sha256_text(code) if isinstance(code, str) and code else None,
@@ -318,12 +325,13 @@ def _bound_attempt(task: dict, attempt: dict, model: dict, runtime: dict, privat
 
 def load_bound_attempt(
     task: dict, model: dict, sample_index: int, *, runtime: dict, private: dict | None = None,
+    output_dir: str | Path | None = None,
 ) -> dict | None:
     """Reuse only evidence carrying its own matching task and rollout configuration identity."""
     binding = task.get('task_binding')
     if not binding:
         return None
-    attempt_file = (phase_eval_dir(binding) / 'attempts'
+    attempt_file = (phase_eval_dir(binding, output_dir) / 'attempts'
                     / f"{_safe_name(model['name'], 'solver')}__{sample_index:03d}.json")
     try:
         saved = read(attempt_file)
@@ -357,14 +365,14 @@ def _sync_bound_attempt(eval_dir: Path, dest: Path, record: dict, solver: str) -
 
 
 def sync_attempt_to_task(task: dict, attempt: dict, *, model: dict, runtime: dict,
-                         private: dict | None = None) -> Path | None:
+                         private: dict | None = None, output_dir: str | Path | None = None) -> Path | None:
     """Persist a rollout and invalidate metrics that described a different sample."""
     binding = task.get('task_binding')
     if (not binding or attempt.get('status') != 'complete' or not attempt.get('session_id')
             or attempt.get('solver') != model['name']
             or attempt.get('requested_model') != model['model']):
         return None
-    eval_dir = phase_eval_dir(binding)
+    eval_dir = phase_eval_dir(binding, output_dir)
     solver = _safe_name(str(attempt['solver']), 'solver')
     dest = eval_dir / 'attempts' / f"{solver}__{int(attempt['sample_index']):03d}.json"
     record = _bound_attempt(task, attempt, model, runtime, private)
@@ -372,12 +380,13 @@ def sync_attempt_to_task(task: dict, attempt: dict, *, model: dict, runtime: dic
         return _sync_bound_attempt(eval_dir, dest, record, solver)
 
 
-def sync_judgment_to_task(task: dict, judgment: dict, judge_id: str) -> Path | None:
+def sync_judgment_to_task(task: dict, judgment: dict, judge_id: str, *,
+                          output_dir: str | Path | None = None) -> Path | None:
     """Persist only a judgment of the currently bound attempt, including rejudgments."""
     binding = task.get('task_binding')
     if not binding or judgment.get('status') != 'complete':
         return None
-    eval_dir = phase_eval_dir(binding)
+    eval_dir = phase_eval_dir(binding, output_dir)
     solver = _safe_name(str(judgment['solver']), 'solver')
     stem = f"{solver}__{int(judgment['sample_index']):03d}.json"
     dest = eval_dir / 'judgments' / _safe_name(str(judge_id), 'judge_id') / stem
@@ -508,9 +517,9 @@ def rebuild_phase_eval_summary(
 
 
 def _rebuild_phase_eval_summary(phase_dir, *, lifecycle_id, fingerprints, student_solver,
-                                teacher_solver, rl_min_reward, rl_max_reward):
+                                teacher_solver, rl_min_reward, rl_max_reward, eval_dir=None):
     phase_dir = Path(phase_dir).resolve()
-    eval_dir = phase_dir / "eval"
+    eval_dir = eval_dir or phase_dir / "eval"
     solvers_dir = eval_dir / "solvers"
     solvers_map = {}
     if solvers_dir.is_dir():
@@ -590,8 +599,10 @@ def sync_run_to_task_dirs(
         if binding is None:
             unbound_tasks += 1
             continue
+        if task.get("tool_protocol") == "hierarchical":
+            binding = {**binding, "tool_protocol": task["tool_protocol"]}
         task_with_binding = {**task, "task_binding": binding}
-        p_eval_dir = phase_eval_dir(binding)
+        p_eval_dir = phase_eval_dir(binding, cfg.get("output_dir"))
         fps = task_fingerprints(task_with_binding, hidden)
 
         with _phase_lock(p_eval_dir):
@@ -683,7 +694,7 @@ def sync_run_to_task_dirs(
                 })
 
             routing = _rebuild_phase_eval_summary(
-                p_eval_dir.parent, lifecycle_id=binding["lifecycle_id"], fingerprints=fps,
+                p_eval_dir.parent, eval_dir=p_eval_dir, lifecycle_id=binding["lifecycle_id"], fingerprints=fps,
                 student_solver=student_solver, teacher_solver=teacher_solver,
                 rl_min_reward=rl_min_reward, rl_max_reward=rl_max_reward,
             ).get("routing") or {}

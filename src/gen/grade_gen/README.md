@@ -36,7 +36,8 @@ spacing and punctuation, Boolean values are not numbers, and equal finite numeri
 are equivalent. Timezone-aware ISO datetime strings compare as UTC instants; naive datetimes
 and date-only strings remain exact. Normalize other representations only with explicit authority. Flatten a
 declared unordered stable-ID collection into complete child rows; ordered wire payloads stay ordered.
-Each binding may declare optional `unbound_fields` (`"Env.collection.field": reason`). Propose's
+Each binding may declare optional `unbound_fields` (`"Env.collection.field": reason`, or
+`"Env.collection": reason` for an incidental append-only collection). Propose's
 field-disposition lint includes supplied identities, nulls and nested business values. Review
 must relate each required value to its actual subject, projection or independently derived
 predicate; an unrelated field comparison or waiver cannot establish semantic coverage.

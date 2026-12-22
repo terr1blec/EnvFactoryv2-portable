@@ -31,7 +31,7 @@ def evaluation():
             "clean_passing_samples": [0], "judge_id": "grade", "mean_grade_reward": 1 / 8}
 
 
-@pytest.mark.parametrize("damage", ["session", "success", "fingerprint", "reward", "missing",
+@pytest.mark.parametrize("damage", ["session", "success", "fingerprint", "protocol", "reward", "missing",
                                   "attempt_shape", "verdict_shape", None])
 def test_raw_evaluations_are_bound_to_summary(tmp_path, monkeypatch, damage):
     info = evaluation()
@@ -50,6 +50,8 @@ def test_raw_evaluations_are_bound_to_summary(tmp_path, monkeypatch, damage):
                 judgment["verdict"]["success"] = False
             elif damage == "fingerprint":
                 attempt["task_fingerprints"]["prompt"] = "stale"
+            elif damage == "protocol":
+                attempt["tool_protocol"] = "hierarchical"
             elif damage == "reward":
                 judgment["grade_report"]["reward"] = .5
             elif damage == "attempt_shape":
@@ -62,10 +64,44 @@ def test_raw_evaluations_are_bound_to_summary(tmp_path, monkeypatch, damage):
             if not (damage == "missing" and i == 7 and directory == "attempts"):
                 path.write_text(json.dumps(value))
     if damage is None:
-        assert data._checked_solver_evaluation(tmp_path, "student", {"prompt": "current"}) is info
+        assert data._checked_solver_evaluation(tmp_path / "eval", "student", {"prompt": "current"}) is info
     else:
         with pytest.raises((ValueError, FileNotFoundError)):
-            data._checked_solver_evaluation(tmp_path, "student", {"prompt": "current"})
+            data._checked_solver_evaluation(tmp_path / "eval", "student", {"prompt": "current"})
+
+
+@pytest.mark.parametrize("protocol", ["direct", "hierarchical"])
+def test_external_eval_root_is_exclusive_and_allows_direct_evidence(tmp_path, monkeypatch, protocol):
+    folder = tmp_path / "local" / "phase_0"
+    (folder / "eval_hierarchical").mkdir(parents=True)
+    root = tmp_path / "external"
+    phase = root / "tasks/life/phase_0"
+    direct = phase / "eval"
+    (direct / "solvers").mkdir(parents=True)
+    sample = {"id": "life"}
+    monkeypatch.setattr(data, "_current_fingerprints", lambda *args: {"prompt": "current"})
+    monkeypatch.setattr(data, "_hierarchical_fingerprints", lambda *args: {"tool_protocol": "hierarchical"})
+    directory, fps = data._evaluation_inputs(folder, sample, protocol, None, root)
+    assert directory == direct and fps == {"prompt": "current"}
+    info = {**evaluation(), **fps, "solver": "student", "judge_mode": "grade"}
+    (direct / "solvers/student.json").write_text(json.dumps(info))
+    for i in range(8):
+        common = {"status": "complete", "solver": "student", "sample_index": i}
+        attempt = {**common, "session_id": f"s{i}", "task_fingerprints": fps}
+        judgment = {**common, "attempt_session_id": f"s{i}", "verdict": {"success": i == 0},
+                    "grade_report": {"reward": float(i == 0)}}
+        for subdir, value in [("attempts", attempt), ("judgments/grade", judgment)]:
+            path = direct / subdir / f"student__{i:03d}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value))
+    assert data._checked_solver_evaluation(directory, "student", fps) == info
+    assert data._load_sft_attempt(directory, "student", 0, info)["session_id"] == "s0"
+    native = phase / "eval_hierarchical"
+    native.mkdir()
+    directory, _ = data._evaluation_inputs(folder, sample, protocol, None, root)
+    assert directory == (native if protocol == "hierarchical" else direct)
+    with pytest.raises(ValueError):
+        data._evaluation_inputs(folder, {"id": "../escape"}, protocol, None, root)
 
 
 @pytest.mark.parametrize("student_count,teacher_count,expected", [(0, 0, "rl"), (0, 1, "sft"), (6, 0, "sft"), (5, 8, "rl")])
@@ -123,6 +159,21 @@ def test_package_projection_membership_and_empty_rl(fake_export):
     path = target / "sft/swift_train.jsonl"
     path.write_text(json.dumps(swift) + "\n")
     assert validate_package(target)["errors"] >= 2  # Hash and projection both detect drift.
+
+
+def test_folder_export_forwards_external_root_in_direct_mode(fake_export, monkeypatch):
+    source, target = fake_export
+    root = target.parent / "evidence"
+    (root / "tasks").mkdir(parents=True)
+    process = data._process_canonical_phase
+
+    def check_job(job):
+        assert job[-1]["eval_root"] == root.resolve()
+        return process(job)
+
+    monkeypatch.setattr(data, "_process_canonical_phase", check_job)
+    manifest = data.export_task_folders([source], target, workers=1, eval_root=root)
+    assert manifest["eval_root"] == str(root.resolve())
 
 
 def test_existing_target_is_preserved(fake_export):
@@ -243,3 +294,33 @@ def test_sft_selects_distinct_teacher_before_student(tmp_path, monkeypatch, teac
     assert {attempt["eval_solver"] for attempt in selected} == ({"teacher"} if teacher_valid else {"student"})
     if teacher_valid:
         assert selected[0]["sft_selection"]["duplicate_sample_indices"] == [0, 1]
+
+
+def test_truncated_native_contract_excludes_only_affected_candidate(tmp_path, monkeypatch):
+    from src.tools.discovery import PROTOCOL, UNLOCK
+
+    folder = tmp_path / "phase_0"
+    solvers = folder / "eval_hierarchical/solvers"
+    solvers.mkdir(parents=True)
+    (solvers / "teacher.json").write_text("{}")
+    monkeypatch.setattr(data, "_bundle_phase_context", lambda *args: (tmp_path, folder.name))
+    monkeypatch.setattr(data, "_hierarchical_fingerprints", lambda *args: {"tool_protocol": PROTOCOL})
+    monkeypatch.setattr(data, "_load_solver_eval", lambda *args: {"clean_passing_samples": [0, 1]})
+
+    def attempt(folder, solver, index, info, **kwargs):
+        raw = json.dumps({"description": "A" * 1300})
+        return {"tool_protocol": PROTOCOL, "solver": solver, "sample_index": index, "status": "complete",
+                "termination_reason": "assistant_final", "final_reply": "Done", "steps": [
+                    {"tool_calls": [{"name": UNLOCK, "arguments": {"agent_tool_name": "lookup"}}],
+                     "tool_results": [{"name": UNLOCK, "raw": raw, "visible": raw if index else raw[:1024]}]},
+                    {"assistant_message": {"content": "Done"}},
+                ]}
+
+    monkeypatch.setattr(data, "_load_sft_attempt", attempt)
+    rejected = []
+    selected = data._load_bound_sft_attempts(
+        {}, [], {}, {"query": "Request"}, {"trajectory_source": "eval", "tool_protocol": PROTOCOL},
+        rejected.append, tool_names=set(), tools=[],
+    )
+    assert rejected == ["sft_candidate_excluded:teacher__000:truncated_discovery_result"]
+    assert [item["eval_sample_index"] for item in selected] == [1]
