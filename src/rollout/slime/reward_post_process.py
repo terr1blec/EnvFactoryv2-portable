@@ -171,6 +171,9 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         metrics["rollout/gae_active_fraction"] = statistics.fmean(g.get("active", False) for g in gae)
         metrics["rollout/gae_fallback_fraction"] = statistics.fmean("fallback_reason" in g for g in gae)
         metrics["rollout/gae_final_turn_neg_count"] = sum(g.get("final_turn_neg", False) for g in gae)
+        evals = [g["rgcc_evals"] for g in gae if "rgcc_evals" in g]
+        if evals:
+            metrics["rollout/gae_rgcc_evals_mean"] = statistics.fmean(evals)
         for key in ("brier_loo", "brier_model", "brier_rel_gain_pct"):
             values = [g[key] for g in gae if key in g]
             if values:

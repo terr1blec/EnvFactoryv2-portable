@@ -165,10 +165,10 @@ PY
 }
 
 launch_training() {
-    local runtime_env_json gae_hook
+    local runtime_env_json gae_args argument
     # Slime retains pre-filter groups only when the all-samples hook is set.
     # Do not change the default rollout transport or replace an unrelated hook.
-    gae_hook=$("$PYTHON_BIN" - "$custom_config" "${TRAIN_ARGS[@]}" <<'PY'
+    gae_args=$("$PYTHON_BIN" - "$custom_config" "${TRAIN_ARGS[@]}" <<'PY'
 import argparse
 import sys
 import yaml
@@ -176,6 +176,7 @@ import yaml
 parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
 parser.add_argument("--custom-config-path", action="append", default=[])
 parser.add_argument("--rollout-all-samples-process-path")
+parser.add_argument("--group-rm", action="store_true")
 cli, _ = parser.parse_known_args(sys.argv[2:])
 cfg_path = cli.custom_config_path[-1] if cli.custom_config_path else sys.argv[1]
 with open(cfg_path) as stream:
@@ -184,14 +185,17 @@ if cfg.get("calibrated_gae_mode", "off") != "off":
     hook = "src.rollout.slime.calibrated_gae.process_all_samples"
     existing = cfg.get("rollout_all_samples_process_path", cli.rollout_all_samples_process_path)
     if existing is None and "rollout_all_samples_process_path" not in cfg:
+        print("--rollout-all-samples-process-path")
         print(hook)
     elif existing != hook:
         raise ValueError("Calibrated GAE requires --rollout-all-samples-process-path " + hook)
 PY
     ) || return 1
-    if [ -n "$gae_hook" ]; then
-        TRAIN_ARGS+=(--rollout-all-samples-process-path "$gae_hook")
-    fi
+    while IFS= read -r argument; do
+        if [ -n "$argument" ]; then
+            TRAIN_ARGS+=("$argument")
+        fi
+    done <<< "$gae_args"
     runtime_env_json=$(make_runtime_env "${1:-grpo}")
     if [ "${TOOLAGENT_PREFLIGHT_ONLY:-0}" = "1" ]; then
         "$PYTHON_BIN" -c '
@@ -202,9 +206,10 @@ os.environ.update(json.loads(sys.argv.pop(1))["env_vars"])
 from slime.utils.arguments import parse_args
 from slime.ray.training_recovery import training_recovery_enabled
 from src.rollout.slime.step_feedback import step_settings
-from src.rollout.slime.calibrated_gae import calibrated_gae_settings, turn_balance_settings
+from src.rollout.slime.calibrated_gae import calibrated_gae_settings, credit_extra_settings, turn_balance_settings
 args = parse_args()
 calibrated_gae_settings(args)
+eta, perms, timeout = credit_extra_settings(args)
 turn_balance_settings(args)
 step_settings(args)
 keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel_size",
@@ -222,6 +227,7 @@ keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel
         "custom_advantage_function_path", "custom_reward_post_process_path", "custom_rm_path", "group_rm",
         "reward_repetition_min_repeats", "reward_validate_tool_schema", "no_save_optim")
 values = {key: getattr(args, key, None) for key in keys}
+values.update(calibrated_gae_eta=eta, calibrated_gae_rgcc_perms=perms, calibrated_gae_rgcc_timeout=timeout)
 values["training_recovery_enabled"] = training_recovery_enabled(args)
 print("SLIME_PREFLIGHT " + json.dumps(values))
 ' "$runtime_env_json" "${TRAIN_ARGS[@]}"

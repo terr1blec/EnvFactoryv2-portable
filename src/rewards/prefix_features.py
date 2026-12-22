@@ -36,6 +36,16 @@ def extract_turn_prefix_features(grade, initial, final, trajectory, updates, tur
             return {"status": "unaligned"}
 
         prefix = prefix_grader(grade) if fast_prefix else grade
+        # Only vppo_anchor consumes initial_potential; isolate empty-prefix errors
+        # so graders requiring >=1 tool event still produce valid prefixes for logit/ridge.
+        init_rep = prefix.evaluate([], initial, initial)
+        if init_rep.error:
+            initial_potential = None
+        else:
+            init_units = progress_units(init_rep.subgoals, {}, shaped=True)
+            initial_potential = (sum(init_units) / max(1, len(init_units))
+                                 * float(all(c["passed"] for c in init_rep.constraints))
+                                 * float(init_rep.collateral.get("passed", True)))
         world = dict(initial)
         opening = sha256_json(initial, strict=True)
         calls = errors = 0
@@ -69,7 +79,9 @@ def extract_turn_prefix_features(grade, initial, final, trajectory, updates, tur
             return {"status": "state_mismatch"}
         signal = any(f["p_t"] > 1e-6 or f["c_t"] < .5 or f["d_t"] < .5 or f["state_changed"]
                      for f in features)
-        return dict(status="ok", features=features, has_prefix_signal=signal)
+        return dict(status="ok", features=features, has_prefix_signal=signal,
+                    initial_potential=(None if initial_potential is None else float(initial_potential)),
+                    completed=completed)
     except Exception:
         return {"status": "prefix_error"}
 
@@ -98,14 +110,17 @@ def _exchange(worker, data, deadline):
                     if b"\n" in chunk:
                         result = json.loads(reply)
                         if not isinstance(result, dict) or not isinstance(result.get("status"), str):
-                            raise ValueError("Invalid prefix worker response")
+                            raise ValueError("Invalid credit worker response")
                         return result
             except BlockingIOError:
                 continue
 
 
-class PrefixWorkerPool:
+class CreditWorkerPool:
     """Each checked-out slot has one exclusive, lazily started subprocess."""
+
+    worker_module: str
+    default_timeout: float
 
     def __init__(self, worker_count=4):
         if type(worker_count) is not int or worker_count < 1:
@@ -121,15 +136,15 @@ class PrefixWorkerPool:
     def _start(self, slot):
         with self._lock:
             if self._closed:
-                raise RuntimeError("Prefix worker pool closed")
+                raise RuntimeError("Credit worker pool closed")
             if self._workers[slot] is not None and self._workers[slot].poll() is not None:
                 self._stop(slot)
             if self._workers[slot] is None:
                 worker = subprocess.Popen(
-                    [sys.executable, "-m", "src.rewards.prefix_features", "--worker"],
+                    [sys.executable, "-m", self.worker_module, "--worker"],
                     cwd=Path(__file__).resolve().parents[2], env={**os.environ, "PYTHONHASHSEED": "0"},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
-                    start_new_session=hasattr(os, "killpg"),
+                    start_new_session=True,
                 )
                 self._workers[slot] = worker
                 os.set_blocking(worker.stdin.fileno(), False)
@@ -151,9 +166,7 @@ class PrefixWorkerPool:
             self._workers[slot] = None
 
     def run(self, payload, *, deadline=None):
-        limit = time.monotonic() + GRADE_TIMEOUT
-        if deadline is not None:
-            limit = min(limit, deadline)
+        limit = time.monotonic() + self.default_timeout if deadline is None else deadline
         try:
             slot = self._idle.get(timeout=max(0., limit - time.monotonic()))
         except queue.Empty:
@@ -186,15 +199,27 @@ class PrefixWorkerPool:
         atexit.unregister(self.close)
 
 
-def _run_isolated(line: str) -> str:
+class PrefixWorkerPool(CreditWorkerPool):
+    worker_module = "src.rewards.prefix_features"
+    default_timeout = GRADE_TIMEOUT
+
+    def run(self, payload, *, deadline=None):
+        limit = time.monotonic() + GRADE_TIMEOUT
+        return super().run(payload, deadline=limit if deadline is None else min(limit, deadline))
+
+
+def _prefix_request(inputs):
+    grade = compile_grade_fcn(inputs.pop("code"), execution_timeout=GRADE_TIMEOUT)
+    return extract_turn_prefix_features(grade, **inputs)
+
+
+def _run_isolated(line, handler, failure):
     """Run one grading request in a copy-on-write forked child so interpreter-wide
     mutations (e.g. decimal context, sys.modules, random state) never leak across jobs.
     """
     if not hasattr(os, "fork"):
         with redirect_stdout(sys.stderr):
-            inputs = json.loads(line)
-            grade = compile_grade_fcn(inputs.pop("code"), execution_timeout=GRADE_TIMEOUT)
-            result = extract_turn_prefix_features(grade, **inputs)
+            result = handler(json.loads(line))
         return json.dumps(result, allow_nan=False)
 
     r_fd, w_fd = os.pipe()
@@ -203,12 +228,10 @@ def _run_isolated(line: str) -> str:
         os.close(r_fd)
         try:
             with redirect_stdout(sys.stderr):
-                inputs = json.loads(line)
-                grade = compile_grade_fcn(inputs.pop("code"), execution_timeout=GRADE_TIMEOUT)
-                result = extract_turn_prefix_features(grade, **inputs)
+                result = handler(json.loads(line))
             payload = json.dumps(result, allow_nan=False).encode()
         except Exception:
-            payload = b'{"status":"prefix_error"}'
+            payload = failure.encode()
         try:
             view = memoryview(payload)
             while view:
@@ -232,20 +255,21 @@ def _run_isolated(line: str) -> str:
             _, wstatus = os.waitpid(pid, 0)
         except ChildProcessError:
             pass
-    if not (os.WIFEXITED(wstatus) and os.WEXITSTATUS(wstatus) == 0):
+    if not chunks or not (os.WIFEXITED(wstatus) and os.WEXITSTATUS(wstatus) == 0):
         # Child crashed abnormally (e.g. os._exit / signal): terminate worker so pool respawns cleanly.
         os._exit(1)
-    return b"".join(chunks).decode() if chunks else '{"status":"prefix_error"}'
+    return b"".join(chunks).decode()
 
 
-def _worker():
+def serve_credit_worker(handler, error_status):
+    failure = json.dumps({"status": error_status})
     for line in sys.stdin:
         try:
-            response = _run_isolated(line)
+            response = _run_isolated(line, handler, failure)
         except Exception:
-            response = '{"status":"prefix_error"}'
+            response = failure
         print(response, flush=True)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--worker"]:
-    _worker()
+    serve_credit_worker(_prefix_request, "prefix_error")

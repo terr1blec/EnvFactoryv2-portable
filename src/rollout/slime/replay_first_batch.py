@@ -94,12 +94,15 @@ def _validate_configuration(args, launch, journal):
                                "reward_step_link_share"} - configuration.keys()))
         if getattr(args, "reward_step_prerequisite_share", 0) and "reward_step_prerequisite_share" not in configuration:
             changed.append("reward_step_prerequisite_share")
-    if calibrated_gae_settings(args)[0] != "off":
+    mode, _, model, _, _ = calibrated_gae_settings(args)
+    if mode != "off":
         changed.extend(sorted({
             "calibrated_gae_mode", "calibrated_gae_lambda",
             "calibrated_gae_model", "calibrated_gae_reg",
             "rollout_all_samples_process_path",
         } - configuration.keys()))
+        if model in ("vppo_anchor", "rgcc"):
+            changed.extend(sorted({"calibrated_gae_eta", "calibrated_gae_rgcc_perms"} - configuration.keys()))
     if turn_balance_settings(args)[0] != "off":
         changed.extend(sorted({
             "calibrated_gae_turn_balance", "calibrated_gae_turn_balance_max",

@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import math
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -16,11 +18,14 @@ import yaml
 
 from src.rewards.grade_runtime import compile_grade_fcn
 from src.rewards.prefix_features import PrefixWorkerPool, extract_turn_prefix_features
+from src.rewards.rgcc_credit import RGCCWorkerPool, compute_rgcc_shapley
 from src.rollout.slime import calibrated_gae as cg
+from src.tools.tool_manager import get_snapshot_tool_manager
 from test_reward_worker import GRADE as PRINT_GRADE
 from test_slime_advantage import gae as gae
 from test_slime_evaluation_adapter import Manager, Sample, adapter as adapter, args as rollout_args, row
 from test_slime_launch_config import ROOT, launch_env as launch_env
+from test_snapshot_tool_manager import binding
 from test_step_credit import GRADE, desk, prepare
 
 
@@ -38,6 +43,10 @@ def settings(**kwargs):
     ("calibrated_gae_reg", 0.), ("calibrated_gae_reg", math.inf),
     ("calibrated_gae_worker_count", 1.5), ("calibrated_gae_worker_count", 0),
     ("calibrated_gae_worker_count", True), ("calibrated_gae_turn_balance", "linear"),
+    ("calibrated_gae_eta", -.1), ("calibrated_gae_eta", math.nan),
+    ("calibrated_gae_rgcc_perms", True), ("calibrated_gae_rgcc_perms", 0),
+    ("calibrated_gae_rgcc_perms", 2.5), ("calibrated_gae_rgcc_timeout", 0),
+    ("calibrated_gae_rgcc_timeout", math.inf),
     ("calibrated_gae_turn_balance_max", .99), ("calibrated_gae_turn_balance_max", math.nan),
     ("reward_step_mode", "apply"), ("reward_step_mode", "shadow"),
     ("advantage_estimator", "ppo"), ("rewards_normalization", False),
@@ -254,7 +263,8 @@ def test_turn_boundary_features_include_failures_and_malformed_turns():
         return grade.evaluate(events, initial, world)
 
     got = extract_turn_prefix_features(SimpleNamespace(evaluate=observe), **payload)
-    assert evaluated == [2, 2, 3]
+    assert evaluated == [0, 2, 2, 3]
+    assert got["completed"] is True and got["initial_potential"] == 0.
     assert got["status"] == "ok" and got["has_prefix_signal"]
     a, b, c = got["features"]
     assert a == dict(p_t=.25, c_t=1., d_t=1., t_frac=1/3, err_rate=.5, state_changed=True)
@@ -263,7 +273,7 @@ def test_turn_boundary_features_include_failures_and_malformed_turns():
     payload["final"] = {}
     assert extract_turn_prefix_features(grade, **payload)["status"] == "state_mismatch"
     payload["trajectory"].pop()
-    assert extract_turn_prefix_features(grade, **payload) == got
+    assert extract_turn_prefix_features(grade, **payload) == dict(got, completed=False)
     payload["updates"][0] = ("unknown", {})
     assert extract_turn_prefix_features(grade, **payload)["status"] == "invalid_update"
     payload["turn_call_counts"] = [1, 0]
@@ -390,6 +400,10 @@ def test_metrics_exclude_removed_and_missing_fit(monkeypatch):
         "active_fraction": .5, "fallback_fraction": .5, "brier_loo": .25, "brier_model": .2,
         "brier_rel_gain_pct": 20., "prefix_seconds_p95": .2, "final_turn_neg_count": 1,
     }
+    for s, evals in zip(samples, (4, 8, 100), strict=True):
+        s.metadata["calibrated_gae"] = dict(status="ok", active=True, rgcc_evals=evals)
+    module.log_reward_components(1, settings(), samples, {}, 0.)
+    assert logged["rollout/gae_rgcc_evals_mean"] == 6
 
 
 @pytest.mark.parametrize("mode,step", [("off", "off"), ("shadow", "off"), ("apply", "off"), ("apply", "apply")])
@@ -511,11 +525,12 @@ def evaluate(trajectory, initial_state, final_state):
         pool.close()
 
 
-def test_common_preflight_respects_custom_config_env(launch_env):
-    """Arm C config via CUSTOM_CONFIG env registers the GAE all-samples hook cleanly."""
+@pytest.mark.parametrize("arm", ["calibrated_gae", "vppo_anchor", "rgcc"])
+def test_common_preflight_respects_custom_config_env(launch_env, arm):
+    """Each standalone arm via CUSTOM_CONFIG registers the hook and correct RM mode."""
     env, project = launch_env
     override = project / "configs/arm_c.yaml"
-    cfg = yaml.safe_load((ROOT / "configs/slime/slime_config_calibrated_gae.yaml").read_text())
+    cfg = yaml.safe_load((ROOT / f"configs/slime/slime_config_{arm}.yaml").read_text())
     cfg["eval_dataset"] = "bfcl_v3"
     override.write_text(yaml.safe_dump(cfg))
     for package in ("slime", "slime/utils", "slime/ray"):
@@ -527,6 +542,7 @@ import argparse, yaml
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--custom-config-path', action='append', default=[])
+    parser.add_argument('--group-rm', action='store_true')
     parser.add_argument('--rollout-all-samples-process-path')
     parser.add_argument('--advantage-estimator')
     parser.add_argument('--disable-grpo-std-normalization', dest='grpo_std_normalization', action='store_false')
@@ -549,6 +565,15 @@ def parse_args():
     parsed = json.loads(line.split(" ", 1)[1])
     assert parsed["calibrated_gae_mode"] == "apply"
     assert parsed["rollout_all_samples_process_path"] == "src.rollout.slime.calibrated_gae.process_all_samples"
+    assert parsed["group_rm"] is False
+    if arm != "calibrated_gae":
+        assert parsed["calibrated_gae_model"] == arm
+        assert parsed["calibrated_gae_worker_count"] == (8 if arm == "rgcc" else 4)
+        assert parsed["calibrated_gae_eta"] == (1. if arm == "rgcc" else .5)
+        assert parsed["calibrated_gae_rgcc_perms"] == 16
+        assert parsed["calibrated_gae_rgcc_timeout"] == 45.
+        assert parsed["calibrated_gae_turn_balance"] == "off"
+        assert cfg["reward_key"] == "success"
 
 
 def test_first_batch_replay_validates_calibrated_gae_config(tmp_path):
@@ -573,4 +598,358 @@ def test_first_batch_replay_validates_calibrated_gae_config(tmp_path):
     )
     with pytest.raises(ValueError, match="calibrated_gae_mode"):
         _validate_configuration(args, launch, journal)
+    for model in ("vppo_anchor", "rgcc"):
+        args.calibrated_gae_model = model
+        args.calibrated_gae_eta = .5
+        args.calibrated_gae_rgcc_perms = 16
+        args.rollout_all_samples_process_path = "src.rollout.slime.calibrated_gae.process_all_samples"
+        config = journal["configuration"] = vars(args).copy()
+        _validate_configuration(args, launch, journal)
+        for key in ("calibrated_gae_eta", "calibrated_gae_rgcc_perms"):
+            saved = config.pop(key)
+            with pytest.raises(ValueError, match=key):
+                _validate_configuration(args, launch, journal)
+            config[key] = saved
+
+
+def test_nonzero_initial_potential_and_opening_error():
+    grade, inputs = prepare([("read", None, "{}")], initial=desk(True))
+    inputs.pop("expected")
+    inputs.update(turn_call_counts=[1, 0], max_turns=2)
+    result = extract_turn_prefix_features(grade, **inputs)
+    assert result["initial_potential"] == .25
+    assert result["features"][0]["p_t"] == .75
+    opening_error = SimpleNamespace(evaluate=lambda events, *_: SimpleNamespace(error=not events))
+    assert extract_turn_prefix_features(opening_error, **inputs) == {"status": "prefix_error"}
+
+
+@pytest.mark.parametrize("lam", [0., .3])
+def test_vppo_tool_mass_and_final_anchor(lam):
+    features = [feature(.75), dict(feature(.9), c_t=0.), feature(1.)]
+    spans = [(0, 2), (3, 8), (9, 10), (12, 32)]
+    base = .125
+    advantages = cg.compute_vppo_anchor_advantages(features, .25, spans, base, lam=lam)
+    credits = [.5 + lam * (-.75 + lam), -.75 + lam, 1.]
+    mean = (2 * credits[0] + 5 * credits[1] + credits[2]) / 8
+    assert advantages[:-1] == pytest.approx([base + .5 * (c - mean) for c in credits])
+    assert sum((e - s) * a for (s, e), a in zip(spans[:-1], advantages[:-1], strict=True)) == pytest.approx(8 * base)
+    assert advantages[-1] == base
+    assert cg.compute_vppo_anchor_advantages(features[:1], .25, spans[:2], base) == [base, base]
+
+
+def test_rgcc_centers_delivery_together_with_tools():
+    spans = [(0, 2), (4, 5), (6, 13)]
+    phi = [.5, -.25, .75]
+    advantages = cg.compute_rgcc_residual_advantages(phi, spans, -.5, eta=.5)
+    assert advantages == pytest.approx([-.55, -.925, -.425])
+    assert sum((e - s) * a for (s, e), a in zip(spans, advantages, strict=True)) == pytest.approx(-5.)
+
+
+def residual_sample(y, model):
+    s = sample(0, y)
+    s.train_metadata["turn_token_spans"] = [(0, 1), (1, 2), (4, 6)]
+    if model == "rgcc":
+        s.metadata = {"_rgcc_credit": dict(status="ok", shapley_shaped=[.5, 0., .25], evals=7)}
+    else:
+        s.metadata["_prefix_features"].update(initial_potential=.25, features=[feature(1.), feature(1.)])
+    return s
+
+
+@pytest.mark.parametrize("model", ["vppo_anchor", "rgcc"])
+@pytest.mark.parametrize("cp_size", [1, 4])
+def test_residual_turn_credit_to_actor(gae, model, cp_size):
+    module, _, rank, _ = gae
+    rank.size = cp_size
+    args = settings(calibrated_gae_model=model, reward_format_penalty_per_call=0)
+    assert cg.credit_extra_settings(args) == ((.5 if model == "vppo_anchor" else 1.), 16, 45.)
+    assert cg.credit_extra_settings(settings(calibrated_gae_model=model, calibrated_gae_eta=0))[0] == 0.
+    win, loss, removed = [residual_sample(y, model) for y in (1., 0., 9.)]
+    removed.remove_sample = True
+    cg.process_all_samples(args, [win, loss, removed])
+    assert removed.metadata["calibrated_gae"]["fallback_reason"] == "removed"
+    for s, base in ((win, .5), (loss, -.5)):
+        assert "_rgcc_credit" not in s.metadata and "_prefix_features" not in s.metadata
+        summary = s.metadata["calibrated_gae"]
+        assert summary["active"] and summary["model"] == model and not summary["final_turn_neg"]
+        if model == "rgcc":
+            assert summary["rgcc_evals"] == 7
+        mask = torch.tensor(s.loss_mask)
+        delta = .25 if model == "rgcc" else .1875
+        expected = torch.tensor([base + delta, base - delta, base, base, base, base])
+        for rank.index in range(cp_size):
+            local = module._cp_local_mask_chunks([expected], [8], [6], cp_size, mask.device)[0]
+            data = dict(rewards=[base], kl=[torch.zeros_like(local)], response_lengths=[6],
+                        total_lengths=[8], loss_masks=[mask], metadata=[s.train_metadata])
+            module.compute_advantages(args, data)
+            torch.testing.assert_close(data["advantages"][0], local)
+            assert torch.equal(data["returns"][0], torch.full_like(local, base))
+
+
+@pytest.mark.parametrize("model", ["vppo_anchor", "rgcc"])
+def test_residual_flat_groups_shadow_and_invalid_credit(gae, model):
+    module, _, _, _ = gae
+    args = settings(calibrated_gae_model=model, reward_format_penalty_per_call=0)
+    flat = [residual_sample(1., model) for _ in range(2)]
+    for s in flat:
+        s.train_metadata["calibrated_gae_spans"] = [(0, 1, 9.)]
+    cg.process_all_samples(args, flat)
+    for s in flat:
+        assert s.metadata["calibrated_gae"]["fallback_reason"] == "flat_group"
+        assert "calibrated_gae_spans" not in s.train_metadata
+        data = dict(rewards=[0.], kl=[torch.zeros(6)], response_lengths=[6], total_lengths=[8],
+                    loss_masks=[torch.tensor(s.loss_mask)], metadata=[s.train_metadata])
+        module.compute_advantages(args, data)
+        assert not data["advantages"][0].count_nonzero()
+    pair = [residual_sample(y, model) for y in (0., 1.)]
+    cg.process_all_samples(settings(calibrated_gae_mode="shadow", calibrated_gae_model=model), pair)
+    assert all(s.metadata["calibrated_gae"]["active"] and "calibrated_gae_spans" not in s.train_metadata for s in pair)
+    a, b, c = [residual_sample(y, model) for y in (1., 0., 1.)]
+    if model == "vppo_anchor":
+        a.metadata["expected_action_mode"] = "readonly_reply"
+        b.metadata["_prefix_features"]["has_prefix_signal"] = False
+        c = sample(0, 1.)
+        reasons = ["no_prefix_signal", "no_prefix_signal", "too_few_tool_turns"]
+    else:
+        a.metadata["_rgcc_credit"] = {"status": "parity_mismatch"}
+        b.metadata["_rgcc_credit"]["shapley_shaped"] = [0.] * 3
+        c.metadata["_rgcc_credit"]["shapley_shaped"] = [1.]
+        reasons = ["parity_mismatch", "no_rgcc_signal", "unaligned"]
+    cg.process_all_samples(args, [[a, b, c]])
+    assert [s.metadata["calibrated_gae"]["fallback_reason"] for s in (a, b, c)] == reasons
+    assert all("calibrated_gae_spans" not in s.train_metadata for s in (a, b, c))
+
+
+RGCC_GRADE = '''
+_gg_delivery = [{"check": "facts", "assertion": "ids", "key": "id",
+                 "fields": {"id": "id"}, "expected": [{"id": "ORD-11"}]}]
+# --- End of host-provided definitions ---
+CONSTRAINTS = []
+SUBGOALS = [{"id": "open", "description": "opened"}, {"id": "goal", "description": "counter"}]
+def evaluate(trajectory, initial_state, final_state):
+    count = final_state["Desk"]["count"]
+    return {"constraints": [], "subgoals": [
+        {"id": "open", "passed": count >= 1, "evidence": {}},
+        {"id": "goal", "passed": count == 4, "evidence": {}},
+    ]}
+'''
+
+
+@pytest.fixture
+def rgcc_request(tmp_path):
+    env = binding(tmp_path / "Desk.py")
+    call = dict(name="desk_increment", arguments='{"amount": 1}')
+    result = dict(name="desk_increment", result="replay, not recorded state")
+    return dict(code=RGCC_GRADE, envs={"Desk": env}, initial={"Desk": {"count": 1}},
+                trajectory=[dict(role="assistant", tools=[call, call]), dict(role="tool", tools=[result, result]),
+                            dict(role="assistant", tools=[call]), dict(role="tool", tools=[result]),
+                            dict(role="assistant", content="ORD-11")],
+                turn_call_counts=[2, 0, 1, 0], perms=16, seed=17, expected_success=1., expected_shaped=1.)
+
+
+def test_rgcc_snapshot_shapley_and_alignment(rgcc_request):
+    inputs = rgcc_request.copy()
+    grade = compile_grade_fcn(inputs.pop("code"))
+    manager = get_snapshot_tool_manager(inputs.pop("envs"))
+
+    def run(**overrides):
+        return compute_rgcc_shapley(grade, manager, **dict(inputs, **overrides))
+
+    result = run()
+    assert result["completed"] and result["status"] == "ok" and result == run()
+    phi = result["shapley_shaped"]
+    assert len(phi) == 4 and phi[0] > 0 and phi[1] == 0 and phi[2] > 0 and phi[3] > 0
+    assert result["v_empty"] == .333333 and result["v_full"] == 1.
+    assert sum(phi) == pytest.approx(result["v_full"] - result["v_empty"], abs=1e-14)
+    assert run(perms=1)["evals"] == 5  # Empty and four prefixes, no LOO.
+    assert run(expected_success=0.) == {"status": "parity_mismatch"}
+    assert run(expected_shaped=.8) == {"status": "parity_mismatch"}
+    assert run(turn_call_counts=[3]) == {"status": "single_turn"}
+    for counts in ([2, 0], [2, 1], [4, -1, 0]):
+        assert run(turn_call_counts=counts) == {"status": "unaligned"}
+    truncated = run(trajectory=inputs["trajectory"][:-1], turn_call_counts=[2, 0, 1],
+                    expected_success=0., expected_shaped=.666667)
+    assert truncated["status"] == "ok" and not truncated["completed"]
+    assert truncated["shapley_shaped"][-1] > 0
+    for bad_count in (4, 2):
+        grade = compile_grade_fcn(RGCC_GRADE.replace('    return {', f'    assert count != {bad_count}\n    return {{'))
+        assert run() == {"status": "grader_error"}
+    assert not manager._clients and inputs["initial"] == {"Desk": {"count": 1}}
+
+
+def test_rgcc_pool_isolation_timeout_crash_recovery(rgcc_request, tmp_path, monkeypatch):
+    killed = []
+    killpg = os.killpg
+
+    def observe_kill(pid, sig):
+        killed.append((pid, sig))
+        killpg(pid, sig)
+
+    monkeypatch.setattr(os, "killpg", observe_kill)
+    request = dict(rgcc_request, toolagent_root=str(tmp_path))
+    request["envs"]["Desk"]["path"] = "Desk.py"
+    pool = RGCCWorkerPool(1)
+    try:
+        def run(prefix, deadline=None):
+            return pool.run(dict(request, code=prefix + "\n" + RGCC_GRADE), deadline=deadline)
+
+        expected = run("import decimal; decimal.getcontext().prec = 2")
+        assert expected["status"] == "ok"
+        worker = pool._workers[0]
+        assert run("import decimal; assert decimal.getcontext().prec == 28") == expected
+        assert pool._workers[0] is worker
+        assert pool.run(dict(request, expected_success=0.)) == {"status": "parity_mismatch"}
+        for code, status, budget in [("while True: pass", "timeout", .25),
+                                     ("import os; os._exit(7)", "worker_error", 5.)]:
+            start = time.monotonic()
+            assert run(code, start + budget) == {"status": status}
+            assert time.monotonic() - start < budget + 1
+            assert (worker.pid, signal.SIGKILL) in killed
+            assert worker.poll() is not None and worker.stdin.closed and worker.stdout.closed
+            assert pool.run(request) == expected
+            assert pool._workers[0] is not worker
+            worker = pool._workers[0]
+    finally:
+        pool.close()
+    assert worker.poll() is not None
+    assert (worker.pid, signal.SIGKILL) in killed
+
+
+async def test_rgcc_live_group_gating_and_independent_failure(monkeypatch, rgcc_request):
+    """RGCC defers replay to process_all_samples (zero rollout-selection bias), skips flat groups, and falls back on parity/timeout."""
+    monkeypatch.setitem(sys.modules, "slime.utils.types", SimpleNamespace(Sample=Sample))
+    module = load_hook("reward")
+    args = settings(group_rm=False, reward_key="success", calibrated_gae_model="rgcc",
+                    calibrated_gae_worker_count=1, calibrated_gae_rgcc_perms=3)
+
+    def attempt(index, reply, group_index=0):
+        trajectory = copy.deepcopy(rgcc_request["trajectory"])
+        trajectory[-1]["content"] = reply
+        s = Sample(dict(grade_fcn=RGCC_GRADE, initial_state=rgcc_request["initial"],
+                        rollout_state={"Desk": {"count": 4}}, envs=rgcc_request["envs"],
+                        executed_trajectory=trajectory, task_id="counter"))
+        s.index, s.group_index, s.response = index, group_index, reply
+        s.status = Sample.Status.COMPLETED
+        s._step_trace = SimpleNamespace(error=None, turn_call_counts=[2, 0, 1, 0])
+        s.train_metadata = dict(turn_token_spans=[(0, 1), (1, 2), (2, 3), (3, 4)])
+        return s
+
+    pool = cg._rgcc_pool(1)
+    try:
+        # Flat group: reward stashes payload without launching worker; process_all_samples skips replay.
+        flat = [attempt(i, "ORD-11", group_index=0) for i in range(2)]
+        for s in flat:
+            s.reward = await module.reward(args, s)
+            assert s.reward["success"] == 1. and hasattr(s, "_rgcc_payload")
+        assert pool._workers == [None]
+        cg.process_all_samples(args, [flat])
+        assert all(s.metadata["calibrated_gae"]["fallback_reason"] == "flat_group" for s in flat)
+        assert all(not hasattr(s, "_rgcc_payload") for s in flat)
+        assert pool._workers == [None]
+
+        # Mixed group: reward stays fast; process_all_samples runs RGCC after group selection.
+        pair = [attempt(0, "ORD-11", group_index=1), attempt(1, "not delivered", group_index=1)]
+        for s in pair:
+            s.reward = await module.reward(args, s)
+            assert not s.remove_sample and not hasattr(s, "_step_trace")
+            assert hasattr(s, "_rgcc_payload")
+            assert "_prefix_features" not in s.metadata
+        cg.process_all_samples(args, [pair])
+        assert all(s.metadata["calibrated_gae"]["active"] for s in pair)
+        assert all(s.metadata["calibrated_gae"]["rgcc_evals"] <= 2 + 3 * 3 for s in pair)
+        assert pair[0].train_metadata["calibrated_gae_spans"][-1][-1] > .5
+
+        # Parity mismatch: sample stays valid for terminal reward, falls back cleanly on RGCC.
+        mismatch_win = attempt(0, "ORD-11", group_index=2)
+        mismatch_fail = attempt(1, "ORD-11", group_index=2)
+        mismatch_fail.metadata["rollout_state"]["Desk"]["count"] = 3
+        mismatch_win.reward = await module.reward(args, mismatch_win)
+        mismatch_fail.reward = await module.reward(args, mismatch_fail)
+        assert not mismatch_fail.remove_sample and mismatch_fail.reward["graded"] and not mismatch_fail.reward["success"]
+        cg.process_all_samples(args, [[mismatch_win, mismatch_fail]])
+        assert mismatch_fail.metadata["calibrated_gae"]["fallback_reason"] == "parity_mismatch"
+
+        # Worker timeout / error inside deferred batch falls back cleanly without breaking terminal reward.
+        def timeout(payload, *, deadline):
+            assert 10 < deadline - time.monotonic() <= 45
+            return {"status": "timeout"}
+
+        monkeypatch.setattr(pool, "run", timeout)
+        t_pair = [attempt(0, "ORD-11", group_index=3), attempt(1, "not delivered", group_index=3)]
+        for s in t_pair:
+            s.reward = await module.reward(args, s)
+        cg.process_all_samples(args, [t_pair])
+        assert all(s.metadata["calibrated_gae"]["fallback_reason"] == "timeout" for s in t_pair)
+    finally:
+        pool.close()
+        cg._rgcc_pool.cache_clear()
+
+
+def test_rgcc_matches_terminal_reply_semantics_and_host_rejection(rgcc_request):
+    """Review P1/P2: non-delivery graders must not award credit to FINAL_REPLY; unknown tools keep host rejection."""
+    from src.rewards.rgcc_credit import compute_rgcc_shapley
+    from src.tools.tool_manager import get_snapshot_tool_manager
+
+    no_delivery_code = '''
+CONSTRAINTS = []
+SUBGOALS = [{"id": "s1", "description": "at least one ok tool call"}]
+def evaluate(trajectory, initial_state, final_state):
+    ok = any(e["ok"] for e in trajectory)
+    return {"constraints": [], "subgoals": [{"id": "s1", "passed": ok, "evidence": {}}]}
+'''
+    grade = compile_grade_fcn(no_delivery_code)
+    manager = get_snapshot_tool_manager(rgcc_request["envs"])
+    try:
+        traj = [
+            {"role": "assistant", "tools": [{"name": "desk_increment", "arguments": '{"amount": 1}'}]},
+            {"role": "tool", "tools": [{"name": "desk_increment", "result": '{"count": 2}'}]},
+            {"role": "assistant", "content": "all done"},
+        ]
+        res = compute_rgcc_shapley(grade, manager, rgcc_request["initial"], traj, [1, 0], perms=4, seed=7)
+        assert res["status"] == "ok"
+        assert res["shapley_shaped"][0] == pytest.approx(1.0)
+        assert res["shapley_shaped"][1] == pytest.approx(0.0)
+
+        # Unknown tool preserves host 'Unknown function ...' message -> exact parity with terminal grade.evaluate.
+        unknown_traj = [
+            {"role": "assistant", "tools": [{"name": "desk_nonexistent", "arguments": {}}]},
+            {"role": "tool", "tools": [{"name": "desk_nonexistent", "result": "Unknown function 'desk_nonexistent'"}]},
+            {"role": "assistant", "content": "done"},
+        ]
+        term_u = grade.evaluate(unknown_traj, rgcc_request["initial"], rgcc_request["initial"])
+        res_u = compute_rgcc_shapley(
+            grade, manager, rgcc_request["initial"], unknown_traj, [1, 0],
+            perms=4, seed=7, expected_shaped=term_u.shaped_reward, expected_success=float(term_u.success),
+        )
+        assert res_u["status"] == "ok" and res_u["v_full"] == pytest.approx(term_u.shaped_reward)
+
+        # Real infra failure (missing env key in initial_state) propagates as replay_error, not fabricated observation.
+        res_err = compute_rgcc_shapley(grade, manager, {}, traj, [1, 0], perms=2, seed=7)
+        assert res_err["status"] == "replay_error"
+    finally:
+        manager.shutdown()
+
+
+def test_prefix_features_isolates_opening_grade_error_for_logit_and_ridge():
+    """Review P2: grader requiring >=1 tool event must still yield valid prefixes for logit/ridge."""
+    needs_call_code = '''
+CONSTRAINTS = []
+SUBGOALS = [{"id": "s1", "description": "requires call"}]
+def evaluate(trajectory, initial_state, final_state):
+    if not trajectory:
+        raise ValueError("empty trajectory unsupported")
+    return {"constraints": [], "subgoals": [{"id": "s1", "passed": True, "evidence": {}}]}
+'''
+    grade = compile_grade_fcn(needs_call_code)
+    traj = [
+        {"role": "assistant", "tools": [{"name": "e_set", "arguments": "{}"}]},
+        {"role": "tool", "tools": [{"name": "e_set", "result": "ok"}]},
+        {"role": "assistant", "content": "done"},
+    ]
+    res = extract_turn_prefix_features(
+        grade, {"e": {"v": 0}}, {"e": {"v": 1}}, traj, [("e", {"v": 1})], [1, 0], max_turns=10,
+    )
+    assert res["status"] == "ok"
+    assert res["initial_potential"] is None
+    assert len(res["features"]) == 1 and res["features"][0]["p_t"] == pytest.approx(1.0)
+
 

@@ -13,16 +13,20 @@ import statistics
 import subprocess
 import time
 from typing import Any
+import zlib
 
 from slime.utils.types import Sample
 
 from src.rewards.penalty import calculate_penalty_components
 from src.rewards.tool_reward_fcn import compute_tool_reward_fcn, get_grade_states
 from src.eval.backend import grade_eval_sample
+from src.utils.data_root import data_root
 from src.utils.parser import to_JSON
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, feedback_budget
 from src.rollout.slime.step_feedback import evidence_tilt, step_settings, supported_spans
-from src.rollout.slime.calibrated_gae import calibrated_gae_settings
+from src.rollout.slime.calibrated_gae import (
+    calibrated_gae_settings, credit_extra_settings,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -109,6 +113,30 @@ async def _attach_prefix(sample, trace, info, args, workers):
     sample.metadata["calibrated_gae_prefix_seconds"] = time.monotonic() - started
 
 
+def _stash_rgcc_payload(sample, trace, info, outcome, args):
+    """Defer expensive RGCC replay until after Slime fixes rollout group selection."""
+    _, perms, _ = credit_extra_settings(args)
+    if trace is None or trace.error:
+        sample.metadata["_rgcc_credit"] = {"status": trace.error if trace else "missing_trace"}
+        return
+    try:
+        initial, _ = get_grade_states(info)
+        task = info.get("task_id", info.get("prompt_id", getattr(sample, "group_index", None)))
+        attempt = info.get("attempt_idx")
+        if attempt is None:
+            attempt = (sample.index or 0) % _cfg(args, "n_samples_per_prompt", 1)
+        seed = zlib.crc32(f"{task}:{attempt}".encode()) & 0x7fffffff
+        sample._rgcc_payload = dict(
+            envs=info["envs"], code=info["grade_fcn"], initial=initial,
+            trajectory=info["executed_trajectory"], turn_call_counts=trace.turn_call_counts,
+            perms=perms, seed=seed, expected_success=float(outcome["raw_success"]),
+            expected_shaped=float(outcome["shaped_reward"]), toolagent_root=str(data_root()),
+        )
+    except Exception as exc:
+        logger.warning("RGCC payload skipped for sample %s: %s", sample.index, type(exc).__name__)
+        sample.metadata["_rgcc_credit"] = {"status": "worker_error"}
+
+
 async def _credit(sample, trace, info, outcome, shaped, mode, weight, *, flat=False):
     from src.rewards.grade_runtime import GRADE_TIMEOUT
     from src.rewards.step_credit import in_worker
@@ -193,9 +221,11 @@ async def _reward(args, sample, pending, **kwargs):
         raise TypeError(f"Expected a slime Sample, got {type(sample).__name__}.")
 
     trace = vars(sample).pop("_step_trace", None)
+    vars(sample).pop("_rgcc_payload", None)
     if isinstance(sample.metadata, dict):
         sample.metadata.pop("step_credit", None)
         sample.metadata.pop("_prefix_features", None)
+        sample.metadata.pop("_rgcc_credit", None)
         sample.metadata.pop("calibrated_gae", None)
         sample.metadata.pop("calibrated_gae_prefix_seconds", None)
     if isinstance(getattr(sample, "train_metadata", None), dict):
@@ -263,8 +293,8 @@ async def _reward(args, sample, pending, **kwargs):
             sample.metadata["reward_error"] = "The generated grader did not complete successfully."
         return {**_ZERO_REWARD, "grader_error": result.get("grader_error", 0.0)}
 
-    gae_mode, _, _, _, workers = calibrated_gae_settings(args)
-    if gae_mode != "off" and extra_info.get("grade_fcn"):
+    gae_mode, _, gae_model, _, workers = calibrated_gae_settings(args)
+    if gae_mode != "off" and gae_model != "rgcc" and extra_info.get("grade_fcn"):
         await _attach_prefix(sample, trace, extra_info, args, workers)
     if step_mode != "off" and extra_info.get("grade_fcn"):
         # Keep a private snapshot of the terminal grade, before scalar penalties
@@ -321,6 +351,8 @@ async def _reward(args, sample, pending, **kwargs):
         'collateral_passed': bool(result.get('collateral_passed', True)),
         'penalized_task_reward': result['score'], 'group_reward': None, 'advantage': None,
     }
+    if gae_mode != "off" and gae_model == "rgcc" and extra_info.get("grade_fcn"):
+        _stash_rgcc_payload(sample, trace, extra_info, result, args)
     return result
 
 
@@ -344,7 +376,7 @@ def _can_defer(args, samples):
 
 
 async def batched_reward(args, samples: list[Sample], **kwargs) -> list[dict]:
-    """Defer only prefix replay. Grade every outcome and charge all penalties as usual."""
+    """Grade outcomes before deciding which groups need counterfactual replay."""
     if any(not isinstance(s, Sample) for s in samples):
         raise TypeError("Group reward requires a flat list of slime Samples")
     if any(getattr(s, "custom_rm_path", None) not in (None, "", getattr(args, "custom_rm_path", None))
