@@ -132,6 +132,107 @@ def _challenge(key, *, expect="fail"):
     return {"check_id": "finish", "expect": expect, "instruction": key}
 
 
+@pytest.mark.asyncio
+async def test_two_case_gate_counts_only_admitted_cases_on_final_source():
+    context = _context()
+    generator, seen = _generator(
+        context, rounds=[[_challenge('bad'), _challenge('first')], [_challenge('second', expect='pass')]],
+        cases={'bad': ValueError('refused'), 'first': _case('first', passed=False),
+               'second': _case('second', passed=True, provenance='alternative')},
+    )
+    generator.config.min_final_audit_cases = 2
+    await generator._generate(context)
+    assert context.trustworthy and len(seen.stages) == 2
+    assert len(context.audit_trials) == 2 and len(context.audit_rejections) == 1
+    from src.gen.grade_gen.state import audit_count
+    context.audit_trials[0]['audit_grade_fcn_sha256'] = 'old'
+    assert audit_count(context) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_case_gate_fails_closed_when_attempts_exhausted():
+    context = _context()
+    generator, _ = _generator(context, rounds=[[_challenge('first'), _challenge('bad'), _challenge('bad')]],
+                              cases={'first': _case('first', passed=False), 'bad': ValueError('refused')})
+    generator.config.min_final_audit_cases = 2
+    with pytest.raises(ValueError, match='needs 2 admitted'):
+        await generator._generate(context)
+    assert not context.trustworthy
+
+
+@pytest.mark.asyncio
+async def test_two_case_gate_rejects_positives_only_and_guides_missing_polarity():
+    context = _context()
+    generator, seen = _generator(
+        context,
+        rounds=[[_challenge("p1", expect="pass"), _challenge("p2", expect="pass")]],
+        cases={
+            "p1": _case("p1", passed=True, provenance="alternative"),
+            "p2": _case("p2", passed=True, provenance="alternative"),
+        },
+    )
+    generator.config.min_final_audit_cases = 2
+    with pytest.raises(AssertionError, match='requires at least one "fail" case'):
+        await generator._generate(context)
+    assert "Target BOTH precision and recall" in seen.stages[0]
+
+    context2 = _context()
+    generator2, seen2 = _generator(
+        context2,
+        rounds=[[_challenge("f1", expect="fail")], [_challenge("p1", expect="pass")]],
+        cases={
+            "f1": _case("f1", passed=False),
+            "p1": _case("p1", passed=True, provenance="alternative"),
+        },
+    )
+    generator2.config.min_final_audit_cases = 2
+    await generator2._generate(context2)
+    assert context2.trustworthy
+    assert "prioritize a supported alternate-route/recovery/allowed_variation positive" in seen2.stages[1]
+
+
+@pytest.mark.asyncio
+async def test_two_case_gate_requires_admitted_failing_audit_case_after_polarity_flip():
+    # Even if Audit proposed expect="fail", BackwardJudge ruling True leaves final_fail==0
+    # and must keep auditing (and fail closed if exhausted) rather than qualifying on P2/F0.
+    context = _context()
+    generator, seen = _generator(
+        context,
+        rounds=[
+            [_challenge("flipped_pos", expect="fail"), _challenge("pos2", expect="pass")],
+            [_challenge("real_neg", expect="fail")],
+        ],
+        cases={
+            "flipped_pos": _case("flipped_pos", passed=True, provenance="alternative"),
+            "pos2": _case("pos2", passed=True, provenance="alternative"),
+            "real_neg": _case("real_neg", passed=False),
+        },
+    )
+    generator.config.min_final_audit_cases = 2
+    await generator._generate(context)
+    assert context.trustworthy and len(seen.stages) == 2
+    assert "including a wrong-value or missing-join negative" in seen.stages[1]
+
+    # Exhausted budget with only positives admitted must refuse qualification.
+    context2 = _context()
+    generator2, _ = _generator(
+        context2,
+        rounds=[
+            [_challenge("p1", expect="fail"), _challenge("p2", expect="pass")],
+            [_challenge("p3", expect="fail")],
+        ],
+        cases={
+            "p1": _case("p1", passed=True, provenance="alternative"),
+            "p2": _case("p2", passed=True, provenance="alternative"),
+            "p3": _case("p3", passed=True, provenance="alternative"),
+        },
+    )
+    generator2.config.min_final_audit_cases = 2
+    with pytest.raises(ValueError, match="at least one admitted failing Audit case"):
+        await generator2._generate(context2)
+    assert not context2.trustworthy
+
+
 STATEFUL_ON_REPEAT = '''
 seen = set()
 def evaluate(t, i, f):
@@ -1972,9 +2073,192 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     context.spec.levers = [{"lever": "ordering", "realization": "verify prerequisite before approval"}]
     diag_order = diagnostic_probes(context, grader)
     assert "reversing the reference tool-call order" in diag_order
+    assert "Trajectory ablation" in diag_order
 
 
+def test_diagnostic_probes_prioritizes_distinct_columns_and_versioned_waived_keys():
+    from src.gen.grade_gen.state import diagnostic_probes
+
+    context = _bound_probe_context()
+    # Waive a solver-chosen foreign key on a versioned collection AND add 20 rows of one column
+    context.evidence["approve"]["binding"]["unbound_fields"] = {
+        "Env.decisions.note": "incidental note",
+        "Env.approvals.current_approval_id": "over-waived foreign key",
+    }
+    context.initial_state["Env"]["approvals"] = {"CR-206": [{"status": "draft", "current_approval_id": "APR-1"}]}
+    reference = next(t for t in context.trials if t["provenance"] == "reference")
+    for i in range(2, 22):
+        reference["final_state"]["Env"]["decisions"][f"D{i}"] = {
+            "credit_id": f"CRD-{i}", "status": "approved", "amount": 250, "currency": "USD", "note": "ok",
+        }
+    reference["final_state"]["Env"]["approvals"] = {
+        "CR-206": [
+            {"status": "draft", "current_approval_id": "APR-1"},
+            {"status": "applied", "current_approval_id": "APR-2"},
+        ]
+    }
+    reference["trajectory"].append({
+        "call_id": 2, "name": "Env_apply_change",
+        "arguments": {"change_id": "CR-206", "current_approval_id": "APR-2", "currency": "USD"},
+        "result": {"ok": True},
+    })
+    grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    observer = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [r for r in table(final_state, "decisions", env="Env").values()
+            if r.get("credit_id") == "CRD-1" and r.get("status") == "approved"]
+    extra = [r["@record"] for r in table(final_state, "decisions", env="Env").values() if r.get("credit_id") != "CRD-1"]
+    extra += [v["@record"] for v in table(final_state, "approvals", env="Env").get("CR-206", [])]
+    return rows + [{"@record": extra}]
+"""
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, observer, drift={}))
+    evaluate_trials(context, grader)
+    diag = diagnostic_probes(context, grader)
+    assert "Env.approvals[CR-206].current_approval_id (waived solver choice)" in diag
+    assert "Env.decisions[D1].currency" in diag
 
 
+def test_rows_include_absorbed_covers_any_of_branches_and_priority_hazards_flags_recall_risks():
+    from src.gen.grade_gen.state import _rows_include_absorbed, priority_hazards
+
+    evidence = {
+        "ship": {
+            "binding": {
+                "allowed_variation": "May split writes across separate range updates or leave status cell optional.",
+                "assertions": [{
+                    "id": "primary", "op": "rows_equal", "scope": "Env.items",
+                    "fields": ["id", "endpoints"],
+                    "expected": [{"id": "X1", "endpoints": ["a", "b"]}],
+                    "sources": [{"kind": "request", "quote": "ship"}],
+                }],
+                "any_of": [[{
+                    "id": "alt_inc", "op": "rows_include", "scope": "Env.items",
+                    "fields": ["id"], "expected": [{"id": "X1"}],
+                    "extras": "extra rows allowed", "sources": [{"kind": "request", "quote": "ship"}],
+                }]],
+            }
+        }
+    }
+    ref_report = SimpleNamespace(
+        constraints=[],
+        subgoals=[{"id": "ship", "evidence": {"alt_inc": {"observed": [{"id": "X1"}]}}}],
+    )
+    mut_report = SimpleNamespace(
+        constraints=[],
+        subgoals=[{"id": "ship", "evidence": {"alt_inc": {"observed": [{"id": "X1"}, {"id": "ROGUE"}]}}}],
+    )
+    assert _rows_include_absorbed(ref_report, mut_report, evidence) is True
+    hazards = priority_hazards(None, evidence)
+    assert "Declared allowed_variation" in hazards
+    assert "Nested list fields" in hazards
 
 
+@pytest.mark.asyncio
+async def test_repaired_source_gets_one_polarity_topup_when_all_minimum_audit_cases_pass():
+    context = _context()
+    # Mirror 60_0058/phase_1: 3 audit cases on initial source (the 3rd exposes a bug),
+    # repair bumps budget from 3 -> 5 (minimum=2), then 2 cases on the repaired source
+    # both judge True (e.g. flipped expect="fail" + expect="pass"). One bounded polarity
+    # top-up grants slot 6 so a real negative can qualify the repaired source.
+    generator, seen = _generator(
+        context,
+        implementations=[OVERBROAD, CORRECT],
+        rounds=[
+            [_challenge("init_pos", expect="pass"), _challenge("init_neg_ok", expect="fail"), _challenge("catch_bug", expect="fail")],
+            [_challenge("p1", expect="fail"), _challenge("p2", expect="pass")],
+            [_challenge("real_neg", expect="fail")],
+        ],
+        cases={
+            "init_pos": _case("init_pos", passed=True, provenance="alternative"),
+            "init_neg_ok": _case("init_neg_ok", passed=False, done=False, blocked=False),
+            "catch_bug": _case("catch_bug", passed=False, done=True, blocked=True),
+            "p1": _case("p1", passed=True, provenance="alternative"),
+            "p2": _case("p2", passed=True, provenance="alternative"),
+            "real_neg": _case("real_neg", passed=False, done=True, blocked=True),
+        },
+    )
+    generator.config.min_final_audit_cases = 2
+    await generator._generate(context)
+    assert context.trustworthy
+    assert len(seen.stages) == 3 and len(context.audit_trials) == 6
+
+
+def test_readonly_delivery_helper_ignores_any_of_branches_and_malformed_assertions():
+    from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
+
+    binding = {
+        "assertions": [{
+            "id": "rows", "op": "rows_equal", "fields": ["id", "amount"],
+            "expected": [{"id": "R1", "amount": 12}],
+            "sources": [{"kind": "request", "quote": "Report the record."}],
+        }],
+        "answer_facts": [{
+            "assertion": "rows", "quote": "Report the record.", "key": "id",
+            "fields": {"id": "id", "amount": "amount:USD"},
+        }],
+        "allowed_variation": "Report the record without writing.",
+    }
+    evidence = {"report": {"binding": binding}}
+    assert is_readonly_delivery_subgoal(evidence, "report") is True
+    binding["any_of"] = [[{
+        "id": "alt_rows", "op": "rows_equal", "fields": ["id", "amount"],
+        "expected": [{"id": "R1", "amount": 12}],
+        "sources": [{"kind": "request", "quote": "Report the record."}],
+    }]]
+    assert is_readonly_delivery_subgoal(evidence, "report") is True
+    malformed = {"report": {"binding": {"assertions": [None], "answer_facts": [{"assertion": "rows"}]}}}
+    assert is_readonly_delivery_subgoal(malformed, "report") is False
+
+
+def test_readonly_answer_fact_noop_may_fail_observe_when_reads_are_gated():
+    from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
+
+    initial = {"Env": {"records": {"R1": {"id": "R1", "amount": 12}}}}
+    binding = {
+        "assertions": [{
+            "id": "rows", "op": "rows_equal", "fields": ["id", "amount"],
+            "expected": [{"id": "R1", "amount": 12}],
+            "sources": [{"kind": "request", "quote": "Report the record."}],
+        }],
+        "allowed_variation": "Report the record without writing.",
+        "answer_facts": [{
+            "assertion": "rows", "quote": "Report the record.", "key": "id",
+            "fields": {"id": "id", "amount": "amount:USD"},
+        }],
+    }
+    context = GradeGenContext(
+        id="readonly_noop_gate", query="Report the record.",
+        spec=TaskSpec("Report the record", "Read the record without writing.", [
+            {"lever": "implicit_reference", "realization": "Resolve the record"},
+            {"lever": "action_compression", "realization": "Report it"},
+        ], [TaskCheck("report", "subgoal", "Report R1", "state", "Omit R1")]),
+        evidence={"report": {"task_description": "Report the record.", "binding": binding}},
+        initial_state=initial,
+        trials=[{
+            "id": "reference", "provenance": "reference",
+            "judge_decision": True, "request_satisfied": True,
+            "check_results": {"report": True}, "target_check_ids": ["report"],
+            "trajectory": [{
+                "call_id": 0, "name": "Env_read", "arguments": {},
+                "result": {"id": "R1", "amount": 12}, "ok": True,
+            }],
+            "final_state": deepcopy(initial), "state_diff": "",
+        }],
+        noop_check_results={"report": True},
+        input_identity={"algorithm": "sha256", "digest": "3" * 64},
+        review={"accepted": True},
+    )
+    assert is_readonly_delivery_subgoal(context.evidence, "report") is True
+    grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+    observer = '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    if not calls(trajectory, tool="Env_read"):
+        return []
+    row = table(final_state, "records", env="Env")["R1"]
+    return [{"id": row["id"], "amount": row["amount"], "@record": row["@record"]}]
+'''
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, observer, drift={}))
+    evaluate_trials(context, grader)
+    assert context.grade_reports["noop"].state_success is False
+    assert not any(f.get("kind") == "noop_mismatch" and f.get("check_id") == "report"
+                   for f in context.validation_findings)

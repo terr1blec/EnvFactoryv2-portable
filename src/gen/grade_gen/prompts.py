@@ -16,6 +16,11 @@ evaluate() receives the attempt's tool use only, a flat list of tool events in e
 - The final reply and every other assistant message are not available: your code never grades prose.
   When a binding lists answer_facts, the host alone checks those frozen facts in the final reply;
   observe() still returns the tool and state facts of every assertion, including those ones.
+  On a read-only zero-write subgoal (final_state == initial_state with answer_facts), gate observe()
+  on whether the attempt's trajectory executed the required authoritative read calls (returning [] when
+  those reads were not observed, e.g. on noop or a near-miss that skips a required source), while the
+  host grades the delivered answer_facts in final_reply via _gg_delivery; do NOT reject the contract
+  merely because observe() cannot inspect final_reply.
 - When any bound assertion sets "trajectory": true, observe MUST accept and inspect the ordered events
   via its third argument: def observe(check_id, assertion_id, trajectory, initial_state, final_state).
 
@@ -173,6 +178,10 @@ corrupt world/reference, absent testing nor a preferred extra restriction establ
 defect.
 
 # Choose Useful Cases Within the Allowance
+- Treat a probe as a lead, not a verdict. For a waived range or reason, try a legal write
+  with the same subject and status but an out-of-policy value or a code for another cause.
+  For recall, try an independently supported input mode that omits a reference-only artifact.
+  Prefer these over cosmetic edits. Never invent a second route where the API forbids it.
 - First cover each "Checks without a failing case" ID with a reachable "fail" case. Choose an
   untested material component, not automatically its nominated example. A refused action or
   unchanged target supplies no negative coverage; keep uncovered checks within existing slots.
@@ -187,9 +196,12 @@ defect.
   rules: split/batched full coverage, alternate records, recovery or equivalent representations.
   Preserve required relationships, source instants and ordering. Partial delivery is not positive;
   only require recipient work when the request assigns it to this solver.
-  When only the reference has an executed passing route, use one existing slot for a permitted
-  untested positive. Otherwise positives need a concrete code risk. Replace redundant discretionary
-  cases, propose only useful cases, and leave room for the existing fresh test after repair.
+  Check every variation promised in allowed_variation (optional fields/updates, split writes/reads,
+  unordered list arguments, void/release/supersede recovery) against BOTH the frozen assertions
+  and closed-world @record collateral. When multiple Audit cases are requested on this source,
+  balance precision (at least one wrong-value/missing-join "fail") and recall (at least one
+  legally reachable supported "pass" when an alternative route exists). Replace redundant
+  discretionary cases, propose only useful cases, and leave room for the existing fresh test after repair.
 - If code matches words in a solver-written field, use a pair within the existing allowance:
   a "fail" with those words negating/excluding the required meaning, and a "pass" with the full
   independently supported meaning without those phrases. Change the stored field through public
@@ -309,6 +321,11 @@ not the entire check: choose an untested dimension rather than duplicate an exis
   use independent authoritative facts, not invented semantic flags.
 - Explicit before-first-action and don't-touch rules require ordered events; final equality or
   restoration is not proof. To test a prohibited/unrequested action, perform exactly that action.
+- For a read-only zero-write subgoal (answer_facts), realize the near-miss either by omitting a
+  required authoritative read/querying the wrong subject, scope, or version so the trace lacks
+  the needed evidence, or by keeping the reads and omitting or changing a requested answer fact
+  in the reply when that fact is graded by the host delivery contract. Do not expect identical
+  reads with different prose to violate a check that has no answer_facts.
 - Keep each aimed negative within existing slots; replace redundant discretionary cases with an
   untested hazard or supported positive. Omit a case that needs facts/records these calls cannot
   reach; existing Audit execution covers it. Do not fabricate impossible edits.

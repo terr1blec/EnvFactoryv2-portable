@@ -7,19 +7,52 @@
 PLAN_HARD_MODE_ADDENDUM = """
 
 # Hard opening
-Ground at least three interacting complications in the actual public tool capabilities:
-plant an authority conflict (a stale version, draft or overridden rule competing with the
-authoritative one); at least eight candidates split among three distinct handling branches
-with explicit numeric or date boundaries; and a cross-system exclusion. Some candidates
-that look eligible in one system must be rerouted or left untouched because another system
-documents a hold, expiry, settlement or dependency. Touching an excluded record breaks a
-prohibition. Choose branches that make sense together in this workflow, not unrelated puzzles.
-Link evidence across two environments by business keys when the workflow supports it. Require
-a downstream write only when the user needs its effect. Keep the difficult decision meaningful
-even with efficient batching. Avoid padding the workflow with writes. Plant a cross-record decision no
-single list-tool filter can isolate: for example, reconcile effective rates across dates or
-split or hold work when a cumulative total crosses a policy cap.
+Ground at least three interacting complications in public tools and records. Use at least eight
+candidates split among three distinct handling branches, a numeric or date boundary, and a discoverable join across
+two environments. State which decision changes if a linked fact is missed. Plant a cross-record
+decision no single list-tool filter can isolate, even with efficient batching. Choose complications
+that fit the goal. Avoid padding the workflow with writes or inventing a hold or prohibition.
+For later phases, build on a prior outcome with a new public fact. Never assume a tool's clock
+advances with the narrative or require action on a transition that is not yet available.
 """
+
+GOAL_HARD_MODE_ADDENDA = {
+    "audit_correct": """
+# Goal emphasis: diagnosis and reconciliation
+Diagnose a discrepancy by tracing the first broken link across versions. Correct only the affected
+records and reconcile downstream totals without overwriting valid intervening work.
+""",
+    "retrieve_explain": """
+# Goal emphasis: typed explanation
+For the opening, request a read-only reconciliation with zero writes. Derive ONLY host-gradable
+typed answer_facts: IDs, currency amounts (amount:<code>), or numeric quantities/counts with units
+(number:<unit>) — never boolean yes/no flags, standalone dates, or free-form verdicts. Where action
+is not justified, establish why from specific measurable discrepancies and leave records untouched.
+""",
+    "conditional_decision": """
+# Goal emphasis: policy and exception adjudication
+Classify candidates against a boundary policy and an exception or
+hold. Require both an included branch and a protected excluded branch so a superficial status
+filter is insufficient.
+""",
+    "plan_schedule": """
+# Goal emphasis: capacity and window allocation
+Allocate work across time windows or capacity limits while reconciling
+dependencies and conflicts. Use a feasible alternative slot or queue branch rather than repeating
+the same eligibility puzzle for every record.
+""",
+    "create_build": """
+# Goal emphasis: multi-artifact construction
+Assemble linked artifacts in dependency order, with one incomplete,
+superseded or rejected input that must not be propagated. Keep each artifact's business effect
+observable and avoid padding with duplicate writes.
+""",
+}
+
+
+def goal_hard_mode_addendum(goal_kind: str | None) -> str:
+    """Return a small goal-specific hard-mode nudge without changing the contract schema."""
+    return GOAL_HARD_MODE_ADDENDA.get(goal_kind, "")
 
 SEED_HARD_MODE_ADDENDUM = """
 

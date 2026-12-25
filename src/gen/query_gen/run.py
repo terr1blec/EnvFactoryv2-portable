@@ -16,7 +16,7 @@ from agents import Agent, set_tracing_disabled
 
 from src.tools.tool_schema import SCHEMA_EXPORTER_VERSION
 from src.gen import Gen, GenConfig, WorldBlocked, past_soft_deadline
-from src.gen.task_contract import TaskSpec
+from src.gen.task_contract import TaskSpec, render_checks
 from src.gen.grade_gen import GradeGen, GradeGenConfig
 from src.gen.grade_gen.prompts import CONTRAST_AGENT_PROMPT
 from src.tools.tool_manager import BUILTIN_ENVS, ToolManager
@@ -142,7 +142,7 @@ class QueryGenConfig(GenConfig):
     enable_auto_diff_binding: bool = False
     enable_propose_compaction: bool = False
     enable_tiered_routing: bool = False
-    blind_collision_samples: int = 0
+    blind_collision_samples: Optional[int] = None  # Hard: one diagnostic rollout; explicit zero disables.
     contrastive_family_enabled: bool = False
     contrastive_family_max_variants: int = 3
     contrastive_family_concurrency: int = 2
@@ -180,7 +180,7 @@ class QueryGenConfig(GenConfig):
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
             raise ValueError("Step budgets must satisfy 1 <= max_plan_calls <= max_interaction_steps.")
         if self.max_task_evolve is None:
-            self.max_task_evolve = 0 if self.difficulty_tier == "hard" else 2
+            self.max_task_evolve = 1 if self.difficulty_tier == "hard" else 2
         if type(self.max_task_evolve) is not int or self.max_task_evolve < 0:
             raise ValueError("max_task_evolve must be a non-negative integer.")
         if type(self.enable_auto_diff_binding) is not bool:
@@ -196,6 +196,8 @@ class QueryGenConfig(GenConfig):
         if type(self.contrastive_family_concurrency) is not int:
             raise ValueError("contrastive_family_concurrency must be an integer.")
         self.contrastive_family_concurrency = max(1, self.contrastive_family_concurrency)
+        if self.blind_collision_samples is None:
+            self.blind_collision_samples = int(self.difficulty_tier == "hard")
         if type(self.blind_collision_samples) is not int or self.blind_collision_samples < 0:
             raise ValueError("blind_collision_samples must be a non-negative integer.")
         if self.enable_tiered_routing:
@@ -754,22 +756,11 @@ class QueryGen(Gen):
                                 failure = json.dumps({
                                     "judge": "blind_collision", "owner": "propose",
                                     "category": "request_ambiguity",
-                                    "ambiguities": collision.ambiguities,
+                                    "ambiguities": [item["reason"] for item in collision.ambiguities],
                                 }, ensure_ascii=False)
                                 self._reject(task, "request_ambiguity", failure)
                                 fixable = True
-                            else:
-                                witnesses = collision.valid_alternatives + collision.hard_negatives
-                                if witnesses:
-                                    task.construction["blind_collision_witnesses"] = witnesses
-                                task.validity_status = "valid"
-                                task.validity_evidence = (
-                                    "Review, Backward Judge, Forward Judge, and Blind Collision "
-                                    "accepted the executed proposal."
-                                )
-                                turn.best_task = task
-                                return task
-                        else:
+                        if not fixable:
                             task.validity_status = "valid"
                             task.validity_evidence = (
                                 "Review, Backward Judge, and Forward Judge accepted "
@@ -858,6 +849,7 @@ class QueryGen(Gen):
         from .blind_collision import ADJUDICATION_RULES, BlindAttempt, build_adjudication_prompt, run_blind_collision
         from src.utils.tool_result import is_tool_error
 
+        history = render_turns(context.turns) if getattr(context, "turns", None) else ""
         hooks = getattr(self, "_blind_collision_hooks", None) or {}
         solver_fn = hooks.get("solver_fn")
         adjudicator_fn = hooks.get("adjudicator_fn")
@@ -872,16 +864,17 @@ class QueryGen(Gen):
                     "and summarize what you did."
                 ),
                 model=self._load_model(provider, replay_reasoning=False),
-                model_settings=self._load_model_setting(effort="none", max_tokens=4096, provider=provider),
+                model_settings=self._load_model_setting(effort="high", max_tokens=32768, provider=provider),
             )
 
             async def solver_fn(sample_index: int, request: str, initial_state: dict) -> BlindAttempt:
                 sub_id = f"BlindSolver:{len(context.turns)}:{task.candidate_index}:{sample_index}"
+                blind_prompt = f"# Prior conversation\n{history}\n\n# Current request\n{request}" if history else request
                 trajectory, final_state, reason, _ = await execute.run_public_tool_loop(
-                    self, context, blind_agent, request, sub_id=sub_id, raise_on_error=False, budget_hint=True,
+                    self, context, blind_agent, blind_prompt, sub_id=sub_id, raise_on_error=False, budget_hint=True,
                 )
                 errors = sum(
-                    1 for step in trajectory if step.get("role") == "assistant"
+                    1 for step in trajectory if step.get("role") == "tool"
                     for call in step.get("tools", []) if is_tool_error(call.get("result"))
                 )
                 reply = trajectory[-1].get("content", "") if trajectory and trajectory[-1].get("role") == "assistant" else ""
@@ -900,15 +893,20 @@ class QueryGen(Gen):
                 name="BlindAdjudicatorAgent",
                 instructions=(
                     "Return ONLY valid JSON with keys classification, reason, target_check_ids. "
-                    "Evaluate solely whether the listed state divergences relative to the reference state represent "
+                    "Compare the calls and outcomes against the public request and history. Equal final states may "
+                    "hide a valid alternative route or a forbidden action. Only use supplied check IDs as targets. "
+                    "Classify as "
                     f"valid_alternative, request_ambiguity, authentic_hard_negative, or unverified. {ADJUDICATION_RULES}"
                 ),
                 model=self._load_model(provider, replay_reasoning=False),
-                model_settings=self._load_model_setting(effort="low", max_tokens=8192, provider=provider),
+                model_settings=self._load_model_setting(effort="high", max_tokens=32768, provider=provider),
             )
 
             async def adjudicator_fn(request: str, diffs, attempt: BlindAttempt, ref_traj):
-                prompt = build_adjudication_prompt(request, diffs, attempt)
+                prompt = build_adjudication_prompt(
+                    request, diffs, attempt, reference=ref_traj, history=history,
+                    checks=render_checks(getattr(task, "spec", None), mistakes=False),
+                )
                 result = await self._run_agent(adj_agent, input=prompt, context=context)
                 text = (getattr(result, "final_output", None) or "").strip()
                 if text.startswith("```"):
@@ -919,7 +917,7 @@ class QueryGen(Gen):
                     text = text[start:end + 1]
                 return json.loads(text)
 
-        report = await run_blind_collision(
+        return await run_blind_collision(
             task.query,
             context.current_turn.init_state,
             task.reference.final_state,
@@ -929,98 +927,39 @@ class QueryGen(Gen):
             num_samples=self.config.blind_collision_samples,
             envs=list(self._active_envs(context)),
         )
-        witnesses = self._blind_alternatives_to_witnesses(task, report)
-        if witnesses:
-            task.construction["_blind_external_witnesses"] = witnesses
-        negatives = self._blind_hard_negatives_to_edits(task, report)
-        if negatives:
-            task.construction["_blind_external_negatives"] = negatives
-        return report
 
     @staticmethod
-    def _blind_hard_negatives_to_edits(task: Task, report) -> list[dict]:
-        """Convert adjudicated blind authentic_hard_negatives into Contrast external negative edits."""
-        valid_checks = {c.id for c in (getattr(task, "spec", None).checks or [])} if getattr(task, "spec", None) else set()
-        verdict_by_idx = {v.sample_index: v for v in (getattr(report, "verdicts", None) or [])}
-        negatives = []
-        for neg in (getattr(report, "hard_negatives", None) or []):
-            get = neg.get if isinstance(neg, dict) else lambda k, d=None: getattr(neg, k, d)
-            sample_idx = get("sample_index", len(negatives))
-            calls = []
-            for step in (get("executed_trajectory") or []):
-                if isinstance(step, dict) and step.get("role") == "assistant":
-                    for call in (step.get("tools") or []):
-                        name = call.get("name")
-                        if name:
-                            calls.append({
-                                "id": f"blind_neg_{sample_idx}_{len(calls)}",
-                                "tool": name,
-                                "arguments": deepcopy(call.get("arguments") or {}),
-                            })
-            if not calls:
-                continue
-            verdict = verdict_by_idx.get(sample_idx)
-            raw_targets = list(get("target_check_ids") or (verdict.target_check_ids if verdict else []) or [])
-            targets = [cid for cid in raw_targets if not valid_checks or cid in valid_checks]
-            claim = (
-                get("reason")
-                or (verdict.reason if verdict and verdict.reason else "")
-                or "Authentic hard negative discovered by blind rollout."
-            )
-            negatives.append({
-                "claim": claim,
-                "target_check_ids": targets,
-                "tool_calls": calls,
-                "reply": (get("final_reply") or "Completed.").strip() or "Completed.",
-            })
-        return negatives
+    def _blind_edits(task: Task, samples: list[dict], *, positive: bool) -> list[dict]:
+        """Build temporary Contrast inputs from the saved rollout, including after rebinding."""
+        from src.gen.grade_gen.bindings import supported_variations
+        from .blind_collision import tool_actions
 
-    @staticmethod
-    def _blind_alternatives_to_witnesses(task: Task, report) -> list[dict]:
-        """Convert adjudicated blind valid_alternatives into Contrast external witness edits."""
-        from src.gen.grade_gen.bindings import supported_variations as declared_supported_variations
-        reqs = declared_supported_variations(task.construction.get("evidence") or {})
-        verdict_by_idx = {v.sample_index: v for v in (getattr(report, "verdicts", None) or [])}
-        witnesses = []
-        for alt in (getattr(report, "valid_alternatives", None) or []):
-            get = alt.get if isinstance(alt, dict) else lambda k, d=None: getattr(alt, k, d)
-            sample_idx = get("sample_index", len(witnesses))
-            calls = []
-            for step in (get("executed_trajectory") or []):
-                if isinstance(step, dict) and step.get("role") == "assistant":
-                    for call in (step.get("tools") or []):
-                        name = call.get("name")
-                        if name:
-                            calls.append({
-                                "id": f"blind_{sample_idx}_{len(calls)}",
-                                "tool": name,
-                                "arguments": deepcopy(call.get("arguments") or {}),
-                            })
+        if not samples:
+            return []
+        routes = supported_variations(task.construction.get("evidence", {})) if positive else {}
+        spec_checks = getattr(getattr(task, "spec", None), "checks", None) or []
+        valid_checks = ({check.id for check in spec_checks}
+                        or set((task.construction.get("evidence") or {}).keys()))
+        edits = []
+        for sample in samples:
+            calls = tool_actions(sample["executed_trajectory"])
             if not calls:
                 continue
-            verdict = verdict_by_idx.get(sample_idx)
-            claim = (
-                get("reason")
-                or (verdict.reason if verdict and verdict.reason else "")
-                or "Valid alternative discovered by blind rollout."
-            )
-            used_tools = {c["tool"] for c in calls}
-            target_ids = list(get("target_check_ids") or (verdict.target_check_ids if verdict else []) or [])
-            matched_covers = []
-            for target, spec in reqs.items():
-                check_id = target.split("/", 1)[0]
-                req_tools = {s["tool"] for s in spec.get("sources", []) if s.get("kind") == "tool"}
-                if check_id in target_ids or (req_tools and req_tools <= used_tools):
-                    matched_covers.append(target)
-            entry = {
-                "claim": claim,
-                "tool_calls": calls,
-                "reply": (get("final_reply") or "Completed.").strip() or "Completed.",
-            }
-            if matched_covers:
-                entry["covers"] = sorted(set(matched_covers))
-            witnesses.append(entry)
-        return witnesses
+            targets = [
+                check_id for check_id in sample.get("target_check_ids", [])
+                if not valid_checks or check_id in valid_checks
+            ]
+            edit = {"claim": sample.get("reason") or "Blind rollout", "target_check_ids": targets,
+                    "tool_calls": [{"id": f"blind_{sample.get('sample_index', len(edits))}_{i}", **call}
+                                   for i, call in enumerate(calls)],
+                    "reply": sample["final_reply"], "blind_sample": sample}
+            tools = {call["tool"] for call in calls}
+            for target, route in routes.items():
+                required = {s["tool"] for s in route["sources"] if s["kind"] == "tool"}
+                if target.split("/", 1)[0] in targets or (required and required <= tools):
+                    edit.setdefault("covers", []).append(target)
+            edits.append(edit)
+        return edits
 
     def _checkpoint_manager(self, ckpt: Optional[dict]) -> Optional[ToolManager]:
         if ckpt is not None:
@@ -1434,12 +1373,16 @@ class QueryGen(Gen):
             self._save_qualification(context, task, "contract_accepted")
         stage = "contrast"
         try:
-            contrast_kwargs = {}
-            if blind_witnesses := task.construction.get("_blind_external_witnesses"):
-                contrast_kwargs["external_witnesses"] = blind_witnesses
-            if blind_negatives := task.construction.get("_blind_external_negatives"):
-                contrast_kwargs["external_negatives"] = blind_negatives
             if checkpoint is None or checkpoint["stage"] == "contract_accepted":
+                # A binding repair retains the same request and reference. Replay the original
+                # blind attempt against the new bindings rather than losing the counterexample.
+                reviewed = pending.reviewed_task(context.current_turn, task)
+                report = reviewed.construction.get("blind_collision", {})
+                contrast_kwargs = {}
+                for key, bucket in (("external_witnesses", "valid_alternatives"), ("external_negatives", "hard_negatives")):
+                    edits = QueryGen._blind_edits(task, report.get(bucket, []), positive=key == "external_witnesses")
+                    if edits := edits or reviewed.construction.get("_blind_" + key):
+                        contrast_kwargs[key] = edits
                 await contrast.build_contrast_cases(self, context, task, **contrast_kwargs)
                 self._save_qualification(context, task, "contrast_ready")
             stage = "grade"

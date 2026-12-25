@@ -70,7 +70,7 @@ def test_raw_evaluations_are_bound_to_summary(tmp_path, monkeypatch, damage):
             data._checked_solver_evaluation(tmp_path / "eval", "student", {"prompt": "current"})
 
 
-@pytest.mark.parametrize("protocol", ["direct", "hierarchical"])
+@pytest.mark.parametrize("protocol", ["direct", "hierarchical", "mixed"])
 def test_external_eval_root_is_exclusive_and_allows_direct_evidence(tmp_path, monkeypatch, protocol):
     folder = tmp_path / "local" / "phase_0"
     (folder / "eval_hierarchical").mkdir(parents=True)
@@ -99,9 +99,53 @@ def test_external_eval_root_is_exclusive_and_allows_direct_evidence(tmp_path, mo
     native = phase / "eval_hierarchical"
     native.mkdir()
     directory, _ = data._evaluation_inputs(folder, sample, protocol, None, root)
-    assert directory == (native if protocol == "hierarchical" else direct)
+    assert directory == (native if protocol in ("hierarchical", "mixed") else direct)
     with pytest.raises(ValueError):
         data._evaluation_inputs(folder, {"id": "../escape"}, protocol, None, root)
+
+
+@pytest.mark.parametrize("eval_protocol,expected_teacher", [
+    ("direct", "deepseek41"),
+    ("hierarchical", "deepseek41_1214"),
+])
+def test_mixed_protocol_selects_teacher_and_export_protocol_per_phase(tmp_path, monkeypatch, eval_protocol, expected_teacher):
+    from src.tools.discovery import PROTOCOL
+
+    monkeypatch.setattr(data, "load_query_sample", lambda path: {"id": "life"})
+    grade = {"input_sha256": "input", "decision": {"status": "passed", "eval_grade_safe": True,
+                                                 "sft_reference_safe": True}}
+    monkeypatch.setattr(data, "_load_fresh_phase_grade", lambda *args, **kwargs: grade)
+    fps = {"tool_protocol": PROTOCOL} if eval_protocol == PROTOCOL else {}
+    monkeypatch.setattr(data, "_evaluation_inputs", lambda *args: (tmp_path / "eval", fps))
+    seen_teachers = []
+    def checked(directory, solver, fingerprints):
+        if solver in ("deepseek41", "deepseek41_1214"):
+            seen_teachers.append(solver)
+        return {"successes": 6, "mean_grade_reward": 1.0, "model": f"model-{solver}"}
+    monkeypatch.setattr(data, "_checked_solver_evaluation", checked)
+    monkeypatch.setattr(data, "_sample_tool_manager", lambda *args, **kwargs: SimpleNamespace(shutdown=lambda: None))
+    captured = {}
+    def fake_convert(sample, manager, *, log, sft_options):
+        captured.update(sft_options)
+        meta = {"solver": expected_teacher, "sft_selection": {"tool_call_sha256": "abc"}}
+        if sft_options["tool_protocol"] == PROTOCOL:
+            meta["tool_protocol"] = PROTOCOL
+        return [{"messages": [], "tools": "[]", "metadata": meta}]
+    monkeypatch.setattr(data, "convert_to_swift_format", fake_convert)
+    monkeypatch.setattr(data, "validate_swift_row", lambda *args, **kwargs: None)
+
+    record, rows = data.process_task_phase(
+        tmp_path / "phase_0", ["qwen9b_base"], "deepseek41",
+        tool_protocol="mixed", hierarchical_teacher_solver="deepseek41_1214",
+    )
+    assert seen_teachers == [expected_teacher]
+    assert captured["tool_protocol"] == eval_protocol
+    assert captured["all_distinct_teacher"] == expected_teacher
+    assert record["tool_protocol"] == eval_protocol
+    assert record["eval_tool_protocol"] == eval_protocol
+    assert record["teacher_solver_actual"] == expected_teacher
+    assert rows[0]["metadata"]["solver_model_actual"] == f"model-{expected_teacher}"
+    assert rows[0]["metadata"]["example_id"].endswith(":hierarchical") is (eval_protocol == PROTOCOL)
 
 
 @pytest.mark.parametrize("student_count,teacher_count,expected", [(0, 0, "rl"), (0, 1, "sft"), (6, 0, "sft"), (5, 8, "rl")])
@@ -324,3 +368,40 @@ def test_truncated_native_contract_excludes_only_affected_candidate(tmp_path, mo
     )
     assert rejected == ["sft_candidate_excluded:teacher__000:truncated_discovery_result"]
     assert [item["eval_sample_index"] for item in selected] == [1]
+
+
+def test_manifest_records_multi_teacher_policy(fake_export):
+    source, target = fake_export
+    manifest = data.export_task_folders(
+        [source], target, workers=1, student_solvers=["qwen9b_base"],
+        teacher_solvers=["deepseek41_1214", "deepseek41_1017"], teacher_policy="require-all",
+    )
+    policy = manifest["policy"]
+    assert policy["student_solvers"] == ["qwen9b_base"]
+    assert policy["teacher_solver"] == "deepseek41_1214"
+    assert policy["teacher_solvers"] == ["deepseek41_1214", "deepseek41_1017"]
+    assert policy["teacher_policy"]["name"] == "require-all"
+    assert policy["teacher_policy"]["validity"] == "current-fingerprints-only"
+    assert policy["teacher_policy"]["routing"] == "max-teacher-successes"
+    assert policy["teacher_policy"]["solver_aliases"]["deepseek41_1017"] == ["deepseek41_1017", "deepseek41"]
+    assert validate_package(target)["errors"] == 0
+
+
+def test_validator_requires_best_teacher_successes(fake_export):
+    source, target = fake_export
+    data.export_task_folders([source], target, workers=1)
+    path = target / "manifest.json"
+    manifest = json.loads(path.read_text())
+    phase = manifest["phases"][0]
+    phase.update(
+        teacher_solvers_actual=["deepseek41_1214", "deepseek41_1017"],
+        teacher_evaluations=[
+            {"solver": "deepseek41_1214", "successes": 2},
+            {"solver": "deepseek41_1017", "successes": 5},
+        ],
+        teacher_solver_actual="deepseek41_1017", teacher_successes=2,
+        teacher_policy="all-valid", teacher_specs=["deepseek41_1214", "deepseek41_1017"],
+    )
+    path.write_text(json.dumps(manifest))
+    summary = validate_package(target)
+    assert summary["issues"]["error:membership"] == 1

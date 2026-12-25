@@ -32,6 +32,37 @@ def _record(tmp_path, phase, *, failures=(), challenge="high", incomplete=False,
             "precheck": {"passed": True}, "usage": {}, "cached": False}
 
 
+@pytest.mark.asyncio
+async def test_saved_grade_summary_rejects_stale_or_missing_evidence(tmp_path, monkeypatch):
+    from tests.test_task_grade_scanner import _bundle
+    from src.grade.scanner import phase_input_sha256
+    root = _bundle(tmp_path / 'task', phases=1)
+    phase, = scan_task_phases([root])
+    def no_gateway(*args):
+        pytest.fail('offline mode opened a gateway')
+    monkeypatch.setattr('src.grade.report._model_settings', no_gateway)
+    assert (await grade_paths([root], summarize_only=True))['unavailable_counts'] == {'missing': 1}
+    grade = phase.folder / 'grade.json'
+    record = _record(root, 0, digest=sha256_text((phase.folder / 'reward.py').read_text()))
+    record.update(lifecycle_id=phase.lifecycle_id, input_sha256=phase_input_sha256(phase.folder), model='fixture')
+    _apply_history([record])
+    write(grade, record)
+    before = grade.read_bytes()
+    summary = await grade_paths([root], summarize_only=True)
+    assert summary['eval_eligible'] == 1 and summary['judge_models'] == {'fixture': 1}
+    record.pop('model')
+    write(grade, record)
+    legacy_before = grade.read_bytes()
+    summary = await grade_paths([root], summarize_only=True)
+    assert summary['cached'] == 1 and summary['judge_models'] == {}
+    with pytest.raises(ValueError, match='outside'):
+        await grade_paths([root], summarize_only=True, summary_path=grade)
+    (phase.folder / 'reward.py').write_text('# edited')
+    summary = await grade_paths([root], summarize_only=True)
+    assert summary['eval_eligible'] == 0 and summary['unavailable_counts'] == {'stale_or_invalid': 1}
+    assert grade.read_bytes() == legacy_before
+
+
 def test_prior_defect_is_review_metadata_not_automatic_child_exclusion(tmp_path):
     parent = _record(tmp_path, 0, failures=("task_authenticity",))
     child = _record(tmp_path, 1)

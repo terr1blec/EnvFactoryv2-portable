@@ -11,7 +11,7 @@ import pytest
 
 from src.grade.judge import RUBRICS
 from src.grade.report import grade_paths
-from src.grade.scanner import build_judge_packet, phase_input_sha256, scan_task_phases
+from src.grade.scanner import _compact_reward_source, build_judge_packet, phase_input_sha256, scan_task_phases
 
 
 ENV_SOURCE = '''from typing import Literal
@@ -919,6 +919,73 @@ def test_precheck_honors_current_host_answer_delivery_without_changing_runtime(t
     assert packet["precheck"]["noop_reward"] == 0.0
     assert "delivery" in packet["reward_contract"]["binary_success"]
     assert "_gg_delivery" in packet["reward_contract"]["dense_rl_reward"]
+
+
+def test_judge_reward_source_compacts_only_verbatim_generated_helpers():
+    from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec
+
+    source = bind_grade_spec(
+        GradeSpec(subgoals=[CheckSpec("changed", "Update target")]),
+        "def evaluate(trajectory, initial_state, final_state):\n    return {'constraints': [], 'subgoals': []}",
+    )
+    compact = _compact_reward_source(source)
+    assert len(compact) < len(source)
+    assert "def _gg_decode" not in compact
+    assert "CONSTRAINTS =" in compact and "SUBGOALS =" in compact
+    assert "def evaluate(trajectory, initial_state, final_state):" in compact
+    assert "# --- End of host-provided definitions ---" in compact
+    altered = source.replace("def _gg_decode", "def _gg_decode_changed", 1)
+    assert _compact_reward_source(altered) == altered
+    incomplete = source.replace("# --- End of host-provided definitions ---", "")
+    assert _compact_reward_source(incomplete) == incomplete
+    assert _compact_reward_source(GOOD_REWARD) == GOOD_REWARD
+
+
+def test_extract_authoring_diagnostics_reads_top_level_cases_and_audit_cases():
+    from src.grade.scanner import _extract_authoring_diagnostics
+
+    diag = _extract_authoring_diagnostics(
+        {"cases": [{"id": "c1"}, {"id": "c2"}], "audit_cases": [{"id": "a1"}], "evidence": {}},
+        grade_sha="abc",
+    )
+    assert diag["contrast_case_count"] == 2
+    assert diag["audit_case_count"] == 1
+
+
+def test_compact_packet_retains_bound_checks_and_hashes_raw_executable(tmp_path):
+    from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec
+
+    root = _bundle(tmp_path / "task", phases=1)
+    binding = {
+        "assertions": [{"id": "status", "op": "rows_equal", "fields": ["id", "status"],
+                        "expected": [{"id": "target", "status": "done"}]}],
+        "answer_facts": [{"assertion": "status", "quote": "Tell me the final status.",
+                          "key": "id", "fields": {"id": "id", "status": "status"}}],
+    }
+    source = bind_grade_spec(
+        GradeSpec(subgoals=[CheckSpec("changed", "Update target", binding)]),
+        "from __future__ import annotations\n"
+        "def observe(check_id, assertion_id, trajectory, initial_state, final_state):\n"
+        "    row = table(final_state, 'records', env='Desk')['target']\n"
+        "    return [{'id': 'target', 'status': row['value'], '@record': row['@record']}]\n",
+        drift={},
+    )
+    _put(root / "phase_0" / "reward.py", source)
+    task_path = root / "phase_0" / "task.json"
+    task = json.loads(task_path.read_text())
+    task["best_task"]["reference"]["trajectory"].append({
+        "call_id": 1, "name": "final_reply", "arguments": {}, "result": "target status: done", "ok": True})
+    _put(task_path, task)
+    phase = scan_task_phases([root])[0]
+    packet = build_judge_packet(phase)
+    compact = packet["reward_source"]
+    assert compact.startswith("from __future__ import annotations")
+    assert compact.endswith(source[source.index("\nCONSTRAINTS = "):])
+    assert "def _gg_evaluate" not in compact
+    assert all(name in compact for name in ("_gg_delivery =", "_gg_bindings =", "_gg_drift =", "def observe("))
+    assert packet["precheck"]["passed"] is True
+    assert packet["grade_fcn_sha256"] == hashlib.sha256(source.encode()).hexdigest()
+    assert packet["input_sha256"] == phase_input_sha256(phase.folder)
 
 
 @pytest.mark.asyncio

@@ -196,3 +196,23 @@ def test_remote_schema_references_are_not_fetched(row, run_sft):
     assert result.returncode == 1
     assert "sft_schema_definition" in result.stdout
     assert "Traceback" not in result.stderr
+
+
+def test_hierarchical_rl_none_system_content_reports_cleanly(tmp_path, capsys):
+    from src.data.validate_data import Report, validate_rl
+
+    envs_dir = tmp_path / "envs"
+    envs_dir.mkdir()
+    rl_path = tmp_path / "rl.jsonl"
+    rows = [{
+        "id": "demo_none",
+        "prompt": [{"role": "system", "content": None}, {"role": "user", "content": "hi"}],
+        "label": {"ground_truth": []},
+        "metadata": {"tool_protocol": "hierarchical", "ecosystem": "Demo", "active_envs": ["A"]},
+    }]
+    rl_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    report = Report(50)
+    validate_rl(rl_path, envs_dir, report)
+    out = capsys.readouterr().out
+    assert report.issues[("error", "rl_row")] == 1
+    assert "invalid message role or content" in out

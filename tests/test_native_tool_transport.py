@@ -26,6 +26,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_schema import build_schema_from_fn
 from src.tools.tool_template import NativeToolTemplate, get_template
 from src.tools.tool_validation import _is_allowed_param_type
+from src.utils.decorator import ContextOverflowError
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 
@@ -423,14 +424,15 @@ async def test_native_history_does_not_replace_a_short_result_with_a_longer_noti
              {"type": "function_call_output", "call_id": "call_1", "output": "ok"}]
     try:
         await session.add_items(items)
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 1000) == 0
+        with pytest.raises(ContextOverflowError, match="budget 1000"):
+            await bound_history(session, NativeToolTemplate.tool_parser, [], 1000)
         assert await session.get_items() == items
     finally:
         session.close()
 
 
 @pytest.mark.asyncio
-async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
+async def test_native_history_blocks_oversized_request_without_corrupting_latest_round():
     session = SQLiteSession("native-reasoning")
     thought = {"type": "reasoning", "id": "reason_1",
                "summary": [{"type": "summary_text", "text": "r" * 6000}]}
@@ -440,12 +442,12 @@ async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
     try:
         await session.add_items(items)
         # An undersized budget must not delete or truncate required protocol items.
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 5000) == 0
+        with pytest.raises(ContextOverflowError, match="budget 5000"):
+            await bound_history(session, NativeToolTemplate.tool_parser, [], 5000)
         kept = await session.get_items()
         assert kept[1] == thought
         assert kept[2] == items[2]
         assert kept[3] == items[3]
-        assert "budget 5000" in caplog.text
     finally:
         session.close()
 

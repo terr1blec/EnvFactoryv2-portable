@@ -5,12 +5,14 @@ import ast
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import re
 
 from src.data.task_bundle import STATUS, assessment_verdict
-from src.rewards.grade_runtime import GRADE_TIMEOUT, compile_grade_fcn
+from src.gen.grade_gen import helpers as _grade_helpers
+from src.rewards.grade_runtime import GRADE_TIMEOUT, _HOST_END, compile_grade_fcn
 from src.utils.diff import diff_dict
 from src.utils.hashing import sha256_json
 from src.utils.trajectory import FINAL_REPLY, normalize_trajectory
@@ -40,6 +42,31 @@ _COLLECTION_LIMIT = 12
 _TEXT_LIMIT = 2000
 _LIVE_WRITER_MAX_AGE_SECONDS = 7200
 _DEFAULT_QUARANTINE = Path(__file__).with_name("quarantine.json")
+
+# ``GradeGen`` injects this marker and the current, verbatim helpers module before
+# the frozen contract literals.  Keep the digest as a guard: a source that merely
+# imitates the marker must not have arbitrary task code hidden from the judge.
+_HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
+try:
+    _HOST_HELPERS_SHA256 = hashlib.sha256(inspect.getsource(_grade_helpers).encode("utf-8")).hexdigest()
+except (OSError, TypeError):
+    _HOST_HELPERS_SHA256 = ""
+_KNOWN_HOST_HELPERS_SHA256 = frozenset(
+    digest for digest in (
+        "002d4395c84932fe580e3a760f0da1f8ac2a89892334d10f636280c8d5e61d42",
+        _HOST_HELPERS_SHA256,
+    ) if digest
+)
+_HOST_HELPER_SUMMARY = """# Standard host helper implementations summarized for review:
+# calls() defaults to successful events in order. table() attaches @record claims.
+# _gg_evaluate requires all assertions of the primary or first passing any_of branch.
+# rows_equal compares unordered multisets on named fields; rows_include allows extra rows.
+# Field predicates replace equality; otherwise JSON lists are ordered, finite numbers and
+# aware ISO instants compare by value. @record-only rows are claims, not business facts.
+# With non-None _gg_drift (INCLUDING empty dict _gg_drift = {}), unclaimed record additions,
+# updates or deletions fail collateral (reward 0.0) except opening drift and volatile bookkeeping;
+# ONLY _gg_drift = None disables collateral. Claims can be scoped to fields and ops.
+"""
 
 _DATE_RE = re.compile(r"\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}(?:[tT ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b")
 _UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
@@ -697,6 +724,19 @@ def _reference_sha256(reference: dict) -> str:
     return sha256_json({key: reference.get(key) for key in ("trajectory", "final_state")})
 
 
+def _compact_reward_source(source: str) -> str:
+    """Summarize only recognized GradeGen boilerplate, never the frozen checks inside the markers."""
+    head, marker, tail = source.partition(_HOST_START + "\n")
+    if not marker or (head and not head.endswith("\n")) or source.count(_HOST_START) != 1:
+        return source
+    helper, separator, checks = tail.partition("\nCONSTRAINTS = ")
+    if not separator or "\nSUBGOALS = " not in checks or f"\n{_HOST_END}\n" not in checks:
+        return source
+    if hashlib.sha256(helper.encode("utf-8")).hexdigest() not in _KNOWN_HOST_HELPERS_SHA256:
+        return source
+    return head + marker + _HOST_HELPER_SUMMARY + separator + checks
+
+
 def _canonical_query_tokens(query: str) -> list[str]:
     lowered = _DATE_RE.sub(" <date> ", query.lower())
     lowered = _UUID_RE.sub(" <id> ", lowered)
@@ -734,8 +774,12 @@ def _extract_authoring_diagnostics(construction: dict, *, grade_sha: str) -> dic
             leaked_levers.append(f"{lever}: {item['leak'].strip()[:200]}")
 
     evidence = construction.get("evidence") or {}
-    cases = evidence.get("cases") if isinstance(evidence, dict) else None
-    audit_cases = evidence.get("audit_cases") if isinstance(evidence, dict) else None
+    cases = construction.get("cases") if isinstance(construction.get("cases"), list) else (
+        evidence.get("cases") if isinstance(evidence, dict) else None
+    )
+    audit_cases = construction.get("audit_cases") if isinstance(construction.get("audit_cases"), list) else (
+        evidence.get("audit_cases") if isinstance(evidence, dict) else None
+    )
 
     out = {}
     if verdict:
@@ -760,7 +804,7 @@ def build_judge_packet(phase: TaskPhase, *, quarantine_path: str | Path | None =
 
     This executes reward.py under the existing runtime deadline, never frozen
     environment source. Summaries are intentionally non-exhaustive; changes,
-    requests, call arguments and the grader source are retained verbatim.
+    requests, call arguments and task-specific grader source are retained verbatim.
     """
     root = phase.folder.parent
     header, chains = _committed(root)
@@ -979,10 +1023,10 @@ def build_judge_packet(phase: TaskPhase, *, quarantine_path: str | Path | None =
         "public_tools": tools, "initial_state": _state_view(initial, relevant_tokens=relevant_tokens),
         "state_changes": state_changes, "reference_trace": _trace(trajectory),
         "spec": best.get("spec"), "grade_spec": best.get("grade_spec"),
-        "reward_source": reward_text,
+        "reward_source": _compact_reward_source(reward_text),
         "construction_evidence": _compact(evidence),
         "authoring_diagnostics": authoring_diagnostics,
-        "evidence_note": "Initial state, tool results and construction evidence may be summarized; omitted counts are explicit and samples are not exhaustive. Requests, arguments, grader source and all state changes are unabridged.",
+        "evidence_note": "Initial state, tool results and construction evidence may be summarized; omitted counts are explicit and samples are not exhaustive. Requests, arguments, task-specific grader source and all state changes are unabridged.",
         "validation_evidence": {
             "initial_state": initial,
             "environment_sources": {env: files[f"envs/{env}.py"].decode("utf-8") for env in sorted(active)},

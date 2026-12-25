@@ -22,7 +22,8 @@ from test_run_gen_artifacts import runner
 
 def test_evolution_defaults_and_overrides():
     assert QueryGenConfig().max_task_evolve == 2
-    assert QueryGenConfig(difficulty_tier="hard").max_task_evolve == 0
+    assert QueryGenConfig(difficulty_tier="hard").max_task_evolve == 1
+    assert QueryGenConfig(difficulty_tier="hard").blind_collision_samples == 1
     assert QueryGenConfig(difficulty_tier="hard", max_task_evolve=1).max_task_evolve == 1
     for invalid in (-1, True):
         with pytest.raises(ValueError, match="non-negative integer"):
@@ -31,7 +32,7 @@ def test_evolution_defaults_and_overrides():
     with pytest.raises(SystemExit):
         parser.parse_args(["--max-task-evolve", "-1"])
     assert run_gen._query_evolve_override(parser.parse_args(["--max-task-evolve", "1"]), "hard") == {"max_task_evolve": 1}
-    for tier, override, expected in [("hard", {"max_task_evolve": 0}, 0), ("standard", {}, 0)]:
+    for tier, override, expected in [("hard", {"max_task_evolve": 1}, 1), ("standard", {}, 0)]:
         kwargs = run_gen._query_evolve_override(parser.parse_args([]), tier)
         assert kwargs == override
         config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_PATH, difficulty_tier=tier, **kwargs)
@@ -39,7 +40,7 @@ def test_evolution_defaults_and_overrides():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("override,expected", [(None, 0), (1, 1)])
+@pytest.mark.parametrize("override,expected", [(None, 1), (1, 1)])
 async def test_evolution_on_generation_and_resume(runner, monkeypatch, override, expected):
     runner.args.difficulty_tier, runner.args.max_task_evolve = "hard", override
     await run_gen.run_scengen(runner.args)

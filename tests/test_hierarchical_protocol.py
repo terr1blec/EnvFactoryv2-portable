@@ -143,3 +143,63 @@ def test_hierarchical_package_resets_unlocks_and_verifies_audit(tmp_path):
     for damage in ({"policy": ["bad"]}, {"files": {"sft/train.jsonl": []}}):
         path.write_text(json.dumps({**manifest, **damage}))
         assert validate_package(tmp_path, split="sft")["issues"]["error:manifest"] == 1
+
+
+def test_mixed_package_validates_direct_and_hierarchical_rows_together(tmp_path):
+    from src.data.validate_data import file_sha256, validate_package
+
+    direct_meta = {"lifecycle_id": "d1", "phase": "phase_0", "sft_validation": {"current_message_start": 2}}
+    direct_proj = {
+        "tools": json.dumps([TARGET]),
+        "messages": [
+            {"role": "system", "content": "Ledger"},
+            {"role": "user", "content": "Record 1"},
+            {"role": "assistant", "content": "<think>Call</think>", "loss": True},
+            {"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 1}})},
+            {"role": "tool_response", "content": '{"ok":true}'},
+            {"role": "assistant", "content": "Recorded 1", "loss": True},
+        ],
+    }
+    hier_body = render_phase([
+        {"role": "user", "content": "Record 2"},
+        {"role": "assistant", "content": "<think>Discover</think>", "loss": True},
+        {"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+        {"role": "tool_response", "content": '{"ok":true}'},
+        {"role": "assistant", "content": "Recorded 2", "loss": True},
+    ], GROUPS)[0]
+    hier_meta = {
+        "lifecycle_id": "h1", "phase": "phase_0", "tool_protocol": PROTOCOL,
+        "discovery_phases": [{"start": 1, "groups": GROUPS}],
+        "sft_validation": {"current_message_start": 1},
+    }
+    hier_proj = {"tools": json.dumps(TOOLS), "messages": [{"role": "system", "content": "Ledger"}] + hier_body}
+
+    audit = tmp_path / "sft/train.jsonl"
+    audit.parent.mkdir()
+    audit.write_text(
+        json.dumps({**direct_proj, "metadata": direct_meta}) + "\n"
+        + json.dumps({**hier_proj, "metadata": hier_meta}) + "\n"
+    )
+    swift = audit.parent / "swift_train.jsonl"
+    swift.write_text(json.dumps(direct_proj) + "\n" + json.dumps(hier_proj) + "\n")
+    manifest = {
+        "policy": {"sft_tool_protocol": "mixed", "split_policy": "success-count-v1"},
+        "counts": {"sft": 2},
+        "row_counts": {"sft": 2},
+        "files": {"sft/train.jsonl": {"sha256": file_sha256(audit), "rows": 2}},
+        "phases": [
+            {"lifecycle_id": "d1", "phase": "phase_0", "split": "sft", "tool_protocol": "direct",
+             "row_count": 1, "student_successes": 6, "teacher_successes": 8, "student_samples": 8, "teacher_samples": 8},
+            {"lifecycle_id": "h1", "phase": "phase_0", "split": "sft", "tool_protocol": PROTOCOL,
+             "row_count": 1, "student_successes": 6, "teacher_successes": 8, "student_samples": 8, "teacher_samples": 8},
+        ],
+    }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    result = validate_package(tmp_path, split="sft")
+    assert result["errors"] == 0, result
+
+    manifest["phases"][1]["tool_protocol"] = "direct"
+    manifest_path.write_text(json.dumps(manifest))
+    mismatch = validate_package(tmp_path, split="sft")
+    assert mismatch["issues"]["error:membership"] == 1

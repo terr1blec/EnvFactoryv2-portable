@@ -15,11 +15,14 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from src.data.discovery import validate_protocol
-from src.tools.discovery import PROTOCOL
+from src.tools.discovery import PROTOCOL, TOOLS
 from src.utils.strict_json import parse_json
 from src.data.sft_messages import (
     failed_tool_result, has_supervised_final_reply, reasoning_and_content, text_defects,
 )
+
+TOOL_PROTOCOLS = ("direct", PROTOCOL)
+HIERARCHICAL_TOOL_NAMES = {tool["function"]["name"] for tool in TOOLS}
 
 
 
@@ -285,6 +288,16 @@ def validate_rl(path, envs_dir, report):
                     "ground_truth must be a tool call list")
             reference = [read_call(call) for call in label["ground_truth"]]
             require(isinstance(meta, dict), "expected metadata object")
+            protocol = meta.get("tool_protocol", "direct")
+            require(protocol in TOOL_PROTOCOLS, f"invalid metadata.tool_protocol: {protocol!r}")
+            if protocol == PROTOCOL:
+                require("### Using Agent Tools" in messages[0]["content"],
+                        "hierarchical RL requires hierarchical instructions in the system prompt")
+                for message in messages:
+                    for tool_call in message.get("tool_calls") or []:
+                        name = (tool_call.get("function") or {}).get("name")
+                        require(name in HIERARCHICAL_TOOL_NAMES,
+                                f"hierarchical RL history uses non-hierarchical tool {name!r}")
             for state in ("initial_state", "final_state"):
                 require(isinstance(meta.get(state), dict), f"{state} must be an object")
             grader = meta.get("grade_fcn")
@@ -329,7 +342,35 @@ def validate_manifest(root, selected, report):
         files = manifest.get("files", {})
         policy = manifest.get("policy", {})
         require(isinstance(policy, dict), "manifest policy must be an object")
-        require(policy.get("sft_tool_protocol", "direct") in ("direct", PROTOCOL), "invalid SFT tool protocol")
+        require(policy.get("sft_tool_protocol", "direct") in ("direct", PROTOCOL, "mixed"), "invalid SFT tool protocol")
+        if "rl_tool_protocol" in policy:
+            require(policy["rl_tool_protocol"] in ("direct", PROTOCOL, "mixed"), "invalid RL tool protocol")
+        if "teacher_solvers" in policy:
+            teachers = policy["teacher_solvers"]
+            require(isinstance(teachers, list) and teachers
+                    and all(isinstance(name, str) and name for name in teachers)
+                    and len(set(teachers)) == len(teachers), "invalid teacher_solvers policy")
+            if "teacher_solver" in policy:
+                require(policy["teacher_solver"] == teachers[0],
+                        "teacher_solver must match teacher_solvers[0]")
+        if "teacher_policy" in policy:
+            teacher_policy = policy["teacher_policy"]
+            require(isinstance(teacher_policy, dict), "invalid teacher_policy")
+            require(teacher_policy.get("name") in ("all-valid", "require-all"), "invalid teacher_policy name")
+            require(teacher_policy.get("validity") == "current-fingerprints-only",
+                    "teacher_policy must require current fingerprints")
+            require(teacher_policy.get("routing") == "max-teacher-successes",
+                    "invalid teacher_policy routing")
+            require(teacher_policy.get("sft_trajectory_policy") == "all-distinct-teacher",
+                    "invalid teacher_policy SFT trajectory policy")
+            aliases = teacher_policy.get("solver_aliases")
+            require(isinstance(aliases, dict) and all(
+                isinstance(key, str) and key and isinstance(value, list) and value
+                and all(isinstance(name, str) and name for name in value)
+                for key, value in aliases.items()), "invalid teacher_policy solver_aliases")
+            if "teacher_solvers" in policy:
+                require(set(aliases) == set(policy["teacher_solvers"]),
+                        "teacher_policy solver_aliases must cover teacher_solvers")
         require(isinstance(counts, dict) and isinstance(files, dict), "invalid counts or files object")
         for kind, training_path in selected.items():
             if kind in counts:
@@ -345,7 +386,7 @@ def validate_manifest(root, selected, report):
                         f"{relative} manifest row count mismatch")
             if "sha256" in entry:
                 require(file_sha256(training_path) == entry["sha256"], f"{relative} SHA-256 mismatch")
-            if kind == "sft" and policy.get("sft_tool_protocol") == PROTOCOL:
+            if kind == "sft" and policy.get("sft_tool_protocol") in (PROTOCOL, "mixed"):
                 audit = root / "sft/train.jsonl"
                 audit_entry = files.get("sft/train.jsonl", {})
                 require(isinstance(audit_entry, dict), "invalid SFT audit manifest entry")
@@ -375,6 +416,7 @@ def validate_membership(root, selected, report):
         require(isinstance(phases, list), "manifest phases must be a list")
         membership = {}
         routed = Counter()
+        rl_protocol_counts = Counter()
         for phase in phases:
             require(isinstance(phase, dict), "invalid phase record")
             key = (phase.get("lifecycle_id"), phase.get("phase"))
@@ -386,6 +428,39 @@ def validate_membership(root, selected, report):
             require(type(phase.get("row_count")) is int and phase["row_count"] >= 0,
                     f"invalid phase row count: {key}")
             routed[kind] += 1
+            if "teacher_solvers_actual" in phase:
+                actual = phase["teacher_solvers_actual"]
+                require(isinstance(actual, list) and all(isinstance(name, str) and name for name in actual)
+                        and len(set(actual)) == len(actual), f"invalid teacher_solvers_actual: {key}")
+            if "teacher_evaluations" in phase:
+                evaluations = phase["teacher_evaluations"]
+                require(isinstance(evaluations, list), f"invalid teacher_evaluations: {key}")
+                eval_solvers = []
+                for evaluation in evaluations:
+                    require(isinstance(evaluation, dict)
+                            and isinstance(evaluation.get("solver"), str) and evaluation["solver"]
+                            and type(evaluation.get("successes")) is int
+                            and 0 <= evaluation["successes"] <= 8, f"invalid teacher evaluation: {key}")
+                    eval_solvers.append(evaluation["solver"])
+                require(len(set(eval_solvers)) == len(eval_solvers), f"duplicate teacher evaluation: {key}")
+                if "teacher_solvers_actual" in phase:
+                    require(eval_solvers == phase["teacher_solvers_actual"],
+                            f"teacher evaluation/actual mismatch: {key}")
+                if kind in {"sft", "rl"}:
+                    require(bool(evaluations), f"missing valid teacher evaluation: {key}")
+                    require(type(phase.get("teacher_successes")) is int
+                            and phase["teacher_successes"] == max(item["successes"] for item in evaluations),
+                            f"teacher_successes must equal the best valid teacher: {key}")
+            if "teacher_solvers_actual" in phase and "teacher_solver_actual" in phase:
+                require(phase["teacher_solver_actual"] in phase["teacher_solvers_actual"],
+                        f"routing teacher is not a valid teacher: {key}")
+            if "teacher_solver_rejections" in phase:
+                require(isinstance(phase["teacher_solver_rejections"], dict),
+                        f"invalid teacher_solver_rejections: {key}")
+            if "teacher_specs" in phase:
+                require(isinstance(phase["teacher_specs"], list) and phase["teacher_specs"]
+                        and all(isinstance(name, str) and name for name in phase["teacher_specs"]),
+                        f"invalid teacher_specs: {key}")
             if kind in {"sft", "rl"} and policy.get("split_policy") == "success-count-v1":
                 qs, ds = phase.get("student_successes"), phase.get("teacher_successes")
                 require(type(qs) is int and type(ds) is int and 0 <= qs <= 8 and 0 <= ds <= 8,
@@ -404,12 +479,28 @@ def validate_membership(root, selected, report):
             for number, row in read_rows(audit, report):
                 metadata = row.get("metadata") or {}
                 require(isinstance(metadata, dict), f"{kind} row {number} metadata must be an object")
-                if kind == "sft" and "sft_tool_protocol" in policy:
-                    require(metadata.get("tool_protocol", "direct") == policy["sft_tool_protocol"],
-                            "SFT tool protocol differs from the manifest")
                 key = (metadata.get("lifecycle_id"), metadata.get("phase"))
                 require(key in membership, f"{kind} row {number} has unknown phase {key}")
                 require(membership[key]["split"] == kind, f"{kind} row {number} belongs to another split")
+                if kind == "sft" and "sft_tool_protocol" in policy:
+                    actual_protocol = metadata.get("tool_protocol", "direct")
+                    if policy["sft_tool_protocol"] == "mixed":
+                        require(actual_protocol in ("direct", PROTOCOL),
+                                "SFT tool protocol must be direct or hierarchical")
+                        if "tool_protocol" in membership[key]:
+                            require(actual_protocol == membership[key]["tool_protocol"],
+                                    "SFT tool protocol differs from phase record")
+                    else:
+                        require(actual_protocol == policy["sft_tool_protocol"],
+                                "SFT tool protocol differs from the manifest")
+                if kind == "rl" and "rl_tool_protocol" in policy:
+                    actual_protocol = metadata.get("tool_protocol", "direct")
+                    require(actual_protocol in TOOL_PROTOCOLS,
+                            "RL tool protocol must be direct or hierarchical")
+                    if "tool_protocol" in membership[key]:
+                        require(actual_protocol == membership[key]["tool_protocol"],
+                                "RL tool protocol differs from phase record")
+                    rl_protocol_counts[actual_protocol] += 1
                 require(key not in ownership or ownership[key] == kind, f"SFT/RL phase overlap: {key}")
                 ownership[key] = kind
                 seen[key] += 1
@@ -424,6 +515,9 @@ def validate_membership(root, selected, report):
                     (number, exported), (_, swift) = pair
                     require(swift == {key: exported[key] for key in ("messages", "tools")},
                             f"SFT projection mismatch at row {number}")
+        if "rl" in selected and "rl_tool_protocol" in policy and "rl_tool_protocols" in manifest:
+            require(dict(rl_protocol_counts) == manifest["rl_tool_protocols"],
+                    "RL tool protocol counts mismatch")
         report.stats["Manifest phases"] = len(membership)
     except (ValueError, OSError, RecursionError, KeyError, TypeError) as error:
         report.issue("error", "membership", manifest_path, str(error))

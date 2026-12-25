@@ -33,18 +33,18 @@ async def test_live_blind_adjudicator_contract():
              _blind_collision_hooks={"solver_fn": AsyncMock(return_value=attempt)},
              _load_model=lambda *args, **kwargs: "test", _load_model_setting=Mock(return_value=ModelSettings()),
              _active_envs=lambda context: ["Mill"],
-             _blind_alternatives_to_witnesses=QueryGen._blind_alternatives_to_witnesses,
-             _blind_hard_negatives_to_edits=QueryGen._blind_hard_negatives_to_edits,
              _run_agent=AsyncMock(return_value=NS(final_output='{"classification":"unverified"}')))
-    task = NS(query="Create a ticket", construction={}, reference=NS(trajectory=[], final_state={
+    spec = NS(checks=[NS(id="ticket", intent="Create a ticket", kind="subgoal", evidence_kind="state", mistake="secret")])
+    task = NS(query="Create a ticket", spec=spec, construction={}, reference=NS(trajectory=[], final_state={
         "Mill": {"tickets": [{"id": "LT-1", "status": "loaded"}]}}))
     await QueryGen._run_live_blind_collision(gen, NS(current_turn=NS(init_state={})), task)
     agent, = gen._run_agent.await_args.args
     prompt = json.loads(gen._run_agent.await_args.kwargs["input"])
     assert agent.name == "BlindAdjudicatorAgent"
-    gen._load_model_setting.assert_called_once_with(effort="low", max_tokens=8192, provider="review")
+    gen._load_model_setting.assert_called_once_with(effort="high", max_tokens=32768, provider="review")
     assert agent.model_settings is gen._load_model_setting.return_value
     assert prompt["request"] == task.query and prompt["final_reply"] == attempt.final_reply
+    assert json.loads(prompt["checks"])[0]["id"] == "ticket" and "secret" not in prompt["checks"]
     assert set(prompt["classifications"]) == {"valid_alternative", "request_ambiguity", "authentic_hard_negative", "unverified"}
     assert prompt["output"] == {"classification": "", "reason": "", "target_check_ids": []}
     diff, = prompt["divergences"]

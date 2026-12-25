@@ -8,7 +8,13 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
-from . import TASK_GRADE_VERSION
+from . import (
+    DEFAULT_MAX_INPUT_CHARS,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_REASONING_EFFORT,
+    DEFAULT_TASK_GRADE_MODEL,
+    TASK_GRADE_VERSION,
+)
 from .judge import (
     CONFIRM_PROMPT,
     EVIDENCE_PROMPT,
@@ -20,8 +26,10 @@ from .judge import (
 )
 from .scanner import RejectedBundle, build_judge_packet, phase_input_sha256, scan_task_phases
 from src.utils.hashing import sha256_json
-from src.utils.mapping import PROVIDER_MAPPING
+from src.utils.mapping import PROVIDER_MAPPING, PROVIDER_REASONING_EFFORTS
 from src.utils.run_metadata import atomic_write
+from src.utils.provenance import utc_now
+from .admission import load_fresh_phase_grade
 
 GRADE_FILENAME = "grade.json"
 
@@ -32,7 +40,12 @@ def _model_settings(provider, model, endpoint, api_key_env):
     load_dotenv()
     model_var, key_var, endpoint_var = PROVIDER_MAPPING[provider]
     if model is None:
-        model = os.environ.get(model_var, "")
+        if provider == "deepseek":
+            # Grading is pinned to its own judge model instead of tracking the
+            # shared DEEPSEEK_MODEL setting used by generation pipelines.
+            model = os.environ.get("TASK_GRADE_MODEL") or DEFAULT_TASK_GRADE_MODEL
+        else:
+            model = os.environ.get(model_var, "")
         # Provider prefixes in generation configs belong to LiteLLM, not the HTTP model ID.
         prefix, separator, name = model.partition("/")
         if separator and prefix in PROVIDER_MAPPING:
@@ -44,6 +57,22 @@ def _model_settings(provider, model, endpoint, api_key_env):
     if not os.environ.get(config["api_key_env"]):
         raise ValueError(f"Missing API credential variable: {config['api_key_env']}")
     return config
+
+
+def _reasoning_effort(provider, reasoning_effort):
+    """Normalize the requested effort and reject values the provider refuses."""
+    if reasoning_effort is None:
+        return None
+    effort = str(reasoning_effort).strip().lower()
+    if effort in {"", "none", "off"}:
+        return None
+    allowed = PROVIDER_REASONING_EFFORTS.get(provider)
+    if allowed is not None and effort not in allowed:
+        raise ValueError(
+            f"{provider} reasoning_effort must be one of {', '.join(allowed)}, or none; "
+            f"received {effort}"
+        )
+    return effort
 
 
 def _report_path(output, lifecycle_id, phase):
@@ -229,6 +258,29 @@ def _apply_history(records):
         _attach_curation_flags(row)
 
 
+def _dependency_history_context(records):
+    """Load saved prior-phase grades so a targeted regrade sees the same history."""
+    context = list(records)
+    present = {(row["lifecycle_id"], row["phase"]) for row in records}
+    for row in records:
+        bundle = Path(row["path"]).parent
+        for name in row.get("prior_phases") or ():
+            key = (row["lifecycle_id"], name)
+            if key in present:
+                continue
+            prior = load_fresh_phase_grade(bundle, name)
+            if (not prior or prior.get('lifecycle_id') != row['lifecycle_id'] or prior.get('phase') != name
+                    or not isinstance(prior.get('self_decision'), dict)
+                    or prior['self_decision'].get('status') not in ('passed', 'failed', 'review', 'invalid')):
+                continue
+            prior.setdefault("lifecycle_id", row["lifecycle_id"])
+            prior.setdefault("phase", name)
+            prior.setdefault("prior_phases", [])
+            context.append(prior)
+            present.add(key)
+    return context
+
+
 def _grade_payload(row: dict) -> dict:
     """Keep <phase>/grade.json concise: essential quality evidence and curation flags only."""
     payload = {
@@ -240,6 +292,7 @@ def _grade_payload(row: dict) -> dict:
         "grade_fcn_sha256": row.get("grade_fcn_sha256"),
         "cache_key": row.get("cache_key"),
         "model": row.get("model"),
+        "reasoning_effort": row.get("reasoning_effort"),
         "precheck": row.get("precheck") or {},
         "static_signals": row.get("static_signals") or {},
         "rubrics": row.get("rubrics") or [],
@@ -250,6 +303,8 @@ def _grade_payload(row: dict) -> dict:
         "decision": row["decision"],
         "errors": row.get("errors") or {},
         "usage": row.get("usage") or {},
+        "graded_at": row.get("graded_at"),
+        "judge_config": row.get("judge_config") or {},
     }
     for optional_key in ("error", "missing_qualified_reward", "adjudication", "llm_self_decision",
                          "authoring_diagnostics", "diversity_signature"):
@@ -606,25 +661,76 @@ def _write_reports(output, records, precheck_only, *, max_per_template=10, rejec
     return summary
 
 
+def _summarize_saved(phases, rejected_bundles):
+    """Account for every selected phase without executing graders or calling a model."""
+    records, unavailable = [], []
+    for phase in phases:
+        if not phase.selected:
+            continue
+        path = phase.folder / GRADE_FILENAME
+        # Draft-only inputs have no reward bytes to hash. Count the missing
+        # evaluator directly, without trusting any saved safety flags.
+        if not (phase.folder / 'reward.py').is_file():
+            row = dict(lifecycle_id=phase.lifecycle_id, phase=phase.phase,
+                       missing_qualified_reward=(phase.folder / 'reward_draft.py').is_file(),
+                       decision=dict(status='invalid', verdict='exclude_invalid_input'))
+        else:
+            row = load_fresh_phase_grade(phase.folder.parent, phase.phase)
+            decision = (row or {}).get('decision')
+            if (not isinstance(decision, dict) or row.get('lifecycle_id') != phase.lifecycle_id
+                    or row.get('phase') != phase.phase or not isinstance(decision.get('verdict'), str)
+                    or decision.get('status') not in ('passed', 'failed', 'review', 'invalid', 'prechecked')
+                    or decision.get('rl_tier') not in (None, 'S', 'A', 'sft_only')
+                    or not isinstance(decision.get('failed_rubrics'), list)
+                    or not all(isinstance(k, str) for k in decision['failed_rubrics'])
+                    or type(decision.get('sft_reference_safe')) is not bool
+                    or type(decision.get('eval_grade_safe')) is not bool
+                    or (decision['eval_grade_safe'] and (decision['status'], decision['verdict']) != ('passed', 'retain'))):
+                unavailable.append({'path': str(path), 'reason': 'stale_or_invalid' if path.exists() else 'missing'})
+                continue
+        records.append(dict(row, path=str(phase.folder), selected=True, cached=True))
+    summary = summarize_grade_records(records, rejected_bundles=rejected_bundles)
+    summary.update(summarize_only=True, scanned=len(records) + len(unavailable), unavailable=unavailable,
+                   unavailable_counts=dict(Counter(x['reason'] for x in unavailable)),
+                   judge_models=dict(Counter(str(r['model']) for r in records if r.get('model'))),
+                   cached=sum(bool(r.get('cached')) for r in records))
+    return summary
+
+
 async def grade_paths(paths, *, output_dir=None, summary_path=None, provider="deepseek", model=None, endpoint=None,
                       api_key_env=None, reasoning_effort=None, concurrency=8,
                       precheck_only=False, force=False, retry_review=False,
-                      max_input_chars=400_000, max_output_tokens=16384,
-                      max_per_template=10, timeout=300):
+                      skip_dependencies=False,
+                      max_input_chars=DEFAULT_MAX_INPUT_CHARS, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
+                      max_per_template=10, timeout=600, summarize_only=False):
     """Grade in-place by default, or keep input bundles unchanged with external cohort reports."""
     if (concurrency < 1 or max_input_chars < 1 or max_output_tokens < 1
             or max_per_template < 1 or timeout <= 0):
         raise ValueError("Invalid concurrency, input/output/template budget, or timeout")
+    if reasoning_effort is None and provider in ("deepseek", "deepseek-pro"):
+        reasoning_effort = DEFAULT_REASONING_EFFORT
+    reasoning_effort = _reasoning_effort(provider, reasoning_effort)
     rejected_bundles: list[RejectedBundle] = []
     phases = scan_task_phases(paths, rejected_bundles=rejected_bundles)
     output = Path(output_dir).resolve() if output_dir is not None else None
     bundle_roots = {folder.parent for phase in phases for folder in (phase.folder, *phase.mirror_folders)}
+    if skip_dependencies:
+        # Explicit phase targets only: ancestors stay available for the judge packet,
+        # but were already graded and are not re-judged with the current model.
+        phases = [phase for phase in phases if phase.selected]
     if output is not None:
         report_paths = [_report_path(output, phase.lifecycle_id, phase.phase).resolve() for phase in phases]
         if any(path.is_relative_to(root) for path in (output, *report_paths) for root in bundle_roots):
             raise ValueError("Reports must be outside the input task bundles")
     if summary_path is not None and any(Path(summary_path).resolve().is_relative_to(root) for root in bundle_roots):
         raise ValueError("Summary must be outside the input task bundles")
+    if summarize_only:
+        if output is not None or precheck_only or force or retry_review:
+            raise ValueError('Summarize-only reads in-place grades; use only --summary-path for output')
+        summary = _summarize_saved(phases, rejected_bundles)
+        if summary_path is not None:
+            atomic_write(Path(summary_path), summary)
+        return summary
     config = {} if precheck_only else _model_settings(provider, model, endpoint, api_key_env)
     client = None
     if not precheck_only:
@@ -643,6 +749,10 @@ async def grade_paths(paths, *, output_dir=None, summary_path=None, provider="de
                   "mirror_folders": [str(m) for m in phase.mirror_folders],
                   "selected": phase.selected, "cached": False, "rubrics": [], "errors": {}, "usage": {},
                   "confirmation": None, "model": config.get("model"), "grade_fcn_sha256": None,
+                  "judge_config": {"provider": provider, "model": config.get("model"),
+                                   "reasoning_effort": reasoning_effort,
+                                   "max_output_tokens": max_output_tokens, "max_input_chars": max_input_chars},
+                  "reasoning_effort": reasoning_effort,
                   "self_decision": {"status": "review", "verdict": "retain_for_review", "rl_tier": None,
                                     "owner": "quality_review", "failed_rubrics": []}}
         async with semaphore:
@@ -731,6 +841,7 @@ async def grade_paths(paths, *, output_dir=None, summary_path=None, provider="de
                             confirmation=cached.get("confirmation"),
                             raw_responses=cached.get("raw_responses", []),
                             semantic_profile=parsed.get("semantic_profile"),
+                            graded_at=cached.get('graded_at'),
                             cached=True,
                         )
                     else:
@@ -744,6 +855,7 @@ async def grade_paths(paths, *, output_dir=None, summary_path=None, provider="de
                             transport_retries=5,
                         )
                         record.update(judged)
+                        record['graded_at'] = utc_now()
                     if not record.get("semantic_profile"):
                         record["semantic_profile"] = default_semantic_profile(
                             packet["static_signals"],
@@ -806,7 +918,7 @@ async def grade_paths(paths, *, output_dir=None, summary_path=None, provider="de
     finally:
         if client is not None:
             await client.close()
-    _apply_history(records)
+    _apply_history(_dependency_history_context(records) if skip_dependencies else records)
     if not precheck_only:
         for row in records:
             phase_dir = Path(row["path"])

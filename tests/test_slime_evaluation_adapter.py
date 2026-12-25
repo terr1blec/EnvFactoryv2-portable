@@ -1290,3 +1290,88 @@ def test_role_delimited_observations_preserve_generated_tensors(adapter, content
     assert sample.rollout_log_probs == [-0.125] + [0.0] * len(suffix)
     # The no-history fallback must also omit the system/user probe bytes.
     assert adapter._render_new_messages(tokenizer, [], observations, [], tokenizer.eos_token) == suffix
+
+
+def test_hierarchical_training_uses_discovery_menu_and_native_execution(adapter, monkeypatch):
+    from src.utils.trajectory import normalize_trajectory
+
+    class HierManager(Manager):
+        def filter_tools(self, envs, *, exporter_version=2):
+            assert envs == ["Test"]
+            return [{
+                "type": "function",
+                "function": {
+                    "name": "test_add",
+                    "description": "Add an amount.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"amount": {"type": "integer"}},
+                        "required": ["amount"],
+                    },
+                },
+            }]
+
+        def discovery_groups(self, envs, tools):
+            assert envs == ["Test"]
+            return {"Test": tools}
+
+    manager = HierManager()
+    seen_tools = []
+
+    def extract(text, tools):
+        seen_tools.append([tool["function"]["name"] for tool in tools])
+        if text == "unlock":
+            return [SimpleNamespace(name="unlock_agent_tool",
+                                    arguments='{"agent_tool_name": "test_add"}')]
+        if text == "add":
+            return [SimpleNamespace(
+                name="call_agent_tool",
+                arguments='{"agent_tool_name": "test_add", "arguments": "{\\"amount\\": 1}"}',
+            )]
+        return []
+
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+                    is_tool_call_attempt=lambda text: False, extract_tool_calls=extract)
+    outputs = iter(["unlock", "add", "done"])
+
+    async def post(*unused, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    monkeypatch.setattr(adapter, "post", post)
+    sample = Sample({**row(), "tool_protocol": "hierarchical"})
+    sample.prompt = [
+        {"role": "system", "content": "Use tools. ### Using Agent Tools"},
+        {"role": "user", "content": "Add one"},
+    ]
+    result = asyncio.run(adapter.generate(args(), sample, {}))
+
+    assert result.status == Sample.Status.COMPLETED
+    assert manager.clients == {}
+    assert result.metadata["rollout_state"] == {"Test": {"value": 1}}
+    assert result.metadata["rollout_stats"]["num_tool_calls"] == 1
+    assert all({
+        "load_environment_tools", "unlock_agent_tool", "call_agent_tool",
+    } == set(names) for names in seen_tools)
+    events = normalize_trajectory(result.metadata["executed_trajectory"])
+    assert [event["name"] for event in events] == ["test_add", "final_reply"]
+    assert events[0]["arguments"] == {"amount": 1}
+    assert events[0]["result"] == "added"
+    assert result.metadata["tool_calls"] == [
+        [{"name": "unlock_agent_tool", "arguments": '{"agent_tool_name": "test_add"}'}],
+        [{"name": "call_agent_tool", "arguments": '{"agent_tool_name": "test_add", "arguments": "{\\"amount\\": 1}"}'}],
+        [],
+    ]
+
+
+def test_invalid_tool_protocol_marks_training_sample_failed(adapter, monkeypatch):
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager",
+                        lambda envs: pytest.fail("invalid protocol reached environment loading"))
+    sample = Sample({**row(), "tool_protocol": "typo"})
+    result = asyncio.run(adapter.generate(args(), sample, {}))
+    assert result.status == Sample.Status.FAILED
+    assert result.remove_sample
+    assert "Invalid metadata.tool_protocol" in result.metadata["failure_reason"]

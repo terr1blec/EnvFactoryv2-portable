@@ -346,6 +346,56 @@ class ToolManager:
             groups[self.resolve_server(schema["function"]["name"])].append(schema)
         return groups
 
+    def _model_source(self, server_name: str, model: type[BaseModel]) -> str:
+        """Return Python source for a schema model, supporting dynamically created models."""
+        try:
+            return inspect.getsource(model)
+        except (OSError, TypeError):
+            pass
+        source_bytes = self._servers.get(server_name, {}).get("source_code")
+        if source_bytes:
+            try:
+                source = source_bytes.decode("utf-8")
+                tree = ast.parse(source)
+            except (SyntaxError, UnicodeDecodeError):
+                tree = None
+                source = ""
+            if tree is not None:
+                for node in tree.body:
+                    names: List[str] = []
+                    if isinstance(node, ast.Assign):
+                        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                        names = [node.target.id]
+                    if model.__name__ in names:
+                        segment = ast.get_source_segment(source, node)
+                        if segment:
+                            return segment
+        lines = [f"class {model.__name__}(BaseModel):"]
+        if model.__doc__:
+            lines.append(f"    {model.__doc__!r}")
+        for field_name, field_info in model.model_fields.items():
+            ann = getattr(field_info.annotation, "__name__", None) or repr(field_info.annotation)
+            parts = []
+            if not field_info.is_required():
+                factory = getattr(field_info, "default_factory", None)
+                if factory is not None:
+                    parts.append(f"default_factory={getattr(factory, '__name__', repr(factory))}")
+                else:
+                    parts.append(f"default={field_info.default!r}")
+            if field_info.alias and field_info.alias != field_name:
+                parts.append(f"alias={field_info.alias!r}")
+            if field_info.description:
+                parts.append(f"description={field_info.description!r}")
+            for constraint in getattr(field_info, "metadata", ()) or ():
+                for name in ("gt", "ge", "lt", "le", "multiple_of", "min_length", "max_length", "pattern"):
+                    value = getattr(constraint, name, None)
+                    if value is not None:
+                        parts.append(f"{name}={value!r}")
+            rhs = f" = Field({', '.join(parts)})" if parts else ""
+            lines.append(f"    {field_name}: {ann}{rhs}")
+        return "\n".join(lines)
+
     def get_config_schema(self, servers: str | List[str]) -> str:
         """Render the database models of one or more servers as labeled Python source.
 
@@ -377,7 +427,7 @@ class ToolManager:
 
             for model in database_schema:
                 include(model)
-            body = "\n\n".join(inspect.getsource(model) for model in models)
+            body = "\n\n".join(self._model_source(server_name, model) for model in models)
             if aliases := self._type_aliases(server_name, body):
                 body = "# Value domains the models name (module type aliases)\n" + aliases + "\n\n" + body
             domains = self._value_domains(server_name)

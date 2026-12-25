@@ -467,7 +467,7 @@ def test_contrast_parse_edits_normalizes_unambiguous_short_variation_id_and_blin
         verdicts=[CollisionVerdict(sample_index=0, classification="valid_alternative", divergences=[], reason="Valid via env_b", target_check_ids=["check_a"])],
         observability_warning=False,
     )
-    witnesses = QueryGen._blind_alternatives_to_witnesses(fake_task, report)
+    witnesses = QueryGen._blind_edits(fake_task, report.valid_alternatives, positive=True)
     assert len(witnesses) == 1
     assert witnesses[0]["covers"] == ["check_a/route_alt"]
     assert witnesses[0]["tool_calls"][0]["tool"] == "env_b"
@@ -501,7 +501,7 @@ def test_blind_hard_negatives_bridge_and_world_consistency_and_cross_env_coverag
         hard_negatives=[{**asdict(neg_attempt), "source": "blind_collision", "reason": "Missed sync", "target_check_ids": ["sync_ok"]}],
         verdicts=[CollisionVerdict(sample_index=1, classification="authentic_hard_negative", divergences=[], reason="Missed sync", target_check_ids=["sync_ok"])],
     )
-    negs = QueryGen._blind_hard_negatives_to_edits(fake_task, report)
+    negs = QueryGen._blind_edits(fake_task, report.hard_negatives, positive=False)
     assert len(negs) == 1
     assert negs[0]["target_check_ids"] == ["sync_ok"]
     assert negs[0]["tool_calls"][0]["tool"] == "env_write"

@@ -1112,3 +1112,46 @@ def test_sft_batch_fingerprint_ignores_key_order_but_retains_null_and_array_orde
     assert process_data.tool_call_trajectory_sha256(a) == process_data.tool_call_trajectory_sha256(b)
     b[0]["tools"][0]["arguments"]["items"].reverse()
     assert process_data.tool_call_trajectory_sha256(a) != process_data.tool_call_trajectory_sha256(b)
+
+
+def test_slime_rows_always_record_tool_protocol_default_direct(qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    rows = process_data.convert_to_slime_format(sample)
+    assert rows
+    assert all(row["metadata"]["tool_protocol"] == "direct" for row in rows)
+    assert all("### Using Agent Tools" not in row["prompt"][0]["content"] for row in rows)
+
+
+def test_hierarchical_rl_export_renders_history_and_ecosystem_metadata(two_phase_task, monkeypatch):
+    sample = process_data.load_query_sample(two_phase_task)
+    calls = []
+
+    def fake_ecosystem(manager, active, version, preferred=None):
+        calls.append((list(active), version, preferred))
+        groups = manager.discovery_groups(["Counter"], manager.filter_tools(["Counter"], exporter_version=version))
+        return "CounterEco", {"Counter": "Complete work."}, groups
+
+    monkeypatch.setattr(process_data, "ecosystem_catalog", fake_ecosystem)
+    rows = process_data.convert_to_slime_format(sample, tool_protocol="hierarchical")
+    by_id = {row["id"]: row for row in rows}
+    assert set(by_id) == {"qualified-counter:phase_1", "qualified-counter:phase_2"}
+    row = by_id["qualified-counter:phase_2"]
+    assert len(calls) == 2
+
+    assert row["metadata"]["tool_protocol"] == "hierarchical"
+    assert row["metadata"]["ecosystem"] == "CounterEco"
+    assert set(row["metadata"]["envs"]) == {"Counter"}
+    assert set(row["metadata"]["initial_state"]) == {"Counter"}
+    assert set(row["metadata"]["final_state"]) == {"Counter"}
+    assert "### Using Agent Tools" in row["prompt"][0]["content"]
+    history_names = [
+        call["function"]["name"]
+        for message in row["prompt"] if message["role"] == "assistant"
+        for call in (message.get("tool_calls") or [])
+    ]
+    assert "load_environment_tools" in history_names
+    assert "unlock_agent_tool" in history_names
+    assert "call_agent_tool" in history_names
+    assert "counter_complete" not in history_names
+    # Ground truth stays native for bound grading and length accounting.
+    assert [call["name"] for call in row["label"]["ground_truth"]] == ["counter_complete"]

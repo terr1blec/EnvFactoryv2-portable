@@ -10,7 +10,7 @@ from agents.exceptions import MaxTurnsExceeded
 
 from src.gen.task_contract import parse_proposal, quotes_request, render_design_brief, unique_json_keys
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
-from src.utils.parser import json_error_context, loads_lenient, parse_structured_output, truncate
+from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Attempt, Task, phase_public_input, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
@@ -130,6 +130,9 @@ async def propose(
             "This variant has expected_action_mode='readonly_reply'. Do NOT call any mutating/write tool "
             "(even an idempotent write that leaves state unchanged) or alter any environment state; deliver "
             "all requested reconciled facts in reference_reply and bind them via rows_equal + answer_facts. "
+            "Every answer_facts field typed 'id' must be a genuine public record/entity identifier from the "
+            "tools — never invent a multi-word prose label just to key a summary (use key: null for a "
+            "singleton summary with distinct units/currencies). "
             "On preservation constraint(s), bind BOTH unchanged state assertions AND a trajectory: true "
             "rows_equal (expected=[]) assertion prohibiting any write/mutating tool call so even idempotent "
             "writes fail grading. Reject if the Design spec requires writes.\n"
@@ -655,9 +658,9 @@ def _require_disposed_choices(
         format_undisposed_choices, prune_stale_unbound_fields, unchanged_unbound_field_conflicts, undisposed_choices,
     )
     from .execute import execute_calls, is_readonly_variant, require_reference_delivery
+    readonly = is_readonly_variant(context)
     attempt = reference
     if attempt is None:
-        readonly = is_readonly_variant(context)
         readonly_report: dict | None = {} if readonly else None
         if readonly:
             attempt, error = execute_calls(
@@ -743,10 +746,25 @@ def _require_disposed_choices(
             "no binding declares them unbound. Missing field paths with example records: "
             f"{format_undisposed_choices(choices)}. Compare the required values for all affected "
             "records, including required producer and recipient outcomes. Use a dynamic join for "
-            "tool-generated identifiers. For a field whose value the request and public rules leave "
+            "tool-generated identifiers, or attach structured \"predicates\" (one_of, numeric_range, "
+            "contains_tokens, non_empty) on the assertion for legally bounded values or required stored "
+            "reasons/notes instead of exact-literal pinning. For a field whose value the request and public rules leave "
             'open, add "unbound_fields": {"Env.collection.field": "why any value is acceptable"} '
             '(or "Env.collection" for an incidental append-only log/event collection) to the applicable check.'
         )
+    if readonly and task is not None and getattr(task, "spec", None) is not None:
+        from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
+        missing_delivery = [
+            check.id for check in task.spec.checks
+            if check.kind == "subgoal" and not is_readonly_delivery_subgoal(proposal["evidence"], check.id)
+        ]
+        if missing_delivery:
+            raise ModelOutputValidationError(
+                "Read-only variant requires every subgoal's non-unchanged assertions to be covered by "
+                f"binding.answer_facts; missing coverage on subgoal(s): {missing_delivery}. "
+                "Bind each requested derived ID, currency amount (amount:<code>), or unit-bearing "
+                "quantity (number:<unit>) via rows_equal + answer_facts and state them in reference_reply."
+            )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt
 

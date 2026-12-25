@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+from . import DEFAULT_MAX_INPUT_CHARS, DEFAULT_MAX_OUTPUT_TOKENS
 from src.utils.parser import strip_code_fences
 
 
@@ -133,7 +134,9 @@ not reference over-pinning. Request-derived amounts/dates are not arbitrary cons
 Distinguish caller-controlled arguments from tool-stamped values. Equivalent timestamp spellings
 are not defects when the observer normalizes them. Check the ENTIRE acceptance path under
 `reward_contract`, including observer projections, initial-versus-final comparisons, constraints,
-and collateral allowlists. Inline host GradeFCN definitions are optional in `reward_source`;
+and collateral allowlists. Note that `_gg_drift = {}` (empty dict) STILL enables full closed-world
+host collateral (unclaimed record additions/updates/deletions return reward `0.0`); only `_gg_drift = None`
+disables collateral. Standard host helpers may be summarized in `reward_source`;
 never mark `unassessed` claiming host wrapper code is omitted.
 
 The tool interface is extracted evidence, not a completeness guarantee. If a reference uses a
@@ -200,6 +203,8 @@ for recall, show an allowed correct outcome (including valid draft-discard/retry
 equivalent timestamp format) rejected by the code. Quote the exact public obligation,
 name the public calls/arguments, resulting fields, and effective predicate. Account for observer
 normalization, initial-versus-final values, `reward_contract` checks and collateral allowlists.
+Remember: `_gg_drift = {}` (empty dict) ACTIVELY enforces closed-world host collateral (reward `0.0`
+on unclaimed record additions/updates/deletions); only `_gg_drift = None` disables it.
 Validation implementation code explains reachability; it is not additional solver-visible knowledge.
 Validate the documented operation, its actual arguments and its durable effect together.
 Do not require an unchanged base/projection field to be rewritten when the public operation
@@ -423,7 +428,7 @@ def _full_packet_from_validation(primary: dict, validation: dict) -> dict:
     if all(key in validation for key in ("initial_state", "reference_trajectory", "environment_sources")):
         full_packet["evidence_note"] = (
             "Unabridged validation packet: initial_state, reference_trace and environment_sources "
-            "are complete and unsampled. Requests, arguments, grader source and state_changes are "
+            "are complete and unsampled. Requests, arguments, task-specific grader source and state_changes are "
             "unabridged; construction_evidence may remain summarized."
         )
     return full_packet
@@ -431,10 +436,16 @@ def _full_packet_from_validation(primary: dict, validation: dict) -> dict:
 
 def _extract_response(response, usage: dict) -> tuple[str, object, object, str | None]:
     provider_usage = _field(response, "usage")
-    for key in usage:
+    for key in ("prompt_tokens", "completion_tokens"):
         count = _field(provider_usage, key, 0)
         if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-            usage[key] += count
+            usage[key] = usage.get(key, 0) + count
+    details = _field(provider_usage, "completion_tokens_details")
+    rcount = _field(details, "reasoning_tokens", None)
+    if rcount is None:
+        rcount = _field(provider_usage, "reasoning_tokens", None)
+    if isinstance(rcount, int) and not isinstance(rcount, bool) and rcount > 0:
+        usage["reasoning_tokens"] = usage.get("reasoning_tokens", 0) + rcount
     choices = _field(response, "choices", []) or []
     choice = choices[0] if choices else None
     message = _field(choice, "message")
@@ -450,6 +461,57 @@ def _extract_response(response, usage: dict) -> tuple[str, object, object, str |
             "Provider returned empty content"
         )
     return raw, refusal, finish, issue
+
+
+def _strip_accepted_echoes(raw: str, accepted: dict[str, dict]) -> str | dict:
+    """Drop exact echoes of already-accepted rows on repair; keep contradictions and unknown/duplicate IDs."""
+    if not accepted:
+        return raw
+    try:
+        repair = json.loads(strip_code_fences(raw), object_pairs_hook=_unique_object)
+    except (ValueError, TypeError):
+        return raw
+    if not (isinstance(repair, dict) and isinstance(repair.get("rubrics"), list)):
+        return raw
+    kept = []
+    for row in repair["rubrics"]:
+        key = row.get("id") if isinstance(row, dict) else None
+        if isinstance(key, str) and key in accepted:
+            parsed_one = parse_task_grade({"rubrics": [row]}, requested=[key])
+            if parsed_one["rubrics"] == [accepted[key]] and not parsed_one["errors"]:
+                continue
+        kept.append(row)
+    repair["rubrics"] = kept
+    return repair
+
+
+_HIGH_EFFORT_LEVELS = frozenset({"high", "xhigh", "max"})
+_LENGTH_RETRY_GROUPS = (
+    ("solvability", "task_authenticity", "rl_challenge"),
+    ("grader_precision", "grader_recall"),
+)
+_CONCISE_LENGTH_SUFFIX = (
+    "\nThe previous completion reached the output limit. Use concise reasoning and "
+    "return the requested JSON only. Do not repeat the evidence packet."
+)
+
+
+def _split_followup_content(user_content: str, rubric_id: str) -> str:
+    """Narrow a JSON follow-up payload to one requested rubric ID."""
+    try:
+        payload = json.loads(user_content)
+    except (ValueError, TypeError):
+        return user_content
+    if not isinstance(payload, dict):
+        return user_content
+    narrowed = dict(payload)
+    narrowed["requested"] = [rubric_id]
+    if isinstance(narrowed.get("candidate_findings"), list):
+        narrowed["candidate_findings"] = [
+            row for row in narrowed["candidate_findings"]
+            if isinstance(row, dict) and row.get("id") == rubric_id
+        ]
+    return json.dumps(narrowed, ensure_ascii=False)
 
 
 async def _followup_rubric_pass(
@@ -478,14 +540,50 @@ async def _followup_rubric_pass(
             client,
             messages=messages,
             options=options,
-            transport_retries=transport_retries if attempt == 0 else 0,
+            transport_retries=transport_retries,
         )
-        raw, _refusal, _finish, issue = _extract_response(response, usage)
+        raw, refusal, finish, issue = _extract_response(response, usage)
         raw_list.append(raw)
         if issue:
+            if (
+                attempt == 0
+                and not refusal
+                and finish == "length"
+                and options.get("reasoning_effort") in _HIGH_EFFORT_LEVELS
+            ):
+                concise_system = system_prompt + _CONCISE_LENGTH_SUFFIX
+                if len(remaining) > 1:
+                    split_issues: list[str] = []
+                    for key in list(remaining):
+                        split_response = await _call_chat(
+                            client,
+                            messages=[
+                                {"role": "system", "content": concise_system},
+                                {"role": "user", "content": _split_followup_content(user_content, key)},
+                            ],
+                            options=options,
+                            transport_retries=0,
+                        )
+                        split_raw, split_refusal, split_finish, split_issue = _extract_response(split_response, usage)
+                        raw_list.append(split_raw)
+                        if split_issue or split_refusal or split_finish != "stop":
+                            split_issues.append(split_issue or f"Provider finish_reason={split_finish}")
+                            break
+                        split_parsed = parse_task_grade(split_raw, requested=[key])
+                        for row in split_parsed["rubrics"]:
+                            accepted[row["id"]] = row
+                            pass_errors.pop(row["id"], None)
+                        for err_key, err_val in split_parsed["errors"].items():
+                            if err_key not in accepted:
+                                pass_errors[err_key] = err_val
+                    if split_issues:
+                        provider_issue = "; ".join(split_issues)
+                    break
+                messages = [{"role": "system", "content": concise_system}, messages[1]]
+                continue
             provider_issue = issue
             break
-        parsed = parse_task_grade(raw, requested=remaining)
+        parsed = parse_task_grade(_strip_accepted_echoes(raw, accepted) if attempt else raw, requested=remaining)
         for row in parsed["rubrics"]:
             accepted[row["id"]] = row
             pass_errors.pop(row["id"], None)
@@ -494,7 +592,8 @@ async def _followup_rubric_pass(
                 pass_errors[err_key] = err_val
         remaining = [key for key in requested_ids if key not in accepted]
         if not remaining:
-            pass_errors.pop("__format__", None)
+            if "__format__" not in parsed["errors"]:
+                pass_errors.pop("__format__", None)
             break
         if attempt == 1:
             break
@@ -517,9 +616,10 @@ async def _followup_rubric_pass(
 
 
 async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str | None = None,
-                     max_output_tokens: int = 16384, max_input_chars: int = 400_000,
+                     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+                     max_input_chars: int = DEFAULT_MAX_INPUT_CHARS,
                      transport_retries: int = 0) -> dict:
-    """Judge once; repair malformed rows once; expand unassessed evidence; confirm defects."""
+    """Allow one primary retry (length or format); expand unassessed evidence; confirm defects."""
     primary = {key: value for key, value in packet.items() if key != "validation_evidence"}
     evidence = json.dumps(primary, ensure_ascii=False)
     messages = [{"role": "system", "content": PROMPT},
@@ -542,7 +642,7 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
                 client,
                 messages=messages,
                 options=options,
-                transport_retries=transport_retries if attempt == 0 else 0,
+                transport_retries=transport_retries,
             )
         except Exception as exc:
             if attempt == 0:
@@ -554,9 +654,49 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
         raw_responses.append(raw)
         if issue:
             provider_errors[f"__provider_{attempt + 1}__"] = issue
+            # A single high-effort 5-rubric completion can spend the entire output
+            # budget on reasoning. Split into two focused rubric batches at the same
+            # effort with concise reasoning instead of repeating the same 5-rubric call.
+            if attempt == 0 and not refusal and finish == "length" and reasoning_effort in _HIGH_EFFORT_LEVELS:
+                retry_issues: list[str] = []
+                concise_system = PROMPT + _CONCISE_LENGTH_SUFFIX
+                for group in _LENGTH_RETRY_GROUPS:
+                    group_req = list(group)
+                    split_messages = [
+                        {"role": "system", "content": concise_system + f"\nReturn ONLY these requested rubric IDs: {json.dumps(group_req)}."},
+                        {"role": "user", "content": json.dumps({"requested": group_req}, ensure_ascii=False)
+                         + "\nEvidence packet:\n" + evidence},
+                    ]
+                    try:
+                        split_response = await _call_chat(
+                            client,
+                            messages=split_messages,
+                            options=options,
+                            transport_retries=0,
+                        )
+                    except Exception as exc:
+                        retry_issues.append(f"Length retry failed: {type(exc).__name__}: {exc}")
+                        break
+                    split_raw, split_refusal, split_finish, split_issue = _extract_response(split_response, usage)
+                    raw_responses.append(split_raw)
+                    if split_issue or split_refusal or split_finish != "stop":
+                        retry_issues.append(split_issue or f"Provider finish_reason={split_finish}")
+                        break
+                    split_parsed = parse_task_grade(split_raw, requested=group_req)
+                    if semantic_profile is None and split_parsed.get("semantic_profile"):
+                        semantic_profile = split_parsed["semantic_profile"]
+                    for row in split_parsed["rubrics"]:
+                        accepted[row["id"]] = row
+                        errors.pop(row["id"], None)
+                    errors.update(split_parsed["errors"])
+                if retry_issues:
+                    provider_errors["__provider_2__"] = "; ".join(retry_issues)
+                else:
+                    provider_errors.pop("__provider_1__", None)
+                break
         if refusal or finish != "stop":
             break
-        parsed = parse_task_grade(raw, requested=requested)
+        parsed = parse_task_grade(_strip_accepted_echoes(raw, accepted) if attempt else raw, requested=requested)
         if semantic_profile is None and parsed.get("semantic_profile"):
             semantic_profile = parsed["semantic_profile"]
         for row in parsed["rubrics"]:
@@ -602,17 +742,18 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
                     usage=usage,
                 )
                 raw_responses.extend(exp_raws)
+                if exp_accepted:
+                    rows = [exp_accepted.get(row["id"], row) for row in rows]
                 if exp_provider_issue:
                     errors["__evidence_provider__"] = f"Full-evidence expansion incomplete: {exp_provider_issue}"
-                else:
-                    if exp_accepted:
-                        rows = [exp_accepted.get(row["id"], row) for row in rows]
-                    if exp_errors:
-                        errors["__evidence_format__"] = "; ".join(
-                            f"{k}: {v}" for k, v in exp_errors.items()
-                        )
+                elif exp_errors:
+                    errors["__evidence_format__"] = "; ".join(
+                        f"{k}: {v}" for k, v in exp_errors.items()
+                    )
             except Exception as exc:
                 errors["__evidence_transport__"] = f"{type(exc).__name__}: {exc}"
+        else:
+            errors['__evidence_budget__'] = 'Full-evidence expansion exceeds the input budget'
 
     result = {"rubrics": rows, "errors": errors, "usage": usage, "raw_responses": raw_responses,
               "confirmation": None}

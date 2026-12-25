@@ -112,7 +112,10 @@ historical projection; it is a non-reproduction, not a reason to weaken correcti
    evidence bindings; an intended negative must fail overall and on its target check.
    ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
    QueryGen's `agent_settings.contrast` selects its model and execution settings.
-   `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
+    `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
+    On hard runs, QueryGen may also pass adjudicated blind-rollout `external_witnesses` and
+    `external_negatives`; these are replayed and independently judged as real solver trajectories,
+    rather than treated as synthetic reference edits.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them. Every case is visible: older packets' `heldout_*` cases count as visible evidence.
    An independently valid/check-negative case stops qualification before Grade authoring;

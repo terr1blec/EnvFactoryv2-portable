@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import json
-import logging
 import re
 from copy import deepcopy
 from dataclasses import replace
@@ -25,7 +23,7 @@ from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_parser import ResponsesToolParser
-from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
+from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.hashing import sha256_json
 from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
@@ -199,8 +197,9 @@ async def bound_history(session, parser, pending, budget: int) -> int:
     ends = [index + 1 for index, item in enumerate(items)
             if is_result(item) and (index + 1 == len(items) or not is_result(items[index + 1]))]
     latest = ends[-2] if len(ends) > 1 else 0
+    tail_start = ends[-1] if ends else 0
     newest_result = max((index for index, item in enumerate(items) if is_result(item)), default=-1)
-    protected = lambda index: index >= latest if native else index == newest_result
+    protected = lambda index: (latest <= index < tail_start if ends else False) if native else index == newest_result
     changed = set()
     # Template transports do not replay these reasoning items as part of their tool protocol.
     for index, item in enumerate(items):
@@ -224,6 +223,8 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 elif not native and _ELIDED_RESULT not in item["content"]:
                     item["content"] = parser.format_tool_responses([_ELIDED_RESULT] * item["content"].count(opening))
             elif not shrink_results and item.get("role") != "user" and item.get("type") != "reasoning":
+                if item.get("role") == "assistant" and isinstance(item.get("content"), str):
+                    item["content"] = truncate(item["content"], _KEPT_TEXT)
                 _shrink_texts(item)
             saved = before - _item_size(item)
             if saved > 0:
@@ -253,14 +254,40 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 note_size = new_note_size
     if evicted:
         items[evicted[0][0]] = note
+    # Post-exploration validation retries (after the latest tool batch) have no tool-round
+    # pairing to preserve; evict superseded retry turns oldest-first before failing closed,
+    # keeping index 0 (opening contract) and the latest tool batch intact.
+    if native and excess > 0:
+        # Never evict a reasoning item paired with a kept function_call in the tail.
+        last_fc = max(
+            (i for i in range(tail_start, len(items))
+             if items[i] is not None and items[i].get("type") == "function_call"),
+            default=-1,
+        )
+        paired_reasoning = {
+            i for i in range(tail_start, last_fc)
+            if items[i] is not None and items[i].get("type") == "reasoning"
+        } if last_fc >= 0 else set()
+        retry_start = max(tail_start, 1)
+        retry_end = len(items) if pending else max(retry_start, len(items) - 1)
+        for index in range(retry_start, retry_end):
+            if excess <= 0:
+                break
+            if index in paired_reasoning:
+                continue
+            item = items[index]
+            if (item is not None and item.get("role") not in ("system", "developer")
+                    and item.get("type") not in ("function_call", "function_call_output")):
+                excess -= _item_size(item)
+                items[index] = None
+                changed.add(index)
+    if excess > 0:
+        raise ContextOverflowError(
+            f"History is {budget + excess} characters (budget {budget}); cannot fit the prompt and latest tool round."
+        )
     if changed:
         await session.clear_session()
         await session.add_items([item for item in items if item is not None])
-    if excess > 0:
-        logging.getLogger(__name__).warning(
-            "History is %d characters (budget %d); keeping the prompt and latest tool round intact",
-            budget + excess, budget,
-        )
     return len(changed)
 
 
@@ -406,9 +433,15 @@ def unopenable_world(tool_manager: ToolManager, state: Dict[str, dict], envs) ->
 
 
 def is_readonly_variant(context: QueryGenContext) -> bool:
-    """True when this context runs a contrastive variant whose contract forbids all state mutations."""
+    """Explicit family modes take precedence over scheduled hard retrieval openings."""
     family = getattr(context, "family", None)
-    return isinstance(family, dict) and family.get("expected_action_mode") == "readonly_reply"
+    if family:
+        return family.get("expected_action_mode") == "readonly_reply"
+    if getattr(getattr(context, "config", None), "difficulty_tier", None) != "hard":
+        return False
+    scenario = getattr(context, "current_scenario", None)
+    return bool(scenario and not scenario.turns and scenario.pending_phases
+                and scenario.pending_phases[0].goal_kind == "retrieve_explain")
 
 
 def _is_write_tool_call(
@@ -424,9 +457,10 @@ def _is_write_tool_call(
         return False
 
     short = ""
+    lowered = name.lower()
     for env in sorted((env_names or ()), key=len, reverse=True):
-        prefix = f"{env}_"
-        if name.startswith(prefix):
+        prefix = f"{env.lower()}_"
+        if lowered.startswith(prefix):
             short = name[len(prefix):]
             break
     if not short:
@@ -1565,7 +1599,6 @@ async def judge_candidate(
                     "label alone does not establish which input is wrong."
                 ),
             })
-        from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
         evidence_map = task.construction.get("evidence") or {}
         current_turn = getattr(context, "current_turn", None)
         exec_meta = (task.construction or {}).get("execution") or {}
@@ -1584,24 +1617,7 @@ async def judge_candidate(
             )
         )
 
-        def _is_readonly_delivery_subgoal(check_id: str) -> bool:
-            if not readonly_reference:
-                return False
-            binding = (evidence_map.get(check_id) or {}).get("binding") or {}
-            facts = binding.get("answer_facts") or []
-            if not facts:
-                return False
-            delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
-            all_assertions = [
-                *(binding.get("assertions") or ()),
-                *(a for branch in (binding.get("any_of") or ()) for a in branch),
-            ]
-            non_unchanged = [a for a in all_assertions if isinstance(a, dict) and a.get("op") != "unchanged"]
-            if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
-                return False
-            contract = contract_from_bindings({check_id: binding})
-            return bool(contract) and not evaluate_delivery(contract, "")["passed"]
-
+        from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
         if readonly_violation:
             findings.append({
                 "judge": "noop", "owner": "design", "check_id": "task",
@@ -1610,7 +1626,8 @@ async def judge_candidate(
 
         idle = sorted(
             check.id for check in task.spec.checks
-            if check.kind == "subgoal" and noop[check.id] and not _is_readonly_delivery_subgoal(check.id)
+            if check.kind == "subgoal" and noop[check.id]
+            and not (readonly_reference and is_readonly_delivery_subgoal(evidence_map, check.id))
         )
         if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
             # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign

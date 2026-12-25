@@ -171,6 +171,16 @@ def test_duplicate_on_retry_does_not_erase_first_response_evidence():
     assert result["rubrics"][-1]["tier"] is None
 
 
+def test_repair_may_echo_accepted_rows_but_not_contradict_them():
+    rows = [verdict(key) for key in RUBRICS]
+    client, endpoint = transport(completion(rows[:1]), completion(rows))
+    result = run(client)
+    assert result["errors"] == {}
+    assert len(endpoint.calls) == 2
+    client, _ = transport(completion(rows[:1]), completion([verdict('solvability','failed'), *rows[1:]]))
+    assert '__format__' in run(client)['errors']
+
+
 def test_failed_retry_keeps_accepted_findings_usage_raw_and_unresolved_errors():
     failure = verdict("grader_precision", "failed")
     client, endpoint = transport(completion([failure], prompt=31, tokens=37), RuntimeError("transport disconnected"))
@@ -199,6 +209,42 @@ def test_provider_incomplete_is_not_silently_successful_even_with_valid_rows(fin
     assert "__provider_1__" in result["errors"]
     assert len(endpoint.calls) == 1
     assert result["usage"] == {"prompt_tokens": 7, "completion_tokens": 11}
+
+
+def test_high_effort_length_completion_gets_one_concise_retry():
+    rows = [verdict(key) for key in RUBRICS]
+    group1 = [row for row in rows if row["id"] in {"solvability", "task_authenticity", "rl_challenge"}]
+    group2 = [row for row in rows if row["id"] in {"grader_precision", "grader_recall"}]
+    client, endpoint = transport(
+        completion(content="partial", prompt=7, tokens=131072, finish="length"),
+        completion(group1, prompt=11, tokens=20),
+        completion(group2, prompt=13, tokens=17),
+    )
+    result = run(client, reasoning_effort="high")
+    assert result["errors"] == {}
+    assert result["rubrics"] == rows
+    assert len(endpoint.calls) == 3
+    assert "concise reasoning" in endpoint.calls[1]["messages"][0]["content"]
+    assert "concise reasoning" in endpoint.calls[2]["messages"][0]["content"]
+    assert '"solvability"' in endpoint.calls[1]["messages"][1]["content"]
+    assert '"grader_precision"' in endpoint.calls[2]["messages"][1]["content"]
+    assert result["raw_responses"] == ["partial", document(group1), document(group2)]
+    assert result["usage"] == {"prompt_tokens": 31, "completion_tokens": 131109}
+
+
+@pytest.mark.parametrize("retry", [completion(content="", finish="length"), ConnectionError("offline")])
+def test_high_effort_length_retry_is_bounded_and_never_uses_interrupted_rows(retry):
+    client, endpoint = transport(completion([verdict(k) for k in RUBRICS], finish="length"), retry)
+    result = run(client, reasoning_effort="high", transport_retries=5)
+    assert len(endpoint.calls) == 2
+    assert set(result["errors"]) == {"__provider_1__", "__provider_2__"}
+    assert all(row["status"] == "unassessed" for row in result["rubrics"])
+
+
+def test_high_effort_does_not_retry_a_refusal_even_if_length_limited():
+    client, endpoint = transport(completion(content="", finish="length", refusal="Cannot assess"))
+    result = run(client, reasoning_effort="high")
+    assert len(endpoint.calls) == 1 and "refusal" in result["errors"]["__provider_1__"]
 
 
 def test_empty_completion_is_recorded_and_only_one_format_repair_is_allowed():
@@ -387,3 +433,62 @@ def test_secondary_partial_format_repair_retains_valid_rows_and_confirms_defects
     assert result["errors"] == {}
     decision = _decision(result["rubrics"], result["errors"], 2, result["confirmation"])
     assert decision["failed_rubrics"] == ["grader_precision"]
+
+
+def test_followup_rubric_pass_strips_exact_echoes_and_rejects_contradictions():
+    candidates = [verdict("solvability", "failed"), verdict("grader_precision", "failed")]
+    initial = [verdict(key, "unassessed") if key in {"solvability", "grader_precision"} else verdict(key)
+               for key in RUBRICS]
+    malformed = {**verdict("solvability"), "reason": ""}
+    echoed_precision = {**candidates[1], "reason": candidates[1]["reason"] + "  "}
+    client, endpoint = transport(
+        completion(initial),
+        completion([candidates[1], malformed]),
+        completion([echoed_precision, candidates[0]]),
+        completion([verdict("solvability"), candidates[1]]),
+    )
+    result = run(client, {"validation_evidence": {
+        "initial_state": {}, "environment_sources": {}, "reference_trajectory": [],
+    }})
+    assert len(endpoint.calls) == 4 and result["errors"] == {}
+
+    # Contradicting an already-accepted row on followup repair must still fail format admission.
+    contradict = verdict("grader_precision", "passed")
+    client2, _ = transport(
+        completion(initial),
+        completion([candidates[1], malformed]),
+        completion([contradict, candidates[0]]),
+        completion([verdict("solvability"), candidates[1]]),
+    )
+    result2 = run(client2, {"validation_evidence": {
+        "initial_state": {}, "environment_sources": {}, "reference_trajectory": [],
+    }})
+    assert "__evidence_format__" in result2["errors"]
+
+
+def test_followup_length_retry_and_partial_expansion_retention():
+    from src.grade.judge import CONFIRM_PROMPT, PROMPT
+    from src.grade.scanner import _HOST_HELPER_SUMMARY
+
+    assert "_gg_drift = {}" in PROMPT and "_gg_drift = {}" in CONFIRM_PROMPT
+    assert "_gg_drift = {}" in _HOST_HELPER_SUMMARY
+
+    initial = [verdict(key, "unassessed") if key in {"solvability", "grader_precision"} else verdict(key)
+               for key in RUBRICS]
+    client, endpoint = transport(
+        completion(initial),
+        completion(content="", tokens=131072, finish="length"),
+        completion([verdict("solvability", "passed")], prompt=10, tokens=25),
+        completion(content="", tokens=131072, finish="length"),
+    )
+    result = run(
+        client,
+        {"validation_evidence": {"initial_state": {}, "environment_sources": {}, "reference_trajectory": []}},
+        reasoning_effort="high",
+    )
+    assert len(endpoint.calls) == 4
+    assert "__evidence_provider__" in result["errors"]
+    by_id = {row["id"]: row for row in result["rubrics"]}
+    # Accepted split row is retained even when the second split row hits length.
+    assert by_id["solvability"]["status"] == "passed"
+    assert by_id["grader_precision"]["status"] == "unassessed"

@@ -64,6 +64,14 @@ Both presets use `query_defaults` for checkpoint sampling and judging.
 Set `EVAL_DEEPSEEK_MODEL`, `DEEPSEEK_OFFICIAL_BASE_URL` and
 `DEEPSEEK_OFFICIAL_API_KEY` for the DS41 solver and the LLM judge.
 Qwen 9B via API uses `QWEN_BASE_URL` and `QWEN_API_KEY`.
+
+DeepSeek V4.1 Flash always runs at `reasoning_effort=high`: config loading pins it
+under `generation.extra_body` (`reasoning.effort` in `responses` mode) for any
+solver or judge whose model ID contains `deepseek_v41_flash`, and rejects an
+explicit `medium`, which the gateway refuses. Set another supported effort
+(`low`, `xhigh`, `max`) only when an experiment needs it; the resolved value is
+part of the run manifest.
+
 The `--backend sglang` shortcut selects the Qwen preset's local solver using
 `QWEN_CHECKPOINT` and `QWEN_ENDPOINT`. For pass@8 with only the frozen grader,
 use `--samples 8 --judge-mode grade`.

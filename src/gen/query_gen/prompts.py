@@ -65,6 +65,16 @@ full Review scrutiny on every newly added or widened check.
   A count, category, status, source pointer, nonempty note or solver-authored semantic Boolean
   does not prove independent meaning. A public invariant may replace a field only if it entails
   the whole obligation across all reachable public routes. Do not invent nonexistent fields.
+- Before accepting, try to falsify the contract both ways: keep the correct subjects and
+  statuses but substitute a different legal code or an out-of-band number; then satisfy
+  the goal by a different documented input mode without an optional intermediate artifact.
+  Trace BOTH through the assertions (including predicates, any_of and preservation) AND
+  closed-world @record collateral. Flag over-pinning of unrequested optional tool arguments,
+  unordered list fields, append-only supersession row counts, or allowed_variation promises
+  that frozen assertions or unclaimed collateral actually reject. When a field is legally
+  bounded rather than uniquely fixed, require predicates (one_of, numeric_range,
+  contains_tokens, non_empty) or any_of instead of exact-literal pinning or improper waivers.
+  If either direction scores incorrectly, identify the exact comparison or missing comparison.
 - Examine unbound_fields first. A material business value (status, amount, foreign key, date,
   lead time, unit, flag, destination) cannot be arbitrary merely because its API type is string
   or optional. Required document/message meaning needs substantive independent structured facts
@@ -74,7 +84,9 @@ full Review scrutiny on every newly added or widened check.
   predicate when the request requires a stored reason or specific publicly fixed terms. Never
   demand exact literal prose pinning, and never flip between demanding binding and rejecting
   pinning; if unverified prose meaning is essential without structured facts or a public
-  template, route owner="design" on first review. Append-only audit/log/event echo collections
+  template, route owner="design" on first review. Do not ask Propose to reword a body/message/note
+  whose substance cannot be verified by structured facts or publicly fixed tokens.
+  Append-only audit/log/event echo collections
   may be waived at collection level ("Env.collection") unless the request requires an audit entry.
   unbound_fields is strictly per-check: verify each key against the # Per-Check Unbound Fields Summary
   before attributing it to a check.
@@ -236,7 +248,7 @@ are not automatic obligations; bind them only when the request or public authori
 Use as few assertions as needed to cover the complete check. Give each assertion a unique simple id
 (e.g. credit and balance, not facts twice). Ids may repeat across different checks.
 Several assertions conjoin within the same reward check.
-Use only these exact shapes; no other keys or executable predicates:
+Use only these exact shapes; no other keys or custom code predicates:
 - {"id": "facts", "op": "rows_equal",
    "scope": "complete subject set, environment/collection and joins to select",
    "fields": ["subject", "amount", "currency"],
@@ -244,7 +256,12 @@ Use only these exact shapes; no other keys or executable predicates:
    "sources": [...]}
   (op "rows_include" takes the same keys plus "extras": "why extra rows are harmless";
    add optional "trajectory": true whenever the assertion verifies call order, prerequisites before
-   a write, or no-touch/forbidden-attempt rules from executed tool events)
+   a write, or no-touch/forbidden-attempt rules from executed tool events;
+   add optional "predicates": {"field": {"op": "non_empty"} | {"op": "one_of", "values": [...]} |
+   {"op": "numeric_range", "min": a, "max": b} | {"op": "contains_tokens", "tokens": [...]}}
+   when a compared field is legally bounded rather than fixed to one literal — keep the field in
+   "fields" and give each "expected" row a valid example value satisfying its predicate; never
+   attach predicates to primary identity keys id/record_id/key or to the sole *_id field)
 - {"id": "protected", "op": "unchanged", "scope": "protected object or related collection",
    "env": "exact environment", "path": ["collection", "record_id"], "shape": "object", "where": {},
    "ignore_fields": [], "sources": [...]}
@@ -312,6 +329,10 @@ observable, reject rather than silently replacing it with routing/delivery or a 
 Required identities, opaque values and copied wire payloads use exact typed equality; never fold
 case, punctuation or whitespace for them. Normalize prose/time only under an explicit public and
 frozen equivalence. allowed_variation must agree with the actual assertions, not merely promise it.
+Do not pin optional write arguments the request never required, incidental order of unordered
+set/list fields (declare the unordered normalization in scope/allowed_variation), or exact row
+counts on append-only supersession logs. Never promise an optional edit or self-correction in
+allowed_variation that frozen assertions or closed-world @record collateral would reject.
 Flatten a declared stable-ID child collection into complete keyed rows (or an exact keyed decision
 fact over its real fields). Reject missing/extra/duplicate IDs and changed values; permit permutation
 unless business order is required. Do not sort every nested list or pin incidental reference order.
@@ -377,15 +398,15 @@ def _render_levers() -> str:
 DESIGN_HARD_MODE_ADDENDUM = """
 
 # Hard design contract
-Use 3-4 independently gradable checks, including at least two state outcomes, and naturally three
-difficulty levers including at least two world levers and one request lever. Do not reduce a
-multi-record opening to single-record CRUD. Decompose distinct branches so partial completion
-earns meaningful partial credit: for example qualified actions, exception handling, a cross-system
-handoff, and a prohibition protecting excluded look-alikes. Choose real outcomes, not redundant
-checks. Every rule, threshold and exclusion must be discoverable in public tool outputs or records;
+Use 3-4 independently gradable checks, including at least two state outcomes, and 3-4 interacting
+difficulty levers including at least two world levers and one request lever (use 4 when the situation
+and tools genuinely support them; do not pad artificially). Do not reduce a
+multi-record opening to single-record CRUD. Decompose distinct outcomes so partial completion
+earns meaningful partial credit. Choose checks that reflect the goal, not a fixed mix of
+exceptions, holds and handoffs. Every rule, threshold and exclusion must be discoverable in public tool outputs or records;
 private planning notes are not solver evidence.
-Budget discovery, prerequisite reads and verification before choosing the affected set. Prefer
-a coupled cross-system write handoff or two distinct write tools only when the work needs them.
+Budget discovery, prerequisite reads and verification before choosing the affected set. Use
+a cross-system write handoff or two distinct write tools only when the work needs them.
 Keep the reasoning hard through selection and reconciliation, not repeated per-record writes.
 Require at least one state check whose target values cannot be isolated by a list filter:
 derive them from cross-record totals, date-effective rules, supersession or threshold branches.
@@ -451,9 +472,8 @@ not current work, and a tool's existence does not grant the user another actor's
   limit in the task input.
 - When the Available Tools span several environments, cross them where the Situation's handoff
   supports it: whenever >= 2 active environments have writable public tools supporting the thread,
-  prefer a coupled cross-system write handoff (facts discovered or created in system A drive a
-  verified downstream write in system B with explicit join keys) rather than single-environment
-  writes with read-only lookups. Do not add another system's chore just to touch it.
+  use a second write only if needed for the business outcome. A decisive cross-system read
+  can instead determine the right repair, allocation or artifact. Do not invent a handoff.
 - Preserve every material Situation/user input dimension in the goal, relevant intents and
   rationale: subject and values, reason/evidence, dependent context, source restrictions, ordering,
   scope, timing and permitted alternatives. Do not drop priority, zone, reason or document meaning
@@ -503,6 +523,9 @@ handled the same way is breadth, not difficulty.
   or an authoritative public template. Count/kind, a pointer and solver-written linked prose do
   not establish identity or substance. If the available evidence cannot support an essential
   outcome, diagnose it as unsupported; do not silently substitute routing/delivery or another task.
+- Never author a material check whose meaning depends only on an unconstrained body, message,
+  note or other free-text field. Without independent structured facts or publicly fixed tokens
+  suitable for contains_tokens, redesign the outcome now; Propose cannot repair prose meaning.
 - intent states a concrete, assessable business outcome or prohibition without choosing a record
   or value. Express business ordering in a preservation check or in the relevant intents, and
   distinguish a staged or draft action from the externally visible one.
@@ -560,9 +583,8 @@ def _build_readonly_design_prompt(initial_cap: int) -> str:
         (
             "When the Available Tools span several environments, cross them where the Situation's handoff\n"
             "  supports it: whenever >= 2 active environments have writable public tools supporting the thread,\n"
-            "  prefer a coupled cross-system write handoff (facts discovered or created in system A drive a\n"
-            "  verified downstream write in system B with explicit join keys) rather than single-environment\n"
-            "  writes with read-only lookups. Do not add another system's chore just to touch it.",
+            "  use a second write only if needed for the business outcome. A decisive cross-system read\n"
+            "  can instead determine the right repair, allocation or artifact. Do not invent a handoff.",
             "When the Available Tools span several environments, cross them where the Situation's\n"
             "  reconciliation supports it: prefer coupled cross-system read-only reconciliation\n"
             "  (joining records across system A and system B on explicit business keys to establish\n"
@@ -599,9 +621,10 @@ def _build_readonly_design_prompt(initial_cap: int) -> str:
         (
             "A derived fact the user needs, such as a severity or a disposition, is a check\n"
             "  only when the solver must record it in a structured field.",
-            "For this read-only phase, a derived structured fact the user needs (an ID, unit-bearing\n"
-            "  quantity/count, or currency amount) is a check when the solver must\n"
-            "  derive it from public records and deliver it via answer_facts without writing to state.",
+            "For this read-only phase, a derived structured fact the user needs MUST be one of the\n"
+            "  host-gradable answer_facts types (id, amount:<code>, or number:<unit> — never a boolean,\n"
+            "  standalone date, or prose verdict) derived from public records and delivered via\n"
+            "  answer_facts without writing to state.",
         ),
     )
     for old, new in replacements:
@@ -796,7 +819,11 @@ remove input or relax the active tools, permissions, or typed-answer delivery co
 - Preserve the Design's complete material meaning in request and bindings, including dependent
   context, same-subject fields, source/evidence/reason and actual business order. Do not quietly
   narrow a legitimate obligation to fit the measurable subset or declare its mandatory value
-  unbound. Required substance needs independent public authority; optional/equivalent choices
+  unbound. A bounded choice is NOT arbitrary: bind a public interval with numeric_range,
+  and bind a coded reason to its own subject's grounds, not merely to a non-null or globally
+  valid code. If another public mode can supply the same result directly, do not require a
+  mirror, citation or staging record unique to this plan unless independently mandatory.
+  Required substance needs independent public authority; optional/equivalent choices
   are not reference pins. Reject essential unobservable meaning with the precise missing evidence.
 - Completion evidence is business state and recorded tool events (arguments and results).
   Link claimed actions to actual outcomes under public tool contracts; arguments or call
@@ -813,7 +840,8 @@ remove input or relax the active tools, permissions, or typed-answer delivery co
   Exploration does not count: every record id a reference call passes must appear in the
   request, the history or an earlier result within tool_calls, so keep the list and get calls
   that expose ids and the attributes you act on. The host rejects a plan that copies ids from
-  exploration.
+  exploration. Apply the same test to the first search argument: a person's name or a
+  record label known only from exploration cannot bootstrap its own discovery.
 - Exploration calls are disposable. The host executes tool_calls afresh from the frozen opening,
   so carry over every argument that made an exploratory call succeed. Every reference call must
   succeed; probe refusals during exploration, never in tool_calls.

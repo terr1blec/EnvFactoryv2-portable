@@ -11,6 +11,13 @@ PACKAGE_DIR = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE_DIR.parents[2]
 CONFIG_DIR = ROOT / 'configs/eval'
 
+# DeepSeek V4.1 Flash is evaluated at high reasoning. The gateway rejects
+# "medium" outright, so a config that pins an unusable effort fails at load
+# time instead of after paid requests.
+REASONING_EFFORT_MODELS = ('deepseek_v41_flash',)
+REASONING_EFFORT_DEFAULT = 'high'
+REASONING_EFFORT_VALUES = ('low', 'high', 'xhigh', 'max')
+
 
 def default_run_root():
     """Execution scratch root; canonical eval evidence stays in each task phase."""
@@ -37,6 +44,39 @@ def expand(value):
 
 def _as_str_list(value):
     return [str(value)] if isinstance(value, (str, Path)) else [str(item) for item in value]
+
+
+def _apply_reasoning_effort(model):
+    """Pin DeepSeek V4.1 Flash to a supported reasoning effort, defaulting to high."""
+    if not any(marker in str(model.get('model', '')) for marker in REASONING_EFFORT_MODELS):
+        return
+    generation = model.setdefault('generation', {})
+    extra = generation.setdefault('extra_body', {})
+    if model.get('api_mode') == 'responses':
+        # The Responses API names the field reasoning.effort.
+        holder = extra.setdefault('reasoning', {})
+        legacy_extra = extra.pop('reasoning_effort', None)
+        legacy_generation = generation.pop('reasoning_effort', None)
+        effort = holder.get('effort')
+        if effort is None:
+            effort = legacy_extra if legacy_extra is not None else legacy_generation
+        effort = REASONING_EFFORT_DEFAULT if effort is None else str(effort).strip().lower()
+        if effort not in REASONING_EFFORT_VALUES:
+            raise ValueError(
+                f"reasoning.effort must be one of {', '.join(REASONING_EFFORT_VALUES)} "
+                f"for {model.get('model')}; received {effort}"
+            )
+        holder['effort'] = effort
+        return
+    legacy_generation = generation.pop('reasoning_effort', None)
+    effort = extra.get('reasoning_effort', legacy_generation)
+    effort = REASONING_EFFORT_DEFAULT if effort is None else str(effort).strip().lower()
+    if effort not in REASONING_EFFORT_VALUES:
+        raise ValueError(
+            f"reasoning_effort must be one of {', '.join(REASONING_EFFORT_VALUES)} "
+            f"for {model.get('model')}; received {effort}"
+        )
+    extra['reasoning_effort'] = effort
 
 
 def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, task_roots=None,
@@ -128,6 +168,7 @@ def load(path, *, input_path=None, query_json_path=None, task_dir_paths=None, ta
             model.setdefault('api_mode', 'chat_completions')
             if model['api_mode'] not in ('chat_completions', 'responses'):
                 raise ValueError('api_mode must be chat_completions or responses')
+        _apply_reasoning_effort(model)
     from ..evaluation.prompts import JUDGE_PROMPT
     judge = cfg['judge']
     judge['prompt'] = (ROOT / judge['prompt_path']).read_text() if judge.get('prompt_path') else JUDGE_PROMPT

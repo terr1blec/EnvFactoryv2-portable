@@ -11,6 +11,15 @@ class ProviderProfile:
 
 
 PROVIDER_PROFILES = {
+    # DeepSeek V4.1 Flash gateways reject the intermediate ``medium`` effort.
+    # Keep the normalization in the shared Gen model-settings path so special
+    # agents (for example blind witness harvesting) cannot issue a paid 400.
+    'deepseek': ProviderProfile(
+        supported_efforts=('none', 'low', 'high', 'xhigh', 'max'),
+    ),
+    'deepseek-pro': ProviderProfile(
+        supported_efforts=('none', 'low', 'high', 'xhigh', 'max'),
+    ),
     'deepseek-hpc4': ProviderProfile(
         non_thinking_extra_body={'chat_template_kwargs': {'thinking': False}},
         supported_efforts=('none', 'high'),
@@ -58,6 +67,14 @@ PROVIDER_MAPPING = {
 
 # Output token caps for individual gateway profiles.
 PROVIDER_MAX_TOKENS = {"deepseek-hpc4": 131072}
+
+# Reasoning efforts a provider gateway accepts. The DeepSeek V4.1 Flash route
+# rejects "medium" with an explicit 400, so an unsupported value must fail here
+# instead of after a paid request.
+PROVIDER_REASONING_EFFORTS = {
+    "deepseek": ("low", "high", "xhigh", "max"),
+    "deepseek-pro": ("low", "high", "xhigh", "max"),
+}
 
 # Domain Mapping
 AVAILABLE_DOMAINS = [

@@ -695,6 +695,8 @@ def test_run_gen_resume_cli_passes_v3_flags_consistently(tmp_path):
     ])
     query, grade = run_gen._task_configs(args, tmp_path, tmp_path / "registry.json", "hard")
     assert query.enable_propose_compaction and query.enable_tiered_routing
+    assert query.blind_collision_samples == 1
+    assert query.max_task_evolve == 1 and grade.min_final_audit_cases == 2
     assert grade.audit_mode == "always"
     for mode in ("risk_based", "off"):
         with pytest.raises(SystemExit):

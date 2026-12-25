@@ -69,7 +69,7 @@ def _nonnegative_int(value):
 def _query_evolve_override(args, difficulty_tier: str) -> dict:
     if getattr(args, "max_task_evolve", None) is not None:
         return {"max_task_evolve": args.max_task_evolve}
-    return {"max_task_evolve": 0} if difficulty_tier == "hard" else {}
+    return {"max_task_evolve": 1} if difficulty_tier == "hard" else {}
 
 
 def _task_configs(args, folder, registry, tier):
@@ -77,6 +77,8 @@ def _task_configs(args, folder, registry, tier):
     config_path = _config_path(args)
     auto_diff = bool(getattr(args, "p1_auto_diff_binding", False))
     overrides = _query_evolve_override(args, tier)
+    if getattr(args, "p1_blind_collision_samples", None) is not None:
+        overrides["blind_collision_samples"] = args.p1_blind_collision_samples
     if auto_diff or getattr(args, "p1_propose_compaction", False):
         overrides["enable_propose_compaction"] = True
     query = Gen.load_config(QueryGenConfig, config_path,
@@ -84,14 +86,16 @@ def _task_configs(args, folder, registry, tier):
         save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
         enable_auto_diff_binding=auto_diff,
         enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
-        blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
         contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
         contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
         contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
     grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
     if getattr(args, "p1_audit_mode", None) is not None:
         grade_overrides["audit_mode"] = args.p1_audit_mode
-    return query, Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
+    grade = Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
+    if tier == "hard" and grade.audit_mode == "always" and grade.min_final_audit_cases < 2:
+        grade = replace(grade, min_final_audit_cases=2)
+    return query, grade
 
 
 def _resume_tier(path: Path, default: str) -> str:
@@ -232,7 +236,7 @@ def parser():
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
     result.add_argument("--difficulty-tier", choices=("standard", "hard"), default=None)
     result.add_argument("--max-task-evolve", type=_nonnegative_int, default=None,
-                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else gen.yaml default).")
+                        help="Override QueryGen max_task_evolve rounds (default: 1 for hard, else YAML default).")
     result.add_argument("--seed", type=int)
     result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
@@ -257,8 +261,8 @@ def parser():
                         help="Enable host auto-diff binding draft and generated-ID pin guard during Propose.")
     result.add_argument("--p1-propose-compaction", action="store_true", default=False,
                         help="Enable structured sliding-window tool-output compaction and cross-candidate read-only dossier during Propose.")
-    result.add_argument("--p1-blind-collision-samples", type=int, default=0,
-                        help="Run N isolated blind rollouts before GradeGen to detect stalls/ambiguities and harvest witnesses.")
+    result.add_argument("--p1-blind-collision-samples", type=_nonnegative_int, default=None,
+                        help="Blind witness rollouts before GradeGen (default: 1 hard, 0 standard; 0 disables).")
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
                         help="Run QueryGen.gen_contrastive_family() in fresh ScenGen and --resume runs.")
     result.add_argument("--p1-contrastive-family-variants", type=int, choices=range(2, 6), default=3)
@@ -310,6 +314,15 @@ def _resolve_prefix(config_path: Path | None = None) -> str:
 def _batch_seed(seed: int, index: int) -> int:
     """Stable independent streams: adjacent run seeds must not share batch seeds."""
     digest = hashlib.sha256(f"toolagent-batch-v1:{seed}:{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def _worker_seed(seed, args, field, ecosystem_name=None):
+    """Salt inherited seeds before scheduling, never explicit CLI replay seeds."""
+    ecosystem_name = ecosystem_name or getattr(args, "ecosystem_name", None)
+    if seed is None or not ecosystem_name or getattr(args, field, None) is not None:
+        return seed
+    digest = hashlib.sha256(f"toolagent-ecosystem-v1:{field}:{seed}:{ecosystem_name}".encode()).digest()
     return int.from_bytes(digest[:8], "big")
 
 
@@ -394,11 +407,13 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             scen_config = Gen.load_config(ScenGenConfig, config_path,
                 **_scen_overrides(evo_config, args), log_folder=folder / "logs" / "ScenGen")
             if scen_config.seed is not None:
-                scen_config = replace(scen_config, seed=_batch_seed(scen_config.seed, index))
+                scen_config = replace(scen_config, seed=_batch_seed(
+                    _worker_seed(scen_config.seed, args, "seed", scen_config.ecosystem_name), index))
             if schedules := getattr(args, "_goal_schedules", None):
                 scen_config = replace(scen_config, goal_schedule=schedules[index])
             if schedules := getattr(args, "_writing_schedules", None):
-                scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
+                schedule = schedules[index]
+                scen_config = replace(scen_config, writing_seed=schedule["seed"], writing_schedule=schedule)
             query_config, grade_config = _task_configs(
                 args, folder, evo_config.environment_config_path, scen_config.difficulty_tier,
             )
@@ -597,12 +612,14 @@ async def run_scengen(args) -> None:
     goal_config = Gen.load_config(ScenGenConfig, config_path, **_scen_overrides(evo_config, args))
     if probability and goal_config.ecosystem_name:
         raise ValueError("--ecosystem-probability cannot be combined with a fixed ecosystem_name.")
-    goal_seed = goal_config.seed if goal_config.seed is not None else random.SystemRandom().randrange(2**63)
+    goal_seed = _worker_seed(goal_config.seed, args, "seed", goal_config.ecosystem_name)
+    if goal_seed is None:
+        goal_seed = random.SystemRandom().randrange(2**63)
     goals = allocate_goals(batches, goal_config.goal_weights, goal_seed, enabled=goal_config.goal_diversity_enabled)
     args._goal_schedules = [{"enabled": goal_config.goal_diversity_enabled, "goal_kind": kind,
         "seed": goal_seed, "index": index, "count": batches, "weights": dict(goal_config.goal_weights),
         "policy": "opening_phase"} for index, kind in enumerate(goals)]
-    writing_seed = goal_config.writing_seed
+    writing_seed = _worker_seed(goal_config.writing_seed, args, "writing_seed", goal_config.ecosystem_name)
     if writing_seed is None:
         writing_seed = random.SystemRandom().randrange(2**63)
     args._writing_schedules = opening_writing_schedules(
@@ -831,6 +848,9 @@ async def run_querygen(args) -> None:
                     query_config, grade_config = _task_configs(
                         args, folder, checkpoint["environment_config_path"], difficulty_tier,
                     )
+                    pending = (checkpoint.get("qualification_checkpoint") or {}).get("metadata", {})
+                    if getattr(args, "p1_blind_collision_samples", None) is None and "blind_collision_samples" in pending:
+                        query_config = replace(query_config, blind_collision_samples=pending["blind_collision_samples"])
                     needs_seed = not family_enabled and any(
                         set(phase["envs"]) - set(scenario["state"])
                         for scenario in checkpoint.get("scenarios", [])

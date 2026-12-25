@@ -388,7 +388,10 @@ def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch, report, crashe
 
     monkeypatch.setattr(module, "compile_grade_fcn_cache", lambda code, timeout=None: Crashing())
     monkeypatch.setattr(module, "get_tool_parser", lambda fmt: Parser())
-    result = module.compute_tool_reward_fcn("src", "", "[]", {"grade_fcn": "code"})
+    result = module.compute_tool_reward_fcn(
+        "src", "", "[]",
+        {"grade_fcn": "code", "executed_trajectory": [], "rollout_state": {}},
+    )
     # The grader ran and reported its own crash; a stub that raised would only exercise the generic except
     assert evaluated and result["graded"] == 0.0 and result["score"] == 0.0
     # Only a crash is scored 0 in training; a timeout stays ungraded so the sample is dropped
@@ -508,4 +511,3 @@ async def test_gateway_reasoning_content_policy_rejection_retries_once_without_p
     with pytest.raises(litellm.APIError):
         await model._fetch_response(None, original, ModelSettings())
     assert len(seen_inputs) == 1
-

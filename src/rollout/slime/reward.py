@@ -12,7 +12,7 @@ from typing import Any
 from slime.utils.types import Sample
 
 from src.rewards.penalty import calculate_penalty_components
-from src.rewards.tool_reward_fcn import compute_tool_reward_fcn
+from src.rewards.tool_reward_fcn import compute_tool_reward_fcn, has_complete_rollout_state
 from src.eval.backend import grade_eval_sample
 from src.utils.parser import to_JSON
 from src.rollout.slime.local_feedback import feedback_budget
@@ -48,11 +48,9 @@ def _ground_truth(sample: Sample) -> Any:
 
 
 def _extra_info(sample: Sample) -> dict:
-    """verl-style ``extra_info``: the dataset row's extra_info plus rollout_state."""
+    """verl-style ``extra_info``: the dataset row metadata, including host rollout_state."""
     metadata = sample.metadata if isinstance(sample.metadata, dict) else {}
-    extra_info = dict(metadata)
-    extra_info.setdefault("rollout_state", {})
-    return extra_info
+    return dict(metadata)
 
 
 def _is_eval_sample(sample: Sample) -> bool:
@@ -87,8 +85,10 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         sample.remove_sample = True
         sample.metadata["reward_error"] = "Missing host-recorded executed_trajectory; refusing transcript-based grading."
         return dict(_ZERO_REWARD)
-    if not extra_info.get("rollout_state"):
-        logger.warning(f"⚠️ Sample {sample.index}: no rollout_state; grading trace only.")
+    if extra_info.get("grade_fcn") and not has_complete_rollout_state(extra_info):
+        sample.remove_sample = True
+        sample.metadata["reward_error"] = "Missing host-recorded rollout_state; refusing stateful grading."
+        return dict(_ZERO_REWARD)
 
     reward_kwargs = {
         "tool_format": _cfg(args, "tool_format", DEFAULT_TOOL_FORMAT),

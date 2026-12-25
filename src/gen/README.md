@@ -135,7 +135,20 @@ live tool results. `max_history_chars` triggers session compaction. Zero disable
 the last two limits. Compaction preserves user instructions and the latest tool
 results; native reasoning, calls and results from older rounds are evicted together
 when needed, leaving a short list of the evicted calls so writes are not repeated.
-An oversized latest round stays intact and logs a budget warning.
+If the protected prompt and latest round alone exceed the budget, QueryGen stops the attempt
+before dispatch rather than cutting off required tool results or corrupting the session.
+
+For runs with `--difficulty-tier hard`, the runner defaults to one evolution round, one blind rollout
+and (when `audit_mode=always`) at least two final audits. The shipped canonical YAML remains
+`difficulty_tier: standard`, `max_task_evolve: 0`, and no blind-rollout key; hard behavior is applied
+by the runner/QueryGen defaults, not by merely loading that YAML. Use `--max-task-evolve 0` or
+`--p1-blind-collision-samples 0` to opt out of the first two. A single stalled rollout is diagnostic
+only. Contrast replays distinct blind attempts and independently labels them; qualification reports
+final audit polarity and distinct positive cases.
+Hard `retrieve_explain` openings use the existing read-only path with typed answer facts. Explicit
+family modes take precedence. For `--ecosystem`, inherited YAML seeds are salted before scheduling;
+explicit `--seed` and `--writing-seed` remain exact replay inputs. Writing quotas use seeded rounding
+so even two-batch workers can select lower-weight styles.
 
 ### Fidelity and construction safeguards
 
@@ -180,8 +193,8 @@ fresh source-grade, workflow-grade, permission or model-quality evidence.
 ```bash
 .venv/bin/python scripts/gen/run_gen.py --ecosystem AirCapitalMRO
 
-# Create a new ecosystem for approximately 15% of batches (the default).
-.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --enable-envs-extension
+# Create a new ecosystem for approximately 15% of batches (explicit override).
+.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --ecosystem-probability 0.15 --enable-envs-extension
 
 # Resume a whole task, or branch from a saved phase.
 .venv/bin/python scripts/gen/run_gen.py --resume tasks/<task_name>/phase_1
@@ -213,8 +226,9 @@ later phases may retain the same set or add at most one system. Their new events
 change the operational focus and make cross-system contributions explicit, rather than
 adding unused systems. Actual multi-environment use still needs validation from generated traces.
 
-Run controls use CLI flags. Defaults are one batch, three concurrent batch slots and
-`--ecosystem-probability 0.15`. Set it to `0` to reuse existing ecosystems only.
+Run controls use CLI flags. The shipped canonical YAML defaults are one batch, three concurrent
+batch slots and `ecosystem_probability: 0.0` (reuse existing ecosystems only). Set
+`--ecosystem-probability 0.15` explicitly when creating new ecosystems is desired.
 A creation batch designs and builds its new ecosystem before generating a lifecycle.
 An explicit `--ecosystem` always reuses that ecosystem and cannot be combined with an
 explicit `--ecosystem-probability`; a YAML `ecosystem_name` requires probability `0`.
@@ -300,7 +314,8 @@ python scripts/gen/bind_eco_env.py
 the desired environment. EcoGen passes both the ecosystem brief and environment guidance
 to each member build. The shipped EcoGen YAML allows two parallel member builds,
 with a shared limit of four agent runs and one additional attempt per missing member.
-With a saved ecosystem name, `enable_envs_extension` defaults to true:
+With a saved ecosystem name, the Python/API fallback for `enable_envs_extension` is true, but
+the shipped canonical YAML sets it to false; pass `--enable-envs-extension` to opt in:
 Design may add compatible members to that saved ecosystem to close workflow gaps;
 it may also keep the ecosystem unchanged. Use `--no-enable-envs-extension` to resume
 missing builds without redesigning. Existing contracts stay fixed, missing
@@ -387,7 +402,9 @@ not evidence archives, and are cleaned on normal completion.
 
 ## Read results
 
-Default production paths come from the stage YAML files:
+Default production paths come from the stage YAML files. With the shipped canonical
+`configs/gen/gen.yaml`, task output is external at `../ToolAgent-data/tasks/tasks_20261213_verified`;
+the `tasks/<...>` paths below describe a custom `--save-folder tasks` or custom YAML run:
 
 | Artifact | Default location |
 |---|---|
@@ -439,10 +456,9 @@ python -m pytest -q tests
 ## Published environment library
 
 The canonical registries `configs/environment_config.json` and
-`configs/ecosystem_config.json` contain 282 registered environments across 48
-verified ecosystems under `envs_verified/` (0 standalone environments).
+`configs/ecosystem_config.json` currently contain 512 registered environments across 98
+verified ecosystems under `envs_verified/` (the registry records 513 ecosystem memberships).
 Every retained environment ships its source, sketch, research and source-bound
 Judge record, and every ecosystem ships its workflow guide in `envs_verified/interface/`.
 Host built-ins (`Author`, `Clock`) live in `src/tools/builtins/`, and EcoGen prompt
 templates live in `src/gen/eco_gen/templates/`.
-

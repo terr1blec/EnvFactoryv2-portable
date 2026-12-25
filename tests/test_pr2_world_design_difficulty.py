@@ -75,6 +75,26 @@ async def test_world_prompts(tier):
 MIX = (*WORLD_LEVERS[:2], REQUEST_LEVERS[0])
 
 
+def test_only_hard_retrieval_opening_uses_readonly_path():
+    from src.gen.query_gen.execute import is_readonly_variant
+    from src.gen.query_gen.query import Phase, Scenario
+    from src.gen.scen_gen.goals import GOAL_KINDS
+    from src.gen.scen_gen.prompts import goal_hard_mode_addendum
+
+    assert len({goal_hard_mode_addendum(kind) for kind in GOAL_KINDS}) == len(GOAL_KINDS)
+    phase = Phase(goal_kind="retrieve_explain")
+    ctx = NS(config=NS(difficulty_tier="hard"), current_scenario=Scenario(phases=[phase]))
+    assert is_readonly_variant(ctx)
+    ctx.family = {"expected_action_mode": "mutate"}
+    assert not is_readonly_variant(ctx)
+    ctx.family = None
+    ctx.config.difficulty_tier = "standard"
+    assert not is_readonly_variant(ctx)
+    ctx.config.difficulty_tier = "hard"
+    ctx.current_scenario.turns.append(object())
+    assert not is_readonly_variant(ctx)
+
+
 def spec(names=MIX, states=2, preserved=1):
     return dict(goal="Resolve the exceptions", rationale="Distinct branches require separate handling",
                 levers=[dict(lever=n, realization="Trace the active rule") for n in names],

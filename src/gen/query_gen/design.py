@@ -20,6 +20,7 @@ from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import leaves
+from src.gen.query_gen.execute import is_readonly_variant
 from src.gen.query_gen.obstructions import WorldObstruction
 from src.gen.query_gen.query import Task, phase_public_input, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
@@ -315,13 +316,18 @@ async def design(
     # A new turn may unlock the next phase's environments
     gen._prepare_context(context)
     tier = getattr(gen.config, "difficulty_tier", "standard")
-    is_readonly_variant = (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply"
+    readonly = is_readonly_variant(context)
 
     def build_prompt() -> str:
+        from src.gen.scen_gen.prompts import goal_hard_mode_addendum
+        pending = context.current_scenario.pending_phases
+        goal_kind = getattr(pending[0], "goal_kind", None) if pending else None
         mode_addendum = (
-            DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant
+            DESIGN_READONLY_MODE_ADDENDUM if readonly
             else (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "")
         )
+        if tier == "hard" and not getattr(context, "family", None) and not readonly and goal_kind != "retrieve_explain":
+            mode_addendum += goal_hard_mode_addendum(goal_kind)
         return DESIGN_USER_PROMPT.format(
             **_context_fields(
                 gen, context, "\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
@@ -343,7 +349,7 @@ async def design(
         )
 
     design_agent = gen.design_agent
-    if is_readonly_variant and hasattr(design_agent, "clone"):
+    if readonly and hasattr(design_agent, "clone"):
         design_agent = design_agent.clone(
             instructions=DESIGN_HARD_READONLY_AGENT_PROMPT if tier == "hard" else DESIGN_READONLY_AGENT_PROMPT,
         )
@@ -502,9 +508,9 @@ async def evolve_design(
 ) -> Optional[Tuple[TaskSpec, dict]]:
     """Ask Design for a child of a judged parent and its operator; None when the world supports no change."""
     tier = getattr(gen.config, "difficulty_tier", "standard")
-    is_readonly_variant = (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply"
+    readonly = is_readonly_variant(context)
     agent = gen.design_agent.clone(
-        instructions=DESIGN_READONLY_EVOLVE_PROMPT if is_readonly_variant else DESIGN_EVOLVE_PROMPT,
+        instructions=DESIGN_READONLY_EVOLVE_PROMPT if readonly else DESIGN_EVOLVE_PROMPT,
     )
 
     def build_prompt() -> str:
@@ -519,7 +525,7 @@ async def evolve_design(
                 f"{rejected_attempt}\n"
                 if rejected_attempt else ""
             ),
-        ) + (DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant else "") + (
+        ) + (DESIGN_READONLY_MODE_ADDENDUM if readonly else "") + (
             DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM if tier == "hard" else ""
         )
 

@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
-from uuid import uuid4
 
 from dotenv import load_dotenv
 
@@ -181,7 +180,8 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
         facts, problems = [], []
         for pointer in item.get("paths", []):
             try:
-                facts.append(f"{pointer} = {_show(resolve_pointer(state, pointer), pointer.rsplit("/", 1)[-1])}")
+                field = pointer.rsplit("/", 1)[-1]
+                facts.append(f"{pointer} = {_show(resolve_pointer(state, pointer), field)}")
             except (KeyError, IndexError, TypeError, ValueError):
                 problems.append(f"{pointer} does not resolve")
         for pointer in item.get("absent", []):
@@ -325,10 +325,12 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
         phase_schema=phase_schema,
     )
     if config.goal_diversity_enabled:
-        from src.gen.scen_gen.prompts import GOAL_PLANNING_RULES
+        from src.gen.scen_gen.prompts import GOAL_PLANNING_RULES, goal_hard_mode_addendum
         prompt += GOAL_PLANNING_RULES
     if getattr(config, "difficulty_tier", "standard") == "hard":
         prompt += PLAN_HARD_MODE_ADDENDUM
+        if config.goal_diversity_enabled and config.goal_schedule:
+            prompt += goal_hard_mode_addendum(kind)
     return prompt
 
 

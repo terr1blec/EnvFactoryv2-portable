@@ -243,7 +243,7 @@ a Solver running a whole lifecycle would instead carry its own messages and worl
 The folder layout is not a process or container sandbox. Private material and logs never
 enter the Solver prompt.
 
-`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus up to three variation edits realizing routes the bindings' `allowed_variation` permits; cases run concurrently.
+`execute.execute_plan()` and `execute.replay_public_calls()` are the deterministic public-tool boundary. `scripts/gen/run_rollout.py` can replay saved reference calls without changing the lifecycle. Contrast case generation, evidence shaping, grader implementation, and grader audit live under `src/gen/grade_gen/`. Contrast writes one near-miss per Design check as an edit of the reference plan, each counting as negative coverage only for the check it targets, plus up to three variation edits realizing routes the bindings' `allowed_variation` permits; on hard runs, the blind rollout (`blind_collision_samples=1`) can additionally supply adjudicated external witnesses and hard negatives, which Contrast replays and independently judges; cases run concurrently.
 
 [GradeGen](../grade_gen/README.md) keeps the frozen TaskSpec and documents Contrast, executable Audit challenges and qualification.
 
@@ -262,7 +262,9 @@ most 1 to `easy`, 3 to `hard` and 2 to `medium`, fitted on the Oct 15 ToolAgent 
 Declared levers are recorded but not scored: adding them made the order less stable. Export writes
 this level for every folder (`source: "structure"`).
 
-**Evolution** (`max_task_evolve`, default 1, 0 disables; `task_evolve_levels`, default `[easy, medium]`)
+**Evolution** (`max_task_evolve`; shipped canonical YAML is 0, hard `run_gen.py` runs override it to 1,
+and the direct omitted-config `QueryGenConfig` fallback is 2 for standard / 1 for hard; 0 disables;
+`task_evolve_levels` defaults to `[easy, medium]`)
 runs between the judges and GradeGen (`evolve.py`). Each round evolves the last accepted child; a
 round that keeps its parent ends evolution:
 

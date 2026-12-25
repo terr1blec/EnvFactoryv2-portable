@@ -12,7 +12,10 @@ From the ToolAgent repository:
 ```bash
 bash scripts/data/process_data.sh \
   ../ToolAgent-data/tasks ../ToolAgent-data/tasks_hard \
-  --output-dir data/data_2532
+  --tool-protocol mixed \
+  --student-solvers qwen9b_base \
+  --teacher-solver deepseek41_1214 --teacher-solver deepseek41_1017 \
+  --output-dir data/data_2664
 ```
 
 One task root, a batch/cohort folder, a lifecycle folder, or a committed phase folder
@@ -32,9 +35,12 @@ or train/dev/test partition happens here.
 
 Options:
 
-- `--student-solvers qwen9b qwen9b_base`: ordered aliases; choose the first valid complete evaluation.
-- `--teacher-solver deepseek41`: teacher evaluation ID.
+- `--student-solvers qwen9b qwen9b_base`: ordered student candidates; choose the first valid complete evaluation. `--student-solver` is a singular alias.
+- `--teacher-solver deepseek41_1214 --teacher-solver deepseek41_1017`: repeat for one or more teachers, or use `--teacher-solvers deepseek41_1214 deepseek41_1017` in priority order. The default is `deepseek41`.
   Only known solver aliases are normalized in row metadata; custom IDs stay explicit.
+- `--teacher-policy all-valid|require-all`: default `all-valid` uses every configured teacher that has a complete evaluation bound to the phase's current fingerprints (missing or stale teachers are recorded and ignored). `require-all` excludes a phase unless every configured teacher is current and complete.
+- `--hierarchical-teacher-solver`: legacy single-teacher override for `eval_hierarchical/` phases; prefer the multi-teacher options above.
+- `--rl-tool-protocol direct|hierarchical|mixed`: RL export protocol. Default `direct`; `hierarchical` exports discovery-protocol RL rows; `mixed` follows each phase's evaluation protocol (`hierarchical` phases become hierarchical RL, direct phases stay direct). Every RL row records `metadata.tool_protocol`; legacy rows without it are treated as `direct`.
 - `--reasoning-loss-weight 1`: finite nonnegative reasoning weight; zero masks reasoning.
 - `--workers 8`: local conversion processes.
 - `--seed 42`: deterministic phase ordering.
@@ -53,6 +59,22 @@ hashes, `decision.status=passed` and `decision.eval_grade_safe=true`.
 Both teacher and selected student must have eight complete, currently bound
 attempt/judgment pairs. Cached success counts must agree with all eight verdicts.
 Missing or stale evaluations are recorded as unassigned.
+
+With multiple teachers, every configured teacher is checked strictly against the
+phase's current fingerprints; legacy/stale rollouts never contribute a success
+count or an SFT trajectory. Known solver aliases for the same weights resolve in
+precedence order: `deepseek41_1017` can use a `deepseek41` direct evaluation when
+an exact `deepseek41_1017` evaluation is absent, while an exact current
+`deepseek41_1017` hierarchical evaluation always wins. Per-teacher successes and
+rejections are recorded on every phase; the routing success count is the best
+valid teacher (`max` successes). SFT collects all distinct tool-call trajectories
+from every valid teacher (deduplicated across teachers), then falls back to one
+student attempt or an audited reference.
+
+`manifest.json` records the teacher policy under `policy.teacher_solvers`,
+`policy.teacher_policy` (`name`, `validity`, `routing`, `sft_trajectory_policy`,
+`solver_aliases`) and per-phase `teacher_evaluations` / `teacher_solvers_actual`
+/ `teacher_solver_rejections`.
 
 | Student successes | Teacher successes | Split |
 | --- | --- | --- |
@@ -81,6 +103,19 @@ and bundled frozen environment files. Assignment can produce zero rows when
 training admission fails; routing and the reason are kept in the manifest and
 zero-row files. A package with no trainable rows is rejected.
 
+RL rows carry `metadata.tool_protocol: "direct" | "hierarchical"` (default
+`direct` for legacy rows). Hierarchical RL rows:
+
+- add `### Using Agent Tools` instructions and the hierarchical `TOOLS` menu to
+  the prompt/Slime runtime (Slime reads `metadata.tool_protocol` per sample);
+- render prior-turn reference history with `load_environment_tools`,
+  `unlock_agent_tool`, and `call_agent_tool` (unlock state resets per user turn);
+- freeze all ecosystem member environments into `metadata.envs`, initialize
+  missing members from their default worlds, and retain native reference
+  tool calls in `label.ground_truth` for grading/length accounting;
+- execute only native business calls into `metadata.executed_trajectory` for
+  bound graders while exposing discovery calls to the policy.
+
 ## Outputs
 
 ```text
@@ -96,7 +131,7 @@ target/
     train.jsonl                 # audit view with metadata
     swift_train.row-map.jsonl   # training row -> source phase/example
   rl/
-    train.jsonl
+    train.jsonl                 # rows carry metadata.tool_protocol
     envs/*.py                   # frozen files, named by source hash
 ```
 

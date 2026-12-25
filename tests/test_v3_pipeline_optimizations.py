@@ -55,6 +55,14 @@ def test_hpc4_effort_normalization_and_tiered_routing():
     assert ms_none.extra_body["chat_template_kwargs"] == {"thinking": False}
 
 
+@pytest.mark.parametrize("provider", ["deepseek", "deepseek-pro"])
+def test_deepseek_flash_normalizes_unsupported_medium_effort(provider):
+    cfg = QueryGenConfig(model=provider, reasoning_effort="high")
+    gen = _DummyGen(cfg)
+    settings = gen._load_model_setting(effort="medium", max_tokens=32768, provider=provider)
+    assert settings.extra_body["reasoning_effort"] == "high"
+
+
 def test_contrast_compact_patch_step_and_trailing_comma_json():
     plan = [
         {"id": "read_po", "tool": "env_list_orders", "arguments": {}},
@@ -733,6 +741,5 @@ def test_readonly_variant_zero_write_gate_and_step_mutation_tracking():
     assert "mutated_steps" not in stale_task.construction["execution"]
     assert "mutated_envs" not in stale_task.construction["execution"]
     assert stale_task.construction["execution"]["readonly_checked"] is True
-
 
 

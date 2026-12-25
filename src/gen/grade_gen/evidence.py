@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
+from src.gen.grade_gen.bindings import answer_fact_checks
 from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs, trial_key
 from src.tools.tool_manager import ToolManager
 from src.tools.schema_version import task_schema_exporter_version
@@ -303,6 +304,9 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
         edit = _resolve_edit(
             challenge["edit"], {step["id"]: step for step in plan}, plan,
             {tool["function"]["name"] for tool in context.assistant_tools},
+            allow_reply_only=challenge["check_id"] in answer_fact_checks(
+                task.construction.get("evidence", {})
+            ),
         )
     # An Audit challenge varies the verified baseline
     case = await execute_contrast_case(

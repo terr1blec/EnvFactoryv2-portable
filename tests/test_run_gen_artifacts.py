@@ -131,6 +131,20 @@ def test_batch_seeds_are_repeatable_and_disjoint_between_adjacent_run_seeds():
     assert first == [run_gen._batch_seed(1301, i) for i in range(60)]
 
 
+def test_ecosystem_worker_seed_salt_is_stable_and_disjoint():
+    args = SimpleNamespace(ecosystem_name="Alpha")
+    a = run_gen._worker_seed(1301, args, "seed")
+    b = run_gen._worker_seed(1301, SimpleNamespace(ecosystem_name="Beta"), "seed")
+    assert a == run_gen._worker_seed(1301, args, "seed")
+    assert a != b
+    args.seed = 1301
+    assert run_gen._worker_seed(1301, args, "seed") == 1301
+    assert run_gen._worker_seed(1301, args, "writing_seed") != 1301
+    args.writing_seed = 0
+    assert run_gen._worker_seed(0, args, "writing_seed") == 0
+    assert run_gen._worker_seed(1301, SimpleNamespace(ecosystem_name=None), "seed", "Pinned") != 1301
+
+
 @pytest.mark.asyncio
 async def test_runner_preserves_configured_compaction_and_final_pipeline_stage(runner):
     folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args)

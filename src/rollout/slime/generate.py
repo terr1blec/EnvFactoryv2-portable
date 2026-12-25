@@ -19,6 +19,7 @@ from slime.observability.trace_utils import build_sglang_meta_trace_attrs, trace
 from slime.utils.types import Sample
 
 from src.tools.tool_manager import get_snapshot_tool_manager
+from src.tools.discovery import PROTOCOL, TOOLS
 from src.tools.tool_parser import get_tool_parser
 from src.utils.chat_template import (
     _map_tokens_to_ids, _render_messages,
@@ -26,6 +27,7 @@ from src.utils.chat_template import (
 )
 from src.utils.parser import to_JSON
 from src.rollout.slime.format_mask import locate_malformed_token_spans, locate_tool_call_token_spans
+from src.rollout.slime.hierarchical import build_hierarchical_discovery, execute_hierarchical_tools
 from src.rollout.slime.local_feedback import feedback_enabled
 from src.rollout.slime.repetition import RepetitionTracker, state_digest
 
@@ -257,6 +259,11 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Validate the sample and normalise every field the rollout reads
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
+    tool_protocol = metadata.get("tool_protocol", "direct")
+    if tool_protocol not in ("direct", PROTOCOL):
+        raise ValueError(f"Invalid metadata.tool_protocol: {tool_protocol!r}")
+    hierarchical = tool_protocol == PROTOCOL
+    training_hierarchical = hierarchical and eval_manager is None
     # Only the host appends executed calls and their real, untruncated results.
     # Never reconstruct reward evidence from assistant-written tool markup.
     metadata["executed_trajectory"] = []
@@ -342,10 +349,20 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     max_context_len = int(_cfg(args, context_key) or args.context_parallel_size * args.max_tokens_per_gpu)
     max_response_len = int(_cfg(args, response_key) or max_context_len)
 
-    # Filter the tools using eval manager or tool manager
+    # Filter the tools using eval manager or tool manager.
+    # Training hierarchical rows expose only the discovery menu; the frozen
+    # direct tool catalog is used to build the runtime resolver.
+    discovery = None
     if eval_manager is not None:
         tool_schemas = eval_manager.tool_schemas
         tools = eval_manager.tools
+    elif training_hierarchical:
+        tool_schemas = TOOLS
+        tools = {schema["function"]["name"] for schema in tool_schemas}
+        discovery = await _offload(
+            tool_manager_in_thread, tool_max_workers,
+            build_hierarchical_discovery, tool_manager, envs, exporter_version,
+        )
     else:
         tool_schemas = tool_manager.filter_tools(envs, exporter_version=exporter_version) if envs else []
         tools = {s["function"]["name"] for s in tool_schemas}
@@ -503,7 +520,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             attempted_tool_calls.append([{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls])
             all_tool_calls.append([])
 
-            stats["num_tool_calls"] += len(tool_calls)
+            if not training_hierarchical:
+                stats["num_tool_calls"] += len(tool_calls)
             if tool_calls and content.split(tool_parser.tool_call_end_token)[-1].strip():
                 stats["num_content_after_tool_call"] += 1
             if tool_parser.tool_response_start_token in content:
@@ -519,6 +537,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     args, sample, turn_metadata, messages, eval_manager, tool_schemas,
                     tokenizer, eos, tool_manager_in_thread, tool_max_workers, max_context_len,
                 ):
+                    if discovery is not None:
+                        discovery.loaded.clear()
+                        discovery.browsed.clear()
                     if repetition_tracker is not None:
                         repetition_tracker.reset()
                     user_turn_steps = 0
@@ -543,6 +564,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 break
 
             # Execute tool calls
+            execution_events = []
             if malformed:
                 if repetition_tracker is not None:
                     repetition_tracker.reset()
@@ -554,6 +576,13 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                         tool_manager_in_thread, tool_max_workers,
                         eval_manager.call_tools, tool_calls, tools, session_id,
                     )
+                elif training_hierarchical:
+                    results, execution_events = await _offload(
+                        tool_manager_in_thread, tool_max_workers,
+                        execute_hierarchical_tools,
+                        tool_manager, tool_calls, tools, discovery,
+                        client_ids, initial_state, session_id, repetition_tracker,
+                    )
                 else:
                     results = await _offload(
                         tool_manager_in_thread, tool_max_workers,
@@ -564,7 +593,20 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     )
                 sample.non_generation_time += time.perf_counter() - tool_call_start
                 all_tool_calls[-1] = attempted_tool_calls[-1]
-                if eval_manager is None:
+                if training_hierarchical:
+                    stats["num_tool_calls"] += len(execution_events)
+                    if execution_events:
+                        metadata["executed_trajectory"].extend([
+                            {"role": "assistant", "tools": [
+                                {"name": event["name"], "arguments": event["arguments"]}
+                                for event in execution_events
+                            ]},
+                            {"role": "tool", "tools": [
+                                {"name": event["name"], "result": event["raw_result"]}
+                                for event in execution_events
+                            ]},
+                        ])
+                elif eval_manager is None:
                     metadata["executed_trajectory"].extend([
                         {"role": "assistant", "tools": copy.deepcopy(attempted_tool_calls[-1])},
                         {"role": "tool", "tools": [

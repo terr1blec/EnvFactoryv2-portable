@@ -144,3 +144,56 @@ def test_hook_reference_lookup_ignores_shadowed_locals_and_deduplicates_assignme
     context = manager._hook_source("Desk", max_chars=1000)
     assert "unrelated large payload" not in context
     assert context.count("A = B =") == 1
+
+
+def test_get_config_schema_handles_pydantic_create_model_and_fallback(tmp_path):
+    source = '''from typing import List
+from pydantic import BaseModel, Field, create_model
+
+DueDateChange = create_model(
+    "DueDateChange",
+    **{
+        "from": (str, Field(..., alias="from", description="Previous due date")),
+        "to": (str, Field(..., description="Updated due date")),
+    },
+)
+
+class Session(BaseModel):
+    history: List[DueDateChange] = Field(default_factory=list)
+'''
+    path = tmp_path / "DynamicDesk.py"
+    path.write_text(source)
+    module = load_module_from_path("DynamicDesk", str(path))
+    manager = ToolManager.__new__(ToolManager)
+    manager._servers = {"DynamicDesk": {"module": module, "source_code": source.encode(),
+                                        "database_schema": [module.Session]}}
+    schema = manager.get_config_schema("DynamicDesk")
+    assert "DueDateChange = create_model(" in schema
+    assert '"from"' in schema
+    assert "class Session(BaseModel):" in schema
+
+    # Synthetic class fallback when source_code is absent
+    manager._servers["DynamicDesk"]["source_code"] = b""
+    fallback = manager.get_config_schema("DynamicDesk")
+    assert "class DueDateChange(BaseModel):" in fallback
+    assert "from: str" in fallback
+
+
+def test_dynamic_model_source_fallback_preserves_defaults_and_constraints():
+    from pydantic import Field, create_model
+
+    dynamic = create_model(
+        "DynamicFallback",
+        count=(int, Field(default=5, ge=1)),
+        labels=(list[str], Field(default_factory=list)),
+        note=(str, Field(default="x", description="d")),
+        required_name=(str, ...),
+    )
+    manager = ToolManager.__new__(ToolManager)
+    manager._servers = {"DynamicFallback": {"source_code": b""}}
+    rendered = manager._model_source("DynamicFallback", dynamic)
+    assert "class DynamicFallback(BaseModel):" in rendered
+    assert "count: int = Field(default=5, ge=1)" in rendered
+    assert "default_factory=list" in rendered
+    assert "default='x'" in rendered and "description='d'" in rendered
+    assert rendered.endswith("required_name: str")

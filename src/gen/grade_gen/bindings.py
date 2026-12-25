@@ -7,7 +7,7 @@ import re
 
 from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
-from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_records, _gg_same, _gg_stable, _gg_touched
+from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_match_predicate, _gg_records, _gg_same, _gg_stable, _gg_touched
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
@@ -197,6 +197,13 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                          f"{aid}.expected must be rows; inclusion cannot be vacuous.")
                 _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
                          f"{aid}.expected rows must contain exactly the frozen fields.")
+                for row_idx, row in enumerate(rows):
+                    for field, spec in predicates.items():
+                        _require(
+                            _gg_match_predicate(row[field], spec),
+                            f"{aid}.expected[{row_idx}].{field}={row[field]!r} does not satisfy its own "
+                            f"predicate {spec!r}.",
+                        )
 
     _validate_assertion_list(assertions, "binding.assertions")
     if "any_of" in value:
@@ -517,6 +524,38 @@ def _path_hint(initial: dict, source: dict) -> str:
 
 def bound_evidence(evidence: dict) -> bool:
     return bool(evidence) and all("binding" in entry for entry in evidence.values())
+
+
+def is_readonly_delivery_subgoal(evidence: dict, check_id: str) -> bool:
+    """True when a read-only check covers every non-unchanged assertion with non-trivial answer_facts."""
+    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+
+    binding = (evidence.get(check_id) or {}).get("binding") or {}
+    facts = binding.get("answer_facts") or []
+    if not facts:
+        return False
+    delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
+    # answer_facts only addresses primary assertions; any_of branches are
+    # alternate state routes but the host delivery contract is still checked
+    # independently of which branch observe() selected.
+    primary = [a for a in binding.get("assertions") or () if isinstance(a, dict)]
+    non_unchanged = [a for a in primary if a.get("op") != "unchanged"]
+    if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
+        return False
+    contract = contract_from_bindings({check_id: binding})
+    return bool(contract) and not evaluate_delivery(contract, "")["passed"]
+
+
+def answer_fact_checks(evidence: dict) -> set[str]:
+    """Check IDs whose host delivery contract grades the attempt's final reply."""
+    checks = set()
+    for check_id, entry in (evidence or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        binding = entry.get("binding")
+        if isinstance(binding, dict) and isinstance(binding.get("answer_facts"), list) and binding["answer_facts"]:
+            checks.add(check_id)
+    return checks
 
 
 def resolved_binding_sources(evidence: dict, initial: dict) -> dict:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, List, Optional, Set
@@ -15,7 +14,7 @@ from src.gen.grade_gen.grade import (
     implementation_digest,
 )
 from src.gen.grade_gen.prompts import AUDIT_TAG
-from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
+from src.gen.grade_gen.bindings import MAX_VARIATIONS, is_readonly_delivery_subgoal, supported_variations
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.gen.task_contract import parse_task_spec, parse_tool_calls, quotes_request, validate_evidence
@@ -168,10 +167,23 @@ def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
     return list(diagnose_uncovered_variation_targets(spec, evidence, references, cases))
 
 
-def audited(context: "GradeGenContext") -> bool:
-    """An admitted Audit case has tested the current implementation."""
+def audit_count(context: "GradeGenContext") -> int:
+    """Count only admitted cases tested against the current implementation."""
     digest = implementation_digest(context.grade_fcn)
-    return any(trial.get("audit_grade_fcn_sha256") == digest for trial in context.audit_trials)
+    return sum(trial.get("audit_grade_fcn_sha256") == digest for trial in context.audit_trials)
+
+
+def audit_polarity_counts(context: "GradeGenContext") -> tuple[int, int]:
+    """Return (pass_count, fail_count) of admitted cases on the current implementation."""
+    digest = implementation_digest(context.grade_fcn)
+    final_trials = [trial for trial in context.audit_trials if trial.get("audit_grade_fcn_sha256") == digest]
+    passed = sum(trial.get("judge_decision") is True for trial in final_trials)
+    failed = sum(trial.get("judge_decision") is False for trial in final_trials)
+    return passed, failed
+
+
+def audited(context: "GradeGenContext") -> bool:
+    return audit_count(context) > 0
 
 
 def audit_cases_used(context: "GradeGenContext") -> int:
@@ -346,7 +358,7 @@ def _complete_edit_prefix(value: object) -> dict:
 
 def parse_edits(
     value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str], variations: bool = True,
-    supported_variations: dict | None = None,
+    supported_variations: dict | None = None, reply_graded_checks: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """Resolve Contrast's near-miss and allowed-variation plan edits against the reference plan."""
     rejected = {}
@@ -378,7 +390,9 @@ def parse_edits(
         if check_id not in check_ids:
             continue
         try:
-            near_misses[check_id] = _resolve_edit(edit, by_id, plan, tools)
+            near_misses[check_id] = _resolve_edit(
+                edit, by_id, plan, tools, allow_reply_only=check_id in reply_graded_checks,
+            )
         except ValueError as exc:
             # An unusable edit is redone once, then left to Audit
             rejected[check_id] = str(exc)
@@ -414,7 +428,9 @@ def parse_edits(
     return {"near_misses": near_misses, "variations": resolved, "rejected": rejected}
 
 
-def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) -> dict:
+def _resolve_edit(
+    edit: object, by_id: dict, plan: List[dict], tools: Set[str], *, allow_reply_only: bool = False,
+) -> dict:
     if not isinstance(edit, dict) or not isinstance(edit.get("tool_calls"), list):
         raise ValueError("needs a tool_calls list")
     reply = edit.get("reply")
@@ -462,7 +478,7 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) 
         calls.append(call)
     if len({call["id"] for call in calls}) != len(calls):
         raise ValueError("repeats a call id")
-    if json.dumps(calls, sort_keys=True) == json.dumps(plan, sort_keys=True):
+    if not allow_reply_only and json.dumps(calls, sort_keys=True) == json.dumps(plan, sort_keys=True):
         raise ValueError("does not change the reference calls; the reply is not graded")
     return {"tool_calls": calls, "reply": reply.strip()}
 
@@ -488,6 +504,7 @@ def _plan_signature(calls) -> str:
 def parse_audit(
     value: object, *, check_ids: List[str], remaining: int,
     plan: List[dict] = (), tools: Set[str] = frozenset(), trials=(),
+    reply_graded_checks: set[str] | frozenset[str] = frozenset(),
 ) -> List[dict]:
     """Parse Audit's executable challenges."""
     tag = AUDIT_TAG
@@ -519,8 +536,10 @@ def parse_audit(
         )
         if "edit" in challenge:
             try:
+                allow_reply_only = challenge["check_id"] in reply_graded_checks
                 challenge["edit"] = _resolve_edit(
                     challenge["edit"], {step["id"]: step for step in plan}, plan, tools,
+                    allow_reply_only=allow_reply_only,
                 )
                 calls = challenge["edit"]["tool_calls"]
                 # Omitting every call is a valid negative. Nonempty edits share Propose's
@@ -530,9 +549,12 @@ def parse_audit(
                         calls, tool_names=tools, max_steps=len(calls),
                     )
                 signature = _plan_signature(challenge["edit"]["tool_calls"])
-                if signature in seen_plans:
-                    raise ValueError("duplicates a development case or another proposed Audit edit; choose a new plan")
-                seen_plans.add(signature)
+                if not (allow_reply_only and signature == _plan_signature(plan)):
+                    if signature in seen_plans:
+                        raise ValueError(
+                            "duplicates a development case or another proposed Audit edit; choose a new plan"
+                        )
+                    seen_plans.add(signature)
             except ValueError as exc:
                 raise AssertionError(f"Your <{tag}> edit for {challenge['check_id']}: {exc}") from exc
     return challenges
@@ -857,11 +879,13 @@ def _inject_rogue_record(
 
 def _rows_include_absorbed(ref_report: GradeReport, mutated_report: GradeReport, evidence: dict) -> bool:
     """True if injecting the rogue row only grew observed rows on a legitimate rows_include assertion."""
+    from src.gen.grade_gen.bindings import _all_binding_assertions
+
     include_ids = {
         (check_id, assertion["id"])
         for check_id, entry in (evidence or {}).items()
         if isinstance(entry, dict) and isinstance(entry.get("binding"), dict)
-        for assertion in entry["binding"].get("assertions") or ()
+        for assertion in _all_binding_assertions(entry["binding"])
         if isinstance(assertion, dict) and assertion.get("op") == "rows_include"
     }
     if not include_ids:
@@ -969,7 +993,7 @@ def _perturb_scalar(value: object) -> object:
 
 def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     """Zero-LLM CPU diagnostics for AuditAgent: single-field sensitivity and call-order sensitivity."""
-    from src.gen.grade_gen.bindings import bound_evidence, effective_unbound_fields
+    from src.gen.grade_gen.bindings import bound_evidence, effective_unbound_fields, _gg_choices, _waived_matches
     from src.gen.grade_gen.helpers import _GG_READ_FLAGS, _GG_VOLATILE, _gg_records, _gg_unclaimed
 
     reference = next((trial for trial in development_trials(context) if trial.get("provenance") == "reference"), None)
@@ -985,49 +1009,70 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     unbound = effective_unbound_fields(getattr(context, "evidence", None) or {}, context.initial_state, ref_final)
     changed_entries = _gg_unclaimed(set(), drift, context.initial_state, ref_final)
 
+    # Spend the small probe budget on solver-chosen values first, not on the
+    # first record's generated metadata. A waiver can itself be the defect.
+    chosen = {(env, name, key, path) for env, name, key, path, _ in
+              _gg_choices(context.initial_state, ref_final, normalize_trajectory(ref_traj))}
+    _structured_suffixes = ("_code", "_status", "_type", "_id", "_ref", "_date", "_currency", "_unit")
     insensitive: list[str] = []
-    probes_run = 0
+    targets = []
     for entry in changed_entries:
-        if probes_run >= _MAX_SENSITIVITY_PROBES:
-            break
-        env, collection, rec_id = entry["env"], entry["collection"], str(entry["id"])
-        payload = ref_final.get(env)
-        if not isinstance(payload, dict) or collection not in payload:
-            continue
-        coll = payload[collection]
-        keyed = _gg_records(payload).get(collection, {})
-        record = keyed.get(rec_id)
+        env, name, key = entry["env"], entry["collection"], str(entry["id"])
+        raw_record = _gg_records(ref_final.get(env)).get(name, {}).get(key)
+        is_versioned = isinstance(raw_record, list) and bool(raw_record) and isinstance(raw_record[-1], dict)
+        record = raw_record[-1] if is_versioned else raw_record
         if not isinstance(record, dict):
             continue
-        candidate_fields = entry.get("fields") if entry.get("fields") else sorted(record.keys())
+        raw_fields = entry.get("fields") or sorted(record)
+        candidate_fields = list(dict.fromkeys(
+            (str(f).split(".", 1)[1] if is_versioned and "." in str(f) else str(f))
+            for f in raw_fields
+        ))
         for field in candidate_fields:
-            if probes_run >= _MAX_SENSITIVITY_PROBES:
-                break
-            if field in ("*", "id") or str(field).endswith(_GG_VOLATILE) or field in _GG_READ_FLAGS:
+            if field in ("*", "id") or field.endswith(_GG_VOLATILE) or field in _GG_READ_FLAGS:
                 continue
-            if f"{env}.{collection}" in unbound or f"{env}.{collection}.{field}" in unbound or field not in record:
+            if field not in record:
                 continue
-            if isinstance(record[field], (str, int)) and str(record[field]) == rec_id:
+            value = record[field]
+            if isinstance(value, (str, int)) and str(value) == key:
                 continue
-            mutated_coll = deepcopy(coll)
-            if isinstance(mutated_coll, dict) and rec_id in mutated_coll and isinstance(mutated_coll[rec_id], dict):
-                mutated_coll[rec_id][field] = _perturb_scalar(mutated_coll[rec_id][field])
-            elif isinstance(mutated_coll, list):
-                idx = None
-                for pos, item in enumerate(mutated_coll):
-                    if isinstance(item, dict) and str(item.get("id", pos)) == rec_id:
-                        idx = pos
-                        break
-                if idx is None or not isinstance(mutated_coll[idx], dict):
-                    continue
-                mutated_coll[idx][field] = _perturb_scalar(mutated_coll[idx][field])
-            else:
+            qualified = f"{env}.{name}.{field}"
+            waived = any(_waived_matches(qualified, w) for w in unbound)
+            supplied = (env, name, key, field) in chosen
+            structured = type(value) in (int, float, bool) or field.endswith(_structured_suffixes)
+            if waived and not (supplied and structured):
                 continue
-            mutated_final = {**ref_final, env: {**payload, collection: mutated_coll}}
-            probes_run += 1
-            report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
-            if not report.error and report.state_success:
-                insensitive.append(f"{env}.{collection}[{rec_id}].{field}")
+            priority = 0 if supplied and structured else 1 if supplied else 2
+            targets.append((priority, env, name, key, field, waived, is_versioned))
+
+    # Pre-sort by priority so the highest-priority record of each column takes the
+    # non-duplicate slot, then probe distinct (env, collection, field) columns first.
+    targets.sort(key=lambda t: (t[0], t[1], t[2], t[4], t[3]))
+    seen_fields = set()
+    ranked = []
+    for target in targets:
+        priority, env, name, _, field, _, _ = target
+        column = (env, name, field)
+        duplicate = column in seen_fields
+        seen_fields.add(column)
+        ranked.append((duplicate, priority, target))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+
+    probes_run = 0
+    for _, _, (_, env, collection, rec_id, field, waived, is_versioned) in ranked:
+        if probes_run >= _MAX_SENSITIVITY_PROBES:
+            break
+        payload = ref_final[env]
+        mutated_coll = deepcopy(payload[collection])
+        target_rec = _gg_records({collection: mutated_coll})[collection][rec_id]
+        target = target_rec[-1] if is_versioned else target_rec
+        target[field] = _perturb_scalar(target[field])
+        mutated_final = {**ref_final, env: {**payload, collection: mutated_coll}}
+        probes_run += 1
+        report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
+        if not report.error and report.state_success:
+            suffix = " (waived solver choice)" if waived else ""
+            insensitive.append(f"{env}.{collection}[{rec_id}].{field}{suffix}")
 
     lines = []
     if insensitive:
@@ -1065,6 +1110,14 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
                 "still passed all checks (no call-order sensitivity detected). If the request imposes "
                 "before/after or no-touch ordering rules, test an out-of-order case."
             )
+    if has_order_signal and tool_events:
+        empty_report = grade_fcn.evaluate(final_events, context.initial_state, ref_final)
+        if not empty_report.error and empty_report.state_success:
+            lines.append(
+                "- Trajectory ablation: removing all reference tool calls while keeping final_state "
+                "still passed all checks. If the request requires prerequisite reads, confirmation "
+                "calls, or explicit call order, test a case that skips the required call."
+            )
     return "\n".join(lines) if lines else "None"
 
 
@@ -1073,22 +1126,34 @@ def priority_hazards(
     *, env_refused_checks: list[str] | None = None,
 ) -> str:
     """Zero-LLM task-specific hazard summary for Contrast and Audit (emits None when no special hazard applies)."""
+    from src.gen.grade_gen.bindings import _all_binding_assertions
+
     hazards: list[str] = []
     traj_checks = []
     recovery_checks = []
+    variation_checks = []
+    list_field_checks = []
     for check_id, entry in (evidence or {}).items():
         binding = entry.get("binding") if isinstance(entry, dict) else None
         if not isinstance(binding, dict):
             continue
-        if any(
-            isinstance(a, dict) and a.get("trajectory") is True
-            for branch in [binding.get("assertions") or (), *(binding.get("any_of") or ())]
-            for a in branch
-        ):
+        assertions = [a for a in _all_binding_assertions(binding) if isinstance(a, dict)]
+        if any(a.get("trajectory") is True for a in assertions):
             traj_checks.append(check_id)
         variation = str(binding.get("allowed_variation") or "").lower()
         if any(tok in variation for tok in ("void", "supersed", "cancel", "correct", "reissue", "recover")):
             recovery_checks.append(check_id)
+        if any(tok in variation for tok in ("split", "separate", "batch", "optional", "may be", "either", "order")):
+            variation_checks.append(check_id)
+        if any(
+            a.get("op") in {"rows_equal", "rows_include"}
+            and any(
+                isinstance(row, dict) and any(isinstance(v, list) and len(v) >= 2 for v in row.values())
+                for row in (a.get("expected") or ())
+            )
+            for a in assertions
+        ):
+            list_field_checks.append(check_id)
     if traj_checks:
         hazards.append(
             f"- Trajectory/ordering checks ({', '.join(traj_checks)}): test an out-of-order or premature-write "
@@ -1096,9 +1161,20 @@ def priority_hazards(
         )
     if recovery_checks:
         hazards.append(
-            f"- Permitted self-correction ({', '.join(recovery_checks[:4])}): prefer a positive variation "
-            "exercising documented void/supersede/correct recovery (verify the grader does not over-pin "
-            "version numbers or ban valid recovery)."
+            f"- Permitted self-correction ({', '.join(recovery_checks[:4])}): test a state-leaving positive "
+            "recovery route (e.g., an extra same-ID revision/version or a withdrawn/discarded draft before "
+            "the final valid write) and verify BOTH assertions AND closed-world @record collateral accept "
+            "it without over-pinning version numbers or selecting withdrawn drafts."
+        )
+    if variation_checks:
+        hazards.append(
+            f"- Declared allowed_variation ({', '.join(variation_checks[:4])}): verify that split/optional/"
+            "reordered routes promised in allowed_variation pass BOTH assertions AND closed-world @record collateral."
+        )
+    if list_field_checks:
+        hazards.append(
+            f"- Nested list fields ({', '.join(list_field_checks[:4])}): check whether reordering an unordered "
+            "list argument (e.g. endpoints/refs) is legally valid and accepted rather than over-pinned."
         )
     if env_refused_checks:
         hazards.append(
@@ -1167,6 +1243,13 @@ def reproducibility_findings(
 def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
     """Score noop and calibration trials, deriving deterministic findings."""
     trials = development_trials(context)
+    ref_trials = [
+        trial for trial in trials
+        if trial.get("provenance") == "reference" and trial.get("judge_decision")
+    ]
+    readonly_reference = bool(ref_trials) and all(
+        trial.get("final_state") == context.initial_state for trial in ref_trials
+    )
     attempts = [noop_trial(context), *trials]
     context.grade_reports = {
         attempt["id"]: grade_fcn.evaluate(
@@ -1188,6 +1271,14 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         constraints = {check.id for check in context.spec.checks if check.kind == "constraint"}
         for check_id, expected in context.noop_check_results.items():
             if noop_results.get(check_id) is not expected:
+                # A read-only delivery subgoal may intentionally reject the no-op
+                # in observe() for lacking authoritative reads; its host delivery
+                # check independently rejects the empty reply. validate_context
+                # already permits that delivery subgoal's no-op label to be True.
+                if (expected is True and noop_results.get(check_id) is False
+                        and readonly_reference
+                        and is_readonly_delivery_subgoal(context.evidence, check_id)):
+                    continue
                 findings.append({
                     # Keep semantic disputes distinct from untouched-state subgoal defects.
                     "kind": "noop_dispute" if check_id in constraints else "noop_mismatch",
@@ -1341,10 +1432,17 @@ def validate_contrast_unique(trial: dict, comparisons) -> None:
     """A new case must differ from earlier ones in tool use or final state."""
     from src.gen.grade_gen.helpers import _gg_same
 
+    comparisons = list(comparisons)
+    reply_graded = bool(trial.get("reply_graded")) or any(
+        bool(other.get("reply_graded")) for other in comparisons
+    )
+
     def tool_use(case: dict) -> list:
-        # Transport call IDs and final replies do not change the executed business attempt.
+        # Transport call IDs do not change the executed business attempt. A final
+        # reply normally does not either, except for host-graded answer_facts.
         return [{key: event[key] for key in ("name", "arguments", "result", "ok")}
-                for event in normalize_trajectory(case["trajectory"]) if event["name"] != FINAL_REPLY]
+                for event in normalize_trajectory(case["trajectory"])
+                if event["name"] != FINAL_REPLY or reply_graded]
 
     trajectory = tool_use(trial)
     if any(
@@ -1423,28 +1521,9 @@ def validate_context(context: "GradeGenContext") -> None:
         trial.get("final_state") == context.initial_state for trial in ref_trials
     )
 
-    def _is_readonly_delivery_subgoal(check_id: str) -> bool:
-        """Only exempt a no-op-satisfied subgoal when the task itself is readonly/refusal (no state mutation)
-        and every non-unchanged assertion on the check is explicitly covered by non-trivial answer_facts."""
-        if not readonly_reference:
-            return False
-        binding = (context.evidence.get(check_id) or {}).get("binding") or {}
-        facts = binding.get("answer_facts") or []
-        if not facts:
-            return False
-        delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
-        all_assertions = [
-            *(binding.get("assertions") or ()),
-            *(a for branch in (binding.get("any_of") or ()) for a in branch),
-        ]
-        non_unchanged = [a for a in all_assertions if isinstance(a, dict) and a.get("op") != "unchanged"]
-        if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
-            return False
-        sub_contract = contract_from_bindings({check_id: binding})
-        return bool(sub_contract) and not evaluate_delivery(sub_contract, "")["passed"]
-
     if any(
-        context.noop_check_results.get(check.id) and not _is_readonly_delivery_subgoal(check.id)
+        context.noop_check_results.get(check.id)
+        and not (readonly_reference and is_readonly_delivery_subgoal(context.evidence, check.id))
         for check in context.spec.checks if check.kind == "subgoal"
     ):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
@@ -1461,7 +1540,6 @@ def validate_context(context: "GradeGenContext") -> None:
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
-    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
     contract = contract_from_bindings({check_id: entry["binding"] for check_id, entry in context.evidence.items()
                                        if "binding" in entry})
     if contract:

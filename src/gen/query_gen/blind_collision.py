@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from src.gen.grade_gen.helpers import _gg_records, _gg_stable
+from src.utils.trajectory import FINAL_REPLY, normalize_trajectory
 
 
 @dataclass
@@ -73,12 +74,17 @@ def compute_state_divergences(initial_state, reference_final, blind_final):
     return result
 
 
+def tool_actions(trajectory):
+    """Compare actual calls, not transport IDs, tool responses or private reasoning."""
+    return [{'tool': event['name'], 'arguments': event['arguments']} for event in normalize_trajectory(trajectory)
+            if event['name'] != FINAL_REPLY]
+
+
 def detect_observability_stall(attempts, initial_state):
     """Detect unanimous lack of progress with tool errors, repeated calls, or truncation (excluding infra solver errors)."""
     valid_attempts = [a for a in attempts if a.termination_reason != 'solver_error']
     def stalled(attempt):
-        calls = [json.dumps({'name': call.get('name'), 'arguments': call.get('arguments')}, sort_keys=True)
-                 for step in attempt.executed_trajectory for call in step.get('tools', [])]
+        calls = [json.dumps(call, sort_keys=True) for call in tool_actions(attempt.executed_trajectory)]
         return (not compute_state_divergences(initial_state, initial_state, attempt.final_state)
                 and (attempt.tool_error_count > 0 or len(calls) != len(set(calls))
                      or attempt.termination_reason in {'max_turns', 'max_steps', 'max_step', 'repeated_failure', 'truncated', 'timeout'}))
@@ -96,9 +102,12 @@ ADJUDICATION_RULES = (
 )
 
 
-def build_adjudication_prompt(request, divergences, blind_attempt):
+def build_adjudication_prompt(request, divergences, blind_attempt, *, checks=None, history='', reference=()):
     return json.dumps({'request': request, 'divergences': [asdict(d) for d in divergences],
                        'final_reply': blind_attempt.final_reply,
+                       'history': history, 'blind_calls': tool_actions(blind_attempt.executed_trajectory),
+                       'reference_calls': tool_actions(reference),
+                       **({'checks': checks} if checks is not None else {}),
                        'rules': ADJUDICATION_RULES,
                        'classifications': ['authentic_hard_negative', 'valid_alternative', 'request_ambiguity', 'unverified'],
                        'output': {'classification': '', 'reason': '', 'target_check_ids': []}}, ensure_ascii=False)
@@ -112,22 +121,25 @@ async def run_blind_collision(request, initial_state, reference_final, reference
         try:
             value = await solver_fn(index, request, deepcopy(initial_state))
             return value if isinstance(value, BlindAttempt) else BlindAttempt(**value)
-        except Exception as exc:
+        except Exception:
             return BlindAttempt(index, [], deepcopy(initial_state), '', 'solver_error', 1)
     attempts = await asyncio.gather(*(solve(i) for i in range(num_samples)))
     report = CollisionReport(num_samples)
-    report.observability_warning = bool(compute_state_divergences(initial_state, initial_state, reference_final)) and detect_observability_stall(attempts, initial_state)
+    requires_progress = bool(compute_state_divergences(initial_state, initial_state, reference_final))
+    reference_calls = tool_actions(reference_trajectory)
     for attempt in attempts:
         diffs = compute_state_divergences(initial_state, reference_final, attempt.final_state)
         classification, reason, ids = 'unverified', '', []
-        if attempt.termination_reason == 'solver_error':
+        if attempt.termination_reason in {'solver_error', 'error'}:
             reason = 'Blind solver failed.'
-        elif not diffs:
-            classification = 'consensus'
-            report.consensus_count += 1
-        elif report.observability_warning:
+        elif requires_progress and detect_observability_stall([attempt], initial_state):
             classification = 'observability_stall'
             report.stall_count += 1
+        elif attempt.termination_reason not in {'assistant_final', 'completed'}:
+            reason = 'Incomplete blind rollout.'
+        elif not diffs and tool_actions(attempt.executed_trajectory) == reference_calls:
+            classification = 'consensus'
+            report.consensus_count += 1
         else:
             try:
                 verdict = await adjudicator_fn(request, diffs, attempt, reference_trajectory)
@@ -136,6 +148,8 @@ async def run_blind_collision(request, initial_state, reference_final, reference
                 if classification not in {'authentic_hard_negative', 'valid_alternative', 'request_ambiguity', 'unverified'}:
                     classification = 'unverified'
                 reason, ids = verdict.get('reason', ''), verdict.get('target_check_ids', [])
+                if not isinstance(reason, str) or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    classification, reason, ids = 'unverified', 'Invalid adjudication fields.', []
             except Exception:
                 classification, reason = 'unverified', 'Adjudication failed.'
         report.verdicts.append(CollisionVerdict(attempt.sample_index, classification, diffs, reason, ids))
@@ -144,4 +158,8 @@ async def run_blind_collision(request, initial_state, reference_final, reference
         if bucket is not None:
             bucket.append({**asdict(attempt), 'source': 'blind_collision', 'divergences': [asdict(d) for d in diffs],
                            'classification': classification, 'reason': reason, 'target_check_ids': ids})
+    # Truncation alone, a single solver mistake or an infrastructure error cannot veto Design.
+    report.observability_warning = (report.stall_count == num_samples >= 2 and all(
+        attempt.tool_error_count > 0 or attempt.termination_reason == 'repeated_failure' for attempt in attempts
+    ))
     return report

@@ -31,9 +31,12 @@ from src.gen.grade_gen.prompts import (
     GRADE_AGENT_USER_PROMPT,
     GRADE_REVISE_PROMPT,
 )
+from src.gen.grade_gen.bindings import answer_fact_checks
 from src.gen.grade_gen.state import (
     BLOCKING_KINDS,
     MAX_AUDIT_CASES,
+    audit_count,
+    audit_polarity_counts,
     audit_cases_used,
     audited,
     development_trials,
@@ -70,12 +73,17 @@ class GradeGenConfig(GenConfig):
 
     # Pipeline configuration
     max_repairs: int = 3
+    min_final_audit_cases: int = 1
     audit_mode: str = "always"  # "always" (legacy default), "risk_based", or "off"
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.max_repairs < 0:
             raise ValueError("max_repairs must be non-negative.")
+        if type(self.min_final_audit_cases) is not int or not 1 <= self.min_final_audit_cases <= MAX_AUDIT_CASES:
+            raise ValueError(f"min_final_audit_cases must be between 1 and {MAX_AUDIT_CASES}.")
+        if self.min_final_audit_cases > 1 and self.audit_mode != 'always':
+            raise ValueError('Multiple final audit cases require audit_mode=always.')
         if self.audit_mode not in ("always", "risk_based", "off"):
             raise ValueError("audit_mode must be one of 'always', 'risk_based', or 'off'.")
 
@@ -290,9 +298,38 @@ class GradeGen(Gen):
             raise ValueError("Executable audit requires a public contrast case runner.")
         remaining = context.audit_budget - audit_cases_used(context)
         uncovered_ids = uncovered_checks(context)
+        minimum = getattr(getattr(self, "config", None), "min_final_audit_cases", 1)
+        needed = minimum - audit_count(context)
+        final_pass, final_fail = audit_polarity_counts(context)
+        need_fail = minimum >= 2 and final_fail == 0
+        need_pass = minimum >= 2 and final_pass == 0
 
         def build_prompt() -> str:
             ref_trial = next((t for t in context.trials if t.get("provenance") == "reference"), None)
+            if needed <= 0 and not need_fail:
+                required = ""
+            elif need_fail and need_pass:
+                required = (
+                    f" Need {max(needed, 2)} more distinct admitted cases on this source. Target BOTH precision and recall: "
+                    "include at least one wrong-value/missing-join negative (expect=\"fail\") AND at least one "
+                    "supported alternate-route/self-correction/allowed_variation positive (expect=\"pass\") where legally reachable."
+                )
+            elif need_fail:
+                required = (
+                    f" Need {max(needed, 1)} more distinct admitted case(s) on this source, including a wrong-value or "
+                    "missing-join negative (expect=\"fail\") to test precision."
+                )
+            elif need_pass:
+                required = (
+                    f" Need {max(needed, 1)} more distinct admitted case(s) on this source; prioritize a supported "
+                    "alternate-route/recovery/allowed_variation positive (expect=\"pass\") to test recall "
+                    "(use a distinct negative only if no second legal route exists)."
+                )
+            else:
+                required = (
+                    f" Need {needed} more distinct admitted cases on this source. Target separate risks; "
+                    "prefer a wrong-value negative and a supported alternate-route positive where possible."
+                )
             return AUDIT_AGENT_USER_PROMPT.format(
                 implementation=implementation_source(context.grade_fcn),
                 outcomes=render_outcomes(context, grade_fcn),
@@ -307,7 +344,7 @@ class GradeGen(Gen):
                 attempts=render_attempts(context),
                 remaining=remaining,
                 reference_plan=render_json(context.reference_plan),
-                required="" if audited(context) else " No case has tested this implementation yet: propose at least one.",
+                required=required,
             )
 
         check_ids = [check.id for check in context.spec.checks]
@@ -322,16 +359,26 @@ class GradeGen(Gen):
         )
         challenges = parse_audit(payload, check_ids=check_ids, remaining=remaining,
                                  plan=context.reference_plan, tools=set(context.public_tool_names),
-                                 trials=development_trials(context))
+                                 trials=development_trials(context),
+                                 reply_graded_checks=answer_fact_checks(context.evidence))
         if finding:
             # Audit diagnoses a contract defect; it cannot change QueryGen's frozen semantics.
             record_contract_finding(context, finding)
             raise ValueError("Grade qualification needs QueryGen contract review: " + finding["problem"])
         # An empty answer would re-ask Audit forever while a check still lacks a negative
-        assert challenges or (audited(context) and not uncovered_ids), (
+        assert challenges or (needed <= 0 and not need_fail and not uncovered_ids), (
             f"Checks {uncovered_ids} still lack a failing case: propose a \"fail\" case for each."
-            if uncovered_ids else "No case has tested this implementation yet: propose at least one."
+            if uncovered_ids else ("No case has tested this implementation yet: propose at least one."
+                                   if not audited(context) else f"Need {max(needed, 1)} more distinct Audit case(s).")
         )
+        # Every task with a subgoal has reachable negatives; never spend the entire
+        # multi-case final audit allowance on positives-only without a single negative.
+        if (need_fail and (needed <= 0 or len(challenges) >= needed)
+                and challenges and all(ch["expect"] == "pass" for ch in challenges)):
+            raise AssertionError(
+                "Multi-case final audit requires at least one \"fail\" case testing precision; "
+                "do not propose only \"pass\" cases."
+            )
         source_hash = implementation_digest(context.grade_fcn)
         for challenge in challenges:
             used_ids = {trial["id"] for trial in development_trials(context)}
@@ -368,7 +415,8 @@ class GradeGen(Gen):
                 # executed attempts, failed labels, duplicates or replay divergence.
                 from src.gen.grade_gen.contrast import ContrastCaseError
                 if (isinstance(exc, ContrastCaseError) and exc.pre_judge_plan_error
-                        and not audited(context) and audit_cases_used(context) >= context.audit_budget
+                        and audit_count(context) < minimum
+                        and audit_cases_used(context) >= context.audit_budget
                         and not any(item.get("replacement_granted")
                                     and item.get("audit_grade_fcn_sha256") == source_hash
                                     for item in context.audit_rejections)):
@@ -417,7 +465,9 @@ class GradeGen(Gen):
         )
 
         implementation_repairs = 0
+        minimum = getattr(self.config, 'min_final_audit_cases', 1)
         audit_cases_attached = len(context.audit_trials)
+        polarity_topups: set[str] = set()
 
         def pending_findings() -> list[dict]:
             return [finding for finding in context.validation_findings
@@ -465,9 +515,19 @@ class GradeGen(Gen):
             # Earlier cases stay regressions; the accepted source needs its own admitted Audit
             # unless risk-based audit determines Contrast coverage + 1-shot pass is low-risk.
             need_audit = _audit_required()
+            missing_final_negative = lambda: minimum >= 2 and audit_polarity_counts(context)[1] == 0
             while (need_audit and not pending_findings() and not contract_gaps()
-                   and audit_cases_used(context) < context.audit_budget
-                   and (not audited(context) or uncovered_checks(context))):
+                   and (audit_count(context) < minimum or missing_final_negative() or uncovered_checks(context))):
+                if audit_cases_used(context) >= context.audit_budget:
+                    source_hash = implementation_digest(context.grade_fcn)
+                    # Grant one bounded polarity top-up when a repaired source only had
+                    # `minimum` slots (below MAX_AUDIT_CASES) and every admitted case judged True.
+                    if (missing_final_negative() and minimum <= audit_count(context) < MAX_AUDIT_CASES
+                            and not uncovered_checks(context) and source_hash not in polarity_topups):
+                        polarity_topups.add(source_hash)
+                        context.audit_budget += 1
+                    else:
+                        break
                 audit_sub_id = self._agent_sub_id(context, self.audit_agent)
                 self.context_manager.reset_session(context.id, audit_sub_id)
                 self.context_manager.clear_prompt_contract(context.id, audit_sub_id)
@@ -489,6 +549,10 @@ class GradeGen(Gen):
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
                 if need_audit and not audited(context):
                     raise ValueError("Grade function lacks an admitted Audit case for its final implementation")
+                if need_audit and audit_count(context) < minimum:
+                    raise ValueError(f"Grade function needs {minimum} admitted Audit cases for its final implementation")
+                if need_audit and missing_final_negative():
+                    raise ValueError("Grade function needs at least one admitted failing Audit case for its final implementation")
                 if not need_audit and not audited(context):
                     context.audit_skipped_reason = (
                         "audit_mode_off" if getattr(self.config, "audit_mode", "always") == "off"
@@ -541,4 +605,4 @@ class GradeGen(Gen):
             audit_cases_attached = len(context.audit_trials)
             implementation_repairs += 1
             # Each permitted repair needs a fresh Audit; max_repairs bounds the extra cases.
-            context.audit_budget = max(context.audit_budget, audit_cases_used(context) + 1)
+            context.audit_budget = max(context.audit_budget, audit_cases_used(context) + minimum)

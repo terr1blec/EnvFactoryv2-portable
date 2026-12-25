@@ -1,4 +1,5 @@
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -23,6 +24,25 @@ from src.data.sft_messages import (
     text_defects,
 )
 from src.utils.qwen_tool_serialization import serialize_tool_call
+
+MIXED_PROTOCOL = "mixed"
+RL_TOOL_PROTOCOLS = ("direct", PROTOCOL, MIXED_PROTOCOL)
+ALL_VALID_TEACHERS = "all-valid"
+REQUIRE_ALL_TEACHERS = "require-all"
+TEACHER_POLICIES = (ALL_VALID_TEACHERS, REQUIRE_ALL_TEACHERS)
+# Solver aliases that identify the same deployed teacher weights.  A requested
+# teacher resolves to the first candidate that has a complete evaluation bound
+# to the phase's current fingerprints, so stale/legacy rollouts never count.
+TEACHER_SOLVER_ALIASES = {
+    "deepseek41": ("deepseek41",),
+    "deepseek41_1017": ("deepseek41_1017", "deepseek41"),
+    "deepseek41_1214": ("deepseek41_1214",),
+}
+# An alias fallback is accepted only for the expected model family.
+TEACHER_MODEL_PREFIXES = {
+    "deepseek41_1017": "deepseek_v41_flash_1017",
+    "deepseek41_1214": "deepseek_v41_flash_1214",
+}
 from src.gen.evidence import current_time_note
 from src.tools.schema_version import task_schema_exporter_version
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_diagnosis
@@ -31,7 +51,7 @@ from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
-from src.utils.data_root import portable_path, resolve_data_path
+from src.utils.data_root import ROOT, portable_path, resolve_data_path
 from src.utils.hashing import sha256_json, sha256_text
 from src.utils.run_metadata import atomic_write
 from src.utils.parser import to_JSON
@@ -413,7 +433,7 @@ def _evaluation_inputs(folder, sample, protocol, ecosystem, eval_root=None):
     from src.eval.toolagent.core.task_eval_store import phase_eval_dir
 
     binding = {"task_dir": folder.parent, "phase": folder.name, "lifecycle_id": sample.get("id")}
-    if protocol == PROTOCOL:
+    if protocol in (PROTOCOL, MIXED_PROTOCOL):
         native = phase_eval_dir({**binding, "tool_protocol": PROTOCOL}, eval_root)
         if native.is_dir():
             return native, _hierarchical_fingerprints(folder, ecosystem)
@@ -582,6 +602,23 @@ def _eval_attempt_to_sft_attempt(query: str, attempt: dict, *, tool_names: set[s
     }
 
 
+def _distinct_teacher_solvers(options: dict) -> list[str] | None:
+    """Teacher solvers whose distinct passing trajectories should all be kept."""
+    options = options or {}
+    names = options.get("all_distinct_teachers")
+    single = options.get("all_distinct_teacher")
+    if names is None:
+        if single is None:
+            return None
+        names = [single]
+    if isinstance(names, str):
+        names = [names]
+    if (not isinstance(names, (list, tuple)) or not names
+            or any(not isinstance(name, str) or not name.strip() for name in names)):
+        raise ValueError("all_distinct_teachers must be a nonempty list of solver names")
+    return list(dict.fromkeys(names))
+
+
 def _load_bound_sft_attempts(
     sample: dict,
     phases: list,
@@ -617,7 +654,7 @@ def _load_bound_sft_attempts(
         return True
 
     mode = sft_options.get("trajectory_source", "reference")
-    distinct_teacher = sft_options.get("all_distinct_teacher")
+    distinct_teachers = _distinct_teacher_solvers(sft_options)
     require_grade = bool(sft_options.get("require_grade"))
     exclusions: ExportLog | None = sft_options.get("exclusions")
     bundle_dir, folder_phase = _bundle_phase_context(sample, phases, turn)
@@ -672,73 +709,90 @@ def _load_bound_sft_attempts(
                 -(solvers_map[name].get("mean_grade_reward") or solvers_map[name].get("success_rate") or 0.0), name))
         max_samples = max(1, int(sft_options.get("max_samples_per_task", 1)))
         query = task.get("query", "")
-        ranked_attempts: list[tuple[tuple, dict]] = []
-        for s_name in chosen_solvers:
-            for sample_idx in solvers_map[s_name].get("clean_passing_samples") or []:
-                raw_att = _load_sft_attempt(
-                    directory, s_name, int(sample_idx), solvers_map[s_name],
-                    include_provenance=bool(distinct_teacher),
-                )
-                native = raw_att.get("tool_protocol") == PROTOCOL
-                # Never substitute a full catalog the solver did not actually see.
-                if native and any(
-                    result.get("name") in {LOAD_ENVIRONMENT, UNLOCK} and result.get("visible") is not None
-                    and "raw" in result and result["visible"] != result["raw"]
-                    for step in raw_att.get("steps") or [] if isinstance(step, dict)
-                    for result in step.get("tool_results") or [] if isinstance(result, dict)
-                ):
-                    reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:truncated_discovery_result")
-                    continue
-                allowed = {t["function"]["name"] for t in TOOLS} if native else tool_names
-                converted = _eval_attempt_to_sft_attempt(query, raw_att, tool_names=allowed)
-                if native and converted:
-                    converted["tool_protocol"] = PROTOCOL
-                if converted is None:
-                    if strict_ra:
-                        reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_eval_structure")
-                    continue
-                if eligible(converted, f"{s_name}__{int(sample_idx):03d}"):
-                    if distinct_teacher:
-                        try:
-                            digest = tool_call_trajectory_sha256(converted["trajectory"])
-                        except ValueError:
-                            reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_tool_call_fingerprint")
-                            continue
-                        converted["sft_selection"] = {
-                            **raw_att["sft_selection"], "tool_call_sha256": digest,
-                            "duplicate_sample_indices": [int(sample_idx)],
-                        }
-                    rank_key = (
-                        int(raw_att.get("num_rejected_calls") or 0),
-                        len(raw_att.get("steps") or ()),
-                        int((raw_att.get("usage") or {}).get("completion_tokens") or 0),
-                        int(sample_idx),
+
+        def collect(solvers_to_try):
+            ranked: list[tuple[tuple, dict]] = []
+            for s_name in solvers_to_try:
+                for sample_idx in solvers_map[s_name].get("clean_passing_samples") or []:
+                    raw_att = _load_sft_attempt(
+                        directory, s_name, int(sample_idx), solvers_map[s_name],
+                        include_provenance=bool(distinct_teachers),
                     )
-                    ranked_attempts.append((rank_key, converted))
-            if ranked_attempts:
-                break
-        ranked_attempts.sort(key=lambda pair: pair[0])
-        if distinct_teacher:
-            # Sorting first preserves the existing best representative, not the
-            # first cached sample. Collect duplicates before applying any cap.
-            distinct = {}
-            for _, item in ranked_attempts:
-                selection = item["sft_selection"]
-                digest = selection["tool_call_sha256"]
-                if digest in distinct:
-                    distinct[digest]["sft_selection"]["duplicate_sample_indices"].extend(
-                        selection["duplicate_sample_indices"],
-                    )
-                else:
-                    distinct[digest] = item
-            eval_candidates = list(distinct.values())
-            for item in eval_candidates:
-                selection = item["sft_selection"]
-                selection["duplicate_sample_indices"] = sorted(set(selection["duplicate_sample_indices"]))
-            if eval_candidates and eval_candidates[0]["eval_solver"] != distinct_teacher:
-                eval_candidates = eval_candidates[:1]
+                    native = raw_att.get("tool_protocol") == PROTOCOL
+                    # Never substitute a full catalog the solver did not actually see.
+                    if native and any(
+                        result.get("name") in {LOAD_ENVIRONMENT, UNLOCK} and result.get("visible") is not None
+                        and "raw" in result and result["visible"] != result["raw"]
+                        for step in raw_att.get("steps") or [] if isinstance(step, dict)
+                        for result in step.get("tool_results") or [] if isinstance(result, dict)
+                    ):
+                        reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:truncated_discovery_result")
+                        continue
+                    allowed = {t["function"]["name"] for t in TOOLS} if native else tool_names
+                    converted = _eval_attempt_to_sft_attempt(query, raw_att, tool_names=allowed)
+                    if native and converted:
+                        converted["tool_protocol"] = PROTOCOL
+                    if converted is None:
+                        if strict_ra:
+                            reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_eval_structure")
+                        continue
+                    if eligible(converted, f"{s_name}__{int(sample_idx):03d}"):
+                        if distinct_teachers is not None:
+                            try:
+                                digest = tool_call_trajectory_sha256(converted["trajectory"])
+                            except ValueError:
+                                reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_tool_call_fingerprint")
+                                continue
+                            converted["sft_selection"] = {
+                                **raw_att["sft_selection"], "tool_call_sha256": digest,
+                                "duplicate_sample_indices": [int(sample_idx)],
+                            }
+                        rank_key = (
+                            int(raw_att.get("num_rejected_calls") or 0),
+                            len(raw_att.get("steps") or ()),
+                            int((raw_att.get("usage") or {}).get("completion_tokens") or 0),
+                            int(sample_idx),
+                        )
+                        ranked.append((rank_key, converted))
+            return ranked
+
+        if distinct_teachers is not None:
+            # Collect every eligible trajectory from every valid teacher, then
+            # deduplicate by canonical ordered tool calls across all teachers.
+            teacher_set = set(distinct_teachers)
+            teacher_order = [name for name in chosen_solvers if name in teacher_set]
+            teacher_attempts = collect(teacher_order)
+            if teacher_attempts:
+                teacher_attempts.sort(key=lambda pair: pair[0])
+                # Sorting first preserves the existing best representative, not the
+                # first cached sample. Collect duplicates before applying any cap.
+                distinct = {}
+                for _, item in teacher_attempts:
+                    selection = item["sft_selection"]
+                    digest = selection["tool_call_sha256"]
+                    if digest in distinct:
+                        distinct[digest]["sft_selection"]["duplicate_sample_indices"].extend(
+                            selection["duplicate_sample_indices"],
+                        )
+                    else:
+                        distinct[digest] = item
+                eval_candidates = list(distinct.values())
+                for item in eval_candidates:
+                    selection = item["sft_selection"]
+                    selection["duplicate_sample_indices"] = sorted(set(selection["duplicate_sample_indices"]))
+            else:
+                # No eligible teacher trajectory: retain one verified student row.
+                student_attempts = collect([name for name in chosen_solvers if name not in teacher_set])
+                student_attempts.sort(key=lambda pair: pair[0])
+                eval_candidates = [item for _, item in student_attempts[:1]]
         else:
-            eval_candidates = [item for _, item in ranked_attempts[:max_samples]]
+            eval_candidates = []
+            for s_name in chosen_solvers:
+                ranked_attempts = collect([s_name])
+                if ranked_attempts:
+                    ranked_attempts.sort(key=lambda pair: pair[0])
+                    eval_candidates = [item for _, item in ranked_attempts[:max_samples]]
+                    break
 
     if eval_candidates:
         return eval_candidates
@@ -805,7 +859,7 @@ def sft_schema_mode(options: dict | None) -> str:
     options = options or {}
     mode = options.get("sft_schema", "auto")
     if mode == "auto":
-        return "reasoning-action" if options.get("all_distinct_teacher") else "legacy-action"
+        return "reasoning-action" if (options.get("all_distinct_teacher") or options.get("all_distinct_teachers")) else "legacy-action"
     if mode not in {"legacy-action", "reasoning-action"}:
         raise ValueError(f"Invalid SFT schema: {mode!r}")
     return mode
@@ -1506,14 +1560,129 @@ def _system_message(turn: dict) -> dict:
     return {"role": "system", "content": INSTRUCTION.strip() + current_time_note(turn.get("start_time", ""))}
 
 
+def resolve_rl_tool_protocol(policy: str, eval_protocol: str | None = None) -> str:
+    """Resolve the exported RL protocol; mixed follows each phase's evaluation protocol."""
+    if policy not in RL_TOOL_PROTOCOLS:
+        raise ValueError(f"Unknown RL tool protocol policy: {policy!r}")
+    if policy == MIXED_PROTOCOL:
+        return PROTOCOL if eval_protocol == PROTOCOL else "direct"
+    return policy
+
+
+def _discovery_env_binding(env: str, tool_manager=None) -> dict:
+    """Source binding for an ecosystem member that was not active in this phase."""
+    registry = json.loads((ROOT / "configs/environment_config.json").read_text())
+    info = registry.get(env)
+    if not isinstance(info, dict) or not isinstance(info.get("path"), str):
+        raise ValueError(f"Missing ecosystem environment {env}")
+    source_path = ROOT / info["path"]
+    source = source_path.read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    expected = str(info.get("code_sha256") or info.get("sha256") or "").lower()
+    if not expected or digest != expected:
+        raise ValueError(f"Environment hash mismatch: {env}")
+    if (tool_manager is not None and hasattr(tool_manager, "_servers")
+            and env in tool_manager._servers
+            and tool_manager._servers[env].get("source_code") not in (None, source)):
+        raise ValueError(f"Frozen environment changed during export: {env}")
+    return {"path": portable_path(source_path), "sha256": digest}
+
+
+def _lifecycle_env_binding(env: str, sample: dict, tool_manager=None) -> dict | None:
+    """Frozen member binding from the lifecycle snapshot, when the snapshot includes it."""
+    config_path = (sample or {}).get("environment_config_path")
+    if not isinstance(config_path, str) or not config_path.strip():
+        return None
+    registry = Path(resolve_data_path(config_path))
+    try:
+        data = json.loads(registry.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"Cannot read lifecycle environment snapshot: {registry}") from exc
+    bindings = data.get("environment_bindings")
+    if not isinstance(bindings, dict) or env not in bindings:
+        return None
+    binding = bindings[env]
+    if (not isinstance(binding, dict) or not isinstance(binding.get("path"), str)
+            or not isinstance(binding.get("sha256"), str)):
+        raise ValueError(f"Invalid lifecycle environment binding for {env}")
+    relative = Path(binding["path"])
+    root = registry.parent.resolve()
+    path = (root / relative).resolve()
+    if relative.is_absolute() or ".." in relative.parts or not path.is_relative_to(root):
+        raise ValueError(f"{env} does not point into the lifecycle environment snapshot: {path}")
+    source = path.read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    if digest != binding["sha256"].lower():
+        raise ValueError(f"Lifecycle environment hash mismatch: {env}")
+    if (tool_manager is not None and hasattr(tool_manager, "_servers")
+            and env in tool_manager._servers
+            and tool_manager._servers[env].get("source_code") not in (None, source)):
+        raise ValueError(f"Frozen environment changed during export: {env}")
+    return {"path": portable_path(path), "sha256": digest}
+
+
+def _hierarchical_slime_inputs(sample, active_envs, init_state, reference, task,
+                               tool_manager, ecosystem=None):
+    """Freeze the full ecosystem and default worlds needed by hierarchical RL."""
+    version = task_schema_exporter_version(task)
+    name, members, _groups = ecosystem_catalog(
+        tool_manager, sample.get("envs") or active_envs, version, ecosystem,
+    )
+    ordered = sorted(members)
+    missing_active = set(active_envs) - set(ordered)
+    if missing_active:
+        raise ValueError(f"Active environments absent from selected ecosystem: {sorted(missing_active)}")
+    paths = _snapshot_paths(sample, active_envs, tool_manager)
+    for env in ordered:
+        if env not in paths:
+            paths[env] = (_lifecycle_env_binding(env, sample, tool_manager)
+                          or _discovery_env_binding(env, tool_manager))
+    env_paths = {env: paths[env] for env in ordered}
+    expanded_initial = copy.deepcopy(init_state or {})
+    for env in ordered:
+        if env not in expanded_initial:
+            default = tool_manager.default_world(env)
+            result = tool_manager.validate_config(env, default)
+            if not str(result).startswith("Successfully"):
+                raise ValueError(f"Cannot validate default world for {env}: {result}")
+            expanded_initial[env] = default
+    expanded_final = copy.deepcopy(
+        ((reference or {}).get("final_state") or {}) if isinstance(reference, dict) else {}
+    )
+    for env in ordered:
+        if env not in expanded_final:
+            expanded_final[env] = copy.deepcopy(expanded_initial[env])
+    business_tools = tool_manager.filter_tools(ordered, exporter_version=version)
+    return name, members, ordered, env_paths, expanded_initial, expanded_final, business_tools
+
+
+def _hierarchical_slime_prompt(prompt: list, tool_manager, name: str, member_map: dict, members: list,
+                               business_tools: list) -> list:
+    """Render direct reference history as hierarchical discovery history and add instructions."""
+    from src.eval.toolagent.runtime.discovery import render_history
+
+    task = {"envs": members, "business_tools": business_tools, "tools": TOOLS}
+    rendered = render_history(prompt, tool_manager, task)
+    addition = instructions(name, member_map)
+    if rendered and rendered[0].get("role") == "system":
+        rendered[0] = {**rendered[0], "content": rendered[0].get("content", "") + "\n\n" + addition}
+    else:
+        rendered.insert(0, {"role": "system", "content": addition})
+    return rendered
+
+
 def convert_to_slime_format(
     sample: dict,
     *,
     tool_manager=None,
     log: ExportLog | None = None,
     admission: str = "qualification",
+    tool_protocol: str = "direct",
+    ecosystem: str | None = None,
 ) -> list:
     """Convert qualified tasks into RL rows with frozen environments and prior-turn history."""
+    if tool_protocol not in RL_TOOL_PROTOCOLS:
+        raise ValueError(f"Unknown RL tool protocol: {tool_protocol!r}")
     training_turns = _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log, admission=admission)
     own_manager = tool_manager is None and any(exportable for _, _, exportable in training_turns)
     try:
@@ -1522,7 +1691,8 @@ def convert_to_slime_format(
         try:
             if admission == "qualification":
                 training_turns = _verified_export_turns(sample, training_turns, tool_manager, log)
-            return _slime_rows(sample, tool_manager, log, training_turns, admission=admission)
+            return _slime_rows(sample, tool_manager, log, training_turns, admission=admission,
+                               tool_protocol=tool_protocol, ecosystem=ecosystem)
         finally:
             if own_manager:
                 tool_manager.shutdown()
@@ -1535,9 +1705,12 @@ def convert_to_slime_format(
         raise missing from exc
 
 
-def _slime_rows(sample, tool_manager, log, training_turns, *, admission="qualification"):
+def _slime_rows(sample, tool_manager, log, training_turns, *, admission="qualification",
+                tool_protocol="direct", ecosystem=None):
     rows = []
     history = []
+    if tool_protocol not in ("direct", PROTOCOL):
+        raise ValueError(f"RL row conversion requires a resolved protocol, got {tool_protocol!r}")
     for turn, phases, exportable in training_turns:
         init_state = turn.get("init_state") or {}
         unlocked = unlocked_envs(phases, turn, init_state)
@@ -1562,26 +1735,41 @@ def _slime_rows(sample, tool_manager, log, training_turns, *, admission="qualifi
                 }
             else:
                 identity = _row_identity(sample, turn, task)
-            env_paths = _snapshot_paths(sample, unlocked, tool_manager)
-
             prompt = [_system_message(turn)]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
+            row_initial_state = init_state
+            row_final_state = reference.get("final_state") or {}
+            if tool_protocol == PROTOCOL:
+                name, member_map, members, env_paths, row_initial_state, row_final_state, business_tools = (
+                    _hierarchical_slime_inputs(
+                        sample, unlocked, init_state, reference, task, tool_manager, ecosystem,
+                    )
+                )
+                prompt = _hierarchical_slime_prompt(
+                    prompt, tool_manager, name, member_map, members, business_tools,
+                )
+            else:
+                env_paths = _snapshot_paths(sample, unlocked, tool_manager)
 
+            metadata = {
+                **{key: value for key, value in identity.items() if key != "id"},
+                "envs": env_paths,
+                "schema_exporter_version": task_schema_exporter_version(task),
+                "initial_state": row_initial_state,
+                "final_state": row_final_state,
+                "grade_fcn": task.get("grade_fcn") or "",
+                "metrics": _task_metrics(task, reference),
+                "difficulty": _task_difficulty(task, reference),
+                "tool_protocol": tool_protocol,
+            }
+            if tool_protocol == PROTOCOL:
+                metadata["ecosystem"] = name
             rows.append({
                 "id": identity["id"],
                 "prompt": prompt,
                 "label": {"ground_truth": gold_calls},
-                "metadata": {
-                    **{key: value for key, value in identity.items() if key != "id"},
-                    "envs": env_paths,
-                    "schema_exporter_version": task_schema_exporter_version(task),
-                    "initial_state": init_state,
-                    "final_state": reference.get("final_state") or {},
-                    "grade_fcn": task.get("grade_fcn") or "",
-                    "metrics": _task_metrics(task, reference),
-                    "difficulty": _task_difficulty(task, reference),
-                },
+                "metadata": metadata,
             })
         # Add the best attempt to history
         best_task = turn.get("best_task") or {}
@@ -1598,7 +1786,8 @@ def _validate_direct_sft_options(options: dict | None) -> None:
     """Reject unsupported selection policies before loading sources or writing output."""
     unsupported = set(options or {}) - {
         "sft_schema", "reasoning_loss_weight", "trajectory_source", "solver_order",
-        "max_samples_per_task", "require_grade", "all_distinct_teacher", "exclusions", "tool_protocol", "ecosystem", "eval_root",
+        "max_samples_per_task", "require_grade", "all_distinct_teacher", "all_distinct_teachers",
+        "exclusions", "tool_protocol", "ecosystem", "eval_root",
     }
     if unsupported:
         raise ValueError("Unsupported direct SFT options: " + ", ".join(sorted(unsupported)))
@@ -1609,6 +1798,7 @@ def _validate_direct_sft_options(options: dict | None) -> None:
     teacher = (options or {}).get("all_distinct_teacher")
     if teacher is not None and (not isinstance(teacher, str) or not teacher.strip()):
         raise ValueError("all_distinct_teacher must be a nonempty solver name")
+    _distinct_teacher_solvers(options)
     sft_schema_mode(options)
     validate_reasoning_loss_weight((options or {}).get("reasoning_loss_weight", 1.0))
 
@@ -1765,7 +1955,7 @@ def convert_to_swift_format(
                     metadata = rows[-1]["metadata"]
                     metadata.update(tool_protocol=PROTOCOL, discovery_phases=[*history_contracts, phase_contract])
                     validate_protocol(rows[-1], metadata)
-                if (sft_options or {}).get("all_distinct_teacher"):
+                if _distinct_teacher_solvers(sft_options) is not None:
                     rows[-1]["metadata"]["sft_selection"] = attempt.get("sft_selection") or {
                         "policy": "all_distinct_teacher", "source": "reference",
                         "tool_call_sha256": tool_call_trajectory_sha256(attempt["trajectory"]),
@@ -1797,13 +1987,16 @@ def convert_to_swift_format(
 
 def convert_to_slime_data(
     samples: list, output_path, shuffle: bool = False, seed: int = 42,
-    log: ExportLog | None = None,
+    log: ExportLog | None = None, *, tool_protocol: str = "direct", ecosystem: str | None = None,
 ) -> list:
     """Convert a split to slime RL rows, write them as JSONL, and return them."""
+    if tool_protocol not in ("direct", PROTOCOL):
+        raise ValueError(f"Raw RL conversion requires tool_protocol direct or hierarchical, got {tool_protocol!r}")
     rows, row_ids = [], set()
     for path, sample in samples:
         try:
-            for row in convert_to_slime_format(sample, log=log):
+            for row in convert_to_slime_format(
+                    sample, log=log, tool_protocol=tool_protocol, ecosystem=ecosystem):
                 if row["id"] in row_ids:
                     raise ValueError(f"Duplicate RL row id: {row['id']}")
                 row_ids.add(row["id"])
@@ -2120,10 +2313,80 @@ def _checked_solver_evaluation(directory: Path, solver: str, fingerprints: dict)
     return info
 
 
-def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
+def _teacher_solver_candidates(spec: str) -> tuple[str, ...]:
+    """Known solver aliases for one requested teacher, in precedence order."""
+    return tuple(TEACHER_SOLVER_ALIASES.get(spec, (spec,)))
+
+
+def _normalize_solver_specs(teachers) -> list[str]:
+    """Accept one solver name or an ordered list; keep the first occurrence."""
+    if isinstance(teachers, str):
+        teachers = [teachers]
+    if teachers is None:
+        raise ValueError("At least one teacher solver is required")
+    specs = []
+    for name in teachers:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Teacher solver names must be nonempty strings")
+        if name not in specs:
+            specs.append(name)
+    if not specs:
+        raise ValueError("At least one teacher solver is required")
+    return specs
+
+
+def _evaluate_phase_teachers(directory: Path, specs: list[str], fingerprints: dict):
+    """Return valid current teachers and diagnostics for rejected candidates.
+
+    Every candidate must pass the same strict fresh-fingerprint check as a
+    single teacher.  Legacy or stale rollouts are recorded as rejections and
+    never contribute successes or SFT trajectories.
+    """
+    from src.eval.toolagent.core.task_eval_store import _safe_name
+
+    valid, rejected, seen = [], {}, set()
+    for spec in specs:
+        chosen = None
+        errors = []
+        for candidate in _teacher_solver_candidates(spec):
+            _safe_name(candidate, "solver")
+            try:
+                info = _checked_solver_evaluation(directory, candidate, fingerprints)
+            except (OSError, ValueError) as error:
+                errors.append(f"{candidate}: {error}")
+                continue
+            expected_model = TEACHER_MODEL_PREFIXES.get(spec)
+            if (candidate != spec and expected_model
+                    and not str(info.get("model") or "").startswith(expected_model)):
+                errors.append(f"{candidate}: model {info.get('model')!r} does not match {spec}")
+                continue
+            chosen = (candidate, info)
+            break
+        if chosen is None:
+            rejected[spec] = "; ".join(errors) or "No matching teacher evaluation"
+            continue
+        solver, info = chosen
+        if solver in seen:
+            continue
+        seen.add(solver)
+        valid.append({
+            "spec": spec, "solver": solver, "model": info.get("model"),
+            "successes": info["successes"], "reward": info["mean_grade_reward"],
+        })
+    return valid, rejected
+
+
+def process_task_phase(folder: Path, student_solvers: list[str], teacher,
                        *, reasoning_loss_weight: float = 1.0, tool_protocol="direct", ecosystem=None,
-                       eval_root=None) -> tuple[dict, list]:
+                       eval_root=None, hierarchical_teacher_solver: str | None = None,
+                       teacher_policy: str = ALL_VALID_TEACHERS,
+                       rl_tool_protocol: str = "direct") -> tuple[dict, list]:
     """Route one canonical phase, preserving zero-row admission diagnostics."""
+    if teacher_policy not in TEACHER_POLICIES:
+        raise ValueError(f"Unknown teacher policy: {teacher_policy!r}")
+    teacher_specs = _normalize_solver_specs(teacher)
+    if hierarchical_teacher_solver is not None:
+        _normalize_solver_specs(hierarchical_teacher_solver)
     folder = Path(folder)
     sample = load_query_sample(folder)
     record = {"lifecycle_id": sample["id"], "phase": folder.name, "path": str(folder), "row_count": 0}
@@ -2135,11 +2398,21 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
     if decision.get("status") != "passed" or decision.get("eval_grade_safe") is not True:
         return {**record, "split": "excluded_not_grade_safe", "exclusion_reason": "not_grade_safe"}, []
     directory, fingerprints = _evaluation_inputs(folder, sample, tool_protocol, ecosystem, eval_root)
-    record.update(input_sha256=grade["input_sha256"], fingerprints=fingerprints, grade_safe=True)
-    try:
-        teacher_info = _checked_solver_evaluation(directory, teacher, fingerprints)
-    except (OSError, ValueError) as error:
-        return {**record, "split": "excluded_invalid_eval", "exclusion_reason": str(error)}, []
+    eval_protocol = fingerprints.get("tool_protocol", "direct")
+    phase_teachers = ([hierarchical_teacher_solver]
+                      if (eval_protocol == PROTOCOL and hierarchical_teacher_solver) else teacher_specs)
+    record.update(input_sha256=grade["input_sha256"], fingerprints=fingerprints, grade_safe=True,
+                  eval_tool_protocol=eval_protocol)
+    valid_teachers, teacher_rejections = _evaluate_phase_teachers(directory, phase_teachers, fingerprints)
+    teacher_solvers = [item["solver"] for item in valid_teachers]
+    record.update(teacher_policy=teacher_policy, teacher_specs=phase_teachers,
+                  teacher_solvers_actual=teacher_solvers, teacher_evaluations=valid_teachers,
+                  teacher_solver_rejections=teacher_rejections)
+    if not valid_teachers or (teacher_policy == REQUIRE_ALL_TEACHERS and teacher_rejections):
+        return {**record, "split": "excluded_invalid_eval",
+                "exclusion_reason": ("No valid complete teacher evaluation"
+                                     if not valid_teachers
+                                     else "Incomplete teacher evaluations for the configured policy")}, []
     rejected = {}
     for student in student_solvers:
         try:
@@ -2152,40 +2425,63 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
         return {**record, "split": "excluded_invalid_eval",
                 "exclusion_reason": "No valid complete student evaluation",
                 "student_alias_rejections": rejected}, []
-    qs, ds = student_info["successes"], teacher_info["successes"]
+    qs = student_info["successes"]
+    routing_teacher = max(valid_teachers, key=lambda item: item["successes"])
+    ds = routing_teacher["successes"]
     split = success_count_split(qs, ds)
+    export_protocol = eval_protocol if tool_protocol == MIXED_PROTOCOL else tool_protocol
+    rl_protocol = resolve_rl_tool_protocol(rl_tool_protocol, eval_protocol)
     record.update(
-        split=split, student_solver_actual=student, teacher_solver_actual=teacher,
-        student_model_actual=student_info.get("model"), teacher_model_actual=teacher_info.get("model"),
+        split=split, tool_protocol=(export_protocol if split == "sft" else rl_protocol),
+        student_solver_actual=student, teacher_solver_actual=routing_teacher["solver"],
+        teacher_solvers_actual=teacher_solvers, teacher_evaluations=valid_teachers,
+        teacher_policy=teacher_policy, teacher_specs=phase_teachers,
+        teacher_solver_rejections=teacher_rejections,
+        teacher_successes_by_solver={item["solver"]: item["successes"] for item in valid_teachers},
+        student_model_actual=student_info.get("model"), teacher_model_actual=routing_teacher["model"],
         student_alias_rejections=rejected, student_successes=qs, teacher_successes=ds,
         student_samples=8, teacher_samples=8, student_reward=student_info["mean_grade_reward"],
-        teacher_reward=teacher_info["mean_grade_reward"],
+        teacher_reward=routing_teacher["reward"],
     )
     log = ExportLog()
     try:
         if split == "rl":
-            rows = convert_to_slime_format(sample, admission="grade", log=log)
+            rows = convert_to_slime_format(
+                sample, admission="grade", log=log,
+                tool_protocol=rl_protocol, ecosystem=ecosystem,
+            )
         else:
             if decision.get("sft_reference_safe") is not True:
                 return {**record, "exclusion_reason": "sft_reference_not_audited_safe"}, []
             manager = _sample_tool_manager(sample, frozen=True)
             try:
-                rows = convert_to_swift_format(sample, manager, log=log, sft_options={
-                    "trajectory_source": "eval_then_reference", "solver_order": [teacher, student],
+                sft_options = {
+                    "trajectory_source": "eval_then_reference",
+                    "solver_order": [*teacher_solvers, student],
                     "max_samples_per_task": 1, "require_grade": True,
-                    "all_distinct_teacher": teacher, "sft_schema": "reasoning-action",
-                    "reasoning_loss_weight": reasoning_loss_weight, "tool_protocol": tool_protocol, "ecosystem": ecosystem,
+                    "all_distinct_teachers": teacher_solvers,
+                    "sft_schema": "reasoning-action",
+                    "reasoning_loss_weight": reasoning_loss_weight, "tool_protocol": export_protocol, "ecosystem": ecosystem,
                     "eval_root": eval_root,
-                })
+                }
+                if len(teacher_solvers) == 1:
+                    sft_options["all_distinct_teacher"] = teacher_solvers[0]
+                rows = convert_to_swift_format(sample, manager, log=log, sft_options=sft_options)
             finally:
                 manager.shutdown()
     except ValueError as error:
-        if not str(error).startswith("Cannot load frozen environment "):
-            raise
-        if _load_fresh_phase_grade(folder.parent, folder.name, sample=sample) != grade:
-            raise ValueError(f"Grade changed while exporting {folder}") from error
-        record.update(exclusion_reason="frozen_environment_admission_error", environment_admission_error=str(error))
-        return record, []
+        message = str(error)
+        if message.startswith("Cannot load frozen environment "):
+            if _load_fresh_phase_grade(folder.parent, folder.name, sample=sample) != grade:
+                raise ValueError(f"Grade changed while exporting {folder}") from error
+            record.update(exclusion_reason="frozen_environment_admission_error", environment_admission_error=message)
+            return record, []
+        if message.startswith("Expected one ecosystem containing "):
+            if _load_fresh_phase_grade(folder.parent, folder.name, sample=sample) != grade:
+                raise ValueError(f"Grade changed while exporting {folder}") from error
+            record.update(exclusion_reason="hierarchical_ecosystem_unresolved", environment_admission_error=message)
+            return record, []
+        raise
     if _load_fresh_phase_grade(folder.parent, folder.name, sample=sample) != grade:
         raise ValueError(f"Grade changed while exporting {folder}")
     if _evaluation_inputs(folder, sample, tool_protocol, ecosystem, eval_root) != (directory, fingerprints):
@@ -2196,12 +2492,15 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
     if split == "rl" and len(rows) > 1:
         raise ValueError(f"Expected one RL row per phase: {folder}")
     signatures = set()
+    model_by_solver = {item["solver"]: item["model"] for item in valid_teachers}
     for row in rows:
         metadata = row["metadata"]
         metadata.update(lifecycle_id=sample["id"], phase=folder.name)
         metadata["reward_split"] = {
             "split_policy": "success-count-v1", "split": split, "metric": "successes",
-            "student_solver": student, "teacher_solver": teacher,
+            "student_solver": student, "teacher_solver": routing_teacher["solver"],
+            "teacher_solvers": teacher_solvers, "teacher_policy": teacher_policy,
+            "teacher_successes_by_solver": {item["solver"]: item["successes"] for item in valid_teachers},
             "student_successes": qs, "teacher_successes": ds, "student_samples": 8, "teacher_samples": 8,
         }
         if split == "sft":
@@ -2212,16 +2511,19 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher: str,
             signatures.add(signature)
             source = metadata.get("solver") or "reference"
             metadata["example_id"] = f"{sample['id']}:{folder.name}:{source}:{signature}"
-            if tool_protocol == PROTOCOL:
+            if export_protocol == PROTOCOL:
                 metadata["example_id"] += ":" + PROTOCOL
             metadata["sft_selection"].update(task_example_count=len(rows), uniform_task_weight=1 / len(rows))
             metadata["solver_actual"] = metadata.get("solver")
             metadata["solver"] = {
                 "deepseek41": "deepseek_v41_flash_1017",
+                "deepseek41_1017": "deepseek_v41_flash_1017",
                 "qwen9b": "qwen3.5_9b", "qwen9b_base": "qwen3.5_9b",
             }.get(source, metadata.get("solver"))
-            metadata["solver_model_actual"] = (teacher_info.get("model") if source == teacher
-                                              else student_info.get("model") if source == student else None)
+            metadata["solver_model_actual"] = (
+                model_by_solver.get(source) if source in model_by_solver
+                else student_info.get("model") if source == student else None
+            )
     return record, rows
 
 
@@ -2245,22 +2547,33 @@ def _process_canonical_phase(job):
 
 
 def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher_solver="deepseek41",
+                        teacher_solvers=None, teacher_policy=ALL_VALID_TEACHERS,
                         reasoning_loss_weight=1.0, seed=42, workers=8, tool_protocol="direct", ecosystem=None,
-                        eval_root=None) -> dict:
+                        eval_root=None, hierarchical_teacher_solver=None,
+                        rl_tool_protocol="direct") -> dict:
     """Write a validated SFT/RL package atomically; never overwrite an existing target."""
     from src.grade.scanner import scan_task_phases
     from src.data.validate_data import validate_package
     from src.utils.provenance import run_record, utc_now
 
-    if tool_protocol not in ("direct", PROTOCOL):
+    if tool_protocol not in ("direct", PROTOCOL, MIXED_PROTOCOL):
         raise ValueError("Unknown tool_protocol")
+    if rl_tool_protocol not in RL_TOOL_PROTOCOLS:
+        raise ValueError("Unknown rl_tool_protocol")
+    if teacher_policy not in TEACHER_POLICIES:
+        raise ValueError(f"Unknown teacher policy: {teacher_policy!r}")
     if eval_root is not None:
         eval_root = Path(eval_root).expanduser().resolve()
         if not (eval_root / "tasks").is_dir():
             raise ValueError("Expected an evaluation root containing tasks/")
-    student_solvers = student_solvers or ["qwen9b", "qwen9b_base"]
+    if isinstance(student_solvers, str):
+        student_solvers = [student_solvers]
+    student_solvers = list(student_solvers or ["qwen9b", "qwen9b_base"])
+    if not student_solvers or any(not isinstance(name, str) or not name.strip() for name in student_solvers):
+        raise ValueError("student_solvers must be a nonempty list of solver names")
+    teacher_specs = _normalize_solver_specs(teacher_solvers if teacher_solvers is not None else teacher_solver)
     from src.eval.toolagent.core.task_eval_store import _safe_name
-    for name in [*student_solvers, teacher_solver]:
+    for name in [*student_solvers, *teacher_specs, *([hierarchical_teacher_solver] if hierarchical_teacher_solver else [])]:
         _safe_name(name, "solver")
     weight = validate_reasoning_loss_weight(reasoning_loss_weight)
     if type(workers) is not int or workers < 1:
@@ -2277,7 +2590,7 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
         raise ValueError("No canonical task phases found; no outputs written")
     random.Random(seed).shuffle(phases)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    records, counts, sources = [], Counter(), Counter()
+    records, counts, sources, sft_protocols, rl_protocols = [], Counter(), Counter(), Counter(), Counter()
     with TemporaryDirectory(prefix=f".{destination.name}-", dir=destination.parent) as temporary:
         staging = Path(temporary)
         with ExitStack() as stack:
@@ -2287,8 +2600,10 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                 path.parent.mkdir(parents=True, exist_ok=True)
                 streams[relative] = stack.enter_context(path.open("w", encoding="utf-8"))
             (staging / "rl/envs").mkdir()
-            options = {"tool_protocol": tool_protocol, "ecosystem": ecosystem, "eval_root": eval_root}
-            jobs = [(phase, student_solvers, teacher_solver, weight, options) for phase in phases]
+            options = {"tool_protocol": tool_protocol, "ecosystem": ecosystem, "eval_root": eval_root,
+                       "hierarchical_teacher_solver": hierarchical_teacher_solver,
+                       "teacher_policy": teacher_policy, "rl_tool_protocol": rl_tool_protocol}
+            jobs = [(phase, student_solvers, teacher_specs, weight, options) for phase in phases]
             if workers == 1:
                 results = map(_process_canonical_phase, jobs)
             else:
@@ -2308,6 +2623,9 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                             "phase": record["phase"], "example_id": row["metadata"]["example_id"],
                         }, ensure_ascii=False) + "\n")
                         sources[row["metadata"].get("solver_actual") or "reference"] += 1
+                        sft_protocols[row["metadata"].get("tool_protocol", "direct")] += 1
+                    elif kind == "rl":
+                        rl_protocols[record.get("tool_protocol", "direct")] += 1
                     counts[kind] += 1
                 records.append(record)
                 if number % 25 == 0 or number == len(phases):
@@ -2322,12 +2640,23 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             "grade_safe_phases": sum(record.get("grade_safe", False) for record in records),
             "counts": dict(Counter(record["split"] for record in records)),
             "row_counts": {"sft": counts["sft"], "rl": counts["rl"]}, "sft_sources": dict(sources),
+            "sft_tool_protocols": dict(sft_protocols), "rl_tool_protocols": dict(rl_protocols),
             "policy": {"split_policy": "success-count-v1", "metric": "successes", "n_samples": 8,
-                       "student_solvers": student_solvers, "teacher_solver": teacher_solver,
+                       "student_solvers": student_solvers, "teacher_solver": teacher_specs[0],
+                       "teacher_solvers": teacher_specs,
+                       "teacher_policy": {
+                           "name": teacher_policy,
+                           "validity": "current-fingerprints-only",
+                           "routing": "max-teacher-successes",
+                           "sft_trajectory_policy": "all-distinct-teacher",
+                           "solver_aliases": {spec: list(_teacher_solver_candidates(spec)) for spec in teacher_specs},
+                       },
+                       **({"hierarchical_teacher_solver": hierarchical_teacher_solver} if hierarchical_teacher_solver else {}),
                        "sft_student_successes": [6, 7, 8], "sft_student_zero_requires_teacher_positive": True,
                        "rl_all_other_grade_safe": True, "sft_policy": "all-distinct-teacher",
                        "sft_schema": "reasoning-action", "reasoning_loss_weight": weight, "sft_tool_protocol": tool_protocol,
-                       "sft_source_priority": [teacher_solver, *student_solvers, "audited_reference"],
+                       "rl_tool_protocol": rl_tool_protocol,
+                       "sft_source_priority": [*teacher_specs, *student_solvers, "audited_reference"],
                        "seed": seed, "ordering": "seeded_shuffle"},
             "files": {}, "phases": records, "rejected_bundles": [vars(item) for item in rejected],
             "bundled_environments": len(list((staging / "rl/envs").glob("*.py"))),
@@ -2344,10 +2673,13 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                          "".join(json.dumps(record, ensure_ascii=False, default=str) + "\n" for record in zeros))
         with (staging / "task_split.csv").open("w", encoding="utf-8", newline="") as stream:
             fields = ["lifecycle_id", "phase", "split", "row_count", "student_successes",
-                      "teacher_successes", "student_solver_actual", "exclusion_reason", "path"]
+                      "teacher_successes", "student_solver_actual", "teacher_solver_actual",
+                      "teacher_solvers_actual", "teacher_policy", "tool_protocol",
+                      "eval_tool_protocol", "exclusion_reason", "path"]
             writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
-            writer.writerows(records)
+            writer.writerows({**record, "teacher_solvers_actual": ";".join(record.get("teacher_solvers_actual") or ())}
+                             for record in records)
         atomic_write(staging / "manifest.json", manifest, default=str)
         atomic_write(staging / "README.md", (
             "# ToolAgent SFT / RL dataset\n\n"
@@ -2356,8 +2688,10 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             "Train RL with rl/train.jsonl and set TOOLAGENT_ROOT to this package's rl directory.\n\n"
             "Routing: fresh grade-safe inputs and complete teacher/student eight-attempt evaluations.\n"
             "SFT: student 6-8 successes, or student zero and teacher positive; all others go to RL.\n"
-            "SFT uses all distinct eligible teacher tool trajectories, then one student or audited reference.\n"
+            "SFT uses all distinct eligible tool trajectories from every valid configured teacher, then one student or audited reference.\n"
             "Failed tool batches and their reasoning are masked together. Reasoning weight is recorded in manifest.json.\n\n"
+            "RL rows carry metadata.tool_protocol (direct or hierarchical; default direct for legacy rows).\n"
+            "Slime reads this field per sample; hierarchical rows include discovery instructions/history and bundled ecosystem envs.\n\n"
             "Validate with bash scripts/data/validate_data.sh <package> [--split sft|rl].\n"
             "No tokenization, training or train/dev/test partition was performed.\n"
             "Future evaluation partitions should group by lifecycle_id.\n"
@@ -2380,11 +2714,23 @@ def parse_args():
                         help="Task folders (alternative to positional folders).")
     parser.add_argument("--output-dir", "--target-folder", "--output_dir", type=Path,
                         help="Target SFT/RL package directory; defaults to data/data_<valid count>.")
-    parser.add_argument("--student-solvers", nargs="+", default=["qwen9b", "qwen9b_base"])
-    parser.add_argument("--tool-protocol", choices=("direct", PROTOCOL), default="direct", help="SFT tool protocol")
+    parser.add_argument("--student-solvers", "--student-solver", dest="student_solvers", nargs="+",
+                        default=["qwen9b", "qwen9b_base"],
+                        help="Ordered student solver candidates; use the first valid complete evaluation.")
+    parser.add_argument("--tool-protocol", choices=("direct", PROTOCOL, MIXED_PROTOCOL), default="direct",
+                        help="SFT tool protocol (mixed keeps direct rows direct and native hierarchical rows hierarchical)")
+    parser.add_argument("--rl-tool-protocol", choices=RL_TOOL_PROTOCOLS, default="direct",
+                        help="RL tool protocol: direct (default), hierarchical, or mixed (follow each phase's evaluation protocol)")
     parser.add_argument("--ecosystem", help="Select an ecosystem when membership is ambiguous")
     parser.add_argument("--eval-root", type=Path, help="Read phase eval evidence from this external root")
-    parser.add_argument("--teacher-solver", default="deepseek41")
+    parser.add_argument("--teacher-solver", action="append", dest="teacher_solver_args", default=None,
+                        help="Teacher solver ID; repeat the option for multiple teachers.")
+    parser.add_argument("--teacher-solvers", nargs="+", dest="teacher_solver_list", default=None,
+                        help="One or more teacher solver IDs in priority order.")
+    parser.add_argument("--teacher-policy", choices=TEACHER_POLICIES, default=ALL_VALID_TEACHERS,
+                        help="all-valid uses every currently valid configured teacher; require-all excludes a phase if any configured teacher is not valid.")
+    parser.add_argument("--hierarchical-teacher-solver", default=None,
+                        help="Legacy single-teacher override for phases evaluated with eval_hierarchical/.")
     parser.add_argument("--workers", type=int, default=8, help="Local conversion processes (default: 8).")
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
@@ -2411,6 +2757,14 @@ def parse_args():
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    if args.teacher_solver_list is not None and args.teacher_solver_args is not None:
+        parser.error("Use either --teacher-solver or --teacher-solvers, not both")
+    teacher_solvers = (args.teacher_solver_list if args.teacher_solver_list is not None
+                       else (args.teacher_solver_args or ["deepseek41"]))
+    try:
+        args.teacher_solvers = _normalize_solver_specs(teacher_solvers)
+    except ValueError as exc:
+        parser.error(str(exc))
     try:
         args.reasoning_loss_weight = validate_reasoning_loss_weight(args.reasoning_loss_weight)
     except ValueError as exc:
@@ -2445,8 +2799,10 @@ def main():
                 valid += decision.get("status") == "passed" and decision.get("eval_grade_safe") is True
             destination = Path("data") / f"data_{valid}"
         export_task_folders(roots, destination, student_solvers=args.student_solvers,
-                            teacher_solver=args.teacher_solver, tool_protocol=args.tool_protocol, ecosystem=args.ecosystem,
-                            eval_root=args.eval_root,
+                            teacher_solvers=args.teacher_solvers, teacher_policy=args.teacher_policy,
+                            hierarchical_teacher_solver=args.hierarchical_teacher_solver,
+                            tool_protocol=args.tool_protocol, ecosystem=args.ecosystem, eval_root=args.eval_root,
+                            rl_tool_protocol=args.rl_tool_protocol,
                             reasoning_loss_weight=args.reasoning_loss_weight, seed=args.seed, workers=args.workers)
         return
     args.raw_data_folder = roots
@@ -2477,6 +2833,9 @@ def main():
     if args.slime_output_train_path:
         train, val = split_raw_data(samples, args.train_val_split_ratio)
         slime_kwargs = {"shuffle": args.shuffle, "seed": args.seed}
+        if args.rl_tool_protocol == MIXED_PROTOCOL:
+            raise ValueError("--rl-tool-protocol mixed requires folder export with per-phase evaluation protocols")
+        slime_kwargs.update(tool_protocol=args.rl_tool_protocol, ecosystem=args.ecosystem)
         logs["slime"] = slime_kwargs["log"] = ExportLog.from_source_exclusions(args.source_exclusions_path)
         train_rows = convert_to_slime_data(train, None, **slime_kwargs)
         outputs.append(("slime", "train", args.slime_output_train_path, train_rows))
