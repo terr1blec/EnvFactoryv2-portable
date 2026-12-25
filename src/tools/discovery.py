@@ -14,27 +14,64 @@ _LEGACY_LIST = "list_environment_tools"
 _LEGACY_LOAD = "load_agent_tool"
 
 
-def _schema(name, description, *fields):
+def _schema(name, description, fields):
+    properties = {
+        field: {"type": "string", **({"description": detail} if detail else {})}
+        for field, detail in (fields.items() if isinstance(fields, dict) else ((field, None) for field in fields))
+    }
     return {"type": "function", "function": {
         "name": name, "description": description,
-        "parameters": {"type": "object", "properties": {
-            field: {"type": "string"} for field in fields
-        }, "required": list(fields), "additionalProperties": False},
+        "parameters": {"type": "object", "properties": properties,
+                       "required": list(properties), "additionalProperties": False},
     }}
 
 
 TOOLS = [
-    _schema(LOAD_ENVIRONMENT, "List tool names and short summaries in one environment without unlocking them.", "environment_name"),
-    _schema(UNLOCK, "Unlock a named agent tool and return its full contract. Wait for the result before calling it.", "agent_tool_name"),
-    _schema(CALL, "Execute a tool unlocked in an earlier turn of this attempt. Encode its business arguments as a JSON object string.", "agent_tool_name", "arguments"),
+    _schema(
+        LOAD_ENVIRONMENT,
+        "Browse one environment's tool catalog and return its tool names with one-line summaries. "
+        "Browsing does not unlock any tools.",
+        {
+            "environment_name": "Exact environment name from the available environments list (case-sensitive).",
+        },
+    ),
+    _schema(
+        UNLOCK,
+        "Unlock one agent tool for the current attempt and return its full parameter schema. "
+        "Wait for the result before calling the tool in a later turn.",
+        {
+            "agent_tool_name": "Exact name of the agent tool to unlock.",
+        },
+    ),
+    _schema(
+        CALL,
+        "Execute an agent tool unlocked in an earlier turn of the current attempt. "
+        "Do not call agent tools directly by name.",
+        {
+            "agent_tool_name": "Exact name of the unlocked agent tool to execute.",
+            "arguments": (
+                "Single-encoded JSON object string matching the unlocked tool's schema "
+                "(e.g., '{}' or '{\"id\": \"135\", \"limit\": 10}'). "
+                "Must be a string—never a raw object, null, or double-encoded string."
+            ),
+        },
+    ),
 ]
 
 # Saved evaluation attempts and SFT packages carry their original tool menu.
-LEGACY_TOOLS = [
-    _schema(_LEGACY_LIST, "List tool names and short summaries in one environment.", "environment_name"),
-    _schema(_LEGACY_LOAD, "Load a named agent tool and return its full contract. Wait for the result before calling it.", "agent_tool_name"),
-    _schema(CALL, "Execute a loaded tool. Encode its business arguments as a JSON object string.", "agent_tool_name", "arguments"),
+PREVIOUS_TOOLS = [
+    _schema(LOAD_ENVIRONMENT, "List tool names and short summaries in one environment without unlocking them.", ("environment_name",)),
+    _schema(UNLOCK, "Unlock a named agent tool and return its full contract. Wait for the result before calling it.", ("agent_tool_name",)),
+    _schema(CALL, "Execute a tool unlocked in an earlier turn of this attempt. Encode its business arguments as a JSON object string.", ("agent_tool_name", "arguments")),
 ]
+
+LEGACY_TOOLS = [
+    _schema(_LEGACY_LIST, "List tool names and short summaries in one environment.", ("environment_name",)),
+    _schema(_LEGACY_LOAD, "Load a named agent tool and return its full contract. Wait for the result before calling it.", ("agent_tool_name",)),
+    _schema(CALL, "Execute a loaded tool. Encode its business arguments as a JSON object string.", ("agent_tool_name", "arguments")),
+]
+
+KNOWN_TOOL_MENUS = (TOOLS, PREVIOUS_TOOLS, LEGACY_TOOLS)
 
 
 def _object(value):
@@ -62,11 +99,19 @@ def select_ecosystem(ecosystems, active, preferred=None):
 
 def instructions(name, members):
     directory = "\n".join(f"- {env}: {members[env]}" for env in sorted(members))
-    return ("Use load_environment_tools to browse an environment's tool names and summaries. "
-            "You can use unlock_agent_tool directly when you already know the exact name. "
-            "Wait for the unlock result before using call_agent_tool in a later turn. "
-            "Unlock each tool in the current attempt, even if it appears in earlier conversation history.\n"
-            f"Available environments in {name}:\n{directory}")
+    return (
+        "### Using Agent Tools\n"
+        "Agent tools are not directly callable; discover, unlock, and execute them using the advertised tools:\n\n"
+        "1. **Discover (optional):** Call `load_environment_tools(environment_name)` to list an environment's tool names "
+        "and summaries (this does not unlock them). Do not guess environment or tool names.\n"
+        "2. **Unlock:** Call `unlock_agent_tool(agent_tool_name)` with the exact tool name to view its full parameter schema "
+        "(skip step 1 if you already know the exact name). Unlock each tool in the current attempt—even if it appeared in "
+        "earlier history—and wait for the unlock result before calling it in a later turn.\n"
+        "3. **Call:** After unlocking, execute the tool with `call_agent_tool(agent_tool_name, arguments)`. "
+        "Pass `arguments` as a JSON object string (e.g., `'{}'` or `'{\"id\": \"135\", \"limit\": 10}'`)"
+        "—never a raw object, `null`, or a double-encoded string. Never call an agent tool directly by name.\n\n"
+        f"Available environments in {name}:\n{directory}"
+    )
 
 
 class Discovery:

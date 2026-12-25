@@ -5,7 +5,9 @@ import pytest
 
 from src.data.discovery import render_phase, validate_protocol
 from src.eval.toolagent.runtime.session import Session
-from src.tools.discovery import CALL, LEGACY_TOOLS, LOAD_ENVIRONMENT, PROTOCOL, TOOLS, UNLOCK, instructions
+from src.tools.discovery import (
+    CALL, LEGACY_TOOLS, LOAD_ENVIRONMENT, PREVIOUS_TOOLS, PROTOCOL, TOOLS, UNLOCK, instructions,
+)
 from src.tools.tool_parser import ToolCall
 
 
@@ -21,6 +23,7 @@ def call(name, **args):
 
 @pytest.mark.parametrize(("menu", "environment_tool", "unlock_tool"), [
     (TOOLS, "load_environment_tools", "unlock_agent_tool"),
+    (PREVIOUS_TOOLS, "load_environment_tools", "unlock_agent_tool"),
     (LEGACY_TOOLS, "list_environment_tools", "load_agent_tool"),
 ])
 def test_only_previously_unlocked_valid_calls_reach_manager(menu, environment_tool, unlock_tool):
@@ -61,6 +64,7 @@ def test_swift_validation_requires_observed_contract_and_typed_payload():
     row = {"tools": json.dumps(TOOLS), "messages": prefix + phase}
     meta = {"discovery_phases": [{"start": 1, "groups": GROUPS}]}
     validate_protocol(row, meta)
+    validate_protocol({**row, "tools": json.dumps(PREVIOUS_TOOLS)}, meta)
     legacy_names = dict(zip((LOAD_ENVIRONMENT, UNLOCK), ("list_environment_tools", "load_agent_tool")))
     legacy_messages = []
     for message in row["messages"]:
@@ -83,6 +87,18 @@ def test_instruction_distinguishes_browsing_from_unlocking_the_current_attempt()
     prompt = instructions("Ledger", {"Ledger": "Records entries"})
     assert all(name in prompt for name in (LOAD_ENVIRONMENT, UNLOCK, CALL))
     assert "current attempt" in prompt and "later turn" in prompt
+    assert "JSON object string" in prompt and "double-encoded" in prompt
+
+
+def test_tool_descriptions_are_self_contained_with_argument_descriptions():
+    names = {entry["function"]["name"] for entry in TOOLS}
+    for entry in TOOLS:
+        fn = entry["function"]
+        others = names - {fn["name"]}
+        assert not any(other in fn["description"] for other in others)
+        for prop in fn["parameters"]["properties"].values():
+            assert isinstance(prop.get("description"), str) and prop["description"].strip()
+            assert not any(other in prop["description"] for other in others)
 
 
 def test_hierarchical_package_resets_unlocks_and_verifies_audit(tmp_path):

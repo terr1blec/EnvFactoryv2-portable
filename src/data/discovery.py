@@ -4,7 +4,7 @@ import itertools
 import json
 
 from src.data.sft_messages import failed_tool_result
-from src.tools.discovery import CALL, LEGACY_TOOLS, PROTOCOL, TOOLS, Discovery, select_ecosystem
+from src.tools.discovery import CALL, KNOWN_TOOL_MENUS, PROTOCOL, Discovery, select_ecosystem
 from src.tools.tool_parser import ToolCall
 from src.utils.data_root import ROOT
 from src.utils.qwen_tool_serialization import serialize_tool_call
@@ -64,7 +64,7 @@ def validate_protocol(row, metadata):
         raise ValueError("SFT metadata must be an object")
     contract = metadata.get("discovery_phases")
     menu = parse_json(row["tools"])
-    hierarchical_menu = menu in (TOOLS, LEGACY_TOOLS)
+    hierarchical_menu = menu in KNOWN_TOOL_MENUS
     if contract is None and not hierarchical_menu and metadata.get("tool_protocol") != PROTOCOL:
         return
     if (not hierarchical_menu or metadata.get("tool_protocol", PROTOCOL) != PROTOCOL
