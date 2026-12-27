@@ -39,9 +39,14 @@ Options:
 - `--teacher-solver deepseek41_1214 --teacher-solver deepseek41_1017`: repeat for one or more teachers, or use `--teacher-solvers deepseek41_1214 deepseek41_1017` in priority order. The default is `deepseek41`.
   Only known solver aliases are normalized in row metadata; custom IDs stay explicit.
 - `--teacher-policy all-valid|require-all`: default `all-valid` uses every configured teacher that has a complete evaluation bound to the phase's current fingerprints (missing or stale teachers are recorded and ignored). `require-all` excludes a phase unless every configured teacher is current and complete.
+- `--sft-selection-policy clean-first|all-distinct`: default `clean-first` ranks candidates by `(masked_tool_calls, masked_text_messages, num_rejected_calls, current_tool_call_count, steps, completion_tokens, sample_index)`, keeps only 0-masked distinct teacher trajectories when a phase has at least one clean candidate, and otherwise falls back to the minimal-masked tier (cleanest then shortest-first within the tier). Pass `all-distinct` to keep all distinct eligible teacher trajectories regardless of masking.
 - `--hierarchical-teacher-solver`: legacy single-teacher override for `eval_hierarchical/` phases; prefer the multi-teacher options above.
 - `--rl-tool-protocol direct|hierarchical|mixed`: RL export protocol. Default `direct`; `hierarchical` exports discovery-protocol RL rows; `mixed` follows each phase's evaluation protocol (`hierarchical` phases become hierarchical RL, direct phases stay direct). Every RL row records `metadata.tool_protocol`; legacy rows without it are treated as `direct`.
 - `--reasoning-loss-weight 1`: finite nonnegative reasoning weight; zero masks reasoning.
+- `--reasoning-weight-policy constant|dynamic_cap_v2`: default `constant` (legacy). `dynamic_cap_v2` is DRAW v2 per-block reasoning weighting; requires `--reasoning-tokenizer <local Qwen3.5 tokenizer dir>`.
+- `--reasoning-t0 400`, `--reasoning-alpha 1.0`, `--reasoning-final-scale 0.4`, `--reasoning-poison-scale 0.1`, `--reasoning-token-basis auto|hf-content`: DRAW v2 parameters; see [scripts/README.md](../README.md) and `analysis/benchmark/draw-audit.md`.
+- `--tool-name-style-policy fixed|diverse_v1`: default `fixed` (`<server>_<tool>`). `diverse_v1` deterministically re-renders direct-protocol SFT menus and trajectories across five styles (40% `snake_lower`, 15% `kebab_server`, 15% `bare_unique`, 15% `camel_server`, 15% `mixed_menu`) with collision-safe fallbacks and synchronized text/history rewrites.
+- `--tool-name-style-weights`, `--tool-name-style-granularity row|phase`, `--tool-name-style-seed`: optional overrides for `diverse_v1` weights (JSON or `style=weight,...`), per-row vs per-phase assignment (default `row`), and deterministic RNG seed.
 - `--workers 8`: local conversion processes.
 - `--seed 42`: deterministic phase ordering.
 
@@ -67,14 +72,18 @@ precedence order: `deepseek41_1017` can use a `deepseek41` direct evaluation whe
 an exact `deepseek41_1017` evaluation is absent, while an exact current
 `deepseek41_1017` hierarchical evaluation always wins. Per-teacher successes and
 rejections are recorded on every phase; the routing success count is the best
-valid teacher (`max` successes). SFT collects all distinct tool-call trajectories
-from every valid teacher (deduplicated across teachers), then falls back to one
-student attempt or an audited reference.
+valid teacher (`max` successes). SFT ranks and deduplicates distinct tool-call
+trajectories from every valid teacher. The default `clean-first` policy keeps
+only the minimal mask tier per phase (`(0, 0)` when any candidate is clean);
+`all-distinct` keeps every distinct eligible teacher trajectory. If no teacher
+trajectory is eligible, SFT falls back to one cleanest student attempt or an
+audited reference.
 
 `manifest.json` records the teacher policy under `policy.teacher_solvers`,
 `policy.teacher_policy` (`name`, `validity`, `routing`, `sft_trajectory_policy`,
-`solver_aliases`) and per-phase `teacher_evaluations` / `teacher_solvers_actual`
-/ `teacher_solver_rejections`.
+`solver_aliases`), `policy.sft_selection_policy` / `policy.sft_policy` and
+`sft_selection_tiers`, plus per-phase `teacher_evaluations` /
+`teacher_solvers_actual` / `teacher_solver_rejections`.
 
 | Student successes | Teacher successes | Split |
 | --- | --- | --- |
@@ -83,11 +92,12 @@ student attempt or an audited reference.
 | 0 | 0 | RL |
 | 1–5 | Any | RL |
 
-SFT selects all eligible distinct teacher trajectories, then falls back to one
-student attempt or an audited reference. Signatures use ordered tool names and
-canonical JSON arguments. Strict reasoning-action admission runs before ranking
-and deduplication. Failed, already masked, adjacent identical, or malformed tool
-batches mask their tool calls and corresponding reasoning together.
+SFT selects distinct eligible teacher trajectories under the configured
+`--sft-selection-policy`, then falls back to one student attempt or an audited
+reference. Signatures use ordered tool names and canonical JSON arguments.
+Strict reasoning-action admission runs before ranking and deduplication. Failed,
+already masked, adjacent identical, or malformed tool batches mask their tool
+calls and corresponding reasoning together.
 Generated reasoning and replies are checked on Unicode characters, so the rule does
 not depend on a tokenizer. A message is masked (`loss=false`) when it contains garbled
 text (U+FFFD, private-use or unassigned characters, mojibake), a run from another
@@ -185,6 +195,7 @@ exact Swift projection.
 | `src/data/validate_data.py` | SFT/RL and package validation |
 | `src/data/task_bundle.py` | Lifecycle and phase layout |
 | `src/data/sft_messages.py` | Shared reasoning/final-reply and failed-result semantics |
+| `src/data/tool_name_styles.py` | Deterministic direct-SFT tool-name style diversity and style/menu validation |
 | `src/grade/scanner.py` | Canonical phase discovery and frozen input hashing |
 | `src/grade/admission.py`, `src/grade/quarantine.json` | Grade freshness and quarantine constraints |
 | `src/eval/toolagent/core/tasks.py`, `task_eval_store.py` | Evaluation prompt/state/source fingerprints |

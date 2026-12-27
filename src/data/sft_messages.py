@@ -6,6 +6,11 @@ import re
 import unicodedata
 
 
+THINK_OPEN = "<think>"
+THINK_CLOSE = "</think>"
+CURRENT_ASSISTANT_ROLES = frozenset({"assistant", "tool_call"})
+
+
 # Latin-1 Supplement plus the characters that only CP1252 maps to bytes below 0x80.
 _LATIN1_RUN = re.compile("[\u0080-\u00ff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc"
                         "\u2013\u2014\u2018\u2019\u201a\u201c\u201d\u201e\u2020\u2021\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]{2,}")
@@ -86,6 +91,76 @@ def reasoning_and_content(step: dict) -> tuple[str, str]:
             reasoning = think
         content = rest.lstrip()
     return reasoning.strip() if isinstance(reasoning, str) else "", content
+
+
+def starts_with_thinking(content: str) -> bool:
+    """Whether content starts with a closed thinking block (Swift canonicalizes spacing)."""
+    if not isinstance(content, str):
+        return False
+    text = content.lstrip()
+    if not text.startswith(THINK_OPEN):
+        return False
+    return THINK_CLOSE in text[len(THINK_OPEN):]
+
+
+def empty_thinking_message(loss: bool) -> dict:
+    """Canonical empty wrapper for a current assistant turn with no reasoning."""
+    return {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n",
+            "loss": bool(loss)}
+
+
+def ensure_current_thinking(messages: list, start: int) -> tuple[list, dict[int, int]]:
+    """Wrap every unwrapped assistant/tool-call block at or after ``start``.
+
+    Historical blocks stay unchanged. ``positions`` maps every old index to the
+    message's new index, preserving call-mask metadata after insertions.
+    """
+    output, positions = [], {}
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        role = message.get("role")
+        if index >= start and role in CURRENT_ASSISTANT_ROLES:
+            end = index + 1
+            while end < len(messages) and messages[end].get("role") in CURRENT_ASSISTANT_ROLES:
+                end += 1
+            block = messages[index:end]
+            first = block[0]
+            if not (first.get("role") == "assistant"
+                    and starts_with_thinking(first.get("content", ""))):
+                output.append(empty_thinking_message(
+                    any(item.get("loss") is True for item in block)))
+            for offset in range(index, end):
+                positions[offset] = len(output)
+                output.append(messages[offset])
+            index = end
+        else:
+            positions[index] = len(output)
+            output.append(message)
+            index += 1
+    return output, positions
+
+
+def current_thinking_issue(messages: list, start: int) -> str | None:
+    """Describe the first current-phase assistant block lacking a thinking wrapper."""
+    in_block = False
+    for index in range(start, len(messages)):
+        message = messages[index]
+        if message.get("role") in CURRENT_ASSISTANT_ROLES:
+            content = message.get("content", "")
+            if (message.get("role") == "assistant" and isinstance(content, str)
+                    and content.lstrip().startswith(THINK_OPEN)
+                    and not starts_with_thinking(content)):
+                return f"message {index + 1}: current thinking wrapper is unclosed"
+            if not in_block:
+                in_block = True
+                if (message.get("role") != "assistant"
+                        or not starts_with_thinking(message.get("content", ""))):
+                    return (f"message {index + 1}: current assistant turn is missing "
+                            "a thinking wrapper")
+        else:
+            in_block = False
+    return None
 
 
 def has_supervised_final_reply(trajectory: list) -> bool:

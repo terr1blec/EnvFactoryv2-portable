@@ -367,7 +367,7 @@ def test_truncate_edge_cases_and_verified_ecosystem_atlas_snapshot():
     snap = atlas_snapshot(REPO_ROOT)
     assert snap["library"] == "envs_verified"
     rows = {row["name"]: row for row in snap["rows"]}
-    assert len(rows) == 66
+    assert len(rows) == 98
     for name in ("WarehouseRobotics", "MechanicsLab", "PuzzleArena"):
         assert rows[name]["state"] == "complete"
         assert rows[name]["verified"] is True

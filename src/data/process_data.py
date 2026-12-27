@@ -18,10 +18,31 @@ from src.data.task_bundle import phase_name
 
 from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.data.sft_messages import (
+    current_thinking_issue,
+    ensure_current_thinking,
     failed_tool_result as _failed_tool_result,
     has_supervised_final_reply as _has_supervised_final_reply,
     reasoning_and_content as _reasoning_and_content,
     text_defects,
+)
+from src.data.reasoning_weights import (
+    REASONING_TOKEN_BASES,
+    REASONING_WEIGHT_POLICIES,
+    compute_reasoning_loss_scale_v2,
+    get_reasoning_token_counter,
+    is_grader_aware,
+    parse_reasoning_weight_config,
+)
+from src.data.tool_name_styles import (
+    TOOL_NAME_STYLE_GRANULARITIES,
+    TOOL_NAME_STYLE_POLICIES,
+    apply_style_to_swift_messages,
+    apply_style_to_tool_schemas,
+    apply_style_to_trajectory,
+    build_style_plan,
+    parse_tool_name_style_config,
+    validate_style_metadata,
+    validate_tool_name_menu,
 )
 from src.utils.qwen_tool_serialization import serialize_tool_call
 
@@ -30,6 +51,9 @@ RL_TOOL_PROTOCOLS = ("direct", PROTOCOL, MIXED_PROTOCOL)
 ALL_VALID_TEACHERS = "all-valid"
 REQUIRE_ALL_TEACHERS = "require-all"
 TEACHER_POLICIES = (ALL_VALID_TEACHERS, REQUIRE_ALL_TEACHERS)
+CLEAN_FIRST_SFT = "clean-first"
+ALL_DISTINCT_SFT = "all-distinct"
+SFT_SELECTION_POLICIES = (CLEAN_FIRST_SFT, ALL_DISTINCT_SFT)
 # Solver aliases that identify the same deployed teacher weights.  A requested
 # teacher resolves to the first candidate that has a complete evaluation bound
 # to the phase's current fingerprints, so stale/legacy rollouts never count.
@@ -619,6 +643,41 @@ def _distinct_teacher_solvers(options: dict) -> list[str] | None:
     return list(dict.fromkeys(names))
 
 
+def _validate_sft_selection_policy(policy: str | None) -> str:
+    value = CLEAN_FIRST_SFT if policy is None else policy
+    if value not in SFT_SELECTION_POLICIES:
+        raise ValueError(f"Unknown sft_selection_policy: {value!r}")
+    return value
+
+
+def _attempt_mask_counts(attempt: dict, audit: dict | None = None) -> tuple[int, int]:
+    """Return (masked_tool_calls, masked_text_messages) for clean-first selection."""
+    if audit is not None:
+        return (
+            len(audit.get("masked_tool_calls") or ()),
+            len(audit.get("masked_text_messages") or ()),
+        )
+    trajectory = attempt.get("trajectory") or []
+    # The Swift exporter always splits content into reasoning and visible text
+    # before masking; count the same way for non-reasoning-action candidates.
+    mask_plan = _tool_call_mask_plan(trajectory, strict_ra=True)
+    masked_calls = sum(
+        1 for batch in mask_plan.values() for call in batch["calls"] if not call["loss"]
+    )
+    text_masks = _text_mask_plan(trajectory)
+    masked_texts = sum(len(fields) for fields in text_masks.values())
+    return masked_calls, masked_texts
+
+
+def _attempt_tool_call_count(trajectory: list) -> int:
+    """Count current-phase tool calls across assistant steps."""
+    return sum(
+        len(step.get("tools") or ())
+        for step in trajectory
+        if step.get("role") == "assistant"
+    )
+
+
 def _load_bound_sft_attempts(
     sample: dict,
     phases: list,
@@ -633,13 +692,14 @@ def _load_bound_sft_attempts(
 ) -> list[dict] | None:
     """Select verified SFT attempts using tasks/<id>/<phase>/grade.json and <phase>/eval/."""
     strict_ra = sft_schema_mode(sft_options) == "reasoning-action"
+    selection_policy = _validate_sft_selection_policy(sft_options.get("sft_selection_policy"))
 
-    def eligible(attempt: dict, source: str) -> bool:
+    def eligible(attempt: dict, source: str) -> tuple[bool, dict | None]:
         if not strict_ra:
             if not _has_supervised_final_reply(attempt.get("trajectory") or []):
                 reject(f"sft_candidate_excluded:{source}:missing_current_supervised_final_reply")
-                return False
-            return True
+                return False, None
+            return True, None
         problem, audit = _validate_reasoning_action_attempt(attempt, TOOLS if attempt.get("tool_protocol") == PROTOCOL else tools)
         if log is not None:
             log.masked.extend({"task": _task_folder(sample), "phase": folder_phase, "candidate": source,
@@ -650,8 +710,8 @@ def _load_bound_sft_attempts(
                               for call in audit["masked_tool_calls"])
         if problem:
             reject(f"sft_candidate_excluded:{source}:{problem}")
-            return False
-        return True
+            return False, None
+        return True, audit
 
     mode = sft_options.get("trajectory_source", "reference")
     distinct_teachers = _distinct_teacher_solvers(sft_options)
@@ -674,7 +734,7 @@ def _load_bound_sft_attempts(
         return None
 
     if mode == "reference":
-        if (ref := _valid_reference(task)) and eligible(ref, "reference"):
+        if (ref := _valid_reference(task)) and eligible(ref, "reference")[0]:
             return [ref]
         reject("invalid_reference")
         return None
@@ -711,9 +771,10 @@ def _load_bound_sft_attempts(
         query = task.get("query", "")
 
         def collect(solvers_to_try):
-            ranked: list[tuple[tuple, dict]] = []
+            ranked: list[tuple[tuple, tuple[int, int], str, dict]] = []
             for s_name in solvers_to_try:
                 for sample_idx in solvers_map[s_name].get("clean_passing_samples") or []:
+                    source = f"{s_name}__{int(sample_idx):03d}"
                     raw_att = _load_sft_attempt(
                         directory, s_name, int(sample_idx), solvers_map[s_name],
                         include_provenance=bool(distinct_teachers),
@@ -726,7 +787,7 @@ def _load_bound_sft_attempts(
                         for step in raw_att.get("steps") or [] if isinstance(step, dict)
                         for result in step.get("tool_results") or [] if isinstance(result, dict)
                     ):
-                        reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:truncated_discovery_result")
+                        reject(f"sft_candidate_excluded:{source}:truncated_discovery_result")
                         continue
                     allowed = {t["function"]["name"] for t in TOOLS} if native else tool_names
                     converted = _eval_attempt_to_sft_attempt(query, raw_att, tool_names=allowed)
@@ -734,40 +795,90 @@ def _load_bound_sft_attempts(
                         converted["tool_protocol"] = PROTOCOL
                     if converted is None:
                         if strict_ra:
-                            reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_eval_structure")
+                            reject(f"sft_candidate_excluded:{source}:invalid_eval_structure")
                         continue
-                    if eligible(converted, f"{s_name}__{int(sample_idx):03d}"):
+                    ok, audit = eligible(converted, source)
+                    if ok:
+                        masked_calls, masked_texts = _attempt_mask_counts(converted, audit)
+                        clean_key = (masked_calls, masked_texts)
+                        tool_call_count = _attempt_tool_call_count(converted["trajectory"])
                         if distinct_teachers is not None:
                             try:
                                 digest = tool_call_trajectory_sha256(converted["trajectory"])
                             except ValueError:
-                                reject(f"sft_candidate_excluded:{s_name}__{int(sample_idx):03d}:invalid_tool_call_fingerprint")
+                                reject(f"sft_candidate_excluded:{source}:invalid_tool_call_fingerprint")
                                 continue
                             converted["sft_selection"] = {
-                                **raw_att["sft_selection"], "tool_call_sha256": digest,
+                                **raw_att["sft_selection"],
+                                "policy": ("clean_first_distinct_teacher"
+                                           if selection_policy == CLEAN_FIRST_SFT
+                                           else "all_distinct_teacher"),
+                                "selection_policy": selection_policy,
+                                "tool_call_sha256": digest,
                                 "duplicate_sample_indices": [int(sample_idx)],
+                                "masked_tool_calls": masked_calls,
+                                "masked_text_messages": masked_texts,
+                                "current_tool_call_count": tool_call_count,
                             }
                         rank_key = (
+                            masked_calls,
+                            masked_texts,
                             int(raw_att.get("num_rejected_calls") or 0),
+                            tool_call_count,
                             len(raw_att.get("steps") or ()),
                             int((raw_att.get("usage") or {}).get("completion_tokens") or 0),
                             int(sample_idx),
                         )
-                        ranked.append((rank_key, converted))
+                        ranked.append((rank_key, clean_key, source, converted))
             return ranked
 
+        def apply_clean_first(entries):
+            if not entries or selection_policy != CLEAN_FIRST_SFT:
+                return entries
+            # Keep only the least-masked tier present. The fallback tier always
+            # survives, so clean-first never drops an entire phase.
+            best_clean = min(entry[1] for entry in entries)
+            kept = []
+            for entry in entries:
+                if entry[1] == best_clean:
+                    kept.append(entry)
+                else:
+                    reject(f"sft_candidate_excluded:{entry[2]}:clean_first_masked_filtered")
+            return kept
+
+        def finalize_selection_metadata(candidates, total_distinct):
+            for rank, item in enumerate(candidates, 1):
+                selection = item["sft_selection"]
+                selection["duplicate_sample_indices"] = sorted(set(selection["duplicate_sample_indices"]))
+                selection["selection_rank"] = rank
+                selection["eligible_distinct_candidates"] = total_distinct
+                is_clean = (
+                    selection["masked_tool_calls"] == 0
+                    and selection["masked_text_messages"] == 0
+                )
+                selection["selection_tier"] = (
+                    "clean" if is_clean
+                    else ("min_masked_fallback" if selection_policy == CLEAN_FIRST_SFT else "masked")
+                )
+
         if distinct_teachers is not None:
-            # Collect every eligible trajectory from every valid teacher, then
+            # Collect every eligible trajectory from every valid teacher, rank clean-first
+            # then shortest-first, apply clean-first tier filtering when configured, and
             # deduplicate by canonical ordered tool calls across all teachers.
             teacher_set = set(distinct_teachers)
             teacher_order = [name for name in chosen_solvers if name in teacher_set]
             teacher_attempts = collect(teacher_order)
             if teacher_attempts:
-                teacher_attempts.sort(key=lambda pair: pair[0])
-                # Sorting first preserves the existing best representative, not the
+                teacher_attempts.sort(key=lambda entry: entry[0])
+                total_distinct = len({
+                    item["sft_selection"]["tool_call_sha256"]
+                    for _, _, _, item in teacher_attempts
+                })
+                selected_attempts = apply_clean_first(teacher_attempts)
+                # Sorting first preserves the cleanest, shortest representative, not the
                 # first cached sample. Collect duplicates before applying any cap.
                 distinct = {}
-                for _, item in teacher_attempts:
+                for _, _, _, item in selected_attempts:
                     selection = item["sft_selection"]
                     digest = selection["tool_call_sha256"]
                     if digest in distinct:
@@ -777,27 +888,40 @@ def _load_bound_sft_attempts(
                     else:
                         distinct[digest] = item
                 eval_candidates = list(distinct.values())
-                for item in eval_candidates:
-                    selection = item["sft_selection"]
-                    selection["duplicate_sample_indices"] = sorted(set(selection["duplicate_sample_indices"]))
+                finalize_selection_metadata(eval_candidates, total_distinct)
             else:
-                # No eligible teacher trajectory: retain one verified student row.
+                # No eligible teacher trajectory: retain one cleanest verified student row.
                 student_attempts = collect([name for name in chosen_solvers if name not in teacher_set])
-                student_attempts.sort(key=lambda pair: pair[0])
-                eval_candidates = [item for _, item in student_attempts[:1]]
+                student_attempts.sort(key=lambda entry: entry[0])
+                total_distinct = len({
+                    item["sft_selection"]["tool_call_sha256"]
+                    for _, _, _, item in student_attempts
+                })
+                eval_candidates = [item for _, _, _, item in student_attempts[:1]]
+                finalize_selection_metadata(eval_candidates, total_distinct)
         else:
-            eval_candidates = []
-            for s_name in chosen_solvers:
-                ranked_attempts = collect([s_name])
-                if ranked_attempts:
-                    ranked_attempts.sort(key=lambda pair: pair[0])
-                    eval_candidates = [item for _, item in ranked_attempts[:max_samples]]
-                    break
+            if selection_policy == CLEAN_FIRST_SFT:
+                # Do not let solver_order make a masked candidate win merely
+                # because its solver appears first. Compare the complete
+                # configured solver pool before clean-first filtering.
+                ranked_attempts = collect(chosen_solvers)
+                ranked_attempts.sort(key=lambda entry: entry[0])
+                ranked_attempts = apply_clean_first(ranked_attempts)
+                eval_candidates = [item for _, _, _, item in ranked_attempts[:max_samples]]
+            else:
+                # Preserve all-distinct's explicit solver-order priority.
+                eval_candidates = []
+                for s_name in chosen_solvers:
+                    ranked_attempts = collect([s_name])
+                    if ranked_attempts:
+                        ranked_attempts.sort(key=lambda entry: entry[0])
+                        eval_candidates = [item for _, _, _, item in ranked_attempts[:max_samples]]
+                        break
 
     if eval_candidates:
         return eval_candidates
     if mode == "eval_then_reference":
-        if (ref := _valid_reference(task)) and eligible(ref, "reference"):
+        if (ref := _valid_reference(task)) and eligible(ref, "reference")[0]:
             return [ref]
     reject("sft_no_verified_eval_trajectory" if not precision_blocked else "sft_grader_precision_blocked")
     return None
@@ -906,6 +1030,21 @@ def _tool_call_failed(response: dict) -> bool:
     return response.get("rejected") is True or _failed_tool_result(response) or any(
         _failed_tool_result(response.get(key)) for key in ("result", "raw", "visible")
     )
+
+
+def _step_after_error(trajectory: list, index: int) -> bool:
+    """True when the assistant step at index immediately follows a failed tool result."""
+    previous = index - 1
+    while previous >= 0 and trajectory[previous].get("role") == "tool":
+        step = trajectory[previous]
+        for response in step.get("tools") or []:
+            if isinstance(response, dict) and _tool_call_failed(response):
+                return True
+        content = step.get("content")
+        if isinstance(content, str) and content and _failed_tool_result(content):
+            return True
+        previous -= 1
+    return False
 
 
 def _sft_tool_response_content(response: dict) -> str:
@@ -1136,9 +1275,22 @@ def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tupl
     return None, audit
 
 
-def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasoning_loss_weight: float = 1.0) -> None:
+def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasoning_loss_weight: float | None = None,
+                       reasoning_weight_policy: str | None = None) -> None:
     """Validate native MS-Swift SFT messages; intentional zero reasoning weight does not drop rows."""
+    metadata = row.get("metadata") if isinstance(row, dict) else None
+    policy_meta = metadata.get("reasoning_loss_policy") if isinstance(metadata, dict) else None
+    metadata_policy = policy_meta.get("policy") if isinstance(policy_meta, dict) else None
+    if reasoning_weight_policy is None:
+        reasoning_weight_policy = metadata_policy or "constant"
+    elif metadata_policy is not None and reasoning_weight_policy != metadata_policy:
+        raise ValueError("SFT reasoning weight policy conflicts with row metadata")
+    if reasoning_loss_weight is None:
+        config = policy_meta.get("config") if isinstance(policy_meta, dict) else None
+        reasoning_loss_weight = config.get("w0", config.get("weight", 1.0)) if isinstance(config, dict) else 1.0
     weight = validate_reasoning_loss_weight(reasoning_loss_weight)
+    if reasoning_weight_policy not in REASONING_WEIGHT_POLICIES:
+        raise ValueError(f"Unknown SFT reasoning_weight_policy: {reasoning_weight_policy!r}")
     if sft_schema not in {"legacy-action", "reasoning-action"}:
         raise ValueError(f"Unknown SFT schema: {sft_schema!r}")
     if not isinstance(row, dict) or not isinstance(row.get("tools"), str):
@@ -1150,7 +1302,9 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
         for tool in tools
     ):
         raise ValueError("SFT requires valid named tools")
-    names = {tool["function"]["name"] for tool in tools}
+    tool_names_list = [tool["function"]["name"] for tool in tools]
+    validate_tool_name_menu(tool_names_list)
+    names = set(tool_names_list)
     messages = row.get("messages")
     if not isinstance(messages, list) or not messages or any(
         not isinstance(message, dict) or not isinstance(message.get("content"), str)
@@ -1177,7 +1331,15 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
                 reasoning = []
             batch_loss = None
             if is_reasoning:
-                if message["loss"] and (weight == 0 or scale != weight):
+                if reasoning_weight_policy == "dynamic_cap_v2":
+                    if message["loss"]:
+                        if message.get("loss_scale") is None:
+                            raise ValueError("Dynamic SFT reasoning requires an explicit loss_scale")
+                        if not 0 < scale <= weight:
+                            raise ValueError("SFT dynamic reasoning loss_scale must be in (0, reasoning_loss_weight]")
+                    elif message.get("loss_scale", 1.0) != 0.0:
+                        raise ValueError("SFT dynamic masked reasoning requires loss_scale 0")
+                elif message["loss"] and (weight == 0 or scale != weight):
                     raise ValueError("SFT reasoning loss does not match reasoning_loss_weight")
                 reasoning.append(message)
             if message["loss"] and (issues := text_defects(message["content"], context)):
@@ -1202,21 +1364,32 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
             context += message["content"]
             if role == "tool_response":
                 json.loads(message["content"])
+    validation = metadata.get("sft_validation") if isinstance(metadata, dict) else None
+    current_start = validation.get("current_message_start") if isinstance(validation, dict) else None
     if sft_schema == "reasoning-action":
-        metadata = row.get("metadata")
-        validation = metadata.get("sft_validation") if isinstance(metadata, dict) else None
-        current_start = validation.get("current_message_start") if isinstance(validation, dict) else None
         if type(current_start) is not int or not 0 <= current_start < len(messages):
             raise ValueError("SFT requires a valid current_message_start boundary")
         if any(message.get("loss") is True for message in messages[:current_start]
                if message["role"] in {"assistant", "tool_call"}):
             raise ValueError("SFT history must remain masked")
         current = messages[current_start:]
-        if not any(message["role"] == "assistant" and (weight == 0 or message.get("loss") is True)
+        if not any(message["role"] == "assistant"
+                   and (weight == 0 or message.get("loss") is True
+                        or (reasoning_weight_policy == "dynamic_cap_v2"
+                            and message.get("loss") is False and message.get("loss_scale") == 0.0))
                    and _reasoning_and_content(message)[0] for message in current):
             raise ValueError("SFT reasoning-action requires real current reasoning, supervised unless its weight is zero")
         if not any(message["role"] == "tool_call" and message.get("loss") is True for message in current):
             raise ValueError("SFT reasoning-action requires a valid current supervised action")
+    elif current_start is not None and (type(current_start) is not int
+                                         or not 0 <= current_start < len(messages)):
+        raise ValueError("SFT requires a valid current_message_start boundary")
+    if current_start is not None:
+        if (issue := current_thinking_issue(messages, current_start)) is not None:
+            raise ValueError(f"Invalid SFT thinking format: {issue}")
+    style_meta = metadata.get("sft_tool_name_style") if isinstance(metadata, dict) else None
+    if style_meta is not None:
+        validate_style_metadata(style_meta, menu_names=names, messages=messages)
 
 
 
@@ -1785,9 +1958,14 @@ def _slime_rows(sample, tool_manager, log, training_turns, *, admission="qualifi
 def _validate_direct_sft_options(options: dict | None) -> None:
     """Reject unsupported selection policies before loading sources or writing output."""
     unsupported = set(options or {}) - {
-        "sft_schema", "reasoning_loss_weight", "trajectory_source", "solver_order",
+        "sft_schema", "reasoning_loss_weight", "reasoning_weight_policy", "reasoning_t0",
+        "reasoning_alpha", "reasoning_final_scale", "reasoning_poison_scale",
+        "reasoning_cluster_factor",
+        "reasoning_tokenizer", "reasoning_token_basis", "trajectory_source", "solver_order",
         "max_samples_per_task", "require_grade", "all_distinct_teacher", "all_distinct_teachers",
-        "exclusions", "tool_protocol", "ecosystem", "eval_root",
+        "sft_selection_policy", "exclusions", "tool_protocol", "ecosystem", "eval_root",
+        "tool_name_style_policy", "tool_name_style_weights",
+        "tool_name_style_granularity", "tool_name_style_seed",
     }
     if unsupported:
         raise ValueError("Unsupported direct SFT options: " + ", ".join(sorted(unsupported)))
@@ -1799,8 +1977,13 @@ def _validate_direct_sft_options(options: dict | None) -> None:
     if teacher is not None and (not isinstance(teacher, str) or not teacher.strip()):
         raise ValueError("all_distinct_teacher must be a nonempty solver name")
     _distinct_teacher_solvers(options)
+    _validate_sft_selection_policy((options or {}).get("sft_selection_policy"))
     sft_schema_mode(options)
     validate_reasoning_loss_weight((options or {}).get("reasoning_loss_weight", 1.0))
+    parse_reasoning_weight_config(options or {})
+    style_config = parse_tool_name_style_config(options or {})
+    if (options or {}).get("tool_protocol", "direct") == PROTOCOL and style_config.enabled:
+        raise ValueError("tool_name_style_policy='diverse_v1' cannot be used with hierarchical SFT tool_protocol")
 
 
 def convert_to_swift_format(
@@ -1815,8 +1998,12 @@ def convert_to_swift_format(
     def _trajectory_to_swift_messages(
             trajectory: list, think: bool = True, loss: bool = True,
             *, mask_records: list | None = None, message_offset: int = 0,
+            weight_records: list | None = None,
         ) -> list:
         messages = []
+        last_assistant_index = max(
+            (i for i, item in enumerate(trajectory) if item.get("role") == "assistant"), default=-1,
+        )
         # Match emitted text boundaries in both schemas, including empty think blocks.
         mask_plan = _tool_call_mask_plan(trajectory, strict_ra=think)
         masked_reasoning = _masked_reasoning_steps(trajectory, mask_plan)
@@ -1837,10 +2024,36 @@ def convert_to_swift_format(
                     assert isinstance(reasoning_content, str)
                     reasoning_loss = (step_loss and index not in masked_reasoning
                                      and "reasoning" not in text_masks.get(index, {}))
-                    reasoning_message = {"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n",
-                                         "loss": reasoning_loss and reasoning_weight > 0}
-                    if reasoning_weight != 1:
-                        reasoning_message["loss_scale"] = reasoning_weight if reasoning_loss else 0.0
+                    if reasoning_weight_policy == "dynamic_cap_v2":
+                        tokens = reasoning_token_counter.count(reasoning_content) if reasoning_loss else 0
+                        is_post_error = _step_after_error(trajectory, index)
+                        is_final_think = (index == last_assistant_index and not step.get("tools"))
+                        flagged = bool(is_grader_aware(reasoning_content)) if reasoning_loss else False
+                        scale = compute_reasoning_loss_scale_v2(
+                            tokens=tokens, text=reasoning_content,
+                            is_post_error=is_post_error, is_final_think=is_final_think,
+                            w0=reasoning_config.weight, t0=reasoning_config.t0,
+                            alpha=reasoning_config.alpha, final_scale=reasoning_config.final_scale,
+                            poison_scale=reasoning_config.poison_scale,
+                            cluster_factor=reasoning_config.cluster_factor,
+                        ) if reasoning_loss else 0.0
+                        reasoning_message = {
+                            "role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n",
+                            "loss": bool(reasoning_loss and scale > 0),
+                            "loss_scale": float(scale) if reasoning_loss else 0.0,
+                        }
+                        if weight_records is not None:
+                            weight_records.append({
+                                "message_index": message_offset + len(messages),
+                                "step": index, "tokens": int(tokens), "scale": float(scale),
+                                "supervised": bool(reasoning_loss), "is_post_error": bool(is_post_error),
+                                "is_final_think": bool(is_final_think), "grader_aware": flagged,
+                            })
+                    else:
+                        reasoning_message = {"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n",
+                                                 "loss": reasoning_loss and reasoning_weight > 0}
+                        if reasoning_weight != 1:
+                            reasoning_message["loss_scale"] = reasoning_weight if reasoning_loss else 0.0
                     messages.append(reasoning_message)
                 if content:
                     messages.append({"role": "assistant", "content": content,
@@ -1888,7 +2101,17 @@ def convert_to_swift_format(
     history_contracts = []
     hierarchical = (sft_options or {}).get("tool_protocol") == PROTOCOL
     strict_ra = sft_schema_mode(sft_options) == "reasoning-action"
-    reasoning_weight = validate_reasoning_loss_weight((sft_options or {}).get("reasoning_loss_weight", 1.0))
+    reasoning_config = parse_reasoning_weight_config(sft_options)
+    reasoning_weight = reasoning_config.weight
+    reasoning_weight_policy = reasoning_config.policy
+    reasoning_token_counter = None
+    if reasoning_weight_policy == "dynamic_cap_v2":
+        reasoning_token_counter = get_reasoning_token_counter(
+            reasoning_config.tokenizer, basis=reasoning_config.token_basis,
+        )
+    selection_policy = _validate_sft_selection_policy((sft_options or {}).get("sft_selection_policy"))
+    distinct_teacher_selection = _distinct_teacher_solvers(sft_options) is not None
+    style_config = parse_tool_name_style_config(sft_options)
     for turn, phases, exportable in _training_turns(
         sample, require_trust=False, tool_manager=tool_manager, log=log, sft_options=sft_options,
     ):
@@ -1904,7 +2127,12 @@ def convert_to_swift_format(
             tool_schemas = tool_manager.filter_tools(
                 unlocked or sample["envs"], exporter_version=task_schema_exporter_version(task),
             )
-            tools = json.dumps(TOOLS if hierarchical else tool_schemas, ensure_ascii=False)
+            candidate_servers = list(dict.fromkeys([
+                *(unlocked or ()),
+                *(sample.get("envs") or ()),
+                *(getattr(tool_manager, "servers", ()) or ()),
+                *(getattr(tool_manager, "builtin_servers", ()) or ()),
+            ]))
             # Each trainable attempt is a SFT sample
             for attempt in attempts:
                 if not _is_trainable(attempt):
@@ -1919,12 +2147,49 @@ def convert_to_swift_format(
                             log.reject(sample, turn, f"sft_candidate_excluded:reference:{problem}")
                         continue
                     audit["current_message_start"] = 1 + len(history)
-                call_mask_records = []
-                current = _trajectory_to_swift_messages(
-                    trajectory=attempt["trajectory"], mask_records=call_mask_records,
-                    message_offset=1 + len(history),
-                )
+                row_tool_schemas = tool_schemas
+                row_trajectory = attempt["trajectory"]
+                row_history = history
                 system = _system_message(turn)
+                style_meta = None
+                if style_config.enabled and not hierarchical:
+                    lifecycle_id = sample.get("id") or ""
+                    phase_label = turn.get("phase") or ""
+                    if style_config.granularity == "phase":
+                        style_key = f"{lifecycle_id}:{phase_label}"
+                    else:
+                        canonical_sig = (
+                            (attempt.get("sft_selection") or {}).get("tool_call_sha256")
+                            or tool_call_trajectory_sha256(attempt["trajectory"])
+                        )
+                        style_key = f"{lifecycle_id}:{phase_label}:{canonical_sig}"
+                    style_plan = build_style_plan(
+                        tool_schemas, candidate_servers, config=style_config, key=style_key,
+                    )
+                    row_tool_schemas = apply_style_to_tool_schemas(tool_schemas, style_plan.name_map)
+                    row_trajectory, traj_rewrites = apply_style_to_trajectory(attempt["trajectory"], style_plan.name_map)
+                    styled_prefix, prefix_rewrites = apply_style_to_swift_messages([system, *history], style_plan.name_map)
+                    system, row_history = styled_prefix[0], styled_prefix[1:]
+                    if strict_ra and style_plan.renamed_tools:
+                        for batch_entry in audit.get("masked_tool_batches") or ():
+                            batch_entry["tool_names"] = [
+                                style_plan.name_map.get(n, n) if isinstance(n, str) else n
+                                for n in batch_entry.get("tool_names") or ()
+                            ]
+                    style_meta = style_plan.to_metadata(
+                        text_rewrites=traj_rewrites + prefix_rewrites,
+                        granularity=style_config.granularity,
+                        seed=style_config.seed,
+                        weights=style_config.effective_weights(),
+                    )
+                tools = json.dumps(TOOLS if hierarchical else row_tool_schemas, ensure_ascii=False)
+                call_mask_records = []
+                weight_records = []
+                current = _trajectory_to_swift_messages(
+                    trajectory=row_trajectory, mask_records=call_mask_records,
+                    message_offset=1 + len(row_history),
+                    weight_records=weight_records if reasoning_weight_policy == "dynamic_cap_v2" else None,
+                )
                 if hierarchical:
                     system = {**system, "content": system["content"] + "\n\n" + instructions(name, members)}
                     if attempt.get("tool_protocol") != PROTOCOL:
@@ -1932,7 +2197,29 @@ def convert_to_swift_format(
                         for mask in call_mask_records:
                             start = phase_contract["start"]
                             mask["message_index"] = start + positions[mask["message_index"] - start]
-                messages = [system] + history + current
+                        for record in weight_records:
+                            start = phase_contract["start"]
+                            record["message_index"] = start + positions[record["message_index"] - start]
+                current_start = phase_contract["start"] if hierarchical else 1 + len(row_history)
+                current, layout_positions = ensure_current_thinking(current, 0)
+                if reasoning_weight_policy == "dynamic_cap_v2":
+                    # Synthetic empty wrappers have no reasoning tokens.  Mark them
+                    # masked so DRAW cannot silently train them at unit weight.
+                    for message in current:
+                        if (message.get("role") == "assistant"
+                                and not _reasoning_and_content(message)[0]
+                                and message.get("content", "").lstrip().startswith("<think>")):
+                            message["loss"] = False
+                            message["loss_scale"] = 0.0
+                for mask in call_mask_records:
+                    mask["message_index"] = (
+                        current_start + layout_positions[mask["message_index"] - current_start]
+                    )
+                for record in weight_records:
+                    record["message_index"] = (
+                        current_start + layout_positions[record["message_index"] - current_start]
+                    )
+                messages = [system] + row_history + current
                 if log is not None:
                     log.counts["exported"] += 1
                 rows.append({"messages": messages, "tools": tools, "metadata": {
@@ -1955,13 +2242,36 @@ def convert_to_swift_format(
                     metadata = rows[-1]["metadata"]
                     metadata.update(tool_protocol=PROTOCOL, discovery_phases=[*history_contracts, phase_contract])
                     validate_protocol(rows[-1], metadata)
-                if _distinct_teacher_solvers(sft_options) is not None:
+                if distinct_teacher_selection:
                     rows[-1]["metadata"]["sft_selection"] = attempt.get("sft_selection") or {
-                        "policy": "all_distinct_teacher", "source": "reference",
+                        "policy": ("clean_first_distinct_teacher"
+                                   if selection_policy == CLEAN_FIRST_SFT
+                                   else "all_distinct_teacher"),
+                        "selection_policy": selection_policy,
+                        "source": "reference",
                         "tool_call_sha256": tool_call_trajectory_sha256(attempt["trajectory"]),
                     }
                 if reasoning_weight != 1:
                     rows[-1]["metadata"]["reasoning_loss_weight"] = reasoning_weight
+                if reasoning_weight_policy == "dynamic_cap_v2":
+                    policy_meta = reasoning_config.policy_metadata()
+                    supervised = [record for record in weight_records if record["supervised"]]
+                    policy_meta["blocks"] = weight_records
+                    policy_meta["summary"] = {
+                        "blocks": len(weight_records),
+                        "supervised_blocks": len(supervised),
+                        "supervised_tokens": sum(record["tokens"] for record in supervised),
+                        "weighted_tokens": round(sum(record["tokens"] * record["scale"] for record in supervised), 3),
+                        "capped_blocks": sum(1 for record in supervised if record["tokens"] > reasoning_config.t0),
+                        "zero_scale_blocks": sum(1 for record in supervised if record["scale"] <= 0),
+                        "grader_blocks": sum(1 for record in supervised if record["grader_aware"]),
+                        "recovery_blocks": sum(1 for record in supervised if record["is_post_error"]),
+                        "final_blocks": sum(1 for record in supervised
+                                            if record["is_final_think"] and record["tokens"] > reasoning_config.t0),
+                    }
+                    rows[-1]["metadata"]["reasoning_loss_policy"] = policy_meta
+                if style_meta is not None:
+                    rows[-1]["metadata"]["sft_tool_name_style"] = style_meta
                 if strict_ra:
                     audit["masked_tool_calls"] = call_mask_records
                     rows[-1]["metadata"]["sft_validation"] = audit
@@ -1970,7 +2280,7 @@ def convert_to_swift_format(
                          "scope": "historical_context" if i < audit["current_message_start"] else "masked_current_action"}
                         for i, message in enumerate(messages)
                         if message["role"] == "tool_call" and message.get("loss") is False
-                        if (issue := _sft_call_schema_issue(json.loads(message["content"]), TOOLS if hierarchical else tool_schemas))
+                        if (issue := _sft_call_schema_issue(json.loads(message["content"]), TOOLS if hierarchical else row_tool_schemas))
                     ]
 
         # Add best attempt messages to history
@@ -2019,6 +2329,13 @@ def convert_to_swift_data(
 ) -> list:
     """Write and return native MS-Swift agent-format SFT JSONL rows."""
     _validate_direct_sft_options(sft_options)
+    # Fail closed on tokenizer/configuration errors before entering the
+    # per-sample best-effort loop below. Otherwise a misspelled local DRAW
+    # tokenizer is swallowed and an apparently successful empty export is
+    # written to disk.
+    reasoning_config = parse_reasoning_weight_config(sft_options)
+    if reasoning_config.policy == "dynamic_cap_v2":
+        get_reasoning_token_counter(reasoning_config.tokenizer, basis=reasoning_config.token_basis)
     tool_manager = (
         ToolManager(str(environment_config_path), check_determinism=False)
         if environment_config_path else None
@@ -2165,10 +2482,21 @@ def bundle_environments(rows: list, destination) -> int:
     return len(sources)
 
 
-def write_manifest(path, samples: list, outputs: list, logs: dict, *, reasoning_loss_weight: float = 1.0) -> None:
+def write_manifest(path, samples: list, outputs: list, logs: dict, *, reasoning_loss_weight: float = 1.0,
+                   reasoning_weight_policy: str = "constant", reasoning_weight_config: dict | None = None,
+                   reasoning_tokenizer: str | None = None, reasoning_token_basis: str = "auto",
+                   tool_name_style_policy: str = "fixed", tool_name_style_weights: dict | None = None,
+                   tool_name_style_granularity: str = "row", tool_name_style_seed: int | None = None) -> None:
     """Each file with its rows and hash, the filter counts, the dropped phases, and the runs behind them."""
     from src.utils.provenance import run_record, utc_now
 
+    if reasoning_weight_policy not in REASONING_WEIGHT_POLICIES:
+        raise ValueError(f"Unknown reasoning_weight_policy: {reasoning_weight_policy!r}")
+    manifest_reasoning_config = dict(reasoning_weight_config or {})
+    if reasoning_weight_policy == "dynamic_cap_v2":
+        # Keep generic CLI manifests equivalent to export_task_folders manifests.
+        manifest_reasoning_config.setdefault("w0", validate_reasoning_loss_weight(reasoning_loss_weight))
+        manifest_reasoning_config.setdefault("weight", validate_reasoning_loss_weight(reasoning_loss_weight))
     record = run_record()
     first = next(iter(logs.values()), None)
     manifest = {
@@ -2182,6 +2510,14 @@ def write_manifest(path, samples: list, outputs: list, logs: dict, *, reasoning_
         "excluded": first.excluded if first else [], # Retained for older manifest readers.
         "excluded_by_format": {kind: log.excluded for kind, log in logs.items()},
         "reasoning_loss_weight": validate_reasoning_loss_weight(reasoning_loss_weight),
+        "reasoning_weight_policy": reasoning_weight_policy,
+        "reasoning_weight_config": manifest_reasoning_config,
+        "reasoning_tokenizer": reasoning_tokenizer,
+        "reasoning_token_basis": reasoning_token_basis,
+        "tool_name_style_policy": tool_name_style_policy,
+        "tool_name_style_weights": tool_name_style_weights,
+        "tool_name_style_granularity": tool_name_style_granularity,
+        "tool_name_style_seed": tool_name_style_seed,
         "source_exclusions": sorted(first.source_exclusions) if first else [],
     }
     path = Path(path)
@@ -2380,10 +2716,37 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher,
                        *, reasoning_loss_weight: float = 1.0, tool_protocol="direct", ecosystem=None,
                        eval_root=None, hierarchical_teacher_solver: str | None = None,
                        teacher_policy: str = ALL_VALID_TEACHERS,
-                       rl_tool_protocol: str = "direct") -> tuple[dict, list]:
+                       rl_tool_protocol: str = "direct",
+                       sft_selection_policy: str = CLEAN_FIRST_SFT,
+                       reasoning_weight_policy: str = "constant", reasoning_t0: float = 400.0,
+                       reasoning_alpha: float = 1.0, reasoning_final_scale: float = 0.4,
+                       reasoning_poison_scale: float = 0.1, reasoning_tokenizer: str | None = None,
+                       reasoning_cluster_factor: float = 1.0,
+                       reasoning_token_basis: str = "auto",
+                       tool_name_style_policy: str = "fixed",
+                       tool_name_style_weights: dict | str | None = None,
+                       tool_name_style_granularity: str = "row",
+                       tool_name_style_seed: int = 42) -> tuple[dict, list]:
     """Route one canonical phase, preserving zero-row admission diagnostics."""
     if teacher_policy not in TEACHER_POLICIES:
         raise ValueError(f"Unknown teacher policy: {teacher_policy!r}")
+    parse_reasoning_weight_config({
+        "reasoning_weight_policy": reasoning_weight_policy,
+        "reasoning_loss_weight": reasoning_loss_weight,
+        "reasoning_t0": reasoning_t0, "reasoning_alpha": reasoning_alpha,
+        "reasoning_final_scale": reasoning_final_scale,
+        "reasoning_poison_scale": reasoning_poison_scale,
+        "reasoning_cluster_factor": reasoning_cluster_factor,
+        "reasoning_tokenizer": reasoning_tokenizer,
+        "reasoning_token_basis": reasoning_token_basis,
+    })
+    sft_selection_policy = _validate_sft_selection_policy(sft_selection_policy)
+    style_config = parse_tool_name_style_config({
+        "tool_name_style_policy": tool_name_style_policy,
+        "tool_name_style_weights": tool_name_style_weights,
+        "tool_name_style_granularity": tool_name_style_granularity,
+        "tool_name_style_seed": tool_name_style_seed,
+    })
     teacher_specs = _normalize_solver_specs(teacher)
     if hierarchical_teacher_solver is not None:
         _normalize_solver_specs(hierarchical_teacher_solver)
@@ -2460,9 +2823,16 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher,
                     "solver_order": [*teacher_solvers, student],
                     "max_samples_per_task": 1, "require_grade": True,
                     "all_distinct_teachers": teacher_solvers,
+                    "sft_selection_policy": sft_selection_policy,
                     "sft_schema": "reasoning-action",
-                    "reasoning_loss_weight": reasoning_loss_weight, "tool_protocol": export_protocol, "ecosystem": ecosystem,
+                    "reasoning_loss_weight": reasoning_loss_weight,
+                    "reasoning_weight_policy": reasoning_weight_policy, "reasoning_t0": reasoning_t0,
+                    "reasoning_alpha": reasoning_alpha, "reasoning_final_scale": reasoning_final_scale,
+                    "reasoning_poison_scale": reasoning_poison_scale,
+                    "reasoning_tokenizer": reasoning_tokenizer, "reasoning_token_basis": reasoning_token_basis,
+                    "tool_protocol": export_protocol, "ecosystem": ecosystem,
                     "eval_root": eval_root,
+                    **(style_config.to_options() if export_protocol != PROTOCOL else {"tool_name_style_policy": "fixed"}),
                 }
                 if len(teacher_solvers) == 1:
                     sft_options["all_distinct_teacher"] = teacher_solvers[0]
@@ -2504,7 +2874,8 @@ def process_task_phase(folder: Path, student_solvers: list[str], teacher,
             "student_successes": qs, "teacher_successes": ds, "student_samples": 8, "teacher_samples": 8,
         }
         if split == "sft":
-            validate_swift_row(row, sft_schema="reasoning-action", reasoning_loss_weight=reasoning_loss_weight)
+            validate_swift_row(row, sft_schema="reasoning-action", reasoning_loss_weight=reasoning_loss_weight,
+                               reasoning_weight_policy=reasoning_weight_policy)
             signature = metadata["sft_selection"]["tool_call_sha256"]
             if signature in signatures:
                 raise ValueError(f"Duplicate SFT trajectory: {folder}")
@@ -2550,7 +2921,14 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                         teacher_solvers=None, teacher_policy=ALL_VALID_TEACHERS,
                         reasoning_loss_weight=1.0, seed=42, workers=8, tool_protocol="direct", ecosystem=None,
                         eval_root=None, hierarchical_teacher_solver=None,
-                        rl_tool_protocol="direct") -> dict:
+                        rl_tool_protocol="direct",
+                        sft_selection_policy=CLEAN_FIRST_SFT,
+                        reasoning_weight_policy="constant", reasoning_t0=400.0, reasoning_alpha=1.0,
+                        reasoning_final_scale=0.4, reasoning_poison_scale=0.1,
+                        reasoning_cluster_factor=1.0,
+                        reasoning_tokenizer=None, reasoning_token_basis="auto",
+                        tool_name_style_policy="fixed", tool_name_style_weights=None,
+                        tool_name_style_granularity="row", tool_name_style_seed=None) -> dict:
     """Write a validated SFT/RL package atomically; never overwrite an existing target."""
     from src.grade.scanner import scan_task_phases
     from src.data.validate_data import validate_package
@@ -2562,6 +2940,7 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
         raise ValueError("Unknown rl_tool_protocol")
     if teacher_policy not in TEACHER_POLICIES:
         raise ValueError(f"Unknown teacher policy: {teacher_policy!r}")
+    sft_selection_policy = _validate_sft_selection_policy(sft_selection_policy)
     if eval_root is not None:
         eval_root = Path(eval_root).expanduser().resolve()
         if not (eval_root / "tasks").is_dir():
@@ -2575,7 +2954,25 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
     from src.eval.toolagent.core.task_eval_store import _safe_name
     for name in [*student_solvers, *teacher_specs, *([hierarchical_teacher_solver] if hierarchical_teacher_solver else [])]:
         _safe_name(name, "solver")
-    weight = validate_reasoning_loss_weight(reasoning_loss_weight)
+    reasoning_config = parse_reasoning_weight_config({
+        "reasoning_weight_policy": reasoning_weight_policy,
+        "reasoning_loss_weight": reasoning_loss_weight,
+        "reasoning_t0": reasoning_t0, "reasoning_alpha": reasoning_alpha,
+        "reasoning_final_scale": reasoning_final_scale,
+        "reasoning_poison_scale": reasoning_poison_scale,
+        "reasoning_cluster_factor": reasoning_cluster_factor,
+        "reasoning_tokenizer": reasoning_tokenizer,
+        "reasoning_token_basis": reasoning_token_basis,
+    })
+    weight = reasoning_config.weight
+    style_config = parse_tool_name_style_config({
+        "tool_name_style_policy": tool_name_style_policy,
+        "tool_name_style_weights": tool_name_style_weights,
+        "tool_name_style_granularity": tool_name_style_granularity,
+        "tool_name_style_seed": seed if tool_name_style_seed is None else tool_name_style_seed,
+    }, default_seed=seed)
+    if tool_protocol == PROTOCOL and style_config.enabled:
+        raise ValueError("tool_name_style_policy='diverse_v1' cannot be combined with tool_protocol='hierarchical'")
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     destination = Path(output_dir).expanduser().absolute()
@@ -2590,7 +2987,9 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
         raise ValueError("No canonical task phases found; no outputs written")
     random.Random(seed).shuffle(phases)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    records, counts, sources, sft_protocols, rl_protocols = [], Counter(), Counter(), Counter(), Counter()
+    records, counts, sources, sft_protocols, rl_protocols, sft_tiers, sft_name_styles = (
+        [], Counter(), Counter(), Counter(), Counter(), Counter(), Counter(),
+    )
     with TemporaryDirectory(prefix=f".{destination.name}-", dir=destination.parent) as temporary:
         staging = Path(temporary)
         with ExitStack() as stack:
@@ -2602,7 +3001,16 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             (staging / "rl/envs").mkdir()
             options = {"tool_protocol": tool_protocol, "ecosystem": ecosystem, "eval_root": eval_root,
                        "hierarchical_teacher_solver": hierarchical_teacher_solver,
-                       "teacher_policy": teacher_policy, "rl_tool_protocol": rl_tool_protocol}
+                       "teacher_policy": teacher_policy, "rl_tool_protocol": rl_tool_protocol,
+                       "sft_selection_policy": sft_selection_policy,
+                       "reasoning_weight_policy": reasoning_config.policy,
+                       "reasoning_t0": reasoning_config.t0, "reasoning_alpha": reasoning_config.alpha,
+                       "reasoning_final_scale": reasoning_config.final_scale,
+                       "reasoning_poison_scale": reasoning_config.poison_scale,
+                       "reasoning_cluster_factor": reasoning_config.cluster_factor,
+                       "reasoning_tokenizer": reasoning_config.tokenizer,
+                       "reasoning_token_basis": reasoning_config.token_basis,
+                       **style_config.to_options()}
             jobs = [(phase, student_solvers, teacher_specs, weight, options) for phase in phases]
             if workers == 1:
                 results = map(_process_canonical_phase, jobs)
@@ -2624,6 +3032,12 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                         }, ensure_ascii=False) + "\n")
                         sources[row["metadata"].get("solver_actual") or "reference"] += 1
                         sft_protocols[row["metadata"].get("tool_protocol", "direct")] += 1
+                        selection = row["metadata"].get("sft_selection") or {}
+                        if tier := selection.get("selection_tier"):
+                            sft_tiers[tier] += 1
+                        style_info = row["metadata"].get("sft_tool_name_style")
+                        if isinstance(style_info, dict) and style_info.get("style"):
+                            sft_name_styles[style_info["style"]] += 1
                     elif kind == "rl":
                         rl_protocols[record.get("tool_protocol", "direct")] += 1
                     counts[kind] += 1
@@ -2633,6 +3047,11 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
         if not counts["sft"] and not counts["rl"]:
             raise ValueError("No trainable rows found; no dataset published")
         source_record = run_record()
+        sft_trajectory_policy = (
+            "clean-first-distinct-teacher"
+            if sft_selection_policy == CLEAN_FIRST_SFT
+            else "all-distinct-teacher"
+        )
         manifest = {
             "created_at": utc_now(), "exporter": {key: source_record[key] for key in ("commit", "dirty_files", "diff_sha256")},
             "task_roots": [str(root) for root in roots], "canonical_phases": len(phases),
@@ -2641,6 +3060,8 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             "counts": dict(Counter(record["split"] for record in records)),
             "row_counts": {"sft": counts["sft"], "rl": counts["rl"]}, "sft_sources": dict(sources),
             "sft_tool_protocols": dict(sft_protocols), "rl_tool_protocols": dict(rl_protocols),
+            "sft_selection_tiers": dict(sft_tiers),
+            **({"sft_tool_name_styles": dict(sorted(sft_name_styles.items()))} if style_config.enabled else {}),
             "policy": {"split_policy": "success-count-v1", "metric": "successes", "n_samples": 8,
                        "student_solvers": student_solvers, "teacher_solver": teacher_specs[0],
                        "teacher_solvers": teacher_specs,
@@ -2648,13 +3069,25 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
                            "name": teacher_policy,
                            "validity": "current-fingerprints-only",
                            "routing": "max-teacher-successes",
-                           "sft_trajectory_policy": "all-distinct-teacher",
+                           "sft_trajectory_policy": sft_trajectory_policy,
                            "solver_aliases": {spec: list(_teacher_solver_candidates(spec)) for spec in teacher_specs},
                        },
                        **({"hierarchical_teacher_solver": hierarchical_teacher_solver} if hierarchical_teacher_solver else {}),
                        "sft_student_successes": [6, 7, 8], "sft_student_zero_requires_teacher_positive": True,
-                       "rl_all_other_grade_safe": True, "sft_policy": "all-distinct-teacher",
-                       "sft_schema": "reasoning-action", "reasoning_loss_weight": weight, "sft_tool_protocol": tool_protocol,
+                       "rl_all_other_grade_safe": True, "sft_policy": sft_trajectory_policy,
+                       "sft_selection_policy": sft_selection_policy,
+                       "sft_schema": "reasoning-action", "reasoning_loss_weight": weight,
+                       "reasoning_weight_policy": reasoning_config.policy,
+                        "reasoning_weight_config": reasoning_config.policy_metadata()["config"],
+                        "reasoning_tokenizer": reasoning_config.tokenizer,
+                        "reasoning_token_basis": reasoning_config.token_basis,
+                       "sft_tool_name_style_policy": style_config.policy,
+                       **({
+                           "sft_tool_name_style_weights": style_config.effective_weights(),
+                           "sft_tool_name_style_granularity": style_config.granularity,
+                           "sft_tool_name_style_seed": style_config.seed,
+                       } if style_config.enabled else {}),
+                       "sft_tool_protocol": tool_protocol,
                        "rl_tool_protocol": rl_tool_protocol,
                        "sft_source_priority": [*teacher_specs, *student_solvers, "audited_reference"],
                        "seed": seed, "ordering": "seeded_shuffle"},
@@ -2681,6 +3114,13 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             writer.writerows({**record, "teacher_solvers_actual": ";".join(record.get("teacher_solvers_actual") or ())}
                              for record in records)
         atomic_write(staging / "manifest.json", manifest, default=str)
+        sft_selection_note = (
+            "SFT uses clean-first selection over distinct eligible tool trajectories from every valid configured teacher "
+            "(keeping only 0-masked trajectories when available, otherwise minimal-masked fallback trajectories, ordered shortest-first), "
+            "then one cleanest student or audited reference.\n"
+            if sft_selection_policy == CLEAN_FIRST_SFT
+            else "SFT uses all distinct eligible tool trajectories from every valid configured teacher, then one student or audited reference.\n"
+        )
         atomic_write(staging / "README.md", (
             "# ToolAgent SFT / RL dataset\n\n"
             "Generated by src.data.process_data from the task roots in manifest.json.\n\n"
@@ -2688,8 +3128,8 @@ def export_task_folders(task_roots, output_dir, *, student_solvers=None, teacher
             "Train RL with rl/train.jsonl and set TOOLAGENT_ROOT to this package's rl directory.\n\n"
             "Routing: fresh grade-safe inputs and complete teacher/student eight-attempt evaluations.\n"
             "SFT: student 6-8 successes, or student zero and teacher positive; all others go to RL.\n"
-            "SFT uses all distinct eligible tool trajectories from every valid configured teacher, then one student or audited reference.\n"
-            "Failed tool batches and their reasoning are masked together. Reasoning weight is recorded in manifest.json.\n\n"
+            + sft_selection_note
+            + "Failed tool batches and their reasoning are masked together. Reasoning weight is recorded in manifest.json.\n\n"
             "RL rows carry metadata.tool_protocol (direct or hierarchical; default direct for legacy rows).\n"
             "Slime reads this field per sample; hierarchical rows include discovery instructions/history and bundled ecosystem envs.\n\n"
             "Validate with bash scripts/data/validate_data.sh <package> [--split sft|rl].\n"
@@ -2729,6 +3169,8 @@ def parse_args():
                         help="One or more teacher solver IDs in priority order.")
     parser.add_argument("--teacher-policy", choices=TEACHER_POLICIES, default=ALL_VALID_TEACHERS,
                         help="all-valid uses every currently valid configured teacher; require-all excludes a phase if any configured teacher is not valid.")
+    parser.add_argument("--sft-selection-policy", choices=SFT_SELECTION_POLICIES, default=CLEAN_FIRST_SFT,
+                        help="SFT trajectory selection per phase: clean-first (default: keep only 0-masked distinct trajectories when available, else minimal-masked fallback, shortest-first) or all-distinct (keep all distinct eligible teacher trajectories).")
     parser.add_argument("--hierarchical-teacher-solver", default=None,
                         help="Legacy single-teacher override for phases evaluated with eval_hierarchical/.")
     parser.add_argument("--workers", type=int, default=8, help="Local conversion processes (default: 8).")
@@ -2752,6 +3194,30 @@ def parse_args():
                         help="Source-bound quarantine JSON (sources[].grade_fcn_sha256) for RL only.")
     parser.add_argument("--reasoning_loss_weight", "--reasoning-loss-weight", type=float, default=1.0,
                         help="SFT reasoning weight; zero masks reasoning, without changing source admission or text.")
+    parser.add_argument("--reasoning-weight-policy", choices=REASONING_WEIGHT_POLICIES, default="constant",
+                        help="SFT reasoning weight policy: constant (legacy) or dynamic_cap_v2 (DRAW v2).")
+    parser.add_argument("--reasoning-t0", type=float, default=400.0,
+                        help="DRAW v2 healthy reasoning-block budget in rendered tokens.")
+    parser.add_argument("--reasoning-alpha", type=float, default=1.0,
+                        help="DRAW v2 tail exponent >=1; alpha=1 gives a strict token-budget cap.")
+    parser.add_argument("--reasoning-final-scale", type=float, default=0.4,
+                        help="DRAW v2 multiplier for long non-recovery final-turn reasoning.")
+    parser.add_argument("--reasoning-poison-scale", type=float, default=0.1,
+                        help="DRAW v2 multiplier for high-confidence grader-aware reasoning blocks.")
+    parser.add_argument("--reasoning-cluster-factor", type=float, default=1.0,
+                        help="DRAW v2 multiplicative cluster factor in [0, 1].")
+    parser.add_argument("--reasoning-tokenizer", type=str, default=None,
+                        help="Local Qwen3.5 tokenizer path required by dynamic_cap_v2.")
+    parser.add_argument("--reasoning-token-basis", choices=REASONING_TOKEN_BASES, default="auto",
+                        help="DRAW v2 token counting basis (auto -> hf-content).")
+    parser.add_argument("--tool-name-style-policy", choices=TOOL_NAME_STYLE_POLICIES, default="fixed",
+                        help="Direct SFT tool-name style policy: fixed (default snake_lower) or diverse_v1 (40/15/15/15/15 across snake_lower, kebab_server, bare_unique, camel_server, mixed_menu).")
+    parser.add_argument("--tool-name-style-weights", type=str, default=None,
+                        help="Optional style weight override for diverse_v1 as JSON or 'style=weight,...'.")
+    parser.add_argument("--tool-name-style-granularity", choices=TOOL_NAME_STYLE_GRANULARITIES, default="row",
+                        help="Style sampling granularity for diverse_v1: row (default, distinct attempts in one phase can contrast styles) or phase.")
+    parser.add_argument("--tool-name-style-seed", type=int, default=None,
+                        help="Deterministic RNG seed for diverse_v1 tool-name styling (default: --seed).")
     parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
@@ -2767,6 +3233,30 @@ def parse_args():
         parser.error(str(exc))
     try:
         args.reasoning_loss_weight = validate_reasoning_loss_weight(args.reasoning_loss_weight)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        parse_reasoning_weight_config({
+            "reasoning_weight_policy": args.reasoning_weight_policy,
+            "reasoning_loss_weight": args.reasoning_loss_weight,
+            "reasoning_t0": args.reasoning_t0, "reasoning_alpha": args.reasoning_alpha,
+            "reasoning_final_scale": args.reasoning_final_scale,
+            "reasoning_poison_scale": args.reasoning_poison_scale,
+            "reasoning_cluster_factor": args.reasoning_cluster_factor,
+            "reasoning_tokenizer": args.reasoning_tokenizer,
+            "reasoning_token_basis": args.reasoning_token_basis,
+        })
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        style_cfg = parse_tool_name_style_config({
+            "tool_name_style_policy": args.tool_name_style_policy,
+            "tool_name_style_weights": args.tool_name_style_weights,
+            "tool_name_style_granularity": args.tool_name_style_granularity,
+            "tool_name_style_seed": args.seed if args.tool_name_style_seed is None else args.tool_name_style_seed,
+        }, default_seed=args.seed)
+        if args.tool_protocol == PROTOCOL and style_cfg.enabled:
+            raise ValueError("--tool-name-style-policy diverse_v1 cannot be combined with --tool-protocol hierarchical")
     except ValueError as exc:
         parser.error(str(exc))
     return args
@@ -2803,7 +3293,20 @@ def main():
                             hierarchical_teacher_solver=args.hierarchical_teacher_solver,
                             tool_protocol=args.tool_protocol, ecosystem=args.ecosystem, eval_root=args.eval_root,
                             rl_tool_protocol=args.rl_tool_protocol,
-                            reasoning_loss_weight=args.reasoning_loss_weight, seed=args.seed, workers=args.workers)
+                            sft_selection_policy=args.sft_selection_policy,
+                            reasoning_loss_weight=args.reasoning_loss_weight,
+                            reasoning_weight_policy=args.reasoning_weight_policy,
+                            reasoning_t0=args.reasoning_t0, reasoning_alpha=args.reasoning_alpha,
+                            reasoning_final_scale=args.reasoning_final_scale,
+                            reasoning_poison_scale=args.reasoning_poison_scale,
+                            reasoning_cluster_factor=args.reasoning_cluster_factor,
+                            reasoning_tokenizer=args.reasoning_tokenizer,
+                            reasoning_token_basis=args.reasoning_token_basis,
+                            tool_name_style_policy=args.tool_name_style_policy,
+                            tool_name_style_weights=args.tool_name_style_weights,
+                            tool_name_style_granularity=args.tool_name_style_granularity,
+                            tool_name_style_seed=args.tool_name_style_seed,
+                            seed=args.seed, workers=args.workers)
         return
     args.raw_data_folder = roots
     if args.slime_output_val_path and not args.slime_output_train_path:
@@ -2847,7 +3350,19 @@ def main():
 
     if args.swift_sft_output_path:
         sft_log = logs["sft"] = ExportLog()
-        sft_options = {"reasoning_loss_weight": args.reasoning_loss_weight, "tool_protocol": args.tool_protocol, "ecosystem": args.ecosystem}
+        sft_options = {"reasoning_loss_weight": args.reasoning_loss_weight, "tool_protocol": args.tool_protocol,
+                       "reasoning_weight_policy": args.reasoning_weight_policy,
+                       "reasoning_t0": args.reasoning_t0, "reasoning_alpha": args.reasoning_alpha,
+                       "reasoning_final_scale": args.reasoning_final_scale,
+                       "reasoning_poison_scale": args.reasoning_poison_scale,
+                       "reasoning_cluster_factor": args.reasoning_cluster_factor,
+                       "reasoning_tokenizer": args.reasoning_tokenizer,
+                       "reasoning_token_basis": args.reasoning_token_basis,
+                       "tool_name_style_policy": args.tool_name_style_policy,
+                       "tool_name_style_weights": args.tool_name_style_weights,
+                       "tool_name_style_granularity": args.tool_name_style_granularity,
+                       "tool_name_style_seed": args.seed if args.tool_name_style_seed is None else args.tool_name_style_seed,
+                       "ecosystem": args.ecosystem, "sft_selection_policy": args.sft_selection_policy}
         swift_rows = convert_to_swift_data(
             samples, args.swift_sft_output_path, args.environment_config_path,
             shuffle=args.shuffle, seed=args.seed, sft_options=sft_options, log=sft_log,
@@ -2869,7 +3384,28 @@ def main():
         for kind, _, path, rows in outputs:
             if kind == "slime":
                 _write_jsonl(Path(path), rows, args.shuffle, args.seed)
-        write_manifest(manifest_path, samples, outputs, logs, reasoning_loss_weight=args.reasoning_loss_weight)
+        write_manifest(
+            manifest_path, samples, outputs, logs, reasoning_loss_weight=args.reasoning_loss_weight,
+            reasoning_weight_policy=args.reasoning_weight_policy,
+            reasoning_tokenizer=args.reasoning_tokenizer,
+            reasoning_token_basis=args.reasoning_token_basis,
+            reasoning_weight_config={"t0": args.reasoning_t0, "alpha": args.reasoning_alpha,
+                                     "final_scale": args.reasoning_final_scale,
+                                     "poison_scale": args.reasoning_poison_scale,
+                                     "cluster_factor": args.reasoning_cluster_factor},
+            tool_name_style_policy=args.tool_name_style_policy,
+            tool_name_style_weights=(
+                parse_tool_name_style_config({
+                    "tool_name_style_policy": args.tool_name_style_policy,
+                    "tool_name_style_weights": args.tool_name_style_weights,
+                    "tool_name_style_granularity": args.tool_name_style_granularity,
+                    "tool_name_style_seed": args.seed if args.tool_name_style_seed is None else args.tool_name_style_seed,
+                }, default_seed=args.seed).effective_weights()
+                if args.tool_name_style_policy != "fixed" else None
+            ),
+            tool_name_style_granularity=args.tool_name_style_granularity,
+            tool_name_style_seed=args.seed if args.tool_name_style_seed is None else args.tool_name_style_seed,
+        )
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.data import process_data as data
+from src.data.sft_messages import ensure_current_thinking
 from src.data.validate_data import validate_package
 
 
@@ -170,13 +171,20 @@ def test_phase_routes_use_first_valid_student_alias(tmp_path, monkeypatch, stude
 
 
 def sft_row():
-    return {"messages": [
-        {"role": "system", "content": "System"}, {"role": "user", "content": "Request"},
+    messages, _ = ensure_current_thinking([
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "assistant", "content": "<think>Plan</think>", "loss": True},
         {"role": "tool_call", "content": '{"name":"lookup","arguments":{}}', "loss": True},
         {"role": "tool_response", "content": '{"ok":true}'},
         {"role": "assistant", "content": "Done", "loss": True},
-    ], "tools": json.dumps([{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]),
-       "metadata": {"lifecycle_id": "life", "phase": "phase_0", "example_id": "example", "solver_actual": "teacher"}}
+    ], 1)
+    return {"messages": messages,
+            "tools": json.dumps([{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]),
+            "metadata": {"lifecycle_id": "life", "phase": "phase_0", "example_id": "example", "solver_actual": "teacher",
+                        "sft_validation": {"current_message_start": 1, "masked_tool_calls": [], "masked_text_messages": []},
+                        "sft_selection": {"policy": "clean_first_distinct_teacher", "selection_policy": "clean-first",
+                                          "selection_tier": "clean", "masked_tool_calls": 0, "masked_text_messages": 0}}}
 
 
 @pytest.fixture

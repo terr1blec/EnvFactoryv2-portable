@@ -1,9 +1,13 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from src.data.discovery import render_phase, validate_protocol
+from src.data.sft_messages import (
+    THINK_CLOSE, THINK_OPEN, current_thinking_issue, ensure_current_thinking,
+)
 from src.eval.toolagent.runtime.session import Session
 from src.tools.discovery import (
     CALL, LEGACY_TOOLS, LOAD_ENVIRONMENT, PREVIOUS_TOOLS, PROTOCOL, TOOLS, UNLOCK, instructions,
@@ -90,6 +94,83 @@ def test_instruction_distinguishes_browsing_from_unlocking_the_current_attempt()
     assert "JSON object string" in prompt and "double-encoded" in prompt
 
 
+def test_render_phase_resets_discovery_after_each_user_turn():
+    source = [
+        {"role": "user", "content": "First"},
+        {"role": "tool_call", "loss": True,
+         "content": json.dumps({"name": NAME, "arguments": {"count": 1}})},
+        {"role": "tool_response", "content": "{\"ok\":true}"},
+        {"role": "user", "content": "Second"},
+        {"role": "tool_call", "loss": True,
+         "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+        {"role": "tool_response", "content": "{\"ok\":true}"},
+    ]
+    rendered, _ = render_phase(source, GROUPS)
+    names = [json.loads(item["content"])["name"] for item in rendered if item["role"] == "tool_call"]
+    assert names.count(LOAD_ENVIRONMENT) == 2
+    assert names.count(UNLOCK) == 2
+
+
+def test_render_phase_preserves_masked_unknown_historical_call():
+    source = [
+        {"role": "tool_call", "loss": False,
+         "content": json.dumps({"name": "removed_tool", "arguments": {}})},
+        {"role": "tool_response", "content": "{\"error\":\"removed\"}"},
+    ]
+    rendered, mapping = render_phase(source, GROUPS)
+    assert mapping[0] == 0
+    assert json.loads(rendered[0]["content"])["name"] == CALL
+    assert rendered[0]["loss"] is False
+
+
+def test_validate_protocol_allows_user_turns_inside_one_phase():
+    source = [
+        {"role": "user", "content": "First"},
+        {"role": "tool_call", "loss": True,
+         "content": json.dumps({"name": NAME, "arguments": {"count": 1}})},
+        {"role": "tool_response", "content": "{\"ok\":true}"},
+        {"role": "user", "content": "Second"},
+        {"role": "tool_call", "loss": True,
+         "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+        {"role": "tool_response", "content": "{\"ok\":true}"},
+    ]
+    rendered, _ = render_phase(source, GROUPS)
+    validate_protocol(
+        {"tools": json.dumps(TOOLS),
+         "messages": [{"role": "system", "content": ""}] + rendered},
+        {"discovery_phases": [{"start": 1, "groups": GROUPS}]},
+    )
+
+
+@pytest.mark.parametrize("groups", [None, [], {"Ledger": None}, {"Ledger": [{"bad": True}]}])
+def test_validate_protocol_rejects_malformed_phase_groups_as_value_error(groups):
+    source = [{"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+              {"role": "tool_response", "content": '{"ok":true}'}]
+    phase, _ = render_phase(source, GROUPS)
+    row = {"tools": json.dumps(TOOLS), "messages": [{"role": "system", "content": ""},
+                                           {"role": "user", "content": "Record two"}] + phase}
+    with pytest.raises(ValueError, match="Invalid hierarchical phase contract"):
+        validate_protocol(row, {"discovery_phases": [{"start": 1, "groups": groups}]})
+
+
+def test_validate_protocol_rejects_missing_phase_groups_as_value_error():
+    row = {"tools": json.dumps(TOOLS), "messages": [
+        {"role": "system", "content": ""},
+        {"role": "user", "content": "Record two"},
+    ]}
+    with pytest.raises(ValueError, match="Invalid hierarchical phase contract"):
+        validate_protocol(row, {"discovery_phases": [{"start": 1}]})
+@pytest.mark.parametrize("start", [0, 2, -1])
+def test_validate_protocol_rejects_phase_start_not_at_user_boundary(start):
+    source = [{"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 2}})},
+              {"role": "tool_response", "content": '{"ok":true}'}]
+    phase, _ = render_phase(source, GROUPS)
+    row = {"tools": json.dumps(TOOLS), "messages": [{"role": "system", "content": ""},
+                                           {"role": "user", "content": "Record two"}] + phase}
+    with pytest.raises(ValueError, match="Invalid hierarchical phase boundaries"):
+        validate_protocol(row, {"discovery_phases": [{"start": start, "groups": GROUPS}]})
+
+
 def test_tool_descriptions_are_self_contained_with_argument_descriptions():
     names = {entry["function"]["name"] for entry in TOOLS}
     for entry in TOOLS:
@@ -106,12 +187,13 @@ def test_hierarchical_package_resets_unlocks_and_verifies_audit(tmp_path):
     from src.data.validate_data import file_sha256, validate_package
 
     def phase(count, loss):
-        return render_phase([
+        rendered = render_phase([
             {"role": "user", "content": f"Record {count}"},
             {"role": "tool_call", "loss": loss, "content": json.dumps({"name": NAME, "arguments": {"count": count}})},
             {"role": "tool_response", "content": '{"ok":true}'},
             {"role": "assistant", "content": "Recorded", "loss": loss},
         ], GROUPS)[0]
+        return ensure_current_thinking(rendered, 1)[0]
 
     history = [{"role": "system", "content": "Ledger"}] + phase(1, False)
     current = phase(2, True)
@@ -120,11 +202,11 @@ def test_hierarchical_package_resets_unlocks_and_verifies_audit(tmp_path):
                 "sft_validation": {"current_message_start": len(history)}}
     projection = {"messages": history + current, "tools": json.dumps(TOOLS)}
     validate_swift_row({**projection, "metadata": metadata})
-    missing_unlock = {**projection, "messages": history + current[:1] + current[5:]}
+    missing_unlock = {**projection, "messages": history + current[:1] + current[7:]}
     with pytest.raises(ValueError, match="earlier turn"):
         validate_swift_row({**missing_unlock, "metadata": metadata})
     for starts in ([1], [1, len(history) + 1]):
-        with pytest.raises(ValueError, match="phase boundaries"):
+        with pytest.raises(ValueError, match="(?:phase boundaries|earlier turn)"):
             validate_protocol(missing_unlock, {"discovery_phases": [{"start": i, "groups": GROUPS} for i in starts]})
     with pytest.raises(ValueError, match="current_message_start"):
         validate_protocol(projection, {**metadata, "sft_validation": {"current_message_start": 1}})
@@ -149,17 +231,15 @@ def test_mixed_package_validates_direct_and_hierarchical_rows_together(tmp_path)
     from src.data.validate_data import file_sha256, validate_package
 
     direct_meta = {"lifecycle_id": "d1", "phase": "phase_0", "sft_validation": {"current_message_start": 2}}
-    direct_proj = {
-        "tools": json.dumps([TARGET]),
-        "messages": [
+    direct_messages, _ = ensure_current_thinking([
             {"role": "system", "content": "Ledger"},
             {"role": "user", "content": "Record 1"},
             {"role": "assistant", "content": "<think>Call</think>", "loss": True},
             {"role": "tool_call", "loss": True, "content": json.dumps({"name": NAME, "arguments": {"count": 1}})},
             {"role": "tool_response", "content": '{"ok":true}'},
             {"role": "assistant", "content": "Recorded 1", "loss": True},
-        ],
-    }
+        ], 2)
+    direct_proj = {"tools": json.dumps([TARGET]), "messages": direct_messages}
     hier_body = render_phase([
         {"role": "user", "content": "Record 2"},
         {"role": "assistant", "content": "<think>Discover</think>", "loss": True},
@@ -167,6 +247,7 @@ def test_mixed_package_validates_direct_and_hierarchical_rows_together(tmp_path)
         {"role": "tool_response", "content": '{"ok":true}'},
         {"role": "assistant", "content": "Recorded 2", "loss": True},
     ], GROUPS)[0]
+    hier_body, _ = ensure_current_thinking(hier_body, 1)
     hier_meta = {
         "lifecycle_id": "h1", "phase": "phase_0", "tool_protocol": PROTOCOL,
         "discovery_phases": [{"start": 1, "groups": GROUPS}],
@@ -203,3 +284,54 @@ def test_mixed_package_validates_direct_and_hierarchical_rows_together(tmp_path)
     manifest_path.write_text(json.dumps(manifest))
     mismatch = validate_package(tmp_path, split="sft")
     assert mismatch["issues"]["error:membership"] == 1
+
+
+def test_hierarchical_export_wraps_discovery_turns_and_remaps_masks(monkeypatch):
+    from src.data import process_data as data
+
+    failed = {"role": "assistant", "content": "Preamble", "reasoning_content": "",
+              "tools": [{"name": NAME, "arguments": {"count": "bad"}}]}
+    failed_result = {"role": "tool", "content": "",
+                     "tools": [{"name": NAME, "result": {"success": False}}]}
+    recovery = {"role": "assistant", "content": "", "reasoning_content": "Retry with two.",
+                "tools": [{"name": NAME, "arguments": {"count": 2}}]}
+    recovery_result = {"role": "tool", "content": "",
+                       "tools": [{"name": NAME, "result": {"ok": True}}]}
+    final = {"role": "assistant", "content": "Recorded.", "reasoning_content": "Done."}
+    attempt = {"judge": {"decision": True}, "termination_reason": "assistant_final",
+               "trajectory": [{"role": "user", "content": "Record two"}, failed, failed_result,
+                               recovery, recovery_result, final]}
+    task = {"construction": {}}
+    turn = {"best_task": task, "init_state": {}, "start_time": ""}
+    monkeypatch.setattr(data, "_training_turns",
+                        lambda *a, **k: [(turn, [], [(task, [attempt])])])
+    monkeypatch.setattr(data, "ecosystem_catalog",
+                        lambda *a, **k: ("Ledger", {"Ledger": "Records"}, GROUPS))
+    manager = SimpleNamespace(
+        filter_tools=lambda envs, *, exporter_version=1: [TARGET],
+    )
+    rows = data.convert_to_swift_format(
+        {"id": "hier-format", "envs": ["Ledger"]}, manager,
+        sft_options={"tool_protocol": PROTOCOL, "sft_schema": "legacy-action"},
+    )
+    assert len(rows) == 1
+    row = rows[0]
+    messages = row["messages"]
+    assert current_thinking_issue(messages, 1) is None
+    preamble = next(i for i, m in enumerate(messages) if m["content"] == "Preamble")
+    assert messages[preamble - 1]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    load = preamble + 1
+    assert messages[load]["role"] == "tool_call"
+    assert json.loads(messages[load]["content"])["name"] == LOAD_ENVIRONMENT
+    assert messages[load]["loss"] is False
+    assert messages[load + 1]["role"] == "tool_response"
+    assert messages[load + 2]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    assert messages[load + 2]["loss"] is False
+    assert json.loads(messages[load + 3]["content"])["name"] == UNLOCK
+    mark = row["metadata"]["sft_call_masking"]["masked_calls"][0]
+    marked = messages[mark["message_index"]]
+    assert marked["role"] == "tool_call" and marked["loss"] is False
+    payload = json.loads(marked["content"])
+    assert payload["name"] == CALL
+    assert payload["arguments"]["agent_tool_name"] == NAME
+    data.validate_swift_row(row)

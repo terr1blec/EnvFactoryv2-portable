@@ -37,11 +37,23 @@ def render_phase(messages, groups):
     output, positions = [], {}
     for role, batch in itertools.groupby(enumerate(messages), lambda pair: pair[1]["role"]):
         entries = list(batch)
+        if role == "user":
+            # The live runtime starts a fresh discovery scope at every user
+            # turn.  Keep flat->hier conversion off-policy consistent with it.
+            protocol.loaded.clear()
+            protocol.browsed.clear()
         if role == "tool_call":
             calls = [parse_json(message["content"]) for _, message in entries]
             names = list(dict.fromkeys(call["name"] for call in calls))
             loss = all(message["loss"] for _, message in entries)
             for name in names:
+                if name not in protocol.owners:
+                    if loss:
+                        raise ValueError(f"Source tool absent from frozen ecosystem: {name}")
+                    # Masked historical calls can reference a tool removed from
+                    # the current frozen menu.  Preserve the call as a masked
+                    # discovery wrapper; no synthetic unlock is possible.
+                    continue
                 for action, args, result in protocol.discovery_steps(name):
                     output.extend([{"role": "tool_call", "loss": loss, "content": serialize_tool_call(action, args)},
                                    {"role": "tool_response", "content": result}])
@@ -74,19 +86,38 @@ def validate_protocol(row, metadata):
     boundaries = [phase.get("start") for phase in contract]
     user_turns = [i for i, message in enumerate(messages) if message["role"] == "user"]
     if (any(type(start) is not int for start in boundaries) or boundaries[0] != 1
-            or boundaries != user_turns):
+            or any(start <= 0 or start >= len(messages) for start in boundaries)
+            or any(messages[start].get("role") != "user" for start in boundaries)
+            or boundaries != sorted(set(boundaries)) or not set(boundaries).issubset(user_turns)):
         raise ValueError("Invalid hierarchical phase boundaries")
     validation = metadata.get("sft_validation", {})
     if not isinstance(validation, dict) or ("current_message_start" in validation and (
-            type(validation["current_message_start"]) is not int or validation["current_message_start"] != boundaries[-1])):
+            type(validation["current_message_start"]) is not int
+            or validation["current_message_start"] != boundaries[-1]
+            or validation["current_message_start"] <= 0
+            or validation["current_message_start"] >= len(messages)
+            or messages[validation["current_message_start"]].get("role") != "user")):
         raise ValueError("Invalid hierarchical current_message_start")
     if any(m.get("loss") is True for m in messages[:boundaries[-1]]):
         raise ValueError("Hierarchical SFT history must remain masked")
     for phase, end in zip(contract, boundaries[1:] + [len(messages)]):
-        protocol = Discovery(phase["groups"], tools=menu)
+        # Keep malformed audit contracts on the validation error path. Without
+        # this guard, missing/non-mapping ``groups`` leaks KeyError/AttributeError
+        # to direct callers instead of producing a rejected row.
+        try:
+            groups = phase["groups"]
+            protocol = Discovery(groups, tools=menu)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise ValueError(f"Invalid hierarchical phase contract: {exc}") from exc
         pending = []
         for role, batch in itertools.groupby(messages[phase["start"]:end], lambda message: message["role"]):
             batch = list(batch)
+            if role == "user":
+                # Runtime discovery state is scoped to each user turn, even
+                # when several user turns belong to one frozen phase contract.
+                protocol.loaded.clear()
+                protocol.browsed.clear()
+                continue
             if role == "tool_response":
                 if len(batch) != len(pending):
                     raise ValueError("Unmatched hierarchical tool responses")

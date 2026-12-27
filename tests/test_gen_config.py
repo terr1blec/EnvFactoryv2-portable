@@ -259,6 +259,7 @@ def test_canonical_gen_yaml_points_all_stages_at_envs_verified_and_toolagent_dat
     assert Path(eco_cfg.interface_folder) == Path("envs_verified/interface")
     assert Path(eco_cfg.env_gen_config_path) == gen_yaml
     assert env_cfg.evolve is False and eco_cfg.enable_envs_extension is False
+    assert query_cfg.max_designs == 5
     assert runner_cfg == RunnerConfig(
         num_batches=1, concurrency=3,
         save_folder=Path("../ToolAgent-data/tasks/tasks_20261213_verified"),

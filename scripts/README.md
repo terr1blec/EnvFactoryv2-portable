@@ -14,7 +14,7 @@
 
 ## 数据契约：不迁移整包协议
 
-本分支不包含 standalone grade/task-dir splitter、reward-band manifest 回放或 all-distinct-teacher 选轨迹入口，不能照搬未验证缓存替代任务资格门槛。[process_data.py](../src/data/process_data.py) 提供 `validate_swift_row`，用于检查导出的 native JSONL、boolean loss、batch/reasoning masks 与 final reply。
+本分支不包含 standalone grade/task-dir splitter 或 reward-band manifest 回放，不能照搬未验证缓存替代任务资格门槛。SFT 轨迹选择由 `process_data.py` 的 `--sft-selection-policy` 控制：默认 `clean-first`，可显式使用 `all-distinct`。[process_data.py](../src/data/process_data.py) 提供 `validate_swift_row`，用于检查导出的 native JSONL、boolean loss、batch/reasoning masks 与 final reply。
 
 ## ms-swift：原生数据与 batch 监督
 
@@ -47,6 +47,33 @@ python -m src.data.process_data --raw_data_folder /path/to/tasks \
 ```
 
 目标原生 loss 分母为未 mask label 数量，不是权重之和：`0.5` 保留 reasoning 计数，`0` 移除该计数。动作标签虽未改，零权重时其归一化梯度占比可能增加；这不是固定分母自定义 weighted loss。
+
+### DRAW v2（dynamic_cap_v2）：逐块 reasoning 权重
+
+除了全局常数 `reasoning_loss_weight`，导出器还支持 `--reasoning-weight-policy dynamic_cap_v2`（DRAW v2），以**渲染后的真实 token 数** `T_i` 对每个受监督 reasoning 块计算 `loss_scale`：
+
+`u_i = w0 * min(1, (T0 / T_i) ** alpha) * m_role * m_poison * cluster_factor`，`w_i = min(w0, max(0, u_i))`
+
+- `--reasoning-t0`：健康 token 预算，默认 `400`；`alpha=1.0` 时 `T_i > T0` 的块严格满足 `w_i * T_i <= w0 * T0`（下限必须为 0；旧 `0.05` 下限会破坏封顶）。
+- `--reasoning-alpha`：尾部指数，默认 `1.0`，必须 `>= 1`；`1.25` 额外惩罚仅作单独消融。
+- `--reasoning-final-scale`：非错误恢复且 `T_i > T0` 的最终回复思考块乘子，默认 `0.4`。
+- `--reasoning-poison-scale`：高置信 grader/rubric/benchmark 猜测块乘子，默认 `0.1`（保守检测：>=2 个高置信词，或 >=1 个且 doubt 密度 >2/1k 字）。命中会记入 `metadata.reasoning_loss_policy.blocks[].grader_aware`，请抽样复核。
+- `--reasoning-tokenizer PATH`：`dynamic_cap_v2` 必填的本地 Qwen3.5 tokenizer 路径；当前 `token_basis` 为 `hf-content`（对含 think 标记的完整 reasoning 消息内容计数，不含 chat-template 边界 token；记录在 metadata，可与后续 Swift-template label-span 实现切换）。
+- 错误恢复（上一轮 tool result 为失败）的思考块不乘 `final_scale`（仍受长度封顶与 poison 乘子）；空思考块跳过。
+- 若 `w_i == 0`，写 `loss=false, loss_scale=0`（MS-Swift 会把该消息 label 置 -100，分母随之变化）；默认乘子均 >0，不会出现 0 权重。常数策略 `constant`（默认）行为与旧版逐字节一致。
+- 导出时在 `metadata.reasoning_loss_policy` 记录 `policy / config / tokenizer / token_basis / blocks / summary`（supervised_tokens、weighted_tokens、capped_blocks、grader_blocks、recovery_blocks、final_blocks 等），包级 `manifest.json` 记录 `reasoning_weight_policy` 与 `reasoning_weight_config`。
+- 校验：`validate_swift_row(..., reasoning_weight_policy="dynamic_cap_v2")` 要求每个受监督 reasoning 显式带 `loss_scale` 且 `0 < scale <= reasoning_loss_weight`，被 mask 的 reasoning 必须 `loss_scale=0`；`validate_data` 依据 metadata 同样检查上限。
+- 注意：DRAW 只改变梯度权重；`w_i=0` 不会移除前向 attention 看到的前缀文本，仍需 Hindsight Compression；它也不修 action 策略、tool 协议或弃权数据（详见 analysis/benchmark/draw-audit.md）。
+
+```bash
+python -m src.data.process_data --raw_data_folder /path/to/tasks \
+  --swift_sft_output_path /path/to/new-sft.jsonl \
+  --reasoning-weight-policy dynamic_cap_v2 --reasoning-loss-weight 1.0 \
+  --reasoning-t0 400 --reasoning-alpha 1.0 --reasoning-final-scale 0.4 \
+  --reasoning-poison-scale 0.1 --reasoning-tokenizer /path/to/Qwen3.5-tokenizer
+```
+
+单测：`tests/test_reasoning_weights.py`（纯函数、CLI、导出器集成、validator、`validate_data`）。默认不启用；上线前须做匹配预算的 5-arm SFT 消融与 3 层 `validate_data` 验收。
 
 ### 原生 formatter 与模型资产
 

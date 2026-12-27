@@ -6,6 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from src.data.sft_messages import (
+    THINK_CLOSE, THINK_OPEN, current_thinking_issue, ensure_current_thinking, reasoning_and_content,
+)
 
 
 @pytest.fixture(scope="module")
@@ -591,3 +594,105 @@ def test_validator_does_not_unmask_historical_reasoning(exporter):
         "metadata": {"sft_validation": {"current_message_start": 2}}}
     with pytest.raises(ValueError, match="history"):
         exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_current_no_reasoning_turns_get_empty_thinking_wrappers(exporter, monkeypatch):
+    value = attempt(
+        batch([call(1)], [response()]),
+        [{"role": "assistant", "content": "Preamble", "reasoning_content": "", "tools": [call(2)]},
+         {"role": "tool", "content": "", "tools": [response({"value": 2})]}],
+    )
+    value["trajectory"][-1].pop("reasoning_content")
+    row = convert(exporter, monkeypatch, value)
+    messages = row["messages"]
+    start = row["metadata"]["sft_validation"]["current_message_start"]
+    assert current_thinking_issue(messages, start) is None
+    empty = [m for m in messages if m["role"] == "assistant"
+             and m["content"].startswith(THINK_OPEN)
+             and reasoning_and_content(m) == ("", "")]
+    assert len(empty) == 2
+    assert all(m["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n" and m["loss"] is True
+               for m in empty)
+    preamble = next(i for i, m in enumerate(messages) if m["content"] == "Preamble")
+    assert messages[preamble - 1]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    assert messages[-1]["content"] == "Completed."
+    assert messages[-2]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_empty_wrapper_loss_follows_masked_turn_supervision(exporter, monkeypatch):
+    value = attempt(
+        [{"role": "assistant", "content": "", "reasoning_content": "", "tools": [call("bad")]},
+         {"role": "tool", "content": "", "tools": [response({"success": False})]}],
+        [{"role": "assistant", "content": "Preamble", "reasoning_content": "", "tools": [call(2)]},
+         {"role": "tool", "content": "", "tools": [response({"success": False})]}],
+        batch([call(3)], [response({"value": 3})]),
+    )
+    row = convert(exporter, monkeypatch, value)
+    messages = row["messages"]
+    empty = [m for m in messages if m["role"] == "assistant"
+             and m["content"].startswith(THINK_OPEN)
+             and reasoning_and_content(m) == ("", "")]
+    assert [m["loss"] for m in empty] == [False, True]
+    preamble = next(i for i, m in enumerate(messages) if m["content"] == "Preamble")
+    assert messages[preamble - 1] is empty[1]
+    assert messages[preamble + 1]["role"] == "tool_call" and messages[preamble + 1]["loss"] is False
+    exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_validate_swift_row_requires_closed_current_thinking_wrapper(exporter):
+    messages = [
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", "loss": False},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": True},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", "loss": True},
+        {"role": "assistant", "content": "Done.", "loss": True},
+    ]
+    row = {"tools": json.dumps(TOOLS), "messages": messages,
+           "metadata": {"sft_validation": {"current_message_start": 1}}}
+    exporter.validate_swift_row(row)
+    damaged = deepcopy(row)
+    del damaged["messages"][5]
+    with pytest.raises(ValueError, match="(?:missing a thinking wrapper|unclosed)"):
+        exporter.validate_swift_row(damaged)
+    damaged = deepcopy(row)
+    damaged["messages"][2]["content"] = f"{THINK_OPEN}\nunclosed"
+    with pytest.raises(ValueError, match="(?:missing a thinking wrapper|unclosed)"):
+        exporter.validate_swift_row(damaged)
+
+
+def test_validate_swift_row_rejects_unclosed_thinking_in_later_current_block(exporter):
+    messages = [
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\nunclosed", "loss": False},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": False},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\nvalid\n{THINK_CLOSE}\n", "loss": True},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": True},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": "Done.", "loss": True},
+    ]
+    row = {"tools": json.dumps(TOOLS), "messages": messages,
+           "metadata": {"sft_validation": {"current_message_start": 1}}}
+    with pytest.raises(ValueError, match="unclosed"):
+        exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_ensure_current_thinking_is_idempotent_and_leaves_history_untouched():
+    history = {"role": "assistant", "content": "History", "loss": False}
+    current = {"role": "assistant", "content": "No wrapper", "loss": True}
+    wrapped, positions = ensure_current_thinking([history, current], 1)
+    assert wrapped[0] == history
+    assert positions[0] == 0
+    assert wrapped[1]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    assert wrapped[2] == current
+    assert current_thinking_issue(wrapped, 1) is None
+    again, again_positions = ensure_current_thinking(wrapped, 1)
+    assert again == wrapped
+    assert again_positions == {index: index for index in range(len(wrapped))}

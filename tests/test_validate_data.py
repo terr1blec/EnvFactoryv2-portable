@@ -4,6 +4,8 @@ import subprocess
 
 import pytest
 
+from src.data.sft_messages import ensure_current_thinking
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -216,3 +218,19 @@ def test_hierarchical_rl_none_system_content_reports_cleanly(tmp_path, capsys):
     out = capsys.readouterr().out
     assert report.issues[("error", "rl_row")] == 1
     assert "invalid message role or content" in out
+
+
+def test_recorded_boundary_requires_current_thinking_wrapper(row, run_sft):
+    row["messages"], _ = ensure_current_thinking([
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "tool_call", "content": '{"name":"lookup","arguments":{}}', "loss": True},
+        {"role": "tool_response", "content": '{"ok":true}'},
+        {"role": "assistant", "content": "Done.", "loss": True},
+    ], 1)
+    row["metadata"] = {"sft_validation": {"current_message_start": 1}}
+    assert run_sft(row, sft_format="export").returncode == 0
+    del row["messages"][5]  # remove the wrapper before the final assistant reply
+    result = run_sft(row, sft_format="export")
+    assert result.returncode == 1
+    assert "current assistant turn is missing a thinking wrapper" in result.stdout

@@ -312,6 +312,11 @@ def openai_to_swift_messages(
     masked = mask_swift_tool_batches(out, mask_errors=mask_errored_tool_calls)
     if stats is not None and masked:
         stats["masked_all_error_turn_thinks"] += masked
+    if think:
+        user_turns = [i for i, message in enumerate(out) if message["role"] == "user"]
+        if user_turns:
+            from src.data.sft_messages import ensure_current_thinking
+            out, _ = ensure_current_thinking(out, user_turns[-1])
     return out
 
 
@@ -340,8 +345,11 @@ def reasoning_metrics(messages: list[dict]) -> tuple[int, int, bool]:
         content = msg["content"]
         meta |= bool(META_GAMING.search(content))
         for match in THINK_BLOCK.finditer(content):
+            body = match[1].strip("\n")
+            if not body:
+                continue
             blocks += 1
-            longest = max(longest, len(match[1].strip("\n")))
+            longest = max(longest, len(body))
     return blocks, longest, meta
 
 

@@ -13,6 +13,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.sft import build_teacher_sft as sft  # noqa: E402
+from src.data.sft_messages import THINK_CLOSE, THINK_OPEN  # noqa: E402
 
 
 SAMPLE_TOOLS = [
@@ -237,8 +238,11 @@ def test_tool_turn_hygiene_and_supervised_think_limit():
 
     result = build(max_single_think_chars=1)
     swift = result["swift_rows"][0]["messages"]
-    assert [m["role"] for m in swift[2:]] == ["assistant", "tool_call", "tool_response", "assistant"]
+    assert [m["role"] for m in swift[2:]] == [
+        "assistant", "tool_call", "tool_response", "assistant", "assistant",
+    ]
     assert swift[2] == dict(role="assistant", content="<think>\ntoo long\n</think>\n", loss=False)
+    assert swift[-2] == dict(role="assistant", content=f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", loss=True)
     assert swift[-1] == dict(role="assistant", content=msgs[-1]["content"], loss=True)
     assert result["audit"]["masked_all_error_turn_thinks"] == result["audit"]["stripped_tool_turn_texts"] == 1
     assert result["openai_rows"][0]["messages"] == msgs and json.dumps(attempt) == original
@@ -658,5 +662,3 @@ def test_audit_hard_pool_and_reward_density():
     assert dens["shaped_active_groups"] == 2
     assert dens["shaped_variance_gain_groups"] == 1
     assert dens["collateral_failures"] == 1
-
-

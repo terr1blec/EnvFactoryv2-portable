@@ -5,6 +5,7 @@ from collections import Counter
 from functools import lru_cache
 import hashlib
 import itertools
+import math
 import json
 from pathlib import Path
 import sys
@@ -18,7 +19,16 @@ from src.data.discovery import validate_protocol
 from src.tools.discovery import PROTOCOL, TOOLS
 from src.utils.strict_json import parse_json
 from src.data.sft_messages import (
-    failed_tool_result, has_supervised_final_reply, reasoning_and_content, text_defects,
+    current_thinking_issue, failed_tool_result, has_supervised_final_reply,
+    reasoning_and_content, text_defects,
+)
+from src.data.tool_name_styles import (
+    TOOL_NAME_STYLE_GRANULARITIES,
+    TOOL_NAME_STYLE_POLICIES,
+    TOOL_NAME_STYLES,
+    VALID_TOOL_NAME_RE,
+    parse_tool_name_style_weights,
+    validate_style_metadata,
 )
 
 TOOL_PROTOCOLS = ("direct", PROTOCOL)
@@ -95,6 +105,7 @@ def tool_menu(encoded):
     tools = parse_json(encoded)
     require(isinstance(tools, list) and tools, "tools must encode a nonempty list")
     validators = {}
+    seen_lower = {}
     for entry in tools:
         require(isinstance(entry, dict) and entry.get("type") == "function",
                 "expected a function tool definition")
@@ -103,6 +114,12 @@ def tool_menu(encoded):
         name = tool.get("name")
         require(isinstance(name, str) and name and name not in validators,
                 "expected a nonempty, unique tool name")
+        require(VALID_TOOL_NAME_RE.fullmatch(name) is not None,
+                f"tool name contains invalid characters: {name!r}")
+        low = name.lower()
+        require(low not in seen_lower,
+                f"case-fold duplicate tool names: {seen_lower.get(low)!r} and {name!r}")
+        seen_lower[low] = name
         schema = tool.get("parameters")
         require(isinstance(schema, dict), f"{name} parameters must be a schema object")
         # Match export-time Optional/nullable semantics without changing the menu.
@@ -149,7 +166,8 @@ def duplicates(groups, report, path, code, level):
     report.stats.setdefault(f"{code} extra rows", 0)
 
 
-def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
+def validate_sft(path, report, *, sft_format="swift", audit_rows=None, sft_schema=None,
+                 reasoning_loss_weight=None, reasoning_weight_policy=None):
     exact, names = {}, {}
     for number, row in read_rows(path, report):
         report.stats["SFT rows"] += 1
@@ -166,10 +184,59 @@ def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
             validators = tool_menu(row["tools"])
             messages = row.get("messages")
             validate_messages(messages, {"system", "user", "assistant", "tool_call", "tool_response"}, "assistant")
+            policy_meta = metadata.get("reasoning_loss_policy") if isinstance(metadata, dict) else None
+            row_policy = policy_meta.get("policy") if isinstance(policy_meta, dict) else None
+            if reasoning_weight_policy is not None and row_policy is not None:
+                require(row_policy == reasoning_weight_policy,
+                        "row reasoning weight policy conflicts with package policy")
+            effective_policy = reasoning_weight_policy or row_policy or "constant"
+            dynamic_policy = effective_policy == "dynamic_cap_v2"
+            dynamic_w0 = None
+            if dynamic_policy:
+                config = policy_meta.get("config") if isinstance(policy_meta.get("config"), dict) else {}
+                dynamic_w0 = config.get("w0", config.get("weight"))
+                require(type(dynamic_w0) in (int, float) and dynamic_w0 > 0,
+                        "dynamic reasoning policy requires a positive w0")
+                if reasoning_loss_weight is not None:
+                    require(float(dynamic_w0) == float(reasoning_loss_weight),
+                            "row reasoning weight conflicts with package policy")
+            elif reasoning_weight_policy == "dynamic_cap_v2":
+                require(isinstance(policy_meta, dict),
+                        "dynamic SFT rows require reasoning_loss_policy metadata")
+            validation = metadata.get("sft_validation") if isinstance(metadata, dict) else None
+            current_start = (validation.get("current_message_start")
+                             if isinstance(validation, dict) else None)
+            if sft_schema == "reasoning-action":
+                require(isinstance(validation, dict),
+                        "reasoning-action SFT requires sft_validation metadata")
+                require(type(current_start) is int and 0 <= current_start < len(messages),
+                        "reasoning-action SFT requires a valid current_message_start boundary")
+                current = messages[current_start:]
+                require(any(message["role"] == "assistant"
+                            and (message.get("loss") is True
+                                 or reasoning_loss_weight == 0
+                                 or (reasoning_weight_policy == "dynamic_cap_v2"
+                                     and message.get("loss") is False
+                                     and message.get("loss_scale") == 0.0))
+                            and reasoning_and_content(message)[0]
+                            for message in current),
+                        "reasoning-action SFT requires supervised current reasoning")
+                require(any(message["role"] == "tool_call" and message.get("loss") is True
+                            for message in current),
+                        "reasoning-action SFT requires a supervised current tool call")
+            if current_start is not None:
+                require(type(current_start) is int and 0 <= current_start < len(messages),
+                        "invalid current_message_start boundary")
+                issue = current_thinking_issue(messages, current_start)
+                require(issue is None, issue)
             try:
                 validate_protocol(row, metadata)
             except (KeyError, TypeError, AttributeError, SchemaError, Unresolvable) as error:
                 raise ValueError(f"Invalid discovery contract or message: {error}") from error
+            style_meta = metadata.get("sft_tool_name_style") if isinstance(metadata, dict) else None
+            if style_meta is not None:
+                validate_style_metadata(style_meta, menu_names=set(validators), messages=messages)
+                report.stats[f"SFT tool_name_style:{style_meta['style']}"] += 1
             require(messages[-1].get("loss") is True and has_supervised_final_reply(messages),
                     "final assistant reply must have visible content and carry loss")
             context = ""  # Prompts and tool responses: text the model may legitimately quote.
@@ -177,13 +244,28 @@ def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
                 require(("loss" not in message and message["role"] not in {"assistant", "tool_call"})
                         or type(message.get("loss")) is bool, "expected boolean loss")
                 scale = message.get("loss_scale", 1)
-                require(type(scale) in (int, float) and scale >= 0, f"message {index}: invalid loss_scale")
-                if message["role"] in {"assistant", "tool_call"} and scale != 1:
-                    thought, rest = reasoning_and_content({"content": message["content"]})
-                    require(message["role"] == "assistant" and thought and not rest.strip(),
-                            f"message {index}: only reasoning may use a non-unit loss_scale")
-                    require(scale > 0 or message["loss"] is False,
-                            f"message {index}: zero-weight reasoning must have loss=false")
+                require(type(scale) in (int, float) and math.isfinite(scale) and scale >= 0,
+                        f"message {index}: invalid loss_scale")
+                if message["role"] in {"assistant", "tool_call"}:
+                    thought, rest = reasoning_and_content(message)
+                    is_reasoning = message["role"] == "assistant" and bool(thought)
+                    if not is_reasoning:
+                        require(scale == 1,
+                                f"message {index}: only reasoning may use a non-unit loss_scale")
+                    elif dynamic_policy:
+                        require("loss_scale" in message,
+                                f"message {index}: dynamic reasoning requires explicit loss_scale")
+                        if message.get("loss") is True:
+                            require(0 < scale <= dynamic_w0,
+                                    f"message {index}: dynamic reasoning loss_scale must be in (0, w0]")
+                        else:
+                            require(scale == 0.0,
+                                    f"message {index}: dynamic masked reasoning requires loss_scale 0")
+                    elif scale != 1:
+                        require(not rest.strip(),
+                                f"message {index}: only reasoning may use a non-unit loss_scale")
+                        require(scale > 0 or message["loss"] is False,
+                                f"message {index}: zero-weight reasoning must have loss=false")
                 if message["role"] in {"system", "user", "tool_response"}:
                     context += message["content"]
                 if message["role"] == "assistant" and message.get("loss") is True:
@@ -202,7 +284,7 @@ def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
                 if pending and role != "tool_response":
                     raise ValueError("tool call batch is missing its tool responses")
                 if role == "assistant":
-                    reasoning = [m for _, m in batch if m["content"].lstrip().startswith("<think>")]
+                    reasoning = [m for _, m in batch if reasoning_and_content(m)[0]]
                 elif role == "tool_response":
                     require(len(batch) == len(pending), "tool call and response counts differ")
                     for (call_index, call), (index, message) in zip(pending, batch):
@@ -226,7 +308,14 @@ def validate_sft(path, report, *, sft_format="swift", audit_rows=None):
                             "masked tool call batch has supervised reasoning")
                     for index, message in batch:
                         name, args = read_call(parse_json(message["content"]))
-                        require(name in validators, f"tool {name!r} is absent from the menu")
+                        if name not in validators:
+                            require(message["loss"] is False, f"tool {name!r} is absent from the menu")
+                            # Historical masked calls may refer to a tool that is no
+                            # longer in the current menu.  Their JSON shape is still
+                            # checked above, but no current schema exists to apply.
+                            calls.append((name, args))
+                            report.stats["SFT tool calls"] += 1
+                            continue
                         calls.append((name, args))
                         report.stats["SFT tool calls"] += 1
                         try:
@@ -342,6 +431,33 @@ def validate_manifest(root, selected, report):
         files = manifest.get("files", {})
         policy = manifest.get("policy", {})
         require(isinstance(policy, dict), "manifest policy must be an object")
+        if "sft_schema" in policy:
+            require(policy["sft_schema"] in ("legacy-action", "reasoning-action"),
+                    "invalid SFT schema")
+        if "reasoning_weight_policy" in policy:
+            require(policy["reasoning_weight_policy"] in ("constant", "dynamic_cap_v2"),
+                    "invalid reasoning weight policy")
+        if "reasoning_loss_weight" in policy:
+            value = policy["reasoning_loss_weight"]
+            try:
+                valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+            except OverflowError:
+                valid = False
+            require(valid,
+                    "invalid reasoning loss weight")
+        if "reasoning_weight_config" in policy:
+            config = policy["reasoning_weight_config"]
+            require(isinstance(config, dict), "invalid reasoning weight config")
+            weight = config.get("w0", config.get("weight"))
+            try:
+                valid = type(weight) in (int, float) and math.isfinite(weight) and weight >= 0
+            except OverflowError:
+                valid = False
+            require(valid,
+                    "invalid reasoning weight config weight")
+            if "reasoning_loss_weight" in policy:
+                require(float(weight) == float(policy["reasoning_loss_weight"]),
+                        "reasoning weight config conflicts with loss weight")
         require(policy.get("sft_tool_protocol", "direct") in ("direct", PROTOCOL, "mixed"), "invalid SFT tool protocol")
         if "rl_tool_protocol" in policy:
             require(policy["rl_tool_protocol"] in ("direct", PROTOCOL, "mixed"), "invalid RL tool protocol")
@@ -361,7 +477,8 @@ def validate_manifest(root, selected, report):
                     "teacher_policy must require current fingerprints")
             require(teacher_policy.get("routing") == "max-teacher-successes",
                     "invalid teacher_policy routing")
-            require(teacher_policy.get("sft_trajectory_policy") == "all-distinct-teacher",
+            require(teacher_policy.get("sft_trajectory_policy")
+                    in ("all-distinct-teacher", "clean-first-distinct-teacher"),
                     "invalid teacher_policy SFT trajectory policy")
             aliases = teacher_policy.get("solver_aliases")
             require(isinstance(aliases, dict) and all(
@@ -371,6 +488,32 @@ def validate_manifest(root, selected, report):
             if "teacher_solvers" in policy:
                 require(set(aliases) == set(policy["teacher_solvers"]),
                         "teacher_policy solver_aliases must cover teacher_solvers")
+        if "sft_tool_name_style_policy" in policy:
+            style_policy = policy["sft_tool_name_style_policy"]
+            require(style_policy in TOOL_NAME_STYLE_POLICIES, "invalid SFT tool_name_style_policy")
+            if style_policy == "diverse_v1":
+                require("sft_tool_name_style_weights" in policy,
+                        "diverse_v1 policy requires sft_tool_name_style_weights")
+                parse_tool_name_style_weights(policy["sft_tool_name_style_weights"])
+                require(policy.get("sft_tool_name_style_granularity", "row") in TOOL_NAME_STYLE_GRANULARITIES,
+                        "invalid SFT tool_name_style_granularity")
+                if "sft_tool_name_style_seed" in policy:
+                    require(type(policy["sft_tool_name_style_seed"]) is int,
+                            "invalid SFT tool_name_style_seed")
+                style_counts = manifest.get("sft_tool_name_styles")
+                require(isinstance(style_counts, dict) and all(
+                    k in TOOL_NAME_STYLES and type(v) is int and v >= 0
+                    for k, v in style_counts.items()
+                ), "invalid manifest sft_tool_name_styles")
+        if "sft_selection_policy" in policy:
+            require(policy["sft_selection_policy"] in ("clean-first", "all-distinct"),
+                    "invalid SFT selection policy")
+            if "teacher_policy" in policy:
+                expected_traj = ("clean-first-distinct-teacher"
+                                 if policy["sft_selection_policy"] == "clean-first"
+                                 else "all-distinct-teacher")
+                require(policy["teacher_policy"].get("sft_trajectory_policy") == expected_traj,
+                        "teacher_policy SFT trajectory policy conflicts with sft_selection_policy")
         require(isinstance(counts, dict) and isinstance(files, dict), "invalid counts or files object")
         for kind, training_path in selected.items():
             if kind in counts:
@@ -386,7 +529,8 @@ def validate_manifest(root, selected, report):
                         f"{relative} manifest row count mismatch")
             if "sha256" in entry:
                 require(file_sha256(training_path) == entry["sha256"], f"{relative} SHA-256 mismatch")
-            if kind == "sft" and policy.get("sft_tool_protocol") in (PROTOCOL, "mixed"):
+            if kind == "sft" and (policy.get("sft_tool_protocol") in (PROTOCOL, "mixed")
+                                  or policy.get("sft_tool_name_style_policy") == "diverse_v1"):
                 audit = root / "sft/train.jsonl"
                 audit_entry = files.get("sft/train.jsonl", {})
                 require(isinstance(audit_entry, dict), "invalid SFT audit manifest entry")
@@ -417,6 +561,7 @@ def validate_membership(root, selected, report):
         membership = {}
         routed = Counter()
         rl_protocol_counts = Counter()
+        sft_style_counts = Counter()
         for phase in phases:
             require(isinstance(phase, dict), "invalid phase record")
             key = (phase.get("lifecycle_id"), phase.get("phase"))
@@ -475,6 +620,7 @@ def validate_membership(root, selected, report):
         ownership = {}
         for kind in selected:
             seen = Counter()
+            clean_tiers = {}
             audit = root / kind / "train.jsonl"
             for number, row in read_rows(audit, report):
                 metadata = row.get("metadata") or {}
@@ -482,6 +628,20 @@ def validate_membership(root, selected, report):
                 key = (metadata.get("lifecycle_id"), metadata.get("phase"))
                 require(key in membership, f"{kind} row {number} has unknown phase {key}")
                 require(membership[key]["split"] == kind, f"{kind} row {number} belongs to another split")
+                if kind == "sft" and policy.get("sft_selection_policy") == "clean-first":
+                    validation = metadata.get("sft_validation")
+                    require(isinstance(validation, dict),
+                            f"clean-first SFT row {number} is missing sft_validation")
+                    masked_calls = validation.get("masked_tool_calls")
+                    masked_text = validation.get("masked_text_messages")
+                    require(isinstance(masked_calls, list) and isinstance(masked_text, list),
+                            f"clean-first SFT row {number} has invalid masking metadata")
+                    tier = (len(masked_calls), len(masked_text))
+                    if key in clean_tiers:
+                        require(clean_tiers[key] == tier,
+                                f"clean-first SFT phase {key} mixes masking tiers {clean_tiers[key]} and {tier}")
+                    else:
+                        clean_tiers[key] = tier
                 if kind == "sft" and "sft_tool_protocol" in policy:
                     actual_protocol = metadata.get("tool_protocol", "direct")
                     if policy["sft_tool_protocol"] == "mixed":
@@ -493,6 +653,18 @@ def validate_membership(root, selected, report):
                     else:
                         require(actual_protocol == policy["sft_tool_protocol"],
                                 "SFT tool protocol differs from the manifest")
+                if kind == "sft" and policy.get("sft_tool_name_style_policy") == "diverse_v1":
+                    actual_protocol = metadata.get("tool_protocol", "direct")
+                    style_info = metadata.get("sft_tool_name_style")
+                    if actual_protocol == PROTOCOL:
+                        require(style_info is None,
+                                f"hierarchical SFT row {number} must not carry sft_tool_name_style")
+                    else:
+                        require(isinstance(style_info, dict) and style_info.get("policy") == "diverse_v1",
+                                f"direct SFT row {number} is missing diverse_v1 sft_tool_name_style")
+                        require(style_info.get("style") in TOOL_NAME_STYLES,
+                                f"direct SFT row {number} has invalid sft_tool_name_style")
+                        sft_style_counts[style_info["style"]] += 1
                 if kind == "rl" and "rl_tool_protocol" in policy:
                     actual_protocol = metadata.get("tool_protocol", "direct")
                     require(actual_protocol in TOOL_PROTOCOLS,
@@ -515,6 +687,9 @@ def validate_membership(root, selected, report):
                     (number, exported), (_, swift) = pair
                     require(swift == {key: exported[key] for key in ("messages", "tools")},
                             f"SFT projection mismatch at row {number}")
+        if "sft" in selected and policy.get("sft_tool_name_style_policy") == "diverse_v1":
+            require(dict(sft_style_counts) == manifest.get("sft_tool_name_styles", {}),
+                    "SFT tool_name_style counts mismatch")
         if "rl" in selected and "rl_tool_protocol" in policy and "rl_tool_protocols" in manifest:
             require(dict(rl_protocol_counts) == manifest["rl_tool_protocols"],
                     "RL tool protocol counts mismatch")
@@ -527,6 +702,20 @@ def validate_package(root, *, split="all", max_issues=12, sft_format=None, envs_
     require(split in {"all", "sft", "rl"}, "split must be all, sft, or rl")
     root = Path(root)
     report = Report(max_issues)
+    try:
+        package_manifest = parse_json((root / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        package_manifest = {}
+    package_policy = package_manifest.get("policy", {}) if isinstance(package_manifest, dict) else {}
+    package_sft_schema = package_policy.get("sft_schema") if isinstance(package_policy, dict) else None
+    package_reasoning_weight = (
+        package_policy.get("reasoning_loss_weight", 1.0)
+        if isinstance(package_policy, dict) else 1.0
+    )
+    package_reasoning_policy = (
+        package_policy.get("reasoning_weight_policy", "constant")
+        if isinstance(package_policy, dict) else "constant"
+    )
     selected = {}
     if split in {"all", "sft"}:
         swift = root / "sft/swift_train.jsonl"
@@ -538,7 +727,10 @@ def validate_package(root, *, split="all", max_issues=12, sft_format=None, envs_
             audit = root / "sft/train.jsonl"
             audit_rows = read_rows(audit, report) if path != audit and audit.is_file() else None
             validate_sft(path, report, audit_rows=audit_rows,
-                         sft_format=sft_format or ("swift" if path.name == "swift_train.jsonl" else "export"))
+                         sft_format=sft_format or ("swift" if path.name == "swift_train.jsonl" else "export"),
+                         sft_schema=package_sft_schema,
+                         reasoning_loss_weight=package_reasoning_weight,
+                         reasoning_weight_policy=package_reasoning_policy)
         else:
             validate_rl(path, envs_dir or path.parent / "envs", report)
         # A recorded empty split is valid; a bare empty file is a likely bad input.

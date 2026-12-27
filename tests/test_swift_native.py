@@ -21,6 +21,7 @@ from transformers import AutoConfig, AutoTokenizer, ProcessorMixin
 from swift.model import MODEL_MAPPING, get_model_info_meta, save_checkpoint
 from swift.template import Template, get_template
 from src.data.process_data import validate_swift_row
+from src.data.sft_messages import THINK_CLOSE, THINK_OPEN
 
 
 @pytest.fixture(scope="module")
@@ -71,6 +72,7 @@ def row(flags, *, batch_and=True):
         {"role": "tool_response", "content": "SECOND_OBSERVATION"},
         {"role": "assistant", "content": "<think>KEEP_RECOVERY</think>", "loss": True, "loss_scale": .5},
         call("RECOVERED_CALL", True), {"role": "tool_response", "content": "RECOVERY_OBSERVATION"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", "loss": True},
         {"role": "assistant", "content": "FINAL_ANSWER", "loss": True, "loss_scale": 1.}], "tools": []}
 
 

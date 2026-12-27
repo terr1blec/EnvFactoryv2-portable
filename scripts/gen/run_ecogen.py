@@ -84,7 +84,9 @@ async def main(args):
     if (args.ecosystem or args.grade or args.repair) and count != 1:
         raise SystemExit("--ecosystem/--grade/--repair cannot be combined with --count")
     config = load_settings(args)
-    apply_logging_level(config.logging_level)
+    # Keep the CLI robust to lightweight test/dry-run config doubles that only
+    # provide the fields consumed by the selected operation.
+    apply_logging_level(getattr(config, "logging_level", "INFO"))
     if (args.grade or args.repair) and not args.ecosystem:
         return await run_maintenance(args, config)
     with recorded("ecogen", config, ecosystem=args.ecosystem, count=count,
