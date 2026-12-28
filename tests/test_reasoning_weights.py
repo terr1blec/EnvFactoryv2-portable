@@ -7,7 +7,7 @@ import pytest
 from src.data import process_data as split
 from src.data import reasoning_weights as rw
 from src.data.validate_data import Report, validate_sft
-from src.data.sft_messages import THINK_OPEN
+from src.data.sft_messages import THINK_OPEN, is_empty_thinking_wrapper
 from test_sft_call_masking import exporter, attempt, batch, call, response, TOOLS
 
 
@@ -295,3 +295,54 @@ def test_validate_data_accepts_zero_weight_current_reasoning(tmp_path):
     validate_sft(path, report, sft_format="export", sft_schema="reasoning-action",
                  reasoning_loss_weight=0.0)
     assert report.summary()["errors"] == 0
+
+
+def test_dynamic_empty_thinking_wrapper_exports_and_validates(exporter, monkeypatch, tmp_path):
+    value = attempt(batch([call()], [response()]))
+    value["trajectory"][-1].pop("reasoning_content", None)
+    row, _ = build(exporter, monkeypatch, value)
+    empty_wrappers = [m for m in row["messages"] if is_empty_thinking_wrapper(m)]
+    assert empty_wrappers
+    assert all(m["loss"] is False and m["loss_scale"] == 0.0 for m in empty_wrappers)
+    split.validate_swift_row(row, sft_schema="reasoning-action",
+                             reasoning_loss_weight=1.0,
+                             reasoning_weight_policy="dynamic_cap_v2")
+    path = tmp_path / "dynamic-empty.jsonl"
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    report = Report(10)
+    validate_sft(path, report, sft_format="export", sft_schema="reasoning-action",
+                 reasoning_loss_weight=1.0, reasoning_weight_policy="dynamic_cap_v2")
+    assert report.summary()["errors"] == 0, report.summary()
+
+    # Standalone validate_sft (policy inferred from row metadata) accepts zero-scaled dynamic reasoning.
+    zero_scaled = deepcopy(row)
+    for message in zero_scaled["messages"]:
+        if message["role"] == "assistant" and message["content"].startswith(THINK_OPEN):
+            message["loss"] = False
+            message["loss_scale"] = 0.0
+    path.write_text(json.dumps(zero_scaled) + "\n", encoding="utf-8")
+    report = Report(10)
+    validate_sft(path, report, sft_format="export", sft_schema="reasoning-action")
+    assert report.summary()["errors"] == 0, report.summary()
+
+    missing_meta = deepcopy(row)
+    missing_meta["metadata"].pop("reasoning_loss_policy", None)
+    path.write_text(json.dumps(missing_meta) + "\n", encoding="utf-8")
+    report = Report(10)
+    validate_sft(path, report, sft_format="export", sft_schema="reasoning-action",
+                 reasoning_loss_weight=1.0, reasoning_weight_policy="dynamic_cap_v2")
+    assert report.summary()["errors"] == 1
+
+    # Mixed think+visible content must never carry a non-unit loss_scale under either policy.
+    mixed = deepcopy(row)
+    idx = reasoning_message_index(mixed)
+    mixed["messages"][idx]["content"] = "<think>\nPlan.\n</think>\nVisible."
+    with pytest.raises(ValueError, match="loss_scale"):
+        split.validate_swift_row(mixed, sft_schema="reasoning-action",
+                                 reasoning_loss_weight=1.0, reasoning_weight_policy="dynamic_cap_v2")
+    mixed_const = deepcopy(mixed)
+    mixed_const["metadata"].pop("reasoning_loss_policy", None)
+    mixed_const["messages"][idx]["loss_scale"] = 0.5
+    with pytest.raises(ValueError, match="loss_scale"):
+        split.validate_swift_row(mixed_const, sft_schema="reasoning-action",
+                                 reasoning_loss_weight=0.5, reasoning_weight_policy="constant")

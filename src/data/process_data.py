@@ -22,6 +22,7 @@ from src.data.sft_messages import (
     ensure_current_thinking,
     failed_tool_result as _failed_tool_result,
     has_supervised_final_reply as _has_supervised_final_reply,
+    is_empty_thinking_wrapper,
     reasoning_and_content as _reasoning_and_content,
     text_defects,
 )
@@ -41,6 +42,8 @@ from src.data.tool_name_styles import (
     apply_style_to_trajectory,
     build_style_plan,
     parse_tool_name_style_config,
+    style_assignment_key,
+    style_literals,
     validate_style_metadata,
     validate_tool_name_menu,
 )
@@ -1323,24 +1326,35 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
         if role in {"assistant", "tool_call"} and type(message.get("loss")) is not bool:
             raise ValueError("SFT assistant and tool_call messages require boolean loss")
         scale = validate_reasoning_loss_weight(message.get("loss_scale", 1.0))
-        is_reasoning = role == "assistant" and bool(_reasoning_and_content(message)[0])
-        if role in {"assistant", "tool_call"} and not is_reasoning and scale != 1:
-            raise ValueError("SFT reasoning weight must not change action/content/final loss_scale")
+        thought, rest = _reasoning_and_content(message) if role == "assistant" else ("", "")
+        is_reasoning = role == "assistant" and bool(thought)
+        is_empty_think = is_empty_thinking_wrapper(message)
+        if role in {"assistant", "tool_call"}:
+            if reasoning_weight_policy == "dynamic_cap_v2" and is_empty_think:
+                if message["loss"] is not False or "loss_scale" not in message or scale != 0.0:
+                    raise ValueError("SFT dynamic empty thinking wrapper requires loss=False and loss_scale 0")
+            elif not is_reasoning and scale != 1:
+                raise ValueError("SFT reasoning weight must not change action/content/final loss_scale")
         if role == "assistant":
             if batch_loss is not None:
                 reasoning = []
             batch_loss = None
             if is_reasoning:
                 if reasoning_weight_policy == "dynamic_cap_v2":
+                    if rest.strip():
+                        raise ValueError("SFT reasoning weight must not change action/content/final loss_scale")
                     if message["loss"]:
-                        if message.get("loss_scale") is None:
+                        if "loss_scale" not in message:
                             raise ValueError("Dynamic SFT reasoning requires an explicit loss_scale")
                         if not 0 < scale <= weight:
                             raise ValueError("SFT dynamic reasoning loss_scale must be in (0, reasoning_loss_weight]")
-                    elif message.get("loss_scale", 1.0) != 0.0:
+                    elif "loss_scale" not in message or scale != 0.0:
                         raise ValueError("SFT dynamic masked reasoning requires loss_scale 0")
-                elif message["loss"] and (weight == 0 or scale != weight):
-                    raise ValueError("SFT reasoning loss does not match reasoning_loss_weight")
+                else:
+                    if scale != 1 and rest.strip():
+                        raise ValueError("SFT reasoning weight must not change action/content/final loss_scale")
+                    if message["loss"] and (weight == 0 or scale != weight):
+                        raise ValueError("SFT reasoning loss does not match reasoning_loss_weight")
                 reasoning.append(message)
             if message["loss"] and (issues := text_defects(message["content"], context)):
                 raise ValueError(f"SFT supervised text is garbled or non-English: {issues[:3]}")
@@ -1389,7 +1403,15 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
             raise ValueError(f"Invalid SFT thinking format: {issue}")
     style_meta = metadata.get("sft_tool_name_style") if isinstance(metadata, dict) else None
     if style_meta is not None:
-        validate_style_metadata(style_meta, menu_names=names, messages=messages)
+        selection = metadata.get("sft_selection")
+        selection_hash = selection.get("tool_call_sha256") if isinstance(selection, dict) else None
+        style_key = (style_assignment_key(
+            style_meta.get("granularity"),
+            lifecycle_id=metadata.get("lifecycle_id"),
+            phase=metadata.get("phase"),
+            canonical_sha256=selection_hash,
+        ) if isinstance(style_meta, dict) else None)
+        validate_style_metadata(style_meta, menu_names=names, messages=messages, style_key=style_key)
 
 
 
@@ -2155,32 +2177,45 @@ def convert_to_swift_format(
                 if style_config.enabled and not hierarchical:
                     lifecycle_id = sample.get("id") or ""
                     phase_label = turn.get("phase") or ""
-                    if style_config.granularity == "phase":
-                        style_key = f"{lifecycle_id}:{phase_label}"
-                    else:
-                        canonical_sig = (
-                            (attempt.get("sft_selection") or {}).get("tool_call_sha256")
-                            or tool_call_trajectory_sha256(attempt["trajectory"])
-                        )
-                        style_key = f"{lifecycle_id}:{phase_label}:{canonical_sig}"
+                    canonical_sig = (
+                        (attempt.get("sft_selection") or {}).get("tool_call_sha256")
+                        or tool_call_trajectory_sha256(attempt["trajectory"])
+                    )
+                    style_key = (style_assignment_key(
+                        style_config.granularity,
+                        lifecycle_id=lifecycle_id, phase=phase_label, canonical_sha256=canonical_sig,
+                    ) or (f"{lifecycle_id}:{phase_label}" if style_config.granularity == "phase"
+                          else f"{lifecycle_id}:{phase_label}:{canonical_sig}"))
                     style_plan = build_style_plan(
                         tool_schemas, candidate_servers, config=style_config, key=style_key,
                     )
-                    row_tool_schemas = apply_style_to_tool_schemas(tool_schemas, style_plan.name_map)
-                    row_trajectory, traj_rewrites = apply_style_to_trajectory(attempt["trajectory"], style_plan.name_map)
-                    styled_prefix, prefix_rewrites = apply_style_to_swift_messages([system, *history], style_plan.name_map)
-                    system, row_history = styled_prefix[0], styled_prefix[1:]
-                    if strict_ra and style_plan.renamed_tools:
-                        for batch_entry in audit.get("masked_tool_batches") or ():
-                            batch_entry["tool_names"] = [
-                                style_plan.name_map.get(n, n) if isinstance(n, str) else n
-                                for n in batch_entry.get("tool_names") or ()
-                            ]
+                    traj_rewrites = prefix_rewrites = 0
+                    if style_plan.renamed_tools:
+                        protected_literals = (
+                            style_literals(trajectory=attempt["trajectory"])
+                            | style_literals(messages=[system, *history])
+                        )
+                        row_tool_schemas = apply_style_to_tool_schemas(tool_schemas, style_plan.name_map)
+                        row_trajectory, traj_rewrites = apply_style_to_trajectory(
+                            attempt["trajectory"], style_plan.name_map, protected_literals=protected_literals,
+                        )
+                        styled_prefix, prefix_rewrites = apply_style_to_swift_messages(
+                            [system, *history], style_plan.name_map, protected_literals=protected_literals,
+                        )
+                        system, row_history = styled_prefix[0], styled_prefix[1:]
+                        if strict_ra:
+                            for batch_entry in audit.get("masked_tool_batches") or ():
+                                batch_entry["tool_names"] = [
+                                    style_plan.name_map.get(n, n) if isinstance(n, str) else n
+                                    for n in batch_entry.get("tool_names") or ()
+                                ]
                     style_meta = style_plan.to_metadata(
                         text_rewrites=traj_rewrites + prefix_rewrites,
                         granularity=style_config.granularity,
                         seed=style_config.seed,
                         weights=style_config.effective_weights(),
+                        style_key=style_key,
+                        servers=candidate_servers,
                     )
                 tools = json.dumps(TOOLS if hierarchical else row_tool_schemas, ensure_ascii=False)
                 call_mask_records = []
@@ -2206,9 +2241,7 @@ def convert_to_swift_format(
                     # Synthetic empty wrappers have no reasoning tokens.  Mark them
                     # masked so DRAW cannot silently train them at unit weight.
                     for message in current:
-                        if (message.get("role") == "assistant"
-                                and not _reasoning_and_content(message)[0]
-                                and message.get("content", "").lstrip().startswith("<think>")):
+                        if is_empty_thinking_wrapper(message):
                             message["loss"] = False
                             message["loss_scale"] = 0.0
                 for mask in call_mask_records:
@@ -3270,6 +3303,8 @@ def main():
     legacy = any((args.slime_output_train_path, args.slime_output_val_path, args.swift_sft_output_path))
     if legacy and args.eval_root is not None:
         raise ValueError("--eval-root requires folder export")
+    if legacy and args.tool_protocol == MIXED_PROTOCOL:
+        raise ValueError("--tool-protocol mixed requires folder export with per-phase evaluation protocols")
     if args.output_dir is not None and legacy:
         raise ValueError("--output-dir cannot be combined with legacy output-file options")
     if not legacy:

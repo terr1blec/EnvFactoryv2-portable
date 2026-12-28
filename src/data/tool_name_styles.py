@@ -41,6 +41,7 @@ RESERVED_CONTROL_TOOL_NAMES = frozenset({
 
 _CAMEL_WORD_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+")
 _PASCAL_SERVER_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+_NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
 
 
 def _split_server_words(server: str) -> list[str]:
@@ -121,15 +122,38 @@ def parse_tool_name_style_weights(raw: dict[str, float] | str | None) -> dict[st
     if unknown:
         raise ValueError("Unknown tool name style(s): " + ", ".join(sorted(unknown)))
     weights: dict[str, float] = {}
+    total = 0.0
     for style in TOOL_NAME_STYLES:
         value = parsed.get(style, 0.0)
-        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+        except OverflowError:
+            valid = False
+        if not valid:
             raise ValueError(f"Weight for style {style!r} must be a finite nonnegative number")
-        weights[style] = float(value)
-    total = sum(weights.values())
+        weight = float(value)
+        total += weight
+        if not math.isfinite(total):
+            raise ValueError("tool_name_style_weights total must be finite")
+        weights[style] = weight
     if total <= 0:
         raise ValueError("tool_name_style_weights must have a positive total")
     return {style: weights[style] / total for style in TOOL_NAME_STYLES}
+
+
+def validate_normalized_style_weights(weights: Any, *, label: str = "sft_tool_name_style weights") -> dict[str, float]:
+    """Require a complete, already-normalized dict of style weights."""
+    try:
+        normalized = parse_tool_name_style_weights(weights)
+    except ValueError as error:
+        raise ValueError(f"Invalid {label}: {error}") from error
+    if (not isinstance(weights, dict)
+            or set(weights) != set(normalized)
+            or any(type(weights[key]) not in (int, float)
+                   or not math.isclose(float(weights[key]), normalized[key], rel_tol=1e-12, abs_tol=1e-12)
+                   for key in normalized)):
+        raise ValueError(f"{label} must be normalized")
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -157,14 +181,6 @@ class ToolNameStyleConfig:
         if self.weights is not None:
             opts["tool_name_style_weights"] = dict(self.weights)
         return opts
-
-    def policy_metadata(self) -> dict[str, Any]:
-        return {
-            "policy": self.policy,
-            "weights": self.effective_weights(),
-            "granularity": self.granularity,
-            "seed": self.seed,
-        }
 
 
 def parse_tool_name_style_config(
@@ -243,6 +259,8 @@ class ToolNameStylePlan:
         granularity: str,
         seed: int,
         weights: dict[str, float],
+        style_key: str | None = None,
+        servers: Iterable[str] = (),
     ) -> dict[str, Any]:
         return {
             "policy": self.policy,
@@ -250,6 +268,8 @@ class ToolNameStylePlan:
             "granularity": granularity,
             "seed": seed,
             "weights": dict(weights),
+            "style_key": style_key,
+            "servers": sorted(set(servers)),
             "total_tools": self.total_tools,
             "renamed_tools": self.renamed_tools,
             "bare_fallbacks": self.bare_fallbacks,
@@ -291,10 +311,12 @@ def build_style_plan(
     """Build a collision-free, case-fold-unique naming plan for one tool menu."""
     canonical_names = [tool["function"]["name"] for tool in tool_schemas]
     validate_tool_name_menu(canonical_names)
+    if not canonical_names:
+        raise ValueError("SFT tool menu must not be empty")
     style = choose_style(config, key=key)
     parts = [(name, *resolve_tool_parts(name, servers)) for name in canonical_names]
 
-    if style == "snake_lower" or not canonical_names:
+    if style == "snake_lower":
         name_map = {name: name for name in canonical_names}
         tool_styles = {name: "snake_lower" for name in canonical_names}
         return ToolNameStylePlan(
@@ -302,7 +324,7 @@ def build_style_plan(
             style=style,
             name_map=name_map,
             tool_styles=tool_styles,
-            tool_style_counts={"snake_lower": len(canonical_names)} if canonical_names else {},
+            tool_style_counts={"snake_lower": len(canonical_names)},
             total_tools=len(canonical_names),
             renamed_tools=0,
             bare_fallbacks=0,
@@ -411,16 +433,26 @@ def build_style_plan(
                     used_lower.add(candidate.lower())
                     break
                 used_lower.add(old_low)
+    if style == "mixed_menu" and len(set(effective_styles.values())) < 2:
+        # A menu with fewer than two eligible namespaced tools cannot honestly
+        # advertise a mixed style.  Fall back to the identity plan rather than
+        # leaving metadata that contradicts the rendered names.
+        name_map = {name: name for name in canonical_names}
+        effective_styles = {name: "snake_lower" for name in canonical_names}
+        bare_fallbacks = 0
+        style = "snake_lower"
 
-    rendered = [name_map[name] for name in canonical_names]
+    ordered_name_map = {name: name_map[name] for name in canonical_names}
+    ordered_tool_styles = {name: effective_styles[name] for name in canonical_names}
+    rendered = list(ordered_name_map.values())
     validate_tool_name_menu(rendered)
-    renamed_tools = sum(1 for old, new in name_map.items() if old != new)
-    counts = dict(sorted(Counter(effective_styles.values()).items()))
+    renamed_tools = sum(1 for old, new in ordered_name_map.items() if old != new)
+    counts = dict(sorted(Counter(ordered_tool_styles.values()).items()))
     return ToolNameStylePlan(
         policy=config.policy,
         style=style,
-        name_map=name_map,
-        tool_styles=effective_styles,
+        name_map=ordered_name_map,
+        tool_styles=ordered_tool_styles,
         tool_style_counts=counts,
         total_tools=len(canonical_names),
         renamed_tools=renamed_tools,
@@ -429,46 +461,203 @@ def build_style_plan(
 
 
 def _compile_mention_pattern(name_map: dict[str, str]) -> tuple[re.Pattern | None, dict[str, str]]:
-    changed = {old: new for old, new in name_map.items() if old != new}
+    # Tool identifiers match ASCII only.  Unicode IGNORECASE can match a code
+    # point whose .lower() has no entry in the replacement table (for example
+    # the Kelvin-sign lookalike or Turkish dotted I).
+    changed = {old.lower(): new for old, new in name_map.items() if old != new}
     if not changed:
         return None, {}
     ordered = sorted(changed, key=len, reverse=True)
     joined = "|".join(re.escape(name) for name in ordered)
-    return re.compile(rf"(?<![A-Za-z0-9_-])(?:{joined})(?![A-Za-z0-9_-])"), changed
+    return re.compile(
+        rf"(?<![A-Za-z0-9_-])(?:{joined})(?![A-Za-z0-9_-])", re.IGNORECASE | re.ASCII,
+    ), changed
 
 
-def _rewrite_value(value: Any, pattern: re.Pattern | None, changed: dict[str, str]) -> tuple[Any, int]:
+_RESPONSE_ERROR_PREFIXES = ("Error calling ", "Unknown function ")
+_IDENTIFIER_TOKEN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def style_literals(*, trajectory: list | None = None, messages: list | None = None) -> set[str]:
+    """Collect argument/observation literals that must not be rewritten as mentions."""
+    literals: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str):
+            if not value:
+                return
+            # Runtime error envelopes are rewritten by _rewrite_response_errors;
+            # protecting them would leave stale canonical names in assistant text.
+            if not value.startswith(_RESPONSE_ERROR_PREFIXES):
+                literals.add(value)
+            # Raw arguments/results are often JSON strings.  Protect the
+            # scalar values inside them, not only the serialized envelope.
+            stripped = value.lstrip()
+            if stripped[:1] in '{["':
+                try:
+                    parsed = json.loads(value)
+                except ValueError:
+                    return
+                if isinstance(parsed, (dict, list)) or (isinstance(parsed, str) and parsed != value):
+                    collect(parsed)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                collect(item)
+
+    for step in trajectory or ():
+        if not isinstance(step, dict):
+            continue
+        if step.get("role") == "assistant":
+            for call in step.get("tools") or ():
+                if isinstance(call, dict):
+                    collect(call.get("arguments"))
+        elif step.get("role") == "tool":
+            for response in step.get("tools") or ():
+                if isinstance(response, dict):
+                    collect(response.get("result"))
+    for message in messages or ():
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if message.get("role") == "tool_call" and isinstance(content, str):
+            try:
+                call = json.loads(content)
+            except ValueError:
+                continue
+            if isinstance(call, dict):
+                collect(call.get("arguments"))
+        elif message.get("role") == "tool_response" and isinstance(content, str):
+            try:
+                collect(json.loads(content))
+            except ValueError:
+                collect(content)
+    return literals
+
+
+def _relevant_protected(pattern: re.Pattern, protected: Iterable[str]) -> tuple[str, ...]:
+    return tuple(
+        literal for literal in set(protected)
+        if isinstance(literal, str) and literal and pattern.search(literal)
+    )
+
+
+def _protected_spans(text: str, relevant: tuple[str, ...]) -> list[tuple[int, int]]:
+    if not relevant:
+        return []
+    spans = []
+    for literal in relevant:
+        start = 0
+        while True:
+            index = text.find(literal, start)
+            if index < 0:
+                break
+            spans.append((index, index + len(literal)))
+            start = index + 1
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _in_spans(match: re.Match, spans: list[tuple[int, int]]) -> bool:
+    start, end = match.start(), match.end()
+    return any(left <= start and end <= right for left, right in spans)
+
+
+def _rewrite_text(
+    text: str, pattern: re.Pattern, changed: dict[str, str], relevant_protected: tuple[str, ...],
+) -> tuple[str, int]:
+    spans = _protected_spans(text, relevant_protected)
+    count = 0
+
+    def replace(match: re.Match) -> str:
+        nonlocal count
+        token = match.group(0)
+        if _in_spans(match, spans):
+            return token
+        replacement = changed.get(token.lower())
+        if replacement is None or replacement == token:
+            return token
+        count += 1
+        return replacement
+
+    return pattern.sub(replace, text), count
+
+
+def _rewrite_descriptions(value: Any, pattern: re.Pattern | None, changed: dict[str, str]) -> Any:
+    """Rewrite explicit description prose, leaving schema constraints untouched."""
     if pattern is None:
-        return value, 0
+        return copy.deepcopy(value)
+    if isinstance(value, dict):
+        return {
+            key: (
+                pattern.sub(lambda match: changed[match.group(0).lower()], item)
+                if key == "description" and isinstance(item, str)
+                else _rewrite_descriptions(item, pattern, changed)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_rewrite_descriptions(item, pattern, changed) for item in value]
+    return value
+
+
+def _rewrite_response_errors(value: Any, changed: dict[str, str]) -> tuple[Any, int]:
+    """Update explicit runtime error envelopes without rewriting business values."""
     if isinstance(value, str):
-        return pattern.subn(lambda match: changed[match.group(0)], value)
+        for prefix in _RESPONSE_ERROR_PREFIXES:
+            if not value.startswith(prefix):
+                continue
+            tail = value[len(prefix):]
+            match = _IDENTIFIER_TOKEN.match(tail)
+            if match is not None:
+                token = match.group(0)
+                replacement = changed.get(token.lower())
+                if replacement is not None and replacement != token:
+                    return prefix + replacement + tail[match.end():], 1
+            return value, 0
+        if value.lstrip()[:1] in "{[":
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                return value, 0
+            if isinstance(parsed, (dict, list)):
+                updated, count = _rewrite_response_errors(parsed, changed)
+                if count:
+                    return json.dumps(updated, ensure_ascii=False, allow_nan=False), count
+        return value, 0
     if isinstance(value, list):
         total = 0
-        out = []
+        items = []
         for item in value:
-            new_item, count = _rewrite_value(item, pattern, changed)
+            new_item, count = _rewrite_response_errors(item, changed)
+            items.append(new_item)
             total += count
-            out.append(new_item)
-        return out, total
+        return items, total
     if isinstance(value, dict):
         total = 0
-        out_dict = {}
+        items = {}
         for key, item in value.items():
-            new_item, count = _rewrite_value(item, pattern, changed)
+            new_item, count = _rewrite_response_errors(item, changed)
+            items[key] = new_item
             total += count
-            out_dict[key] = new_item
-        return out_dict, total
+        return items, total
     return value, 0
 
 
 def apply_style_to_tool_schemas(tool_schemas: list[dict], name_map: dict[str, str]) -> list[dict]:
-    """Return a deep-copied tool menu with synchronized renamed identifiers."""
+    """Return a copied tool menu with synchronized renamed identifiers."""
     pattern, changed = _compile_mention_pattern(name_map)
     styled = []
     for tool in tool_schemas:
-        copied = copy.deepcopy(tool)
-        if pattern is not None:
-            copied, _ = _rewrite_value(copied, pattern, changed)
+        copied = _rewrite_descriptions(tool, pattern, changed)
         fn = copied.get("function")
         if isinstance(fn, dict) and isinstance(fn.get("name"), str):
             fn["name"] = name_map.get(fn["name"], fn["name"])
@@ -479,11 +668,14 @@ def apply_style_to_tool_schemas(tool_schemas: list[dict], name_map: dict[str, st
 def apply_style_to_trajectory(
     trajectory: list[dict],
     name_map: dict[str, str],
+    *,
+    protected_literals: Iterable[str] = (),
 ) -> tuple[list[dict], int]:
-    """Return a styled copy of a raw attempt trajectory and total text mention rewrites."""
+    """Rename callable identifiers while preserving arguments and business data."""
     pattern, changed = _compile_mention_pattern(name_map)
     if not changed:
-        return trajectory, 0
+        return copy.deepcopy(trajectory), 0
+    relevant = _relevant_protected(pattern, set(protected_literals) | style_literals(trajectory=trajectory))
     styled = []
     rewrites = 0
     for step in trajectory:
@@ -492,7 +684,7 @@ def apply_style_to_trajectory(
         for field in ("content", "reasoning_content"):
             value = new_step.get(field)
             if isinstance(value, str) and value:
-                updated, count = pattern.subn(lambda match: changed[match.group(0)], value)
+                updated, count = _rewrite_text(value, pattern, changed, relevant)
                 new_step[field] = updated
                 rewrites += count
         if role == "assistant" and isinstance(new_step.get("tools"), list):
@@ -514,7 +706,7 @@ def apply_style_to_trajectory(
                     if isinstance(new_tr.get("name"), str):
                         new_tr["name"] = name_map.get(new_tr["name"], new_tr["name"])
                     if "result" in new_tr:
-                        updated, count = _rewrite_value(new_tr["result"], pattern, changed)
+                        updated, count = _rewrite_response_errors(new_tr["result"], changed)
                         new_tr["result"] = updated
                         rewrites += count
                     new_responses.append(new_tr)
@@ -528,11 +720,14 @@ def apply_style_to_trajectory(
 def apply_style_to_swift_messages(
     messages: list[dict],
     name_map: dict[str, str],
+    *,
+    protected_literals: Iterable[str] = (),
 ) -> tuple[list[dict], int]:
-    """Return a styled copy of already-flattened Swift messages (e.g. system/history)."""
+    """Rename flattened history messages without corrupting observed values."""
     pattern, changed = _compile_mention_pattern(name_map)
     if not changed:
-        return [dict(m) for m in messages], 0
+        return copy.deepcopy(messages), 0
+    relevant = _relevant_protected(pattern, set(protected_literals) | style_literals(messages=messages))
     styled = []
     rewrites = 0
     for message in messages:
@@ -547,12 +742,32 @@ def apply_style_to_swift_messages(
             if isinstance(call, dict) and isinstance(call.get("name"), str) and isinstance(call.get("arguments"), dict):
                 mapped = name_map.get(call["name"], call["name"])
                 new_msg["content"] = serialize_tool_call(mapped, call["arguments"])
+        elif role == "tool_response" and isinstance(content, str):
+            updated, count = _rewrite_response_errors(content, changed)
+            if count:
+                new_msg["content"] = updated
+                rewrites += count
         elif isinstance(content, str) and content:
-            updated, count = pattern.subn(lambda match: changed[match.group(0)], content)
+            updated, count = _rewrite_text(content, pattern, changed, relevant)
             new_msg["content"] = updated
             rewrites += count
         styled.append(new_msg)
     return styled, rewrites
+
+
+def style_assignment_key(
+    granularity: str, *, lifecycle_id: Any, phase: Any, canonical_sha256: Any = None,
+) -> str | None:
+    """Return the deterministic sampling key, or None when identity fields are unavailable."""
+    if not isinstance(lifecycle_id, str) or not lifecycle_id:
+        return None
+    if not isinstance(phase, str) or not phase:
+        return None
+    if granularity == "phase":
+        return f"{lifecycle_id}:{phase}"
+    if granularity == "row" and isinstance(canonical_sha256, str) and canonical_sha256:
+        return f"{lifecycle_id}:{phase}:{canonical_sha256}"
+    return None
 
 
 def validate_tool_name_menu(names: Iterable[str]) -> None:
@@ -575,13 +790,38 @@ def validate_tool_name_menu(names: Iterable[str]) -> None:
         seen_lower[low] = name
 
 
+def _mapping_shape_allowed(
+    canonical: str, rendered: str, servers: Iterable[str] = (),
+) -> bool:
+    """Check the reversible rename shape, not only the rendered-name set."""
+    if rendered == canonical:
+        return True
+    if servers:
+        server, method = resolve_tool_parts(canonical, servers)
+        if not server:
+            return False
+        return rendered in {
+            method,
+            _render_non_bare(canonical, server, method, "kebab_server"),
+            _render_non_bare(canonical, server, method, "camel_server"),
+        }
+    # Old metadata did not record the server list.  Case/separator variants
+    # retain every alphanumeric token; a bare tool must still be a method suffix.
+    return (
+        _NON_ALNUM_RE.sub("", rendered).lower() == _NON_ALNUM_RE.sub("", canonical).lower()
+        or canonical.endswith("_" + rendered)
+    )
+
+
 def validate_style_metadata(
     style_meta: Any,
     *,
     menu_names: set[str],
     messages: list[dict],
+    expected_config: dict | None = None,
+    style_key: str | None = None,
 ) -> None:
-    """Validate ``metadata.sft_tool_name_style`` consistency and zero stale name leaks."""
+    """Validate plan provenance, reversible mappings, and business-safe mentions."""
     if not isinstance(style_meta, dict):
         raise ValueError("sft_tool_name_style metadata must be an object")
     policy = style_meta.get("policy")
@@ -591,17 +831,24 @@ def validate_style_metadata(
     if style not in TOOL_NAME_STYLES:
         raise ValueError(f"Invalid sft_tool_name_style style: {style!r}")
     granularity = style_meta.get("granularity")
-    if granularity is not None and granularity not in TOOL_NAME_STYLE_GRANULARITIES:
+    if granularity not in TOOL_NAME_STYLE_GRANULARITIES:
         raise ValueError(f"Invalid sft_tool_name_style granularity: {granularity!r}")
+    seed = style_meta.get("seed")
+    if type(seed) is not int:
+        raise ValueError("sft_tool_name_style seed must be an integer")
+    weights = style_meta.get("weights")
+    validate_normalized_style_weights(weights, label="sft_tool_name_style weights")
     name_map = style_meta.get("name_map")
     if not isinstance(name_map, dict) or not name_map:
         raise ValueError("sft_tool_name_style requires a nonempty name_map")
-    for canonical, rendered in name_map.items():
-        if not isinstance(canonical, str) or not canonical or not isinstance(rendered, str) or not rendered:
-            raise ValueError("sft_tool_name_style name_map entries must be nonempty strings")
+    validate_tool_name_menu(name_map.keys())
     validate_tool_name_menu(name_map.values())
     if set(name_map.values()) != set(menu_names):
         raise ValueError("sft_tool_name_style name_map values do not match row tools")
+    canonical_lower = {name.lower() for name in name_map}
+    if any(new.lower() in canonical_lower and new.lower() != old.lower()
+           for old, new in name_map.items()):
+        raise ValueError("sft_tool_name_style rendered name collides with another canonical name")
     expected_total = len(menu_names)
     expected_renamed = sum(1 for old, new in name_map.items() if old != new)
     if style_meta.get("total_tools") != expected_total:
@@ -611,25 +858,123 @@ def validate_style_metadata(
     if style == "snake_lower" and expected_renamed != 0:
         raise ValueError("snake_lower style must not rename tools")
     tool_style_counts = style_meta.get("tool_style_counts")
-    if not isinstance(tool_style_counts, dict) or sum(tool_style_counts.values()) != expected_total:
+    if not isinstance(tool_style_counts, dict):
         raise ValueError("sft_tool_name_style tool_style_counts mismatch")
     if any(k not in CORE_TOOL_NAME_STYLES or type(v) is not int or v < 0 for k, v in tool_style_counts.items()):
         raise ValueError("sft_tool_name_style has invalid tool_style_counts entry")
-    if style == "mixed_menu" and expected_total >= 2 and expected_renamed > 0:
+    if sum(tool_style_counts.values()) != expected_total:
+        raise ValueError("sft_tool_name_style tool_style_counts mismatch")
+    if style == "snake_lower" and tool_style_counts != {"snake_lower": expected_total}:
+        raise ValueError("snake_lower style has inconsistent tool_style_counts")
+    if style != "snake_lower" and style in CORE_TOOL_NAME_STYLES:
+        allowed = {style, "snake_lower"}
+        if any(key not in allowed for key in tool_style_counts):
+            raise ValueError(f"{style} style has inconsistent tool_style_counts")
+    text_rewrites = style_meta.get("text_rewrites")
+    bare_fallbacks = style_meta.get("bare_fallbacks")
+    if type(text_rewrites) is not int or text_rewrites < 0:
+        raise ValueError("sft_tool_name_style text_rewrites must be a nonnegative integer")
+    if type(bare_fallbacks) is not int or not 0 <= bare_fallbacks <= expected_total:
+        raise ValueError("sft_tool_name_style bare_fallbacks must be within the tool count")
+    if style not in {"bare_unique", "mixed_menu"} and bare_fallbacks != 0:
+        raise ValueError("only bare_unique and mixed_menu styles may have bare fallbacks")
+    if policy == "fixed" and (style != "snake_lower" or expected_renamed != 0):
+        raise ValueError("fixed style metadata must be unchanged snake_lower")
+    if style == "mixed_menu":
         active_styles = [k for k, v in tool_style_counts.items() if v > 0]
         if len(active_styles) < 2:
             raise ValueError("mixed_menu style requires at least two active tool styles")
 
-    # Verify no stale canonical names leaked into supervised assistant text/reasoning.
-    stale = [old for old, new in name_map.items() if old != new and old not in menu_names]
-    if stale:
-        stale_sorted = sorted(stale, key=len, reverse=True)
-        stale_pattern = "|".join(re.escape(s) for s in stale_sorted)
-        stale_re = re.compile(rf"(?<![A-Za-z0-9_-])(?:{stale_pattern})(?![A-Za-z0-9_-])")
-        for idx, message in enumerate(messages, 1):
-            if message.get("role") == "assistant" and message.get("loss") is True:
-                match = stale_re.search(message.get("content", ""))
-                if match is not None:
+    row_config = parse_tool_name_style_config({
+        "tool_name_style_policy": policy,
+        "tool_name_style_weights": weights if policy == "diverse_v1" else None,
+        "tool_name_style_granularity": granularity,
+        "tool_name_style_seed": seed,
+    })
+    if policy == "fixed" and any(
+        not math.isclose(float(weights[key]), row_config.effective_weights()[key], rel_tol=1e-12, abs_tol=1e-12)
+        for key in TOOL_NAME_STYLES
+    ):
+        raise ValueError("fixed style metadata must use identity snake_lower weights")
+    if expected_config is not None:
+        try:
+            expected_style_config = parse_tool_name_style_config(expected_config)
+        except ValueError as error:
+            raise ValueError(f"Invalid expected tool-name style config: {error}") from error
+        if (row_config.policy != expected_style_config.policy
+                or row_config.granularity != expected_style_config.granularity
+                or row_config.seed != expected_style_config.seed
+                or any(not math.isclose(row_config.effective_weights()[key], expected_style_config.effective_weights()[key],
+                                       rel_tol=1e-12, abs_tol=1e-12) for key in TOOL_NAME_STYLES)):
+            raise ValueError("row tool-name style config conflicts with package policy")
+    recorded_key = style_meta.get("style_key")
+    if recorded_key is not None and (not isinstance(recorded_key, str) or not recorded_key):
+        raise ValueError("sft_tool_name_style style_key must be a nonempty string")
+    if recorded_key is not None and style_key is not None and recorded_key != style_key:
+        raise ValueError("sft_tool_name_style style_key conflicts with row identity")
+    effective_key = style_key if style_key is not None else recorded_key
+    if effective_key is not None:
+        chosen = choose_style(row_config, key=effective_key)
+        mixed_fallback = (chosen == "mixed_menu" and style == "snake_lower"
+                          and expected_renamed == 0)
+        if chosen != style and not mixed_fallback:
+            raise ValueError("sft_tool_name_style style conflicts with deterministic sampling")
+
+    servers = style_meta.get("servers")
+    if servers is not None:
+        if (not isinstance(servers, list)
+                or any(not isinstance(name, str) or not name for name in servers)
+                or len(set(servers)) != len(servers)):
+            raise ValueError("sft_tool_name_style servers must be unique nonempty strings")
+    for canonical, rendered in name_map.items():
+        if not _mapping_shape_allowed(canonical, rendered, servers or ()):
+            raise ValueError(f"sft_tool_name_style mapping does not match the rename strategy: {canonical!r}")
+    if servers is not None and effective_key is not None:
+        schemas = [{"function": {"name": name}} for name in name_map]
+        expected_plan = build_style_plan(schemas, servers, config=row_config, key=effective_key)
+        checks = {
+            "style": expected_plan.style,
+            "name_map": expected_plan.name_map,
+            "tool_style_counts": expected_plan.tool_style_counts,
+            "total_tools": expected_plan.total_tools,
+            "renamed_tools": expected_plan.renamed_tools,
+            "bare_fallbacks": expected_plan.bare_fallbacks,
+        }
+        for field, expected in checks.items():
+            if style_meta.get(field) != expected:
+                raise ValueError(f"sft_tool_name_style deterministic plan mismatch: {field}")
+
+    pattern, changed = _compile_mention_pattern(name_map)
+    if pattern is not None:
+        relevant = _relevant_protected(pattern, style_literals(messages=messages))
+        # A business reference (for example token@2026-... or token:ORD-1) is
+        # data, not a callable mention.  Its canonical spelling is allowed when
+        # it came from an argument/observation, but a rewritten copy in the
+        # assistant must be rejected.
+        for literal in relevant:
+            if not any(literal[match.end():match.end() + 1] in {"@", ":"} for match in pattern.finditer(literal)):
+                continue
+            transformed = pattern.sub(lambda item: changed[item.group(0).lower()], literal)
+            if transformed == literal:
+                continue
+            for idx, message in enumerate(messages, 1):
+                if message.get("role") == "assistant" and transformed in message.get("content", ""):
                     raise ValueError(
-                        f"message {idx}: supervised assistant text references stale canonical tool {match.group(0)!r}"
+                        f"message {idx}: assistant text rewrote business literal {literal!r} to {transformed!r}"
                     )
+        for idx, message in enumerate(messages, 1):
+            if message.get("role") != "assistant":
+                continue
+            text = message.get("content", "")
+            spans = _protected_spans(text, relevant)
+            for match in pattern.finditer(text):
+                token = match.group(0)
+                expected = changed[token.lower()]
+                if token == expected:
+                    continue
+                if _in_spans(match, spans):
+                    continue
+                raise ValueError(
+                    f"message {idx}: assistant text references stale canonical tool {token!r}; "
+                    f"expected {expected!r}"
+                )

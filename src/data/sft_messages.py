@@ -85,8 +85,8 @@ def reasoning_and_content(step: dict) -> tuple[str, str]:
     """Only use saved reasoning or a genuine nonempty leading think block."""
     content = step.get("content") if isinstance(step.get("content"), str) else ""
     reasoning = step.get("reasoning_content")
-    if content.lstrip().startswith("<think>") and "</think>" in content:
-        think, _, rest = content.lstrip()[len("<think>"):].partition("</think>")
+    if starts_with_thinking(content):
+        think, _, rest = content.lstrip()[len(THINK_OPEN):].partition(THINK_CLOSE)
         if not isinstance(reasoning, str) or not reasoning.strip():
             reasoning = think
         content = rest.lstrip()
@@ -107,6 +107,16 @@ def empty_thinking_message(loss: bool) -> dict:
     """Canonical empty wrapper for a current assistant turn with no reasoning."""
     return {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n",
             "loss": bool(loss)}
+
+
+def is_empty_thinking_wrapper(message: dict) -> bool:
+    """Whether ``message`` is a pure empty ``<think>...</think>`` assistant wrapper."""
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        return False
+    if not starts_with_thinking(message.get("content")):
+        return False
+    thought, rest = reasoning_and_content(message)
+    return not thought and not rest.strip()
 
 
 def ensure_current_thinking(messages: list, start: int) -> tuple[list, dict[int, int]]:
