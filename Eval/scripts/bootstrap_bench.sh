@@ -95,7 +95,7 @@ p.add_argument("--fetch", action="store_true", help="Allow fetching a missing co
 p.add_argument("--mirror", metavar="PATH", type=Path, help="Override the mirror for one repository")
 a = p.parse_args()
 repos = manifest()
-names = a.repositories or list(repos)
+names = a.repositories or [key for key in repos if key != "automationbench-1.5"]
 if set(names) - repos.keys() or (a.mirror and len(names) != 1):
     p.error("Unknown repository or ambiguous mirror override")
 os.umask(0o022)

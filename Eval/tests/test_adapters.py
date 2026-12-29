@@ -39,6 +39,20 @@ def test_claw_patch_hunk_ranges():
     assert next(headers, None) is None
 
 
+def test_claw_docker_random_port_is_loopback_only():
+    hunks = patches(P.adapters / "claw_eval/hpc4.patch")["src/claw_eval/runner/sandbox_runner.py"]
+    start = next(after for _, _, after in hunks if any("containers.run(" in line for line in after))
+    scope = {}
+    exec('class SandboxRunner:\n    def start_container(self, run_id):\n        """Launch.\n' + "".join(start), scope)
+    runner = scope["SandboxRunner"]()
+    runner._config = SimpleNamespace(runtime="docker", sandbox_port=8080, memory_limit="4g", cpu_limit=2)
+    runner._image = "test"
+    runner._docker = Mock()
+    runner._proxy_env = dict
+    runner.start_container("trial")
+    assert runner._docker.containers.run.call_args.kwargs["ports"] == {"8080/tcp": ("127.0.0.1", None)}
+
+
 def test_claw_direct_judge_calls():
     hunks = patches(P.adapters / "claw_eval/hpc4.patch")["src/claw_eval/graders/llm_judge.py"]
     # Complete the pinned __init__ hunk without importing the upstream package.
@@ -386,12 +400,36 @@ def test_bfcl_offline_replay(bfcl_query, bfcl_transport, tmp_path, monkeypatch):
     handler.client.chat.completions.create.assert_not_called()
 
 
-def test_bfcl_v3_task_isolation_and_resume(bfcl_transport, tmp_path, monkeypatch):
+@pytest.mark.parametrize("engine", ["vllm", "sglang"])
+def test_bfcl_rank_override(bfcl_query, bfcl_transport, monkeypatch, engine):
+    handler, data = bfcl_query
+    j = dict(bfcl_transport.job(), chips=[0, 1, 2, 3], tp=2, engine=engine)
+    monkeypatch.setenv("BENCH_JOB", json.dumps(j))
+    entry = {"id": "multi_turn_base_3"}
+    assert handler._pre_query_processing_FC(data, entry).get("dp_rank") == (1 if engine == "vllm" else None)
+    monkeypatch.setenv("BFCL_DP_RANK", "3")
+    if engine == "vllm":
+        with pytest.raises(ValueError, match="BFCL_DP_RANK"):
+            handler._pre_query_processing_FC(data, entry)
+        monkeypatch.setenv("BFCL_DP_RANK", "0")
+    data = handler._pre_query_processing_FC(data, entry)
+    handler.client.post.return_value.json.return_value = {"count": 10}
+    handler._query_FC(data)
+    kwargs = handler.client.chat.completions.create.call_args.kwargs
+    if engine == "sglang":
+        assert "dp_rank" not in data and "extra_headers" not in kwargs
+    else:
+        assert kwargs["extra_headers"] == {"X-data-parallel-rank": "0"}
+
+
+@pytest.mark.parametrize("engine", ["vllm", "sglang"])
+def test_bfcl_v3_task_isolation_and_resume(bfcl_transport, tmp_path, monkeypatch, engine):
     catalog = {c: [{"id": f"{c}_{idx}"} for idx in range(200)] for c in v3_parallel.CATEGORIES}
     ids = [entry["id"] for entries in catalog.values() for entry in entries]
     root = tmp_path / "run"
     j = dict(benchmark=config.benchmark("bfcl_v3"), model={"model": "candidate"},
-             chips=[0, 1], smoke=False, concurrency=2, run_dir=str(root))
+             chips=[0, 1, 2, 3], dp=2, tp=2, engine=engine, smoke=False, concurrency=2, run_dir=str(root))
+    monkeypatch.setenv("BFCL_DP_RANK", "3")
     monkeypatch.setenv("BENCH_JOB", json.dumps(j))
     monkeypatch.setattr(v3_parallel, "P", SimpleNamespace(runtime=tmp_path))
     monkeypatch.setattr(v3_parallel, "install", lambda: "candidate-HPC4-FC")
@@ -423,6 +461,10 @@ def test_bfcl_v3_task_isolation_and_resume(bfcl_transport, tmp_path, monkeypatch
     def run(cmd, **kwargs):
         if cmd[2] == "adapters.bfcl.v3_parallel":
             ident, attempt = cmd[-2:]
+            if engine == "sglang":
+                assert "BFCL_DP_RANK" not in kwargs["env"]
+            else:
+                assert kwargs["env"]["BFCL_DP_RANK"] == str(ids.index(ident) % 2)
             generated.append(ident)
             try:
                 status = v3_parallel.native_entry(ident, Path(attempt))

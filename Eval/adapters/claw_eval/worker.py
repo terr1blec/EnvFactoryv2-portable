@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -51,9 +52,19 @@ def main():
     os.environ["CLAW_CONTEXT_LIMIT"] = str(j["benchmark"]["context"])
     runtime = P.runtime / "claw"
     fixtures = stage_fixtures(runtime / "fixtures", src)
-    tasks = (runtime / "tasks.txt").read_text().splitlines()
-    if len(tasks) != len(set(tasks)) or len(tasks) != j["benchmark"]["task_count"]:
+    task_list = j["benchmark"].get("tasks_file", os.getenv("CLAW_TASKS_FILE", runtime / "tasks.txt"))
+    raw = Path(task_list).read_bytes()
+    digest = j["benchmark"].get("tasks_sha256")
+    if digest and hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Claw task list changed after preflight")
+    tasks = raw.decode().splitlines()
+    count = int(os.getenv("CLAW_TASK_COUNT", j["benchmark"]["task_count"]))
+    if count <= 0 or len(tasks) != len(set(tasks)) or len(tasks) != count or not all(tasks):
         raise ValueError("Invalid frozen Claw task list")
+    sandbox = os.getenv("CLAW_SANDBOX_RUNTIME", "apptainer")
+    field = os.getenv("CLAW_REASONING_FIELD", "reasoning")
+    if sandbox not in ("docker", "apptainer") or field not in ("reasoning", "reasoning_content"):
+        raise ValueError("Invalid Claw sandbox runtime or reasoning field")
     if j["smoke"]:
         tasks = tasks[:1]
     (run / "tasks.txt").write_text("\n".join(tasks) + "\n")
@@ -64,12 +75,15 @@ def main():
     model = dict(api_key="${CLAW_NPU_API_KEY}", base_url=f"http://127.0.0.1:{j['port']}/v1",
                  model_id=j["model"]["model"], context_window=j["benchmark"]["context"],
                  temperature=params.pop("temperature"), extra_body=params,
-                 input_modalities=["text", "image"], reasoning_field="reasoning")
+                 input_modalities=["text", "image"], reasoning_field=field)
     config = dict(model=model, judge=dict(helper, enabled=True, temperature=0.0), user_agent_model=helper,
                   defaults=dict(tasks_dir=str(fixtures / "tasks"), trace_dir=str(traces)), media=dict(strict_mode=True),
                   sandbox=dict(enabled=True, runtime="apptainer", apptainer_config=str(runtime / "apptainer.conf"),
                                runtime_dir=str(src.parent / "sandboxes"), image=str(runtime / "claw-eval-arm64.sif"),
                                memory_limit="4g", cpu_limit=2))
+    if sandbox == "docker":
+        config["sandbox"].pop("apptainer_config")
+        config["sandbox"].update(runtime="docker", image=os.getenv("CLAW_DOCKER_IMAGE", "claw-eval-agent:latest"))
     # JSON is valid YAML and leaves native credential placeholders unexpanded.
     path = run / "config.yaml"
     write_json(path, config)

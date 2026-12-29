@@ -5,6 +5,18 @@ from lib.job import job
 from lib.secrets import vllm_key
 
 
+def dp_rank(j, index, override=None):
+    if j.get("engine") == "sglang":
+        return None
+    replicas = j.get("dp") or len(j["chips"]) // j.get("tp", 1)
+    if override is None:
+        return index % replicas
+    rank = int(override)
+    if not 0 <= rank < replicas:
+        raise ValueError(f"BFCL_DP_RANK must be in [0, {replicas})")
+    return rank
+
+
 def register(mapping, config_type, handler, model, underscore_to_dot=True):
     alias = model + "-HPC4-FC"
     mapping[alias] = config_type(model_name=model, display_name=model, org="Qwen",

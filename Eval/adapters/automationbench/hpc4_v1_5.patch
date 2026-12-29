@@ -1,0 +1,68 @@
+diff --git a/automationbench/clients.py b/automationbench/clients.py
+--- a/automationbench/clients.py
++++ b/automationbench/clients.py
+@@ -1626,1 +1626,3 @@
+             except Exception as e:  # noqa: BLE001
++                if state is not None and state.get("context_tokenization_error"):
++                    raise
+diff --git a/automationbench/export.py b/automationbench/export.py
+--- a/automationbench/export.py
++++ b/automationbench/export.py
+@@ -235,1 +235,8 @@
+             "end_state": output.get("_end_state"),
++            "error": output.get("error"),
++            "is_completed": output.get("is_completed"),
++            "is_truncated": output.get("is_truncated", False),
++            "stop_condition": output.get("stop_condition"),
++            "context_budget": output.get("context_budget"),
++            "prompt_too_long": output.get("prompt_too_long", False),
++            "timed_out": output.get("timed_out", False),
+@@ -307,1 +314,9 @@
+-            "tasks_with_errors": sum(1 for t in task_results if t.get("errors")),
++            "tasks_with_errors": sum(
++                1 for t in task_results
++                if t.get("errors") or t.get("error") or t.get("timed_out")
++                or not t.get("is_completed")
++                or t.get("stop_condition") in {"has_error", "timeout_reached"}
++                or (t.get("prompt_too_long") and t.get("stop_condition") != "context_budget_exhausted")
++            ),
++            "tasks_context_budget_stopped": sum(
++                t.get("stop_condition") == "context_budget_exhausted" for t in task_results),
+diff --git a/automationbench/rubric/assertions/google_ads.py b/automationbench/rubric/assertions/google_ads.py
+--- a/automationbench/rubric/assertions/google_ads.py
++++ b/automationbench/rubric/assertions/google_ads.py
+@@ -186,1 +186,4 @@
+-            conv_value = float(conv.conversion_value) if conv.conversion_value else 0
++            try:
++                conv_value = float(conv.conversion_value) if conv.conversion_value else 0
++            except (TypeError, ValueError):
++                continue
+diff --git a/automationbench/runner.py b/automationbench/runner.py
+--- a/automationbench/runner.py
++++ b/automationbench/runner.py
+@@ -124,1 +124,1 @@
+-            self.use_meta_tools = use_meta_tools and toolset not in ("api", "limited_zapier")
++            self.use_meta_tools = use_meta_tools and toolset not in ("api", "limited_zapier", "limited_zapier_drive")
+@@ -225,1 +225,6 @@
++        if self.toolset == "limited_zapier_drive":
++            tools = info.get("zapier_tools", [])
++            if "google_sheets_get_spreadsheet_by_id" in tools and "google_drive_find_multiple_files" not in tools:
++                info = {**info, "zapier_tools": [*tools, "google_drive_find_multiple_files"]}
++
+         # Capture the immutable rollout contract before the normalization below
+diff --git a/automationbench/scripts/eval.py b/automationbench/scripts/eval.py
+--- a/automationbench/scripts/eval.py
++++ b/automationbench/scripts/eval.py
+@@ -605,1 +605,3 @@
+-            state_columns=["_usage", "_debug", "_assertion_results", "_end_state", "_perf"],
++            state_columns=["_usage", "_debug", "_assertion_results", "_end_state", "_perf",
++                           "_task_contract_schema", "_task_contract_sha256",
++                           "context_budget", "prompt_too_long", "timed_out"],
+@@ -630,1 +632,4 @@
+                 "_end_state": ro.get("_end_state"),
++                **{k: ro.get(k) for k in ("_task_contract_schema", "_task_contract_sha256",
++                    "error", "is_completed", "is_truncated", "stop_condition", "context_budget",
++                    "prompt_too_long", "timed_out")},
+@@ -850,1 +855,1 @@
+-        choices=["zapier", "limited_zapier", "api"],
++        choices=["zapier", "limited_zapier", "limited_zapier_drive", "api"],

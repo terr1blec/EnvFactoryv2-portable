@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the pinned official CLI once per public task and retain native results."""
+"""Run the pinned official CLI once per task slot and retain native results."""
 
 from __future__ import annotations
 
@@ -21,23 +21,29 @@ import urllib.request
 from lib.job import job, source
 from lib.paths import P
 from adapters.automationbench.hooks import install
+from adapters.automationbench.repeats import expand, metrics
+from lib.config import AB15, AB15_REVISION
+from lib.run_meta import verify_repo
 
 JOB = job()
 SOURCE = source()
 PYTHON = Path(sys.executable)
-PATCH = Path(__file__).with_name("hpc4.patch")
-install(SOURCE)
-REVISION = "4a8e1061254004d9dac807054eed33fad7d1ff14"
+V15 = JOB["benchmark"]["name"] == AB15
+SLOT = "index" if V15 else "name"
+REPEATS = JOB["benchmark"]["repeats"] if V15 else 1
+PATCH = install(SOURCE, V15)
+PATCH_LABEL = "adapter_patch" if V15 else "source_registry_repair"
+REVISION = AB15_REVISION if V15 else "4a8e1061254004d9dac807054eed33fad7d1ff14"
 DOMAINS = ("sales", "marketing", "operations", "support", "finance", "hr")
 TASK_TIMEOUT_SECONDS = 3600
 CONTEXT_PATCH = P.runtime / "automationbench/context-patch"
 PROTOCOL = {
     "model": JOB["model"]["model"],
     "model_revision": JOB["model"]["checkpoint"],
-    "serving_stack": "vLLM 0.30.0 / Ascend 0.30.0rc2 / CANN 9.2.0",
-    "toolset": JOB["benchmark"]["toolset"], "repetitions": 1,
+    "serving_stack": JOB.get("engine", "vLLM 0.30.0 / Ascend 0.30.0rc2 / CANN 9.2.0"),
+    "toolset": JOB["benchmark"]["toolset"], "repetitions": REPEATS,
     "context_limit": 262144, "max_tokens_per_response": JOB["benchmark"]["max_tokens"],
-    "max_steps": 50, "client_concurrency": JOB["concurrency"], "replicas": len(JOB["chips"]),
+    "max_steps": 50, "client_concurrency": JOB["concurrency"], "replicas": JOB.get("dp", len(JOB["chips"])),
     **JOB["sampling"], "ensure_complete": False,
     "helper_tools": "upstream_no_key_simulation", "strict_assertions": True,
 }
@@ -55,6 +61,9 @@ def write_json(path, value):
 
 def catalog():
     revision = REVISION  # The launcher verifies the pristine checkout before export.
+    if V15:
+        verify_repo(P.bench / "automationbench-1.5", AB15_REVISION)
+        PROTOCOL["nonefix"] = JOB["benchmark"].get("nonefix", False)
     import sysconfig
     installed = Path(sysconfig.get_paths()["purelib"])
     for relative in ("verifiers/clients/openai_chat_completions_client.py", "verifiers/envs/multiturn_env.py"):
@@ -65,10 +74,11 @@ def catalog():
     sys.path.insert(0, str(SOURCE))
     from automationbench.domains import get_domain_dataset
     rows = []
+    per_domain = 5 if V15 else 100
     for domain in DOMAINS:
         dataset = get_domain_dataset(domain)
-        if len(dataset) != 100:
-            raise RuntimeError(f"Expected 100 {domain} tasks; found {len(dataset)}")
+        if len(dataset) != per_domain:
+            raise RuntimeError(f"Expected {per_domain} {domain} tasks; found {len(dataset)}")
         for row in dataset:
             info = row["info"]
             if isinstance(info, str):
@@ -77,10 +87,12 @@ def catalog():
             if not name.startswith(domain + ".") or "," in name:
                 raise RuntimeError(f"Unexpected official task name: {name!r}")
             rows.append({"index": len(rows) + 1, "domain": domain, "name": name})
-    if len(rows) != 600 or len({row["name"] for row in rows}) != 600:
-        raise RuntimeError("Official public catalog must contain 600 unique task names")
+    if len({row["name"] for row in rows}) != per_domain * len(DOMAINS):
+        raise RuntimeError("Duplicate official task names")
     if JOB["smoke"]:
         rows = rows[:1]
+    if V15:
+        rows = expand(rows, REPEATS)
     return {"upstream_revision": revision, "protocol": PROTOCOL, "tasks": rows}
 
 
@@ -171,10 +183,14 @@ def terminate_task(child):
 
 def wait_for_task(child, attempt, task):
     started = time.monotonic()
+    marker = attempt / "tokenization.pending"
     try:
-        return child.wait(timeout=TASK_TIMEOUT_SECONDS)
+        code = child.wait(timeout=TASK_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        pending = marker.exists()
         terminate_task(child)
+        if pending or marker.exists():
+            raise RuntimeError(f"context_tokenization_error at task deadline: {attempt}")
         write_json(attempt / "timeout.json", {
             "task": task, "reason": "task_wall_time_exceeded",
             "timeout_seconds": TASK_TIMEOUT_SECONDS,
@@ -183,6 +199,9 @@ def wait_for_task(child, attempt, task):
             "grading_source": "wall_time_policy",
         })
         return 124
+    if marker.exists():
+        raise RuntimeError(f"context_tokenization_error: {attempt}")
+    return code
 
 
 def timeout_result(path, task):
@@ -212,18 +231,17 @@ def aggregate(manifest, results):
         domain_results[domain] = {"expected": sum(t["domain"] == domain for t in manifest["tasks"]), "completed": len(selected), "passed": passed,
                                   "pass_rate": passed / len(selected) if selected else None}
     count = len(results)
-    names = [row["name"] for row in results]
-    expected_names = {row["name"] for row in manifest.get("tasks", [])}
+    names = [row[SLOT] for row in results]
+    expected_names = {row[SLOT] for row in manifest.get("tasks", [])}
     complete = len(names) == len(expected_names) and set(names) == expected_names
-    return {
+    summary = {
         "updated_at": now(), "status": "complete" if complete else "incomplete",
         "upstream_revision": manifest["upstream_revision"], "protocol": PROTOCOL,
-        "source_registry_repair": {"patch": str(PATCH), "affected_task": "hr.performance_feedback_logging", "description": "Register existing slack_find_user_by_id in ALL_TOOLS; tasks, tools implementation, rubric unchanged"},
         "expected_tasks": len(manifest["tasks"]), "completed_tasks": count, "passed_tasks": sum(row["passed"] for row in results),
         "native_scored_tasks": sum(row["native_result"] is not None for row in results),
         "timeout_tasks": sum(row["last_stop_reason"] == "task_wall_time_exceeded" for row in results),
         "scope": "smoke" if JOB["smoke"] else "full",
-        "full_benchmark_pass_rate": sum(row["passed"] for row in results) / 600 if complete and not JOB["smoke"] else None,
+        "full_benchmark_pass_rate": sum(row["passed"] for row in results) / count if complete and not JOB["smoke"] else None,
         "smoke_pass_rate": sum(row["passed"] for row in results) / count if complete and JOB["smoke"] else None,
         "by_domain": domain_results,
         "length_stops": sum(row["last_stop_reason"] == "length" for row in results),
@@ -232,9 +250,19 @@ def aggregate(manifest, results):
         "executed_tools": sum(row["executed_tools"] or 0 for row in results),
         "model_calls": sum(row["model_calls"] or 0 for row in results),
         "native_token_accounting": "Native totals omit each task's final response and exclude unfinished timed-out trajectories.",
-        "comparison": f"Public 600-task {PROTOCOL['model']} run; only limited_zapier is aligned with SpecAgent. Existing sampling, budgets, official runner/scorer and source revision retained.",
         "tasks": results,
     }
+    if V15:
+        summary["adapter_patch"] = str(PATCH)
+        summary["unique_tasks"] = len({r["name"] for r in manifest["tasks"]})
+        summary.update(metrics(manifest["tasks"], results, REPEATS))
+        for domain, stats in domain_results.items():
+            stats.update(metrics([r for r in manifest["tasks"] if r["domain"] == domain],
+                                 [r for r in results if r["domain"] == domain], REPEATS))
+    else:
+        summary["source_registry_repair"] = {"patch": str(PATCH), "affected_task": "hr.performance_feedback_logging", "description": "Register existing slack_find_user_by_id in ALL_TOOLS; tasks, tools implementation, rubric unchanged"}
+        summary["comparison"] = f"Public 600-task {PROTOCOL['model']} run; only limited_zapier is aligned with SpecAgent. Existing sampling, budgets, official runner/scorer and source revision retained."
+    return summary
 
 
 def claim_tasks(queue, tasks):
@@ -264,7 +292,7 @@ def main():
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--task-list", type=Path)
     parser.add_argument("--queue", type=Path)
-    parser.add_argument("--rank", type=int, choices=(0, 1, 2, 3))
+    parser.add_argument("--rank", type=int, choices=range(8))
     args = parser.parse_args()
     if not 0 <= args.shard_index < args.shard_count:
         parser.error("Invalid shard index/count")
@@ -302,20 +330,20 @@ def main():
         models = json.load(response)
     selected = [m for m in models["data"] if m["id"] == PROTOCOL["model"]]
     if len(selected) != 1 or selected[0].get("max_model_len") != PROTOCOL["context_limit"]:
-        raise RuntimeError("The vLLM service must retain the 262144-token context")
-    server = {"backend": "vllm-ascend", "context_length": selected[0]["max_model_len"]}
+        raise RuntimeError("The service must retain the 262144-token context")
+    server = {"backend": JOB.get("engine", "vllm-ascend"), "context_length": selected[0]["max_model_len"]}
     if not any(model["id"] == PROTOCOL["model"] for model in models["data"]):
         raise RuntimeError("The allocated service is not serving the requested RL1 model")
     receipt = run / f"launch-{os.environ.get('SLURM_JOB_ID', 'manual')}-worker-{args.shard_index}.json"
     write_json(receipt, {"started_at": now(), "base_url": base_url,
                          "job_id": os.environ.get("SLURM_JOB_ID"), "server_info": server, "models": models,
-                         "model_revision": PROTOCOL["model_revision"], "serving_stack": PROTOCOL["serving_stack"], "source_root": str(SOURCE), "source_registry_repair": str(PATCH),
+                         "model_revision": PROTOCOL["model_revision"], "serving_stack": PROTOCOL["serving_stack"], "source_root": str(SOURCE), PATCH_LABEL: str(PATCH),
                          "context_patch": str(CONTEXT_PATCH),
-                         "context_budget_policy": "Full prompt; min(65536, 262144 - exact vLLM chat token count); unchanged native world rubric"})
+                         "context_budget_policy": "Full prompt; min(65536, 262144 - exact chat token count); unchanged native world rubric"})
     env = dict(os.environ, AB_MODEL_API_KEY=api_key, OPENAI_API_KEY="", AUTOMATIONBENCH_STRICT_ASSERTIONS="1")
     excluded_proxy_hosts = [env.get("NO_PROXY", env.get("no_proxy", "")), "localhost", "127.0.0.1", urllib.parse.urlsplit(base_url).hostname]
     env["NO_PROXY"] = env["no_proxy"] = ",".join(host for host in excluded_proxy_hosts if host)
-    done = {row["name"] for row in results}
+    done = {row[SLOT] for row in results}
     active_child = None
     def stop(signum, _frame):
         if active_child is not None:
@@ -324,7 +352,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    by_name = {t["name"]: t for t in manifest["tasks"]}
+    by_name = {t[SLOT]: t for t in manifest["tasks"]}
     if args.queue:
         names = json.loads((args.queue / "tasks.json").read_text())
         assigned = claim_tasks(args.queue, [by_name[name] for name in names])
@@ -335,7 +363,7 @@ def main():
         raise RuntimeError("Supply a task list or shared queue")
     finished = []
     for task in assigned:
-        if task["name"] in done:
+        if task[SLOT] in done:
             continue
         case = run / "cases" / f"{task['index']:04d}"
         case.mkdir(parents=True, exist_ok=True)
@@ -346,7 +374,7 @@ def main():
                    "--api", "chat_completions", "--api-key-var", "AB_MODEL_API_KEY", "--toolset", PROTOCOL["toolset"],
                    "--domains", task["domain"], "--tasks", task["name"], "--num-examples", "1",
                    "--max-steps", "50", "--max-concurrent", "1",
-                   "--extra-body", json.dumps({"max_tokens": PROTOCOL["max_tokens_per_response"], "_sglang_context_limit": PROTOCOL["context_limit"], "_context_tokenizer_api": "vllm", "chat_template_kwargs": {"enable_thinking": True}, **{
+                   "--extra-body", json.dumps({"max_tokens": PROTOCOL["max_tokens_per_response"], "_sglang_context_limit": PROTOCOL["context_limit"], "_context_tokenizer_api": JOB.get("engine", "vllm"), "chat_template_kwargs": {"enable_thinking": True}, **{
                        key: PROTOCOL[key] for key in ("temperature", "top_p", "top_k", "min_p",
                                                       "presence_penalty", "repetition_penalty")}}),
                    "--no-ensure-complete", "--export-json", str(result_path)]
@@ -356,9 +384,10 @@ def main():
                    "task_timeout_seconds": TASK_TIMEOUT_SECONDS,
                    "started_at": now(), "command": command, "dp_rank": args.rank,
                    "job_id": os.environ.get("SLURM_JOB_ID"), "source_root": str(SOURCE),
-                   "source_registry_repair": str(PATCH)})
+                   PATCH_LABEL: str(PATCH)})
         print(json.dumps({"event": "start", **task, "attempt": str(attempt), "time": now()}), flush=True)
         with (attempt / "official.log").open("w") as log:
+            env["BENCH_TOKENIZATION_MARKER"] = str(attempt / "tokenization.pending")
             active_child = subprocess.Popen(command, cwd=attempt, env=env, stdout=log,
                                             stderr=subprocess.STDOUT, start_new_session=True)
             returncode = wait_for_task(active_child, attempt, task)
@@ -379,8 +408,8 @@ def main():
         results.sort(key=lambda item: item["index"])
         write_json(progress_path, aggregate(manifest, results))
         print(json.dumps({"event": "completed", "completed": len(results), **row}, ensure_ascii=False), flush=True)
-    verified = {r["name"] for r in completed(run, manifest)}
-    if any(t["name"] not in verified for t in finished):
+    verified = {r[SLOT] for r in completed(run, manifest)}
+    if any(t[SLOT] not in verified for t in finished):
         raise RuntimeError("This worker has unverified tasks")
     print(json.dumps({"event": "worker_complete", "shard_index": args.shard_index,
                       "verified_assigned_tasks": len(finished)}), flush=True)

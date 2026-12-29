@@ -7,7 +7,12 @@ from lib.paths import P
 
 BENCHMARKS = ("automationbench", "bfcl_v3", "bfcl_v4_memory", "claw_eval", "mcp_atlas",
               "tau3_banking", "vitabench", "toolathlon", "vibelife")
-SMOKE_BENCHMARKS = {"automationbench", "tau3_banking", "vitabench", "claw_eval", "bfcl_v3", "vibelife"}
+AB15 = "automationbench_v1_5"
+AB15_REVISION = "e1d85becb7390225abee492e154712c9a2566098"
+LIMITED_TOOLSETS = ("limited_zapier", "limited_zapier_drive")
+ALL_BENCHMARKS = BENCHMARKS + (AB15,)
+GPU_DEFAULTS = (AB15, "automationbench", "bfcl_v4_memory", "tau3_banking", "claw_eval")
+SMOKE_BENCHMARKS = {"automationbench", AB15, "tau3_banking", "vitabench", "claw_eval", "bfcl_v3", "vibelife"}
 SECRET_NAMES = {"judge.env", "vllm_api_key", "mcp_atlas.env", "vita_models.yaml"}
 
 
@@ -39,13 +44,32 @@ def chips(value):
     return ids
 
 
-def model(path):
+def gpu_chips(value):
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*", value):
+        raise ValueError("Expected comma-separated CUDA ordinals")
+    ids = list(map(int, value.split(",")))
+    if len(ids) not in (1, 2, 4, 8) or len(set(ids)) != len(ids):
+        raise ValueError("A CUDA lane requires 1, 2, 4 or 8 distinct GPUs")
+    return ids
+
+
+def weights(path):
+    files = {p.name: p.stat().st_size for p in path.glob("*.safetensors") if p.is_file()}
+    index = path / "model.safetensors.index.json"
+    if index.exists() and set(read(index)["weight_map"].values()) != files.keys():
+        raise ValueError("Checkpoint shards do not match the safetensors index")
+    if not files or not all(files.values()):
+        raise ValueError("Missing or empty safetensors weights")
+    return dict(shards=len(files), weight_bytes=sum(files.values()))
+
+
+def model(path, gpu=False):
     m = read(path)
     for key in ("variant", "model", "size"):
         name(m[key])
     if not Path(m["checkpoint"]).is_absolute():
         raise ValueError("Use an absolute checkpoint path")
-    chips(m["chips"])
+    (gpu_chips if gpu else chips)(m["chips"])
     positive(m["port"], 65535)
     for key in ("shards", "weight_bytes"):
         positive(m[key])
@@ -65,9 +89,9 @@ def manifest(path=None):
 def benchmark(key, path=None):
     b = read(path or P.configs / "benchmarks" / (key + ".json"))
     repos = manifest()
-    expected_repo = {"bfcl_v3": "bfcl", "bfcl_v4_memory": "bfcl", "tau3_banking": "tau2-bench",
+    expected_repo = {AB15: "automationbench-1.5", "bfcl_v3": "bfcl", "bfcl_v4_memory": "bfcl", "tau3_banking": "tau2-bench",
                      "vibelife": "vibelife-bench", "toolathlon": "toolathlon-client"}.get(key, key.replace("_", "-"))
-    if key not in BENCHMARKS or key != b["name"] or b["repository"] != expected_repo or expected_repo not in repos:
+    if key not in ALL_BENCHMARKS or key != b["name"] or b["repository"] != expected_repo or expected_repo not in repos:
         raise ValueError(f"Unknown benchmark or mismatched configuration: {key}")
     name(b["environment"])
     if b["context"] not in (262144, 122880, 65536):
@@ -86,6 +110,10 @@ def benchmark(key, path=None):
             raise ValueError("BFCL protocol differs from source or serving pin")
         positive(protocol["completion_tokens"], b["context"])
         positive(protocol["request_timeout_seconds"])
+    elif key == AB15:
+        positive(b["repeats"])
+        if b["toolset"] not in LIMITED_TOOLSETS or b["environment"] != AB15:
+            raise ValueError("Invalid AutomationBench 1.5 profile")
     elif key == "tau3_banking":
         positive(b["num_trials"])
     elif key == "vitabench":

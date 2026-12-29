@@ -638,7 +638,7 @@ index a1371d6..ddf7652 100644
          try:
              import docker  # type: ignore[import-untyped]
          except ImportError:
-@@ -79,6 +86,8 @@ class SandboxRunner:
+@@ -79,13 +86,15 @@ class SandboxRunner:
          Returns a *ContainerHandle* with the sandbox HTTP URL that the
          host-side dispatcher should send ``sandbox_*`` tool calls to.
          """
@@ -647,6 +647,14 @@ index a1371d6..ddf7652 100644
          container = self._docker.containers.run(
              image=self._image,
              detach=True,
+             name=f"claw-agent-{run_id}",
+             mem_limit=self._config.memory_limit,
+             nano_cpus=int(self._config.cpu_limit * 1e9),
+-            ports={f"{self._config.sandbox_port}/tcp": None},  # random host port
++            ports={f"{self._config.sandbox_port}/tcp": ("127.0.0.1", None)},
+             labels={"app": "claw-eval", "role": "agent", "run_id": run_id},
+             environment=self._proxy_env(),
+         )
 @@ -104,6 +113,9 @@ class SandboxRunner:
  
      def stop_container(self, handle: ContainerHandle) -> None:

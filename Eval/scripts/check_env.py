@@ -13,6 +13,8 @@ from lib.run_meta import verify
 def main():
     failures = []
     for repo in config.manifest():
+        if repo == "automationbench-1.5":
+            continue
         try:
             verify([repo])
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

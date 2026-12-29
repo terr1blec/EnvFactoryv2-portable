@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 
 from adapters.automationbench.hooks import install
+from lib.config import AB15
 from lib.job import job, source
 
 
@@ -57,7 +58,8 @@ def _nonefix_response(response, request):
 def main():
     log = Path(sys.argv.pop(1))
     send = httpx.AsyncClient.send
-    nonefix = job()["benchmark"].get("nonefix", False)
+    benchmark = job()["benchmark"]
+    nonefix = benchmark.get("nonefix", False)
 
     async def measured(client, request, *args, **kwargs):
         start = time.monotonic()
@@ -71,7 +73,10 @@ def main():
         return response
 
     httpx.AsyncClient.send = measured
-    install(source())
+    if benchmark.get("name") == AB15:
+        install(source(), v15=True)
+    else:
+        install(source())
     from automationbench.scripts.eval import main as native
     return native()
 

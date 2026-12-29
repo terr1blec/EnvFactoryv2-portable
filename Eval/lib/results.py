@@ -1,5 +1,7 @@
 """Native score file locations, relative to one benchmark run."""
 ARTIFACTS = {
+    "automationbench_v1_5": ("aggregate.json", ["partial_credit_mean", "avg_at_k", "pass_at_k", "pass_pow_k",
+                                               "full_benchmark_pass_rate", "smoke_pass_rate"]),
     "automationbench": ("aggregate.json", ["full_benchmark_pass_rate", "smoke_pass_rate"]),
     "bfcl_v3": ("summary.json", ["multi_turn_accuracy"]),
     "bfcl_v4_memory": ("summary.json", ["memory_accuracy"]),

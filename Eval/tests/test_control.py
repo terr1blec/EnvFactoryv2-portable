@@ -44,10 +44,11 @@ def test_verified_model(variant, model, size, port, chips, shards, weight_bytes)
 
 def test_manifest_and_profiles():
     repos = config.manifest()
-    assert len(repos) == 8
-    configs = [config.benchmark(k) for k in config.BENCHMARKS]
-    assert len(configs) == 9 and {b["repository"] for b in configs} == set(repos)
-    assert {p.stem for p in (P.configs / "benchmarks").glob("*.json")} == set(config.BENCHMARKS)
+    assert len(repos) == 9 and len(config.BENCHMARKS) == 9
+    assert config.AB15 not in config.BENCHMARKS
+    configs = [config.benchmark(k) for k in config.ALL_BENCHMARKS]
+    assert len(configs) == 10 and {b["repository"] for b in configs} == set(repos)
+    assert {p.stem for p in (P.configs / "benchmarks").glob("*.json")} == set(config.ALL_BENCHMARKS)
     for b in configs:
         if b["name"].startswith("bfcl"):
             assert b["repository"] == "bfcl"
@@ -139,7 +140,7 @@ def test_secret_parse_errors_never_echo_value(tmp_path):
     assert "sensitive-test-value" not in str(err.value)
 
 
-@pytest.mark.parametrize("key", config.BENCHMARKS)
+@pytest.mark.parametrize("key", config.ALL_BENCHMARKS)
 def test_runner_dry_run(key, isolated):
     root, env = isolated
     cmd = [sys.executable, "-S", P.runners / f"run_{key}.py", "--dry-run", "--port", "35401"]
@@ -355,7 +356,7 @@ def test_collect_native_scores(isolated):
         (run / key / "status.json").write_text(json.dumps({"state": "completed", "elapsed_seconds": 12.5}))
     subprocess.run([sys.executable, "-S", P.eval / "orchestrator/collect_scores.py", "--run-dir", run], env=env, check=True)
     scores = json.loads((run / "scores.json").read_text())
-    assert scores.keys() == set(config.BENCHMARKS)
+    assert scores.keys() == set(config.ALL_BENCHMARKS)
     assert all(r["elapsed_seconds"] == 12.5 and r["metrics"] for r in scores.values())
     assert "strict_pass_3_rate=0" in (run / "scores.md").read_text()
 

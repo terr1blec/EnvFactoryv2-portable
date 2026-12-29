@@ -26,6 +26,14 @@ case ${MODEL_SIZE} in
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
+# Keep CP and its per-rank token budget unchanged on four GPUs.
+if (( NGPUS_PER_NODE == 4 )); then
+    case ${MODEL_SIZE} in
+        4B) TP_SIZE=1 ;;
+        9B) TP_SIZE=2; OFFLOAD_OPTIMIZER=1 ;;
+    esac
+fi
+
 max_context_length=$((CP_SIZE * MAX_TOKENS_PER_GPU))
 max_response_length=32768
 

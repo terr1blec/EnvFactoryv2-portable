@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from adapters.bfcl.registry import install
+from adapters.bfcl.registry import dp_rank, install
 from lib.job import job, output
 from lib.paths import P
 from lib.run_meta import write_json
@@ -59,8 +59,12 @@ def main():
         attempt = task / str(time.time_ns())
         attempt.mkdir(parents=True)
         traces = sorted(task.glob("*/requests/" + ident + ".jsonl"))
-        env = dict(os.environ, BFCL_PROJECT_ROOT=str(attempt), BFCL_DP_RANK=str(idx % len(j["chips"])),
-                   BFCL_TRACE_DIR=str(attempt / "requests"))
+        env = dict(os.environ, BFCL_PROJECT_ROOT=str(attempt), BFCL_TRACE_DIR=str(attempt / "requests"))
+        rank = dp_rank(j, idx)
+        if rank is None:
+            env.pop("BFCL_DP_RANK", None)
+        else:
+            env["BFCL_DP_RANK"] = str(rank)
         if traces:
             env["BFCL_REPLAY"] = str(max(traces, key=lambda p: p.stat().st_size))
         with (attempt / "worker.log").open("w") as log:

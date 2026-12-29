@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.config import BENCHMARKS, name, read
+from lib.config import AB15, ALL_BENCHMARKS, benchmark, manifest, name, read
 from lib.paths import P, beneath
 from lib.run_meta import write_json
 
@@ -19,7 +19,7 @@ def collect(run):
     requested = set()
     if suite.exists():
         requested = {b["name"] for lane in read(suite)["protocol"].get("lanes", []) for b in lane["benchmarks"]}
-    for key in BENCHMARKS:
+    for key in ALL_BENCHMARKS:
         directory = run / key
         if not directory.is_dir() and key not in requested:
             continue
@@ -28,6 +28,12 @@ def collect(run):
         path = native_file(directory, key, smoke)
         fields = ["reward", "accepted"] if key == "vitabench" and smoke else ARTIFACTS[key][1]
         native = read(path) if path else {}
+        if key in ("automationbench", AB15) and "upstream_revision" in native:
+            if native["upstream_revision"] != manifest()[benchmark(key)["repository"]]["commit"]:
+                raise ValueError(f"Unexpected AutomationBench release in {path}")
+        if key == AB15:
+            fields = fields + [k for k in native if k.startswith(("pass_at_", "pass_pow_"))
+                               and k.rsplit("_", 1)[1].isdigit()]
         status = read(directory / "status.json") if (directory / "status.json").exists() else {}
         values = {k: native[k] for k in fields if native.get(k) is not None} if fields else native
         state = status.get("state", "unverified" if path else "pending")

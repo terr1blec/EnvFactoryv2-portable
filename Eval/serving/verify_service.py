@@ -11,7 +11,7 @@ from lib.config import model, sampling
 from lib.secrets import vllm_key
 
 
-def verify(m, port, context, timeout, probe):
+def verify(m, port, context, timeout, probe, allow_sglang_root=False):
     url = f"http://127.0.0.1:{port}/v1"
     headers = {"Authorization": "Bearer " + vllm_key(), "Content-Type": "application/json"}
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -27,11 +27,12 @@ def verify(m, port, context, timeout, probe):
             if time.monotonic() >= deadline:
                 raise TimeoutError("Service did not become ready") from None
             time.sleep(2)
-    checkpoint_matches = entry["root"] == m["checkpoint"]
-    if not checkpoint_matches and entry["root"]:
-        served, expected = Path(entry["root"]), Path(m["checkpoint"])
+    root = entry.get("root")
+    checkpoint_matches = root == m["checkpoint"] or (allow_sglang_root and root in (None, m["model"]))
+    if not checkpoint_matches and root:
+        served, expected = Path(root), Path(m["checkpoint"])
         checkpoint_matches = served.exists() and expected.exists() and served.resolve() == expected.resolve()
-    if entry["id"] != m["model"] or entry["max_model_len"] != context or not checkpoint_matches:
+    if entry["id"] != m["model"] or entry.get("max_model_len") != context or not checkpoint_matches:
         raise ValueError("Wrong served model, checkpoint or context")
     if probe:
         payload = dict(model=m["model"], messages=[dict(role="user", content="What is two plus two?")],
@@ -51,6 +52,8 @@ if __name__ == "__main__":
     p.add_argument("--context", type=int, required=True)
     p.add_argument("--timeout", type=int, default=1500)
     p.add_argument("--probe", action="store_true")
+    p.add_argument("--gpu", action="store_true")
+    p.add_argument("--allow-sglang-root", action="store_true")
     a = p.parse_args()
-    m = model(a.model_config)
-    verify(m, a.port or m["port"], a.context, a.timeout, a.probe)
+    m = model(a.model_config, gpu=a.gpu or a.allow_sglang_root)
+    verify(m, a.port or m["port"], a.context, a.timeout, a.probe, a.allow_sglang_root)

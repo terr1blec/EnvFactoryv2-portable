@@ -10,6 +10,7 @@ from pathlib import Path
 from bfcl_eval.model_handler.api_inference.qwen import QwenAPIHandler
 from bfcl_eval.model_handler.api_inference.openai_completion import OpenAICompletionsHandler
 
+from adapters.bfcl.registry import dp_rank
 from lib.job import job
 from openai.types.chat import ChatCompletion
 
@@ -33,9 +34,11 @@ class Qwen35HPC4Handler(QwenAPIHandler):
         index = int(re.findall(r'\d+', test_entry['id'])[0])
         backend = next((i for i, name in enumerate(('memory_kv', 'memory_vector', 'memory_rec_sum'))
                         if test_entry['id'].startswith(name)), 0)
-        inference_data['dp_rank'] = (index + backend) % len(job()["chips"])
-        if "BFCL_DP_RANK" in os.environ:
-            inference_data["dp_rank"] = int(os.environ["BFCL_DP_RANK"])
+        rank = dp_rank(job(), index + backend, os.getenv("BFCL_DP_RANK"))
+        if rank is None:
+            inference_data.pop("dp_rank", None)
+        else:
+            inference_data["dp_rank"] = rank
         replay = os.getenv("BFCL_REPLAY")
         inference_data["replay"] = [json.loads(line) for line in Path(replay).read_text().splitlines()] if replay else []
         return inference_data
@@ -54,7 +57,7 @@ class Qwen35HPC4Handler(QwenAPIHandler):
                       extra_body={'top_k': PROTOCOL['top_k'], 'min_p': PROTOCOL['min_p'],
                                   'repetition_penalty': PROTOCOL['repetition_penalty'],
                                   'chat_template_kwargs': {'enable_thinking': PROTOCOL['thinking']}})
-        if 'dp_rank' in inference_data:
+        if job().get("engine") != "sglang" and 'dp_rank' in inference_data:
             kwargs['extra_headers'] = {'X-data-parallel-rank': str(inference_data['dp_rank'])}
         if tools:
             kwargs.update(tools=tools, tool_choice='auto', parallel_tool_calls=True)
@@ -111,7 +114,7 @@ class Qwen35HPC4Handler(QwenAPIHandler):
         if message.tool_calls:
             history['tool_calls'] = [t.model_dump(exclude_none=True) for t in message.tool_calls]
         if reasoning:
-            history['reasoning'] = reasoning
+            history['reasoning_content' if job().get("engine") == "sglang" else 'reasoning'] = reasoning
             data['reasoning_content'] = reasoning
         data['model_responses_message_for_chat_history'] = history
         return data

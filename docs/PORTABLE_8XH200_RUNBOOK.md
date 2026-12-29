@@ -1,105 +1,132 @@
-# EnvFactoryv2 Portable SFT Training & 3-Benchmark Evaluation Runbook (8× H200 / H100)
+# Portable 4x H200: DRAW SFT, Slime GRPO and Bench_Eval
 
-This runbook is self-contained and designed for an autonomous coding agent on a fresh Linux GPU server (**8× H200 / 8× H100 / 4× H100**) with direct internet access to GitHub/HuggingFace, an OpenAI-compatible Judge LLM API key, and Docker (or Apptainer) sandbox support.
+Run from the repository root in Bash on one Linux CUDA host with **4x H200**. The optional 8x H200 scale-up changes parallelism, not the target batch sizes or evaluation protocol. Use separate environments for MS-Swift, Slime/Megatron, and the inference engine. The group's vendored Bench_Eval (`Bench/` + `Eval/`, 2d514ad, upstream e4eaa89) is the primary offline evaluator, not the older `scripts/eval/run_*_portable.sh` launchers. No Slurm, Ascend image or HPC4 mirror is needed.
 
-> **Important**: Never install `ms-swift`, `sglang`, `AutomationBench`, `tau2-bench`, and `claw-eval` into the same Python environment. Keep **isolated environments**:
-> 1. `swift-qwen35` (Python 3.12): MS-Swift SFT training + native Arrow dataset verification
-> 2. `sglang-eval` (Python 3.12): SGLang inference server + AutomationBench driver
-> 3. `../AutomationBench/.venv` (Python 3.13): pinned Zapier AutomationBench (`4a8e1061254004d9dac807054eed33fad7d1ff14`)
-> 4. `../tau2-bench/.venv` (Python 3.12): pinned Sierra `tau2-bench` `v1.0.1` (`fc0055dc4e0a316c3f83133267fbd6faaa770992`)
-> 5. `../claw-eval/.venv` (Python 3.12): pinned `claw-eval` (`5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7`) + `Bench_Eval` protocol patch (`cbee656`)
+Check `nvidia-smi -L`, disk space, Git, Python 3.12 and 3.13 with venv support, and network access to GitHub, PyPI and Hugging Face. For Claw also check `docker info` and host `ffmpeg -version`. Keep all credentials outside Git. Use one checkout per host; do not run portable setup over linked HPC4 environments.
 
----
+## 1. SFT on data_2883
 
-## 0. Hardware & Prerequisite Check
+Download the public `data_2883` package with the Hugging Face CLI. From the repository root, verify all checksums before extracting into fresh data directories. The older Mega-Mix bundles below are **not** data_2883.
 
 ```bash
-nvidia-smi -L
-nvcc --version || true
-python3 --version
-conda --version || uv --version
-docker info >/dev/null 2>&1 && echo "Docker OK" || echo "Docker unavailable (use Apptainer if running Claw-Eval)"
-df -h .
+hf download terr1ble/envfactory-data-2883 --repo-type dataset --local-dir downloads/data_2883
+(cd downloads/data_2883 && sha256sum -c SHA256SUMS)
 ```
 
-Requirements:
-- 8× H200 (141 GB) or 4×/8× H100 (80 GB), CUDA 12.x driver, ≥ 250 GB free disk space.
-- `export PS1="${PS1:-}"` in any non-interactive `set -u` script before `conda activate`.
-- For `tau3_banking` and `claw_eval`, export Judge / User-Simulator credentials (never commit keys):
-  ```bash
-  export EVAL_LLM_MODEL="<your-judge-model-id>"
-  export EVAL_LLM_BASE_URL="<your-openai-compat-base-url>"   # e.g. https://.../v1
-  export EVAL_LLM_API_KEY="<your-judge-api-key>"
-  ```
-
----
-
-## 1. Clone Public Repository
+Continue only if both archives, `manifest.json` and `validation.json` report `OK`.
 
 ```bash
-git clone https://github.com/terr1blec/EnvFactoryv2-portable.git EnvFactoryv2
-cd EnvFactoryv2
+mkdir -p data/slime_rl data/sft/data_2883
+tar -xzf downloads/data_2883/data_2883_rl_990.tar.gz -C data/slime_rl --strip-components=1 rl/
+tar -xzf downloads/data_2883/data_2883_sft_clean_first_with_zilin_11546.tar.gz -C data/sft/data_2883 --strip-components=1 sft/
+wc -l data/slime_rl/train.jsonl data/sft/data_2883/swift_train.jsonl
 ```
 
----
-
-## 2. Install Isolated Environments
-
-### 2.1 SFT Environment (`swift-qwen35`, Python 3.12)
+Expect **990** verified `grade_safe` RL tasks in `data/slime_rl/train.jsonl` with **706** frozen environments in `data/slime_rl/envs/`, and **11,546** `clean_first_diverse_v2_draw_with_zilin` rows in `data/sft/data_2883/swift_train.jsonl`. Override `DRAW_FILE` only for a different staging path.
 
 ```bash
 conda create -n swift-qwen35 python=3.12 -y
-source "$(conda info --base)/etc/profile.d/conda.sh"
-export PS1="${PS1:-}"
 conda activate swift-qwen35
 bash scripts/sft/setup_swift.sh
+hf download Qwen/Qwen3.5-4B --local-dir models/Qwen3.5-4B
+export DRAW_FILE="${DRAW_FILE:-$PWD/data/sft/data_2883/swift_train.jsonl}"
+MODEL_SIZE=4 MODEL_PATH="$PWD/models/Qwen3.5-4B" EXPERIMENT_NAME=draw-2883-4b \
+  NGPUS_PER_NODE=4 SEQUENCE_PARALLEL_SIZE=2 GLOBAL_BATCH_SIZE=64 \
+  bash scripts/sft/run_swift_portable.sh "$DRAW_FILE"
 ```
 
-> `setup_swift.sh` pins `torch==2.9.1+cu128`, `flash-attn==2.8.3`, `causal-conv1d==1.6.2.post1`, `flash-linear-attention`, `tilelang` (mandatory Hopper `sm_90` backward-pass correctness fix), `liger-kernel`, `deepspeed<0.19`, `qwen_vl_utils`, `decord`, and `ms-swift`.
+The effective batch matches [upstream MS-Swift](../scripts/ms-swift/run_sft.sh): SP=2 gives DP=2, so micro=1 and 32 accumulation steps yield **GBS=64**. Leave `GRADIENT_ACCUMULATION_STEPS` unset. On 8x H200, change only `NGPUS_PER_NODE=8` for DP=4 and accumulation=16. The portable layout differs from upstream's model-specific microbatch layout.
 
-### 2.2 Evaluation Server Environment (`sglang-eval`, Python 3.12)
+Keep 65536 tokens, 3 epochs, LR 1e-5, cosine decay, warmup ratio 0.05, max grad norm 1.0 and `--loss_scale default --is_binary_loss_scale false`. DRAW requires continuous per-token weights. Do not binarize them or bypass an adjacent acceptance report when present. Select a specific exported HF checkpoint, not an optimizer-state folder.
+
+## 2. Prepare the shared benchmark runtime
+
+From a clean shell, supply judge credentials via a secret manager as `EVAL_LLM_MODEL`, `EVAL_LLM_BASE_URL` (OpenAI compatible) and `EVAL_LLM_API_KEY`. Supply a dedicated local `VLLM_API_KEY` or let setup generate one. Existing files in `Eval/secrets/` are retained. Banking and Claw need a live judge even for offline checkpoint evaluation.
 
 ```bash
-conda create -n sglang-eval python=3.12 -y
-conda activate sglang-eval
-bash scripts/eval/setup_sglang_eval.sh
+export PYTHON312="$(command -v python3.12)" PYTHON313="$(command -v python3.13)"
+export CLAW_SANDBOX_RUNTIME=docker
+# Optional before setup: export CLAW_TASKS_FILE=/absolute/path/to/frozen/tasks.txt
+bash Eval/scripts/setup_portable_runtime.sh
+export CLAW_TASK_COUNT="$(wc -l < Eval/runtime/claw/tasks.txt | tr -d ' ')"
+unset EVAL_LLM_API_KEY VLLM_API_KEY
 ```
 
-### 2.3 Benchmark 1: Pinned AutomationBench (Python 3.13)
+Setup fetches and verifies manifest pins, builds isolated environments under `Eval/runtime/envs`, patches both verifiers 0.2.1 installs, and copies the patched modules to `Eval/runtime/automationbench/context-patch/modified`. The exact chat request is counted via `/tokenize`; the output cap is `min(65536, 262144 - prompt_tokens)`. An exhausted budget must carry verified stop metadata. A failed tokenizer is not a scored failure. For RL alone, use `bash Eval/scripts/setup_portable_runtime.sh --benchmarks automationbench_v1_5` without judge credentials or Docker.
+
+Claw defaults to the offline general cohort (no live search), pinned fixture data and `claw-eval-agent:latest`. Set `CLAW_DOCKER_IMAGE` for another image and `SKIP_DOCKER_BUILD=1` for a prebuilt one. For parity use the group's exact frozen list, one ID per line, not merely another list of 139 tasks. Setup refuses to overwrite a different list. Re-export the runtime and count in new shells. Without overrides the original Apptainer assets, 139-task check and `reasoning` field remain required.
+
+## 3. Slime GRPO with in-training AutomationBench 1.5
+
+Activate your compatible Slime/Megatron/SGLang training environment. Provide the initialized Slime checkout, Megatron source, RL training JSONL with frozen environment snapshots, and the SFT checkpoint. Do not use a benchmark catalog as training data.
 
 ```bash
-conda create -n py313 python=3.13 -y
-EVAL_PYTHON_BIN="$(conda info --base)/envs/py313/bin/python" \
-  AUTOMATIONBENCH_ROOT="$PWD/../AutomationBench" \
-  bash scripts/eval/setup_automationbench.sh
+export SLIME_ACTIVATE_SCRIPT="" MEGATRON_LM_DIR=/absolute/path/to/Megatron-LM
+export MODEL_SIZE=4B MODEL_PATH=/absolute/path/to/hf-sft-checkpoint
+export REF_LOAD="${MODEL_PATH}_torch_dist" TRAIN_FILE="$PWD/data/slime_rl/train.jsonl"
+export AB_VERSION=1.5 AUTOMATIONBENCH_ROOT="$PWD/Bench/automationbench-1.5"
+export TOOLAGENT_EVAL_PYTHON="$PWD/Eval/runtime/envs/automationbench_v1_5/bin/python"
+export CUSTOM_CONFIG="$PWD/configs/slime/slime_config.yaml" NGPUS_PER_NODE=4
+bash scripts/slime/convert_ckpt.sh
+bash scripts/slime/run_grpo.sh --version 1.5
 ```
 
-### 2.4 Benchmark 2: Pinned `tau3_banking` (`tau2-bench` v1.0.1, Python 3.12)
+Skip conversion only for an existing matching Megatron reference. For 9B set `MODEL_SIZE=9B` and its matching `MODEL_PATH` before deriving `REF_LOAD`. The launcher selects the layout automatically:
 
-No Docker/sandbox required. Installs `tau2==1.0.1[knowledge]` (`rank-bm25`, `openai`, `litellm`, `httpx`) and verifies all 97 `banking_knowledge` tasks:
+| Model | 4x H200 TP / CP | Tokens per GPU | GPUs per rollout engine | SGLang memory fraction | Optional 8x H200 TP / CP |
+| --- | --- | ---: | ---: | ---: | --- |
+| 4B | 1 / 4 | 32768 | 1 | 0.75 | 2 / 4 |
+| 9B | 2 / 2 | 65536 | 2 | 0.60 | 4 / 2 |
+
+Both four-GPU layouts offload the optimizer to CPU. For eight GPUs set `NGPUS_PER_NODE=8` (offload only for 4B). GRPO keeps **131072 training context / 32768 response**, 40 turns, 64 prompts x 8 samples, GBS=256, LR 5e-6 and KL loss coefficient 0.01. Each rollout gives two optimizer updates.
+
+Check that preflight reports **30 tasks**. Every **5 rollouts** (10 optimizer updates), [Slime's eval config](../configs/slime/slime_config.yaml) runs AutomationBench 1.5 across six domains: 30 x K=5 = 150 slots. Sampling, toolset, turn limit and token budgets match the Bench_Eval 1.5 row below: **262144 context / 65536 per response**. Use a checkpoint and SGLang server supporting the full context; a lower advertised limit can reduce the default. In-training concurrency is 64. Slime uses its own evaluator on the shared SGLang engine, so identical sampling settings do not imply identical scores.
+
+## 4. Offline Bench_Eval on 4x H200
+
+Stop training and release the GPUs. Activate a dedicated CUDA environment with a Qwen3.5-capable `vllm serve` (reference vLLM 0.30.0), or use a separate SGLang environment with `python -m sglang.launch_server`. Verify native `qwen3` reasoning, `qwen3_coder` tool parsing and chat `/tokenize` support. For RL, export the chosen iteration as a complete HF safetensors checkpoint first.
 
 ```bash
-TAU3_PYTHON_BIN="$(conda info --base)/envs/sglang-eval/bin/python" \
-  TAU2_ROOT="$PWD/../tau2-bench" \
-  bash scripts/eval/setup_tau3_banking.sh
+export CKPT=/absolute/path/to/hf-checkpoint
+export CFG="$PWD/Eval/runtime/models/draw-4b-e3.json"
+python3 Eval/scripts/make_model_config.py --checkpoint "$CKPT" --model draw-4b-e3 \
+  --size 4B --chips 0,1,2,3 --port 34751 --output "$CFG"
+suite=(python3 Eval/orchestrator/run_suite_gpu.py --model-config "$CFG" --engine vllm --tp 1)
+"${suite[@]}" --dry-run
+"${suite[@]}" --run-id draw-4b-full --lane 0,1,2,3:34751
 ```
 
-### 2.5 Benchmark 3: Pinned `claw_eval` + Fixtures + Sandbox (Python 3.12 + Docker/Apptainer)
-
-Clones `claw-eval` at `5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7`, applies the exact group `Bench_Eval` alignment patch (`scripts/eval/claw_eval_hpc4.patch` + SGLang context-overflow & judge-gateway compatibility), downloads `data/fixtures.tar.gz` (~2.88 GB from HuggingFace `claw-eval/Claw-Eval`), and builds the Docker sandbox image `claw-eval-agent:latest`:
+The explicit chips and port are the model-config defaults. Without `--lane`, the suite uses that same **single DP4 lane**. For parallel throughput across benchmarks, run **two DP2 lanes** instead of the full command above:
 
 ```bash
-CLAW_PYTHON_BIN="$(conda info --base)/envs/sglang-eval/bin/python" \
-  CLAW_EVAL_ROOT="$PWD/../claw-eval" \
-  DOCKER_REGISTRY=docker.io \
-  bash scripts/eval/setup_claw_eval.sh
+"${suite[@]}" --run-id draw-4b-dual --lane 0,1:34751 --lane 2,3:34761
 ```
 
-> **Apptainer alternative**: If running without Docker daemon, pass `SANDBOX_RUNTIME=apptainer SKIP_DOCKER_BUILD=1` during setup and `SANDBOX_RUNTIME=apptainer SANDBOX_IMAGE=/path/to/claw-eval.sif` when running.
+Reserve each lane's port and port+100. Each lane reuses its server until context changes. For optional 8x H200, generate the config with `--chips 0,1,2,3,4,5,6,7` and omit `--lane` for DP8.
 
----
+### Locked full-suite protocol
 
-## 3. Download Base Models & Public SFT Datasets from HuggingFace
+Check the dry run against [sampling_default.json](../Eval/configs/sampling_default.json): student `temperature=1.0`, `top_p=0.95`, `top_k=20`, `min_p=0.0`, `presence_penalty=1.5`, `repetition_penalty=1.0`, `chat_template_kwargs.enable_thinking=true`. Neither lane layout overrides sampling, budgets, trial counts or the [benchmark defaults](../Eval/configs/benchmarks/).
+
+| Benchmark | Context | Concurrency | Full protocol |
+| --- | ---: | ---: | --- |
+| automationbench_v1_5 | 262144 | 16 | e1d85be, 30 x K=5 independent slots; limited_zapier, 50 steps, 65536 tokens per response, 3600 s per task attempt |
+| automationbench | 262144 | 8 | 4a8e106, 600 x 1; same toolset, step, token and timeout limits; separate checkout, environment and scores |
+| bfcl_v4_memory | 262144 | 16 | 576 generations including prerequisites, 465 scored; 1 attempt per entry, 32768 completion tokens clamped via /tokenize, 3600 s request timeout, frequency penalty 0, no seed, underscore-to-dot enabled |
+| tau3_banking | 262144 | 8 | 97 tasks x 5 trials; banking_knowledge, bm25_grep, 200 steps, no added student token cap; user and judge temperature 0, thinking off |
+| claw_eval | 122880 | 16 | Frozen 139-task cohort x 3 valid trials, 16384 tokens per response, sandbox enabled, judge temperature 0 |
+
+- For a diagnostic smoke test only, run `"${suite[@]}" --run-id draw-4b-smoke --smoke --benchmarks automationbench_v1_5,automationbench,tau3_banking,claw_eval`. BFCL memory has no smoke subset.
+- For SGLang use `--engine sglang` and a new run ID. This selects Claw `reasoning_content` unless explicitly overridden. The SGLang-only model-root exception still requires the requested ID and exact context; vLLM requires the checkpoint path. Keep the local engine credential separate from judge keys.
+- `--repeats` affects only 1.5. `--toolset limited_zapier_drive` and `--nonefix` are separate diagnostic protocols; select the intended AutomationBench version explicitly. Use new IDs when changing settings. For interrupted work repeat the original invocation with `--resume`.
+- Inspect `Eval/runs/<run-id>/{suite_status.json,scores.json,scores.md}` and each benchmark's status and native artifacts. Recollect with `python3 Eval/orchestrator/collect_scores.py --run-id draw-4b-full`. Do not compare partial or smoke results as full scores. For 1.5, average strict success is avg_at_k = pass_at_1; pass_at_k measures any success and pass_pow_k requires all successes. Partial credit is separate. Per-domain metrics are in `automationbench_v1_5/aggregate.json`.
+- Service logs and PID receipts are under `Eval/runtime/services/`. For manual shutdown use `bash Eval/serving/stop_gpu.sh --instance /absolute/path/to/instance`. HPC4 operators should continue using [Eval/README.md](../Eval/README.md).
+
+## Appendix: historical Mega-Mix data and 1.0 results
+
+These older experiments used a different dataset and parser. Do not merge their results with the new runs.
+
+### Download Base Models & Public SFT Datasets from HuggingFace
 
 ```bash
 conda activate swift-qwen35
@@ -126,7 +153,7 @@ Contents of `terr1ble/envfactory-sft-v13-megamix`:
 
 ---
 
-## 4. Finalize & Verify `v1.3-opt1-megamix` Locally (~60 seconds)
+### Finalize & Verify `v1.3-opt1-megamix` Locally (~60 seconds)
 
 This step runs native MS-Swift `65,536`-token filtering, seeded shuffling (`seed=20261216`), exhaustive Arrow token-parity verification (`leak==0, null==0, over==0`), and atomic publication to `data/sft/v13_opt1_megamix_0null/train_swift.jsonl`:
 
@@ -144,144 +171,7 @@ Verify output prints `RELEASE OK` with `leak=0`, `null=0`, `req_nullable_omitted
 
 ---
 
-## 5. Run SFT Training (8× H200)
-
-Exact proven hyperparameters (`global_bs=32`, `SP=2`, `DP=4`, `grad_accum=8`, `lr=1e-5`, cosine warmup `5%`, `3 epochs`, saving `E1/E2/E3`):
-
-### 5.1 Qwen3.5-4B on `v1.3-opt1-megamix` (~4–5 hours on 8× H200)
-
-```bash
-conda activate swift-qwen35
-MODEL_SIZE=4 \
-MODEL_PATH="$PWD/models/Qwen3.5-4B" \
-EXPERIMENT_NAME="Qwen3.5-4B-SFT-v13-opt1-megamix" \
-NGPUS_PER_NODE=8 \
-SEQUENCE_PARALLEL_SIZE=2 \
-GLOBAL_BATCH_SIZE=32 \
-DEEPSPEED=zero2 \
-NUM_TRAIN_EPOCHS=3 \
-LEARNING_RATE=1e-5 \
-  bash scripts/sft/run_swift_portable.sh data/sft/v13_opt1_megamix_0null/train_swift.jsonl \
-  2>&1 | tee logs_sft_4b_v13_opt1.log
-```
-
-### 5.2 Qwen3.5-9B on `v1.3-opt1-megamix` (~7–8 hours on 8× H200)
-
-On 8× H200 (141 GB HBM3e per GPU), 9B fits comfortably with `DEEPSPEED=zero2 SEQUENCE_PARALLEL_SIZE=2` (fallback: `DEEPSPEED=zero3 SEQUENCE_PARALLEL_SIZE=4 GRADIENT_ACCUMULATION_STEPS=16` to keep `global_bs=32`):
-
-```bash
-conda activate swift-qwen35
-MODEL_SIZE=9 \
-MODEL_PATH="$PWD/models/Qwen3.5-9B" \
-EXPERIMENT_NAME="Qwen3.5-9B-SFT-v13-opt1-megamix" \
-NGPUS_PER_NODE=8 \
-SEQUENCE_PARALLEL_SIZE=2 \
-GLOBAL_BATCH_SIZE=32 \
-DEEPSPEED=zero2 \
-NUM_TRAIN_EPOCHS=3 \
-LEARNING_RATE=1e-5 \
-  bash scripts/sft/run_swift_portable.sh data/sft/v13_opt1_megamix_0null/train_swift.jsonl \
-  2>&1 | tee logs_sft_9b_v13_opt1.log
-```
-
----
-
-## 6. Run the 3-Benchmark Evaluation Suite (Aligned with Group `Bench_Eval` `cbee656`)
-
-All three benchmarks share the exact group student sampling protocol:
-`temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0, enable_thinking=True`.
-
-| Benchmark | Context | Serving Parser (`QWEN_ARGUMENT_PARSER`) | Trials / Tasks | Needs Judge Key? | Needs Sandbox? |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **AutomationBench** | `262144` | `schema-v1` (or `legacy` for exact group `Bench_Eval`) | `1 × 600` | No | No |
-| **`tau3_banking`** | `262144` | `legacy` (native `qwen3_coder`, exact group `Bench_Eval`) | `5 × 97` | Yes (`EVAL_LLM_*`) | No |
-| **`claw_eval`** | **`122880`** | `legacy` (native `qwen3_coder`, exact group `Bench_Eval`) | `3 × cohort` (`max_tokens=16384`) | Yes (`EVAL_LLM_*`) | Yes (Docker/Apptainer) |
-
-> **Tip**: Always run `SMOKE=1` first for `tau3_banking` (3 tasks, ~2 min) and `claw_eval` (1 task, ~2 min) to verify your Judge API key and Docker sandbox before launching full runs!
-
-### 6.1 AutomationBench (600 Tasks, ~20–25 min on 8× H200)
-
-```bash
-conda activate sglang-eval
-CKPT=$(ls -dt "$PWD/sft_checkpoints/Qwen3.5-4B-SFT-v13-opt1-megamix"/v*/checkpoint-* | head -n 1)
-echo "Evaluating checkpoint: $CKPT"
-
-MODEL_PATH="$CKPT" \
-SERVED_MODEL_NAME="Qwen3.5-4B-v13-opt1-megamix-E3" \
-AUTOMATIONBENCH_ROOT="$PWD/../AutomationBench" \
-TP_SIZE=1 DP_SIZE=8 CONCURRENCY=128 \
-QWEN_ARGUMENT_PARSER=schema-v1 \
-MAX_RETRY_ROUNDS=2 \
-  bash scripts/eval/run_automationbench_portable.sh \
-  2>&1 | tee logs_eval_ab_4b_v13_opt1_e3.log
-```
-
-> Set `QWEN_ARGUMENT_PARSER=legacy` (with a separate `SERVED_MODEL_NAME=...-legacy`) if you also want the exact unpatched `qwen3_coder` score matching HPC4 `Bench_Eval` default.
-
-### 6.2 `tau3_banking` (97 Tasks × 5 Trials = 485 Sims, `context=262144`)
-
-First run a 3-task smoke test (verifies `db_check`, `action_checks`, and `nl_assertions` + Judge API):
-
-```bash
-conda activate sglang-eval
-export EVAL_LLM_MODEL="..." EVAL_LLM_BASE_URL="..." EVAL_LLM_API_KEY="..."
-
-SMOKE=1 MODEL_PATH="$CKPT" \
-SERVED_MODEL_NAME="Qwen3.5-4B-v13-opt1-megamix-E3" \
-TAU2_ROOT="$PWD/../tau2-bench" \
-TP_SIZE=1 DP_SIZE=8 CONCURRENCY=8 \
-  bash scripts/eval/run_tau3_banking_portable.sh
-```
-
-Then run the full 97-task × 5-trial evaluation:
-
-```bash
-MODEL_PATH="$CKPT" \
-SERVED_MODEL_NAME="Qwen3.5-4B-v13-opt1-megamix-E3" \
-TAU2_ROOT="$PWD/../tau2-bench" \
-TP_SIZE=1 DP_SIZE=8 CONCURRENCY=8 NUM_TRIALS=5 \
-  bash scripts/eval/run_tau3_banking_portable.sh \
-  2>&1 | tee logs_eval_tau3_4b_v13_opt1_e3.log
-```
-
-> Outputs: `eval_results/tau3_banking/<SERVED_MODEL_NAME>/{protocol.json,results.json,metrics.json}` (`avg_reward`, `pass_hat_1`..`pass_hat_5`). Supports automatic resume on re-run with the same `RUN_DIR`.
-
-### 6.3 `claw_eval` (`context=122880`, `max_tokens=16384`, `trials=3`, Docker/Apptainer Sandbox)
-
-First run a 1-task smoke test (`T001zh_email_triage`, 1 trial — verifies Docker sandbox, mock FastAPI services, patched `T001zh` grader, and Judge API):
-
-```bash
-conda activate sglang-eval
-export EVAL_LLM_MODEL="..." EVAL_LLM_BASE_URL="..." EVAL_LLM_API_KEY="..."
-
-SMOKE=1 MODEL_PATH="$CKPT" \
-SERVED_MODEL_NAME="Qwen3.5-4B-v13-opt1-megamix-E3" \
-CLAW_EVAL_ROOT="$PWD/../claw-eval" \
-TP_SIZE=1 DP_SIZE=8 CONCURRENCY=4 \
-SANDBOX_RUNTIME=docker SANDBOX_IMAGE=claw-eval-agent:latest \
-  bash scripts/eval/run_claw_eval_portable.sh
-```
-
-Then run the full evaluation (`CLAW_TASK_MODE=offline_general` excludes tasks needing `SERP_DEV_KEY` unless `SERP_DEV_KEY` is exported; pass `CLAW_TASK_LIST=/path/to/tasks.txt` to pin an exact custom cohort such as the group's 139-task list, or `CLAW_TASK_MODE=all` to run all offline tasks):
-
-```bash
-MODEL_PATH="$CKPT" \
-SERVED_MODEL_NAME="Qwen3.5-4B-v13-opt1-megamix-E3" \
-CLAW_EVAL_ROOT="$PWD/../claw-eval" \
-TP_SIZE=1 DP_SIZE=8 CONCURRENCY=16 TRIALS=3 \
-CONTEXT_LENGTH=122880 MAX_TOKENS=16384 \
-SANDBOX_RUNTIME=docker SANDBOX_IMAGE=claw-eval-agent:latest \
-CLAW_TASK_MODE=offline_general \
-MAX_RETRY_ROUNDS=2 \
-  bash scripts/eval/run_claw_eval_portable.sh \
-  2>&1 | tee logs_eval_claw_4b_v13_opt1_e3.log
-```
-
-> Outputs: `eval_results/claw_eval/<SERVED_MODEL_NAME>/{protocol.json,config.yaml,tasks.txt,traces/,summary.json}` (`pass_at_3_rate`, `strict_pass_3_rate`, `context_limit_trials`). Official rates are published only when every task completes all 3 valid trials (nonzero exit otherwise). Notice `CLAW_REASONING_FIELD` defaults to `reasoning_content` (required for SGLang multi-turn thinking replay; use `reasoning` only if pointing `BASE_URL` at vLLM 0.30 / OpenRouter). Ensure host `ffmpeg` is installed if running multimodal/media tasks. For exact apples-to-apples comparison with the group's frozen 139-task HPC4 Claw-Eval score, pass `CLAW_TASK_LIST=/path/to/tasks.txt`.
-
----
-
-## 7. Reference Scoreboard (600-Task AutomationBench `schema-v1`, Timeouts Counted as Fail)
+### Reference Scoreboard (600-Task AutomationBench `schema-v1`, Timeouts Counted as Fail)
 
 | Model | Data | Strict Pass (/600) | Partial | Len / Step / Loop |
 | :--- | :--- | :---: | :---: | :---: |
@@ -295,11 +185,3 @@ MAX_RETRY_ROUNDS=2 \
 | `9B-v0.8-E3` | B1–B6 (`3,085` rows, `0-null`) | `14.83%` (`89`) | `53.59%` | 20 / 3 / 154 |
 
 ---
-
-## 8. Troubleshooting Notes
-
-1. **`PS1: unbound variable` on `conda activate`**: Always set `export PS1="${PS1:-}"` before activating conda in non-interactive shells.
-2. **Hopper (`H100`/`H200`) `flash-linear-attention` Triton backward error**: `setup_swift.sh` installs `tilelang` specifically to fix `fla-org/flash-linear-attention#640`. Verify `python -c "import tilelang, fla"` before training.
-3. **Judge API `HTTP 400` on `extra_body`**: Both `run_tau3_banking_portable.py` and `run_claw_eval_portable.py` default to `EVAL_JUDGE_EXTRA_BODY=auto`, which runs a 1-token preflight check against `EVAL_LLM_BASE_URL` — keeping exact `Bench_Eval` non-thinking `extra_body` when accepted and falling back cleanly to standard OpenAI parameters on strict gateways.
-4. **Resuming interrupted evaluations**: Re-run any of the three `run_*_portable.sh` scripts with the **exact same** `RUN_DIR`, `SERVED_MODEL_NAME`, and `MODEL_PATH`; all three auto-resume completed tasks/trials.
-5. **SGLang port conflict**: Override `PORT=30485` (defaults: AutomationBench `30480`, `tau3_banking` `30481`, `claw_eval` `30482`).

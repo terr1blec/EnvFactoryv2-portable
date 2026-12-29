@@ -324,6 +324,43 @@ def test_grpo_eval_limits(fake_ray_launch, size, env, cli, context, response):
     assert _option(calls[-1], "--rollout-max-context-len") == "131072"
 
 
+@pytest.mark.parametrize("launcher", ["run_grpo.sh", "run_ppo.sh"])
+@pytest.mark.parametrize("gpus", [4, 8])
+@pytest.mark.parametrize("size,cp,tokens,engine", [
+    ("4B", 4, 32768, 1),
+    ("9B", 2, 65536, 2),
+])
+def test_dense_launch_topology_and_recipe(fake_ray_launch, launcher, gpus, size, cp, tokens, engine):
+    launch, env, project = fake_ray_launch
+    env.update(NGPUS_PER_NODE=str(gpus), MODEL_SIZE=size)
+    script = Path(f"slime/scripts/models/qwen3.5-{size}.sh")
+    (project / script).write_text((ROOT / script).read_text())
+    result, calls = launch(launcher)
+    assert result.returncode == 0, result.stderr
+    start, submit = calls
+    assert _option(start, "--num-gpus") == str(gpus)
+    assert _option(submit, "--actor-num-gpus-per-node") == str(gpus)
+    assert _option(submit, "--num-gpus-per-node") == str(gpus)
+    assert _option(submit, "--context-parallel-size") == str(cp)
+    assert int(_option(submit, "--tensor-model-parallel-size")) * cp == gpus
+    assert _option(submit, "--max-tokens-per-gpu") == str(tokens)
+    assert _option(submit, "--rollout-num-gpus-per-engine") == str(engine)
+    grpo = launcher == "run_grpo.sh"
+    fractions = ("0.75", "0.60") if grpo or gpus == 4 else ("0.60", "0.55")
+    assert _option(submit, "--sglang-mem-fraction-static") == fractions[0 if size == "4B" else 1]
+    assert ("--optimizer-cpu-offload" in submit) == (gpus == 4 or size == "4B")
+    assert _option(submit, "--rollout-max-context-len") == "131072"
+    assert _option(submit, "--rollout-max-response-len") == "32768"
+    assert _option(submit, "--rollout-batch-size") == "64"
+    assert _option(submit, "--n-samples-per-prompt") == ("8" if grpo else "4")
+    assert _option(submit, "--global-batch-size") == ("256" if grpo else "128")
+    assert _option(submit, "--lr") == ("5e-6" if grpo else "3e-6")
+    assert _option(submit, "--kl-loss-coef") == "0.01"
+    assert _option(submit, "--eval-interval") == ("5" if grpo else "10")
+    assert _option(submit, "--eval-max-context-len") == ("262144" if grpo else "131072")
+    assert _option(submit, "--eval-max-response-len") == ("65536" if grpo else "32768")
+
+
 def test_context_limit_from_hf_config(fake_ray_launch):
     launch, env, project = fake_ray_launch
     (project / "model/config.json").write_text('{"text_config": {"max_position_embeddings": 131072}}')

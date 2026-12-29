@@ -2,17 +2,20 @@
 # Portable full-parameter SFT launcher for Qwen3.5 (4B / 9B) on 4x or 8x H100/H200/A100.
 # Zero Slurm / HPC3 assumptions. DRAW requires continuous per-token loss weights.
 #
-# Usage (8x H200, 4B):
+# Usage (4x H200, 4B):
 #   MODEL_PATH="$PWD/models/Qwen3.5-4B" \
 #   EXPERIMENT_NAME="Qwen3.5-4B-SFT-v13-opt1-megamix" \
-#   NGPUS_PER_NODE=8 \
+#   NGPUS_PER_NODE=4 SEQUENCE_PARALLEL_SIZE=2 GLOBAL_BATCH_SIZE=64 \
 #     bash scripts/sft/run_swift_portable.sh data/sft/v13_opt1_megamix_0null/train_swift.jsonl
 #
-# Usage (8x H200, 9B):
+# Usage (4x H200, 9B):
 #   MODEL_SIZE=9 MODEL_PATH="$PWD/models/Qwen3.5-9B" \
 #   EXPERIMENT_NAME="Qwen3.5-9B-SFT-v13-opt1-megamix" \
-#   NGPUS_PER_NODE=8 \
+#   NGPUS_PER_NODE=4 SEQUENCE_PARALLEL_SIZE=2 GLOBAL_BATCH_SIZE=64 \
 #     bash scripts/sft/run_swift_portable.sh data/sft/v13_opt1_megamix_0null/train_swift.jsonl
+#
+# Optional 8x H200: set NGPUS_PER_NODE=8. With SP=2 and micro=1,
+# accumulation falls from 32 to 16, keeping the upstream global batch of 64.
 set -euo pipefail
 export PS1="${PS1:-}"
 
@@ -28,7 +31,7 @@ MODEL_PATH=${MODEL_PATH:-$PROJECT_DIR/models/Qwen3.5-${MODEL_SIZE}B}
 NGPUS_PER_NODE=${NGPUS_PER_NODE:-$(nvidia-smi -L | wc -l | tr -d ' ')}
 SEQUENCE_PARALLEL_SIZE=${SEQUENCE_PARALLEL_SIZE:-2}
 PER_DEVICE_BATCH_SIZE=${PER_DEVICE_BATCH_SIZE:-1}
-GLOBAL_BATCH_SIZE=${GLOBAL_BATCH_SIZE:-32}
+GLOBAL_BATCH_SIZE=${GLOBAL_BATCH_SIZE:-64}
 if (( NGPUS_PER_NODE % SEQUENCE_PARALLEL_SIZE != 0 )); then
     echo "ERROR: NGPUS_PER_NODE=$NGPUS_PER_NODE not divisible by SEQUENCE_PARALLEL_SIZE=$SEQUENCE_PARALLEL_SIZE" >&2
     exit 2

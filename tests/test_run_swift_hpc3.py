@@ -12,15 +12,24 @@ import pytest
 LAUNCHER = Path(__file__).resolve().parents[1] / "scripts/sft/run_swift_hpc3.sh"
 
 
-@pytest.mark.parametrize("overrides", [{}, {"USE_LIGER_KERNEL": "true", "LAZY_TOKENIZE": "true"}])
-def test_portable_draw_flags(tmp_path, overrides):
+@pytest.mark.parametrize("gpus,accum,overrides", [
+    (4, 32, {}),
+    (4, 16, {"GLOBAL_BATCH_SIZE": "32"}),
+    (8, 16, {}),
+    (8, 16, {"USE_LIGER_KERNEL": "true", "LAZY_TOKENIZE": "true"}),
+])
+def test_portable_draw_flags(tmp_path, gpus, accum, overrides):
     dataset = tmp_path / "train.jsonl"
     dataset.write_text("{}\n")
     env = dict(PATH=os.defpath, DRY_RUN="1", PROJECT_DIR=str(tmp_path), MODEL_PATH=str(tmp_path),
-               NGPUS_PER_NODE="8", TRITON_CACHE_DIR=str(tmp_path / "cache"), SWIFT_BIN="swift", **overrides)
+               NGPUS_PER_NODE=str(gpus), TRITON_CACHE_DIR=str(tmp_path / "cache"), SWIFT_BIN="swift", **overrides)
     output = subprocess.check_output(["bash", LAUNCHER.with_name("run_swift_portable.sh"), dataset],
                                      env=env, text=True)
     args = shlex.split(output.splitlines()[-1])
+    assert args[args.index("--sequence_parallel_size") + 1] == "2"
+    assert args[args.index("--per_device_train_batch_size") + 1] == "1"
+    assert args[args.index("--gradient_accumulation_steps") + 1] == str(accum)
+    assert args[args.index("--loss_scale") + 1] == "default"
     for flag in ("is_binary_loss_scale", "use_liger_kernel", "use_logits_to_keep", "load_from_cache_file", "lazy_tokenize"):
         assert args[args.index("--" + flag) + 1] == overrides.get(flag.upper(), "false")
 

@@ -20,6 +20,14 @@ case ${MODEL_SIZE} in
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
+# Match GRPO's four-GPU layout without changing PPO's training schedule.
+if (( NGPUS_PER_NODE == 4 )); then
+    case ${MODEL_SIZE} in
+        4B) TP_SIZE=1; MEM_FRACTION=0.75 ;;
+        9B) TP_SIZE=2; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
+    esac
+fi
+
 megatron_config=${MEGATRON_CONFIG:-$PROJECT_DIR/configs/slime/megatron_roles.yaml}
 case "$megatron_config" in /*) ;; *) megatron_config="$PROJECT_DIR/$megatron_config" ;; esac
 
