@@ -13,16 +13,19 @@ hf download terr1ble/envfactory-data-2883 --repo-type dataset --local-dir downlo
 (cd downloads/data_2883 && sha256sum -c SHA256SUMS)
 ```
 
-Continue only if both archives, `manifest.json` and `validation.json` report `OK`.
+Continue only if all archives, `manifest.json`, `validation.json` and `quarantine_report.json` report `OK`.
 
 ```bash
 mkdir -p data/slime_rl data/sft/data_2883
-tar -xzf downloads/data_2883/data_2883_rl_990.tar.gz -C data/slime_rl --strip-components=1 rl/
+# Recommended clean RL split (613 clean tasks + 401 lifecycle-disjoint ablation + 559 frozen envs):
+tar -xzf downloads/data_2883/data_2883_rl_clean_613.tar.gz -C data/slime_rl --strip-components=1 rl/
+# Optional full unquarantined 990-task RL split (for reference comparison):
+# tar -xzf downloads/data_2883/data_2883_rl_990.tar.gz -C data/slime_rl --strip-components=1 rl/
 tar -xzf downloads/data_2883/data_2883_sft_clean_first_with_zilin_11546.tar.gz -C data/sft/data_2883 --strip-components=1 sft/
-wc -l data/slime_rl/train.jsonl data/sft/data_2883/swift_train.jsonl
+wc -l data/slime_rl/train_clean.jsonl data/slime_rl/train_clean_lifecycle_disjoint.jsonl data/sft/data_2883/swift_train.jsonl
 ```
 
-Expect **990** verified `grade_safe` RL tasks in `data/slime_rl/train.jsonl` with **706** frozen environments in `data/slime_rl/envs/`, and **11,546** `clean_first_diverse_v2_draw_with_zilin` rows in `data/sft/data_2883/swift_train.jsonl`. Override `DRAW_FILE` only for a different staging path.
+Expect **613** clean RL tasks (`551` direct + `62` hierarchical) in `data/slime_rl/train_clean.jsonl` and **401** lifecycle-disjoint clean RL tasks in `data/slime_rl/train_clean_lifecycle_disjoint.jsonl` with **559** frozen environments in `data/slime_rl/envs/` (377 defective/anomaly/0-0/sft_only/REJECT rows quarantined and logged in `quarantine_report.json`), plus **11,546** `clean_first_diverse_v2_draw_with_zilin` rows in `data/sft/data_2883/swift_train.jsonl`. Override `DRAW_FILE` only for a different staging path.
 
 ```bash
 conda create -n swift-qwen35 python=3.12 -y
@@ -58,12 +61,15 @@ Claw defaults to the offline general cohort (no live search), pinned fixture dat
 
 ## 3. Slime GRPO with in-training AutomationBench 1.5
 
-Activate your compatible Slime/Megatron/SGLang training environment. Provide the initialized Slime checkout, Megatron source, RL training JSONL with frozen environment snapshots, and the SFT checkpoint. Do not use a benchmark catalog as training data.
+Activate your Slime `269f46a` training environment with Megatron and the matching patched SGLang. With training top-p below 1, SGLang must return kept token IDs and offsets for loss replay (see Slime's [top-p patch](../slime/docker/patch/v0.5.21/sglang-top_p.patch) for v0.5.21). Use an RL bundle with frozen environment snapshots, not a benchmark catalog or SFT JSONL.
 
 ```bash
 export SLIME_ACTIVATE_SCRIPT="" MEGATRON_LM_DIR=/absolute/path/to/Megatron-LM
 export MODEL_SIZE=4B MODEL_PATH=/absolute/path/to/hf-sft-checkpoint
-export REF_LOAD="${MODEL_PATH}_torch_dist" TRAIN_FILE="$PWD/data/slime_rl/train.jsonl"
+export REF_LOAD="${MODEL_PATH}_torch_dist" TRAIN_FILE="$PWD/data/slime_rl/train_clean.jsonl"
+# Optional ablations:
+# export TRAIN_FILE="$PWD/data/slime_rl/train_clean_lifecycle_disjoint.jsonl"  # 401 zero-SFT-lifecycle-overlap
+# export TRAIN_FILE="$PWD/data/slime_rl/train.jsonl"                           # full 990 unquarantined
 export AB_VERSION=1.5 AUTOMATIONBENCH_ROOT="$PWD/Bench/automationbench-1.5"
 export TOOLAGENT_EVAL_PYTHON="$PWD/Eval/runtime/envs/automationbench_v1_5/bin/python"
 export CUSTOM_CONFIG="$PWD/configs/slime/slime_config.yaml" NGPUS_PER_NODE=4
@@ -78,7 +84,12 @@ Skip conversion only for an existing matching Megatron reference. For 9B set `MO
 | 4B | 1 / 4 | 32768 | 1 | 0.75 | 2 / 4 |
 | 9B | 2 / 2 | 65536 | 2 | 0.60 | 4 / 2 |
 
-Both four-GPU layouts offload the optimizer to CPU. For eight GPUs set `NGPUS_PER_NODE=8` (offload only for 4B). GRPO keeps **131072 training context / 32768 response**, 40 turns, 64 prompts x 8 samples, GBS=256, LR 5e-6 and KL loss coefficient 0.01. Each rollout gives two optimizer updates.
+Both four-GPU layouts offload the optimizer to CPU. For eight GPUs set `NGPUS_PER_NODE=8` (offload only for 4B). Start a fresh experiment when changing the recipe or dataset.
+
+- **Rollout:** 131072 context, 98304 prompt, 32768 generated tokens across up to 40 turns. Temperature 1.0, top-p 0.95, top-k 20. Request 64 prompt groups for 64 slots, 8 samples each. The variance filter still runs, but its fallback keeps flat groups when there are no spare candidates. Slow groups no longer compete for the first 64 finishes.
+- **Updates:** 64 x 8 / 256 global batch = 2 updates per rollout. 20 rollouts give 40 scheduled updates; save every 10 rollouts. Adam warms up for 5 updates to `ACTOR_LR` (default `2e-6`), then follows cosine decay to `--min-lr 0.0`. Slime derives the decay horizon from the run length. For a smoke run of 5 updates or fewer, pass `--lr-warmup-iters 0`.
+- **Loss:** average over each trajectory's unmasked tokens, then across trajectories. Center group rewards without standard-deviation scaling. KL loss coefficient 0.01 (`low_var_kl`), entropy coefficient 0, clipping 0.2 on both sides.
+- **Reward:** shaped grading on, step credit off, no length penalty. Truncation scores zero, including partial progress; the 0.05 truncation deduction only applies if partial credit is re-enabled. Malformed calls (0.05) and qualifying repetitions (0.02 from the third occurrence) affect only the corresponding token advantages, capped per kind at 0.1 per trajectory and 1.0 local weight per token.
 
 Check that preflight reports **30 tasks**. Every **5 rollouts** (10 optimizer updates), [Slime's eval config](../configs/slime/slime_config.yaml) runs AutomationBench 1.5 across six domains: 30 x K=5 = 150 slots. Sampling, toolset, turn limit and token budgets match the Bench_Eval 1.5 row below: **262144 context / 65536 per response**. Use a checkpoint and SGLang server supporting the full context; a lower advertised limit can reduce the default. In-training concurrency is 64. Slime uses its own evaluator on the shared SGLang engine, so identical sampling settings do not imply identical scores.
 

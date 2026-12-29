@@ -140,6 +140,25 @@ def test_changed_training_identity_fails_before_source_restore(archive, field, v
     assert archive.source.restores == 0
 
 
+@pytest.mark.parametrize("field,old,current", [
+    ("calculate_per_token_loss", True, False),
+    ("lr", 5e-6, 2e-6),
+    ("lr_warmup_iters", 10, 5),
+    ("rollout_top_p", 1., .95),
+    ("rollout_top_k", -1, 20),
+    ("over_sampling_batch_size", 80, 64),
+    ("reward_preserve_truncated_partial", True, False),
+])
+def test_legacy_grpo_batch_cannot_cross_recipe_change(archive, field, old, current):
+    archive.journal["configuration"][field] = old
+    torch.save(archive.journal, archive.root / ".slime-recovery/state.pt")
+    archive.rehash()
+    setattr(archive.args, field, current)
+    with pytest.raises(ValueError, match=field):
+        replay.generate_rollout(archive.args, 0, archive.source)
+    assert archive.source.restores == 0
+
+
 def test_dataset_bytes_must_match_but_its_location_may_change(archive, tmp_path):
     moved = tmp_path / "same-dataset.jsonl"
     moved.write_bytes(archive.dataset.read_bytes())

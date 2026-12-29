@@ -1,9 +1,13 @@
 import sys
 import types
-from importlib import import_module
+from importlib import import_module, util
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Sample(SimpleNamespace):
@@ -11,7 +15,8 @@ class Sample(SimpleNamespace):
         return self.reward[args.reward_key]
 
 
-def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
+@pytest.fixture
+def reward_hooks(monkeypatch):
     logged = {}
     logging_utils = types.ModuleType("slime.observability.logging_utils")
     logging_utils.log = lambda args, metrics, step_key: logged.update(metrics)
@@ -26,7 +31,35 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
                          "slime.observability.metric_utils": metric_utils}.items():
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.delitem(sys.modules, "src.rollout.slime.reward_post_process", raising=False)
-    reward_post_process = import_module("src.rollout.slime.reward_post_process")
+    # Exercise Slime's actual fallback decision without importing the GPU runtime.
+    spec = util.spec_from_file_location(
+        "slime.rollout.filter_hub.base_types", ROOT / "slime/slime/rollout/filter_hub/base_types.py"
+    )
+    hub = util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, hub.__name__, hub)
+    spec.loader.exec_module(hub)
+    return import_module("src.rollout.slime.reward_post_process"), hub, logged
+
+
+def test_equal_candidate_count_keeps_flat_groups_without_refill(reward_hooks):
+    post, hub, _ = reward_hooks
+    config = yaml.safe_load((ROOT / "configs/slime/slime_config.yaml").read_text())
+    args = SimpleNamespace(reward_key="score", **config)
+    flat = [Sample(reward={"score": 0.}, train_metadata={}, remove_sample=False) for _ in range(8)]
+    decision = hub.call_dynamic_filter(post.check_reward_nonzero_std, args, flat)
+    assert not decision.keep and decision.keep_when_insufficient
+    assert not hub.should_drop_dynamic_filter_output(decision, remaining_batch_size=64, target_data_size=64)
+    assert hub.should_drop_dynamic_filter_output(decision, remaining_batch_size=80, target_data_size=64)
+    for key in ("malformed_tool_call_spans", "repetition_tool_call_spans"):
+        flat[0].train_metadata = {key: [(1, 2)]}
+        assert post.check_reward_nonzero_std(args, flat).keep
+    flat[0].train_metadata = {}
+    flat[0].reward["score"] = .5
+    assert post.check_reward_nonzero_std(args, flat).keep
+
+
+def test_rollout_behaviour_counters_are_logged_as_means(reward_hooks):
+    reward_post_process, _, logged = reward_hooks
 
     def sample(stats):
         return Sample(reward={"score": 1.0}, train_metadata={}, remove_sample=False, group_index=None,
@@ -72,9 +105,6 @@ def test_rollout_behaviour_counters_are_logged_as_means(monkeypatch):
 
     # Selected reward keys, disabled feedback, and failed-token bookkeeping
     # must agree with the group filter rather than advertise nonexistent loss.
-    hub = types.ModuleType("slime.rollout.filter_hub.base_types")
-    hub.DynamicFilterOutput = lambda **kwargs: SimpleNamespace(**kwargs)
-    monkeypatch.setitem(sys.modules, hub.__name__, hub)
     settings.reward_key = "task_score"
     settings.reward_format_token_weight_max = 0
     failures = grouped(7, 99, 1, 0, [(1, 2)], removed=True)

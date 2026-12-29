@@ -8,6 +8,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+import yaml
 
 from src.rewards import tool_reward_fcn as reward_mod
 
@@ -133,6 +134,27 @@ def hooks(monkeypatch):
     slime_reward = _load("src/rollout/slime/reward.py", "slime_reward_shaped_test")
     post_proc = _load("src/rollout/slime/reward_post_process.py", "slime_post_shaped_test")
     return Sample, slime_reward, post_proc, logged
+
+
+@pytest.mark.parametrize("reason", ["response_budget", "context_budget", "turn_budget", "step_budget"])
+@pytest.mark.parametrize("b,partial", [(0, .5), (1, 1.)])
+def test_default_truncation_zeroes_even_successful_state(hooks, reason, b, partial):
+    Sample, module, _, _ = hooks
+    args = SimpleNamespace(**yaml.safe_load((REPO_ROOT / "configs/slime/slime_config.yaml").read_text()))
+    sample = Sample(
+        index=0, group_index=0, response="unfinished", label="[]",
+        status=Sample.Status.TRUNCATED, remove_sample=False,
+        metadata=dict(_info(1, b), termination_reason=reason),
+        train_metadata={"malformed_tool_call_spans": [(0, 1)], "repetition_tool_call_spans": [(2, 3)]},
+    )
+    reward = asyncio.run(module.reward(args, sample))
+    assert not sample.remove_sample
+    assert reward["raw_partial"] == pytest.approx(partial)
+    assert reward["raw_success"] == b
+    assert reward["score"] == reward["task_score"] == reward["success"] == 0
+    assert reward["penalty_truncation"] == 0
+    assert reward["penalty_format"] == .05
+    assert reward["penalty_repetition"] == .02
 
 
 def test_slime_reward_wrapper_and_post_process_log_shaped_variance_gain(hooks):

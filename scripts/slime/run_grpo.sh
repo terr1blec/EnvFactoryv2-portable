@@ -13,7 +13,6 @@ experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-bf16-$(date -u +%Y%m%dT%
 rollout_batch_size=64
 n_samples_per_prompt=8
 global_batch_size=256
-over_sampling_batch_size=80
 
 # tp & cp size | context & response length
 OFFLOAD_OPTIMIZER=0
@@ -38,8 +37,8 @@ max_context_length=$((CP_SIZE * MAX_TOKENS_PER_GPU))
 max_response_length=32768
 
 # training
-actor_lr=5e-6
-actor_lr_warmup_iters=10
+actor_lr=${ACTOR_LR:-2e-6}
+actor_lr_warmup_iters=5
 weight_decay=0.01
 clip_grad=1.0
 kl_loss_coef=0.01
@@ -49,8 +48,8 @@ eps_clip_high=0.2
 entropy_coef=0.0
 
 rollout_temperature=1.0
-rollout_top_p=1.0
-rollout_top_k=-1
+rollout_top_p=0.95
+rollout_top_k=20
 
 num_rollout=20  # Bounded comparison: two optimizer updates per rollout at the default batch sizes.
 save_interval=10
@@ -64,6 +63,36 @@ debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_dat
 ########################### end user-adjustable ###########################
 
 validate_training_settings "$@"
+# Match the effective prompt count, including --rollout-batch-size overrides.
+# The filter keeps flat groups when there are no spare candidates.
+over_sampling_batch_size=$rollout_batch_size
+
+# Slime only requests/replays truncation masks when rollout_top_p != 1.0.
+# Keep rollout_top_k aligned when a caller overrides --rollout-top-p to 1.0.
+rollout_top_k=$("$PYTHON_BIN" - "$rollout_top_p" "$rollout_top_k" "$@" <<'PY'
+import argparse
+import sys
+
+default_top_p, default_top_k, *arguments = sys.argv[1:]
+parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+parser.add_argument("--rollout-top-p", type=float, default=argparse.SUPPRESS)
+parser.add_argument("--rollout-top-k", type=int, default=argparse.SUPPRESS)
+cli, _ = parser.parse_known_args(arguments)
+parsed = vars(cli)
+top_p = parsed.get("rollout_top_p", float(default_top_p))
+top_k_supplied = "rollout_top_k" in parsed
+top_k = parsed.get("rollout_top_k", int(default_top_k))
+if top_p >= 1.0:
+    if top_k_supplied and top_k > 0:
+        raise SystemExit(
+            f"Unsupported sampling pair: --rollout-top-p {top_p} disables Slime replay "
+            f"metadata while --rollout-top-k {top_k} still truncates sampling; "
+            "set --rollout-top-k -1 or use --rollout-top-p < 1.0."
+        )
+    top_k = -1
+print(top_k)
+PY
+)
 
 # Eval uses the shared SGLang server, not Megatron's CP token budget. Slime
 # forwards --sglang-context-length to ServerArgs; otherwise use the HF limit.
@@ -161,7 +190,6 @@ PERF_ARGS=(
    --recompute-method uniform
    --recompute-num-layers 1
    --use-dynamic-batch-size
-   --calculate-per-token-loss
    --max-tokens-per-gpu ${MAX_TOKENS_PER_GPU}
    --log-probs-chunk-size 2048
 )
@@ -189,9 +217,10 @@ GRPO_ARGS=(
 
 OPTIMIZER_ARGS=(
    --optimizer adam
-   --lr ${actor_lr}
+   --lr "${actor_lr}"
    --lr-warmup-iters ${actor_lr_warmup_iters}
-   --lr-decay-style constant
+   --lr-decay-style cosine
+   --min-lr 0.0
    --weight-decay ${weight_decay}
    --clip-grad ${clip_grad}
    --adam-beta1 0.9

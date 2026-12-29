@@ -269,7 +269,12 @@ def test_default_bench_eval_config_preserves_training():
                 eval_temperature=1., eval_top_p=.95, eval_top_k=20, eval_min_p=0.,
                 eval_presence_penalty=1.5, eval_repetition_penalty=1.,
                 eval_max_interaction_turns=50, eval_max_concurrent=64,
-                reward_use_shaped=True, reward_step_mode="off").items() <= cfg.items()
+                reward_use_shaped=True, reward_step_mode="off",
+                reward_preserve_truncated_partial=False, reward_truncation_penalty=.05,
+                reward_length_penalty_per_call=0., reward_format_penalty_per_call=.05,
+                reward_repetition_penalty_per_call=.02, reward_repetition_min_repeats=3,
+                reward_format_penalty_max=.1, reward_repetition_penalty_max=.1,
+                reward_format_token_weight_max=1., reward_repetition_token_weight_max=1.).items() <= cfg.items()
 
 
 @pytest.mark.parametrize("key,value", [
@@ -354,11 +359,52 @@ def test_dense_launch_topology_and_recipe(fake_ray_launch, launcher, gpus, size,
     assert _option(submit, "--rollout-batch-size") == "64"
     assert _option(submit, "--n-samples-per-prompt") == ("8" if grpo else "4")
     assert _option(submit, "--global-batch-size") == ("256" if grpo else "128")
-    assert _option(submit, "--lr") == ("5e-6" if grpo else "3e-6")
+    assert ("--calculate-per-token-loss" in submit) == (not grpo)
+    assert "--use-dynamic-batch-size" in submit
+    assert _option(submit, "--lr") == ("2e-6" if grpo else "3e-6")
+    assert _option(submit, "--lr-decay-style") == ("cosine" if grpo else "constant")
+    assert _option(submit, "--lr-warmup-iters") == ("5" if grpo else "10")
+    if grpo:
+        assert _option(submit, "--min-lr") == "0.0"
+        assert "--lr-decay-iters" not in submit  # Slime derives the horizon from the batch sizes.
+        assert _option(submit, "--num-rollout") == "20"
+        assert _option(submit, "--over-sampling-batch-size") == "64"
+        assert _option(submit, "--rollout-temperature") == "1.0"
+        assert _option(submit, "--rollout-top-p") == "0.95"
+        assert _option(submit, "--rollout-top-k") == "20"
+        assert "--disable-grpo-std-normalization" in submit
     assert _option(submit, "--kl-loss-coef") == "0.01"
     assert _option(submit, "--eval-interval") == ("5" if grpo else "10")
     assert _option(submit, "--eval-max-context-len") == ("262144" if grpo else "131072")
     assert _option(submit, "--eval-max-response-len") == ("65536" if grpo else "32768")
+
+
+def test_grpo_overrides_keep_candidate_count_aligned(fake_ray_launch):
+    launch, env, project = fake_ray_launch
+    env.update(ACTOR_LR="1.5e-6", TRAIN_FILE="bundle/train_clean.jsonl")
+    (project / env["TRAIN_FILE"]).touch()
+    result, calls = launch("run_grpo.sh", "--rollout-batch-size=32")
+    assert result.returncode == 0, result.stderr
+    _, submit = calls
+    assert _option(submit, "--prompt-data") == str(project / env["TRAIN_FILE"])
+    assert _option(submit, "--lr") == "1.5e-6"
+    assert _option(submit, "--rollout-batch-size") == _option(submit, "--over-sampling-batch-size") == "32"
+
+
+def test_grpo_top_p_one_aligns_top_k_when_unspecified(fake_ray_launch):
+    launch, _, _ = fake_ray_launch
+    result, calls = launch("run_grpo.sh", "--rollout-top-p", "1.0")
+    assert result.returncode == 0, result.stderr
+    _, submit = calls
+    assert _option(submit, "--rollout-top-p") == "1.0"
+    assert _option(submit, "--rollout-top-k") == "-1"
+
+
+def test_grpo_top_p_one_rejects_explicit_positive_top_k(fake_ray_launch):
+    launch, _, _ = fake_ray_launch
+    bad, bad_calls = launch("run_grpo.sh", "--rollout-top-p=1.0", "--rollout-top-k=20")
+    assert bad.returncode != 0 and not bad_calls
+    assert "disables Slime replay" in bad.stderr
 
 
 def test_context_limit_from_hf_config(fake_ray_launch):
