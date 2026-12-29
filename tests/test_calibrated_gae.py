@@ -368,7 +368,7 @@ async def test_real_generation_reward_trace_and_independent_prefix_failure(adapt
         executor.shutdown()
         pool.close()
     assert not sample.remove_sample and not hasattr(sample, "_step_trace")
-    assert result["score"] == pytest.approx(0 if truncated else 1.3)
+    assert result["score"] == pytest.approx(0 if truncated else 1.0)
     assert result["success"] == (0 if truncated else 1)
     assert sample.metadata["calibrated_gae_prefix_seconds"] >= 0
     prefix = sample.metadata["_prefix_features"]

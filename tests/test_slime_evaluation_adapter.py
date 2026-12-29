@@ -649,6 +649,7 @@ def test_budget_truncation_keeps_executed_partial_without_completion_bonus(adapt
     sample.response = "unfinished"
     sample.status = Sample.Status.TRUNCATED
     settings = args(False)
+    settings.reward_success_bonus = .3
     settings.reward_preserve_truncated_partial = preserve
     settings.reward_truncation_penalty = .05
     result = asyncio.run(module.reward(settings, sample))
@@ -1015,7 +1016,7 @@ def evaluate(trajectory, initial_state, final_state):
     result = asyncio.run(module.reward(settings, sample))
     assert result["graded"] == 1 and not sample.remove_sample
     assert result["raw_partial"] == pytest.approx(1)
-    assert result["raw_score"] == pytest.approx(1.3)
+    assert result["raw_score"] == pytest.approx(1.0)
     assert result["score"] == pytest.approx(.95) and result["success"] == 0
     assert result["penalty_format"] == pytest.approx(.05)
 
@@ -1396,7 +1397,7 @@ def evaluate(trajectory, initial_state, final_state):
     outcome = asyncio.run(module.reward(settings, sample))
     assert not hasattr(sample, "_step_trace") and not sample.remove_sample
     assert "grade_report_sha256" not in outcome
-    assert outcome["score"] == pytest.approx(1.3) and outcome["success"] == 1
+    assert outcome["score"] == pytest.approx(1.0) and outcome["success"] == 1
     if mode == "off":
         assert "step_credit" not in sample.metadata
     elif error == "prerequisite":

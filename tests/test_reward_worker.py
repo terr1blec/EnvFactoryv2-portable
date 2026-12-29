@@ -107,10 +107,10 @@ def test_slime_keeps_split_penalties_out_of_shared_grader_and_rule_rewards(slime
     result = asyncio.run(module.reward(SimpleNamespace(
         reward_length_penalty_per_call=length_rate, reward_length_penalty_max=0.03,
     ), sample))
-    assert result["task_score"] == pytest.approx(1.3)
+    assert result["task_score"] == pytest.approx(1.0)
     assert result["penalty_format"] == pytest.approx(0.1)
     assert result["penalty"] == result["penalty_length"] == pytest.approx(0.03 if length_rate else 0.0)
-    assert result["score"] == pytest.approx(1.27 if length_rate else 1.3)
+    assert result["score"] == pytest.approx(0.97 if length_rate else 1.0)
     assert not sample.remove_sample
 
 

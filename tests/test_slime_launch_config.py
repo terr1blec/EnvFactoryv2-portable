@@ -269,7 +269,7 @@ def test_default_bench_eval_config_preserves_training():
                 eval_temperature=1., eval_top_p=.95, eval_top_k=20, eval_min_p=0.,
                 eval_presence_penalty=1.5, eval_repetition_penalty=1.,
                 eval_max_interaction_turns=50, eval_max_concurrent=64,
-                reward_use_shaped=True, reward_step_mode="off",
+                reward_success_bonus=0., reward_use_shaped=True, reward_step_mode="off",
                 reward_preserve_truncated_partial=False, reward_truncation_penalty=.05,
                 reward_length_penalty_per_call=0., reward_format_penalty_per_call=.05,
                 reward_repetition_penalty_per_call=.02, reward_repetition_min_repeats=3,
