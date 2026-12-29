@@ -1,0 +1,65 @@
+diff --git a/src/vita/run.py b/src/vita/run.py
+index 36f25e9..6821b23 100644
+--- a/src/vita/run.py
++++ b/src/vita/run.py
+@@ -645,6 +645,8 @@ def get_info(
+         
+         cleaned = {}
+         for key, value in llm_args.items():
++            if key == "headers":
++                continue  # Credentials are transport settings, not simulation evidence.
+             if hasattr(value, '__class__') and value.__class__.__name__ == 'type':
+                 # Replace type objects with their class name
+                 cleaned[key] = value.__name__
+diff --git a/src/vita/utils/display.py b/src/vita/utils/display.py
+index f7c3a86..a74f8bc 100644
+--- a/src/vita/utils/display.py
++++ b/src/vita/utils/display.py
+@@ -39,7 +39,7 @@ class ConsoleDisplay:
+             elif isinstance(obj, (list, tuple)):
+                 return [json_serializable(item) for item in obj]
+             elif isinstance(obj, dict):
+-                return {k: json_serializable(v) for k, v in obj.items()}
++                return {k: "<redacted>" if k.lower() == "authorization" else json_serializable(v) for k, v in obj.items()}
+             else:
+                 return obj
+ 
+diff --git a/src/vita/utils/llm_utils.py b/src/vita/utils/llm_utils.py
+index c5e91a5..6722355 100644
+--- a/src/vita/utils/llm_utils.py
++++ b/src/vita/utils/llm_utils.py
+@@ -101,9 +101,10 @@ def format_messages(messages: list[Message]) -> list[dict]:
+             )
+             # add interleaved thinking content if exists
+             if message.raw_data is not None and message.raw_data.get("message") is not None:
+-                reasoning_content = message.raw_data["message"].get("reasoning_content")
+-                if reasoning_content:
+-                    messages_formatted[-1]["reasoning_content"] = reasoning_content
++                for reasoning_key in ("reasoning_content", "reasoning"):
++                    reasoning_content = message.raw_data["message"].get(reasoning_key)
++                    if reasoning_content:
++                        messages_formatted[-1][reasoning_key] = reasoning_content
+         elif isinstance(message, ToolMessage):
+             messages_formatted.append(
+                 {
+@@ -221,15 +222,17 @@ def generate(
+                 "tools": tools,
+                 "tool_choice": tool_choice,
+             }
+-            data.update(models[model])
++            model_config = models[model]
++            data.update({key: value for key, value in model_config.items()
++                         if key not in ("base_url", "headers")})
+             data = kwargs_adapter(data, enable_think, messages)
+-            headers = models[model]["headers"]
++            headers = model_config["headers"]
+ 
+             max_retries = 3
+             retry_delay = 1
+             for attempt in range(max_retries + 1):
+                 try:
+-                    response = requests.post(data["base_url"], json=data, headers=headers, timeout=(10, 600))
++                    response = requests.post(model_config["base_url"], json=data, headers=headers, timeout=(10, 600))
+ 
+                     if response.status_code != 500:
+                         response = response.json()

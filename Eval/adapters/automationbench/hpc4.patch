@@ -1,0 +1,135 @@
+diff --git a/automationbench/clients.py b/automationbench/clients.py
+index aaf0749..9f0c908 100644
+--- a/automationbench/clients.py
++++ b/automationbench/clients.py
+@@ -1013,6 +1013,8 @@ class RetryingOpenAIChatCompletionsClient(OpenAIChatCompletionsClient):
+                     raise ModelError("provider safety classifier rejected the request") from e
+                 raise
+             except Exception as e:  # noqa: BLE001
++                if isinstance(state, dict) and state.get("context_tokenization_error"):
++                    raise
+                 # Gateway-wrapped safety rejections are deterministic model-side
+                 # failures, not infrastructure flakes.  Preserve them as refusal
+                 # stops instead of silently retrying into a different outcome.
+diff --git a/automationbench/export.py b/automationbench/export.py
+index 9f23d0f..ccf93fd 100644
+--- a/automationbench/export.py
++++ b/automationbench/export.py
+@@ -215,6 +215,13 @@ def export_results(
+             "messages": messages,  # Include full chat completion
+             **contract_fields,
+             "end_state": output.get("_end_state"),
++            "error": output.get("error"),
++            "is_completed": output.get("is_completed"),
++            "is_truncated": output.get("is_truncated", False),
++            "stop_condition": output.get("stop_condition"),
++            "context_budget": output.get("context_budget"),
++            "prompt_too_long": output.get("prompt_too_long", False),
++            "timed_out": output.get("timed_out", False),
+         }
+ 
+         # Add debug info if there were any issues
+@@ -273,7 +280,19 @@ def export_results(
+             "cost_formatted": format_cost(usage.total_cost),
+             # Debug stats
+             "tasks_with_empty_responses": sum(1 for t in task_results if t.get("empty_responses")),
+-            "tasks_with_errors": sum(1 for t in task_results if t.get("errors")),
++            "tasks_with_errors": sum(
++                1 for t in task_results
++                if t.get("errors") or t.get("error") or t.get("timed_out")
++                or t.get("is_completed") is False
++                or t.get("stop_condition") in {"has_error", "timeout_reached"}
++                or (t.get("prompt_too_long")
++                    and t.get("stop_condition") != "context_budget_exhausted")
++            ),
++            "tasks_context_budget_stopped": sum(
++                t.get("stop_condition") == "context_budget_exhausted"
++                for t in task_results
++            ),
++            "tasks_truncated": sum(bool(t.get("is_truncated")) for t in task_results),
+             "tasks_with_zero_output": sum(
+                 1 for t in task_results if t.get("output_tokens", 0) == 0
+             ),
+diff --git a/automationbench/rubric/assertions/google_ads.py b/automationbench/rubric/assertions/google_ads.py
+index 07de636..1f8cf33 100644
+--- a/automationbench/rubric/assertions/google_ads.py
++++ b/automationbench/rubric/assertions/google_ads.py
+@@ -183,7 +183,10 @@ def google_ads_conversion_sent(world: WorldState, assertion: dict) -> bool:
+             continue
+         if value is not None:
+             # conversion_value is stored as string in schema
+-            conv_value = float(conv.conversion_value) if conv.conversion_value else 0
++            try:
++                conv_value = float(conv.conversion_value) if conv.conversion_value else 0
++            except (TypeError, ValueError):
++                continue
+             if conv_value != value:
+                 continue
+         return True
+diff --git a/automationbench/runner.py b/automationbench/runner.py
+--- a/automationbench/runner.py
++++ b/automationbench/runner.py
+@@ -121,4 +121,4 @@
+         else:
+-            self.use_meta_tools = use_meta_tools and toolset not in ("api", "limited_zapier")
++            self.use_meta_tools = use_meta_tools and toolset not in ("api", "limited_zapier", "limited_zapier_drive")
+-
++
+         if self.use_meta_tools:
+@@ -210,4 +210,9 @@
+             state["info"] = info
+-
++
++        if self.toolset == "limited_zapier_drive":
++            tools = info.get("zapier_tools", [])
++            if "google_sheets_get_spreadsheet_by_id" in tools and "google_drive_find_multiple_files" not in tools:
++                info = {**info, "zapier_tools": [*tools, "google_drive_find_multiple_files"]}
++
+         # Capture the immutable rollout contract before the normalization below
+         # strips HuggingFace-added None values from the task info in place.  The
+diff --git a/automationbench/scripts/eval.py b/automationbench/scripts/eval.py
+--- a/automationbench/scripts/eval.py
++++ b/automationbench/scripts/eval.py
+@@ -424,7 +424,8 @@ async def run_evaluation(
+         num_examples=num_examples,
+         rollouts_per_example=1,
+         max_concurrent=max_concurrent,
+-        state_columns=["_usage", "_debug", "_assertion_results", "_end_state", "_perf"],
++        state_columns=["_usage", "_debug", "_assertion_results", "_end_state", "_perf",
++                       "context_budget", "prompt_too_long", "timed_out"],
+         on_start=on_start,
+         on_progress=on_progress,
+     )
+@@ -444,6 +445,13 @@ async def run_evaluation(
+                 "info": ro.get("info", {}),
+                 "prompt": ro.get("prompt"),
+                 "completion": ro.get("completion"),
++                "error": ro.get("error"),
++                "is_completed": ro.get("is_completed"),
++                "is_truncated": ro.get("is_truncated", False),
++                "stop_condition": ro.get("stop_condition"),
++                "context_budget": ro.get("context_budget"),
++                "prompt_too_long": ro.get("prompt_too_long", False),
++                "timed_out": ro.get("timed_out", False),
+                 "_usage": ro.get("_usage"),
+                 "_debug": ro.get("_debug"),
+                 "_assertion_results": ro.get("_assertion_results"),
+@@ -635,4 +643,4 @@
+         default="api",
+-        choices=["zapier", "limited_zapier", "api"],
+-        help="Toolset to use: 'api' (default) for REST API tools, 'zapier' for meta-tools discovery mode, 'limited_zapier' for per-task tool lists",
++        choices=["zapier", "limited_zapier", "limited_zapier_drive", "api"],
++        help="Toolset to use: 'api' (default) for REST API tools, 'zapier' for meta-tools discovery mode, 'limited_zapier' for per-task tool lists, 'limited_zapier_drive' adds Drive search for Sheets lookup",
+     )
+diff --git a/automationbench/tools/__init__.py b/automationbench/tools/__init__.py
+index 9789671..09bacd4 100644
+--- a/automationbench/tools/__init__.py
++++ b/automationbench/tools/__init__.py
+@@ -1410,6 +1410,7 @@ ALL_TOOLS: list = [
+     slack_get_message_reactions,
+     slack_get_thread_replies,
+     slack_find_user_by_email,
++    slack_find_user_by_id,
+     slack_find_user_by_name,
+     slack_set_status,
+     # LinkedIn tools

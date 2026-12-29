@@ -1,0 +1,845 @@
+diff --git a/src/claw_eval/cli.py b/src/claw_eval/cli.py
+index 50670b8..3b391bb 100644
+--- a/src/claw_eval/cli.py
++++ b/src/claw_eval/cli.py
+@@ -8,7 +8,7 @@ import json
+ import os
+ import sys
+ import time
+-from concurrent.futures import ProcessPoolExecutor, as_completed
++from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+ from pathlib import Path
+ 
+ # Ensure localhost traffic (mock services) bypasses any HTTP proxy,
+@@ -69,6 +69,7 @@ def _make_judge(cfg, args):
+         model_id=model_id,
+         api_key=api_key,
+         base_url=cfg.judge.base_url,
++        temperature=cfg.judge.temperature,
+     )
+ 
+ 
+@@ -110,6 +111,8 @@ def _grade_with_optional_params(
+     scores = grader.grade(messages, dispatches, task, **kwargs)
+ 
+     judge_calls = judge.get_call_log() if hasattr(judge, "get_call_log") else []
++    if any(call.get("method") == "judge_exhausted" for call in judge_calls):
++        raise RuntimeError("HPC4 judge exhausted retries during task grading")
+     return scores, judge_calls
+ 
+ 
+@@ -378,7 +381,7 @@ def cmd_run(args: argparse.Namespace) -> None:
+                     n_injected = runner.inject_files(handle, task, task_dir=str(task_yaml.parent))
+                     expected_files = len(task.sandbox_files) if task.sandbox_files else len(getattr(task.environment, "fixtures", []))
+                     if expected_files and n_injected < expected_files:
+-                        print(f"[WARNING] inject_files: only {n_injected}/{expected_files} files injected")
++                        raise RuntimeError(f"Incomplete sandbox input: {n_injected}/{expected_files} files injected")
+                     trace_path = run_task(
+                         task, provider,
+                         trace_dir=trace_dir,
+@@ -393,7 +396,7 @@ def cmd_run(args: argparse.Namespace) -> None:
+                     # AFTER the agent loop so the agent cannot read them.
+                     n_grader = runner.inject_grader_files(handle, task, task_dir=str(task_yaml.parent))
+                     if task.sandbox_grader_files and n_grader < len(task.sandbox_grader_files):
+-                        print(f"[WARNING] inject_grader_files: only {n_grader}/{len(task.sandbox_grader_files)} files injected")
++                        raise RuntimeError(f"Incomplete sandbox grader inputs: {n_grader}/{len(task.sandbox_grader_files)} files injected")
+                     # Collect env snapshot before destroying container
+                     env_snapshot = _collect_env_snapshot(handle.sandbox_url, task)
+                     _save_env_snapshot(env_snapshot, trace_path, task.task_id)
+@@ -631,9 +634,11 @@ def cmd_run_inner(args: argparse.Namespace) -> None:
+     judge = _make_judge(cfg, args)
+     start, messages, dispatches, media_events, end, audit_data = load_trace(trace_path)
+     grader = get_grader(task.task_id, tasks_dir=tasks_dir, task_dir=task_yaml.parent)
++    env_snapshot = _load_saved_env_snapshot(Path(args.trace), task, task_yaml)
+     scores, judge_calls = _grade_with_optional_params(
+         grader, messages, dispatches, task,
+         audit_data=audit_data, judge=judge, media_events=media_events,
++        env_snapshot=env_snapshot,
+     )
+     task_score = compute_task_score(scores)
+     passed = is_pass(task_score)
+@@ -682,6 +687,54 @@ def cmd_build_image(args: argparse.Namespace) -> None:
+     runner.build_image(context_path=context, dockerfile=dockerfile)
+ 
+ 
++def _load_saved_env_snapshot(trace_path: Path, task, task_yaml: Path) -> dict | None:
++    import base64 as _b64
++    snapshot: dict = {}
++    snapshot_dir = trace_path.parent / f"{trace_path.stem}_snapshot"
++    index_path = snapshot_dir / "snapshot_index.json"
++    if index_path.exists():
++        index = json.loads(index_path.read_text(encoding="utf-8"))
++        for item in index.get("files", []):
++            cpath = item.get("container_path")
++            saved = item.get("saved_as")
++            if not cpath:
++                continue
++            if saved and (snapshot_dir / saved).exists():
++                fpath = snapshot_dir / saved
++                if "size" in item:
++                    snapshot[f"file:{cpath}"] = {
++                        "encoding": "base64",
++                        "content": _b64.b64encode(fpath.read_bytes()).decode(),
++                    }
++                else:
++                    snapshot[f"file:{cpath}"] = {
++                        "content": fpath.read_text(encoding="utf-8", errors="replace"),
++                    }
++            elif item.get("error"):
++                snapshot[f"file:{cpath}"] = {"error": item["error"]}
++        for item in index.get("commands", []):
++            cmd = item.get("cmd")
++            if cmd:
++                snapshot[f"cmd:{cmd}"] = {
++                    "exit_code": item.get("exit_code"),
++                    "stdout": item.get("stdout"),
++                    "stderr": item.get("stderr"),
++                    "error": item.get("error"),
++                }
++    if getattr(task, "local_grader_files", None):
++        task_root = Path(str(task_yaml.parent))
++        for rel_path in task.local_grader_files:
++            local_path = task_root / rel_path
++            if local_path.exists():
++                snapshot[f"local_file:{rel_path}"] = {
++                    "encoding": "base64",
++                    "content": _b64.b64encode(local_path.read_bytes()).decode(),
++                }
++            else:
++                snapshot[f"local_file:{rel_path}"] = {"error": f"not found: {local_path}"}
++    return snapshot or None
++
++
+ def cmd_grade(args: argparse.Namespace) -> None:
+     """Grade an existing trace file."""
+     _apply_proxy(getattr(args, "proxy", None))
+@@ -702,9 +755,11 @@ def cmd_grade(args: argparse.Namespace) -> None:
+     tasks_dir = _resolve_tasks_dir(task_yaml)
+ 
+     grader = get_grader(task.task_id, tasks_dir=tasks_dir, task_dir=task_yaml.parent)
++    env_snapshot = _load_saved_env_snapshot(Path(args.trace), task, task_yaml)
+     scores, judge_calls = _grade_with_optional_params(
+         grader, messages, dispatches, task,
+         audit_data=audit_data, judge=judge, media_events=media_events,
++        env_snapshot=env_snapshot,
+     )
+     task_score = compute_task_score(scores)
+     passed = is_pass(task_score)
+@@ -738,6 +793,14 @@ def cmd_grade(args: argparse.Namespace) -> None:
+             print(f"       {c['reasoning'][:200]}")
+ 
+ 
++    if getattr(args, "write_result", False):
++        _append_grading_to_trace(
++            Path(args.trace), trace_id=start.trace_id, task_id=task.task_id,
++            scores=scores, task_score=task_score, passed=passed,
++            judge_calls=judge_calls,
++        )
++
++
+ def _append_grading_to_trace(
+     trace_path: Path,
+     trace_id: str,
+@@ -828,6 +891,7 @@ def _run_single_task(
+             model_id=judge_model or cfg.judge.model_id,
+             api_key=cfg.judge.api_key,
+             base_url=cfg.judge.base_url,
++            temperature=cfg.judge.temperature,
+         )
+ 
+     # Resolve sandbox mode
+@@ -867,7 +931,7 @@ def _run_single_task(
+                                 n_injected = sandbox_runner.inject_files(handle, task, task_dir=task_dir)
+                                 expected_files = len(task.sandbox_files) if task.sandbox_files else len(getattr(task.environment, "fixtures", []))
+                                 if expected_files and n_injected < expected_files:
+-                                    print(f"[WARNING] inject_files: only {n_injected}/{expected_files} files injected")
++                                    raise RuntimeError(f"Incomplete sandbox input: {n_injected}/{expected_files} files injected")
+                                 trace_path = run_task(
+                                     task, provider,
+                                     trace_dir=trace_dir or cfg.defaults.trace_dir,
+@@ -880,7 +944,7 @@ def _run_single_task(
+                                 )
+                                 n_grader = sandbox_runner.inject_grader_files(handle, task, task_dir=task_dir)
+                                 if task.sandbox_grader_files and n_grader < len(task.sandbox_grader_files):
+-                                    print(f"[WARNING] inject_grader_files: only {n_grader}/{len(task.sandbox_grader_files)} files injected")
++                                    raise RuntimeError(f"Incomplete sandbox grader inputs: {n_grader}/{len(task.sandbox_grader_files)} files injected")
+                                 env_snapshot = _collect_env_snapshot(handle.sandbox_url, task)
+                                 _save_env_snapshot(env_snapshot, trace_path, task.task_id)
+                             finally:
+@@ -915,6 +979,8 @@ def _run_single_task(
+                                         "error": f"not found: {local_path}",
+                                     }
+ 
++                        if os.environ.get("CLAW_NO_JUDGE") == "1":
++                            continue
+                         start, messages, dispatches, media_events, end, audit_data = load_trace(trace_path)
+                         grader = get_grader(task.task_id, tasks_dir=tasks_dir, task_dir=task_dir)
+                         scores, judge_calls = _grade_with_optional_params(
+@@ -1000,28 +1066,36 @@ def _run_single_task(
+ 
+ 
+ def _scan_completed_trials(trace_dir: Path) -> dict[str, int]:
+-    """Scan a trace directory and return {task_id: completed_trial_count}.
+-
+-    A trial is considered complete if its JSONL file contains a grading_result event.
+-    """
++    """Return native results or complete candidate traces during deferred grading."""
+     from collections import defaultdict
++    from .context_failure import task_with_context_failure
+ 
+     completed: dict[str, int] = defaultdict(int)
+-    for f in trace_dir.glob("*.jsonl"):
+-        with open(f) as fh:
+-            for line in fh:
+-                line = line.strip()
+-                if not line:
+-                    continue
++    trajectories_only = os.environ.get("CLAW_NO_JUDGE") == "1"
++    for path in trace_dir.glob("*.jsonl"):
++        start = end = grade = None
++        with path.open() as stream:
++            for line in stream:
+                 try:
+-                    ev = json.loads(line)
++                    event = json.loads(line)
+                 except json.JSONDecodeError:
+                     continue
+-                if ev.get("type") == "grading_result":
+-                    task_id = ev.get("task_id", "")
+-                    if task_id:
+-                        completed[task_id] += 1
+-                    break  # one grading_result per file is enough
++                kind = event.get("type")
++                if kind == "trace_start":
++                    start = event
++                elif kind == "trace_end":
++                    end = event
++                elif kind == "grading_result":
++                    grade = event
++                    break
++        if task := task_with_context_failure(start, end):
++            completed[task] += 1
++        elif (trajectories_only and start and end
++              and start.get("trace_id") == end.get("trace_id")
++              and end.get("total_turns") and not end.get("failure_modes")):
++            completed[start["task_id"]] += 1
++        elif not trajectories_only and grade and grade.get("task_id"):
++            completed[grade["task_id"]] += 1
+     return dict(completed)
+ 
+ 
+@@ -1172,6 +1246,12 @@ def cmd_batch(args: argparse.Namespace) -> None:
+         str(d) for d in tasks_dir.iterdir()
+         if d.is_dir() and (d / "task.yaml").exists()
+     )
++    if args.task_list:
++        requested = set(Path(args.task_list).read_text().splitlines())
++        task_dirs = [d for d in task_dirs if Path(d).name in requested]
++        if {Path(d).name for d in task_dirs} != requested:
++            raise ValueError("At least one task in the frozen list was not found")
++
+     if args.filter:
+         filt = args.filter.lower()
+         task_dirs = [d for d in task_dirs if filt in d.lower()]
+@@ -1311,13 +1391,21 @@ def cmd_batch(args: argparse.Namespace) -> None:
+             )
+             pending[fut] = (td, slot)
+ 
+-        # Seed initial batch
+-        while task_queue and available_slots:
+-            _submit(task_queue.pop(0))
+-
+-        # Process completions
+-        while pending:
+-            for fut in as_completed(pending):
++        worker_limit_file = os.environ.get("CLAW_WORKER_LIMIT_FILE")
++        worker_limit = workers
++        while task_queue or pending:
++            if worker_limit_file:
++                desired = int(Path(worker_limit_file).read_text().strip())
++                desired = min(workers, max(1, desired))
++                if desired != worker_limit:
++                    worker_limit = desired
++                    print(f"[worker-limit] {worker_limit} active task slots", flush=True)
++
++            while task_queue and available_slots and len(pending) < worker_limit:
++                _submit(task_queue.pop(0))
++
++            ready, _ = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
++            for fut in ready:
+                 td, slot = pending.pop(fut)
+                 available_slots.append(slot)
+                 finished += 1
+@@ -1333,6 +1421,13 @@ def cmd_batch(args: argparse.Namespace) -> None:
+                 _partial_out = Path(batch_trace_dir)
+                 _partial_out.mkdir(parents=True, exist_ok=True)
+                 _partial_file = _partial_out / "batch_results.json"
++                failed_trials = [trial.get("error") for trial in res.get("trials",[]) if trial.get("error")]
++                if res.get("error") or failed_trials:
++                    with (_partial_out / "failed_attempts.jsonl").open("a") as failure_log:
++                        failure_log.write(json.dumps({
++                            "task_id":res["task_id"],"task_error":res.get("error"),
++                            "trial_errors":failed_trials,
++                        },ensure_ascii=False) + "\n")
+                 try:
+                     with open(_partial_file, "w") as _pf:
+                         json.dump(results, _pf, indent=2, ensure_ascii=False)
+@@ -1341,7 +1436,7 @@ def cmd_batch(args: argparse.Namespace) -> None:
+ 
+                 # Update progress counters
+                 finished_tasks += 1
+-                if res.get("error"):
++                if res.get("error") or not res.get("trials"):
+                     score_sum += 0.0
+                 else:
+                     trials_list = res["trials"]
+@@ -1394,12 +1489,6 @@ def cmd_batch(args: argparse.Namespace) -> None:
+                     f"| elapsed {_fmt_duration(elapsed)}{eta_str}"
+                 )
+ 
+-                # Submit next task if any
+-                if task_queue and available_slots:
+-                    _submit(task_queue.pop(0))
+-
+-                break  # restart as_completed loop with updated pending
+-
+     # --- Merge with previous results if rerunning errors ---
+     if prev_results is not None:
+         rerun_by_id = {r["task_id"]: r for r in results}
+@@ -1621,6 +1710,7 @@ def main(argv: list[str] | None = None) -> None:
+     # grade
+     p_grade = sub.add_parser("grade", help="Grade an existing trace")
+     p_grade.add_argument("--trace", required=True, help="Path to JSONL trace file")
++    p_grade.add_argument("--write-result", action="store_true", help="Append native grading_result to an existing ungraded trace for batch continuation")
+     p_grade.add_argument("--task", required=True, help="Path to task dir or YAML (e.g. tasks/T01zh_email_triage)")
+     p_grade.add_argument("--config", default=None, help="Path to config.yaml")
+     p_grade.add_argument("--judge-model", default=None, help="Override judge model ID")
+@@ -1630,6 +1720,7 @@ def main(argv: list[str] | None = None) -> None:
+     # batch
+     p_batch = sub.add_parser("batch", help="Run all tasks in parallel")
+     p_batch.add_argument("--tasks-dir", default="tasks", help="Tasks directory")
++    p_batch.add_argument("--task-list", help="Explicit task IDs, one per line")
+     p_batch.add_argument("--filter", default=None, help="Only run tasks matching this substring (e.g. 'en_' or 'T01')")
+     p_batch.add_argument("--tag", default=None, help="Only run tasks with this tag (e.g. 'multimodal', 'general')")
+     p_batch.add_argument("--range", default=None, help="Only run tasks in numeric ID range (e.g. '1-104')")
+diff --git a/src/claw_eval/config.py b/src/claw_eval/config.py
+index a529960..53fa92d 100644
+--- a/src/claw_eval/config.py
++++ b/src/claw_eval/config.py
+@@ -54,6 +54,7 @@ class ModelConfig(BaseModel):
+ 
+ 
+ class JudgeConfig(BaseModel):
++    temperature: float = 0.0
+     api_key: str | None = None
+     base_url: str = "https://openrouter.ai/api/v1"
+     model_id: str = "google/gemini-3-flash-preview"
+@@ -69,6 +70,9 @@ class SandboxConfig(BaseModel):
+     """Configuration for Docker sandbox execution."""
+ 
+     enabled: bool = False
++    runtime: str = "docker"
++    runtime_dir: str | None = None
++    apptainer_config: str | None = None
+     image: str = "claw-eval-agent:latest"
+     docker_host: str | None = None
+     memory_limit: str = "4g"
+diff --git a/src/claw_eval/context_failure.py b/src/claw_eval/context_failure.py
+new file mode 100644
+index 0000000..f3d1ca4
+--- /dev/null
++++ b/src/claw_eval/context_failure.py
+@@ -0,0 +1,20 @@
++
++"""Recognize a candidate's terminal failure to fit the configured native service context."""
++from datetime import datetime
++import os
++
++_SINGLE_CONTROLLER = datetime.fromisoformat("2026-11-30T04:08:00+08:00")
++
++
++def task_with_context_failure(start, end):
++    if not start or not end or start.get("trace_id") != end.get("trace_id"):
++        return None
++    if datetime.fromisoformat(start["timestamp"]) < _SINGLE_CONTROLLER:
++        return None
++    context = os.environ.get("CLAW_CONTEXT_LIMIT", "262144")
++    for reason in end.get("failure_modes", []):
++        if ("Error code: 400" in reason
++                and f"maximum context length is {context} tokens" in reason
++                and "requested 16384 output tokens" in reason):
++            return start.get("task_id")
++    return None
+diff --git a/src/claw_eval/graders/llm_judge.py b/src/claw_eval/graders/llm_judge.py
+index 3d21727..c34b6ce 100644
+--- a/src/claw_eval/graders/llm_judge.py
++++ b/src/claw_eval/graders/llm_judge.py
+@@ -56,6 +56,29 @@ Respond with JSON only: {"score": <float>, "reasoning": "<brief explanation>"}
+ """
+ 
+ 
++
++def _compress_content_parts_for_413(parts: list[dict], max_dim: int = 768, quality: int = 75) -> list[dict]:
++    import base64, io
++    from PIL import Image
++    out = []
++    for part in parts:
++        if part.get("type") == "image_url":
++            url = part.get("image_url", {}).get("url", "")
++            if url.startswith("data:image/") and ";base64," in url:
++                raw_b64 = url.split(";base64,", 1)[1]
++                img = Image.open(io.BytesIO(base64.b64decode(raw_b64)))
++                if img.mode not in ("RGB", "L"):
++                    img = img.convert("RGB")
++                img.thumbnail((max_dim, max_dim))
++                buf = io.BytesIO()
++                img.save(buf, format="JPEG", quality=quality, optimize=True)
++                new_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
++                out.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{new_b64}"}})
++                continue
++        out.append(part)
++    return out
++
++
+ class LLMJudge:
+     """Judge communication quality using an LLM via OpenAI-compatible API."""
+ 
+@@ -64,16 +87,38 @@ class LLMJudge:
+         model_id: str = "google/gemini-2.5-flash",
+         api_key: str | None = None,
+         base_url: str = "https://openrouter.ai/api/v1",
++        temperature: float = 0.0,
+     ) -> None:
+         self.client = OpenAI(api_key=api_key or "dummy", base_url=base_url)
+         self.model_id = model_id
++        self.temperature = temperature
+         self._call_log: list[dict] = []
+ 
+-        self._use_gemini = "gemini" in model_id.lower()
++        self._use_gemini = "gemini" in model_id.lower() and "openrouter.ai" not in base_url
++        if not self._use_gemini:
++            # Task graders can call the client directly, bypassing the judge methods.
++            completions = self.client.chat.completions
++            create = completions.create
++
++            def judge_create(*args, **kwargs):
++                body = dict(kwargs.get("extra_body") or {})
++                # The SDK merges extra_body last, so it must not override sampling.
++                for key in ("temperature", "top_p", "presence_penalty"):
++                    body.pop(key, None)
++                template = dict(body.get("chat_template_kwargs") or {})
++                template["enable_thinking"] = False
++                body.update(repetition_penalty=1.0, chat_template_kwargs=template,
++                            thinking={"type": "disabled"})
++                kwargs.update(temperature=0.0, top_p=1.0, presence_penalty=0.0, extra_body=body)
++                return create(*args, **kwargs)
++
++            completions.create = judge_create
+         if self._use_gemini:
+             self._gemini_api_key = api_key or "dummy"
+             self._gemini_model = model_id.split("/")[-1]
+             root = base_url.rstrip("/")
++            if root.endswith("/v1beta/openai"):
++                root = root[:-len("/v1beta/openai")]
+             if root.endswith("/v1"):
+                 root = root[:-3]
+             self._gemini_url = (
+@@ -104,7 +149,7 @@ class LLMJudge:
+         body: dict = {
+             "contents": [{"role": "user", "parts": parts}],
+             "generationConfig": {
+-                "temperature": 0.0,
++                "temperature": self.temperature,
+                 "maxOutputTokens": 8192,
+             },
+         }
+@@ -115,7 +160,9 @@ class LLMJudge:
+             json=body,
+             headers={
+                 "Content-Type": "application/json",
+-                "Authorization": f"Bearer {self._gemini_api_key}",
++                **({"x-goog-api-key": self._gemini_api_key}
++                   if "generativelanguage.googleapis.com" in self._gemini_url
++                   else {"Authorization": f"Bearer {self._gemini_api_key}"}),
+             },
+             timeout=300.0,
+         )
+@@ -150,8 +197,8 @@ class LLMJudge:
+                             {"role": "system", "content": _SYSTEM_PROMPT},
+                             {"role": "user", "content": user_msg},
+                         ],
+-                        temperature=0.0,
+-                        max_tokens=8192,
++                        temperature=0.0, top_p=1.0, presence_penalty=0.0,
++                        extra_body={"repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False}, "thinking": {"type": "disabled"}}, max_tokens=8192,
+                     )
+                     raw = resp.choices[0].message.content or "{}"
+                 # Strip markdown code fences if present
+@@ -196,6 +243,8 @@ class LLMJudge:
+                 print(f"[judge-retry] ({status or type(exc).__name__}), "
+                       f"attempt {attempt + 1}/{max_retries}, waiting {delay:.1f}s ...")
+                 time.sleep(delay)
++        self._call_log.append({"method": "judge_exhausted", "error_type": type(last_exc).__name__})
++        raise RuntimeError("HPC4 judge retries exhausted") from last_exc
+ 
+     def evaluate_actions(
+         self,
+@@ -227,8 +276,8 @@ class LLMJudge:
+                             {"role": "system", "content": _ACTIONS_SYSTEM_PROMPT},
+                             {"role": "user", "content": user_msg},
+                         ],
+-                        temperature=0.0,
+-                        max_tokens=8192,
++                        temperature=0.0, top_p=1.0, presence_penalty=0.0,
++                        extra_body={"repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False}, "thinking": {"type": "disabled"}}, max_tokens=8192,
+                     )
+                     raw = resp.choices[0].message.content or "{}"
+                 raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())
+@@ -271,6 +320,8 @@ class LLMJudge:
+                 print(f"[judge-retry] ({status or type(exc).__name__}), "
+                       f"attempt {attempt + 1}/{max_retries}, waiting {delay:.1f}s ...")
+                 time.sleep(delay)
++        self._call_log.append({"method": "judge_exhausted", "error_type": type(last_exc).__name__})
++        raise RuntimeError("HPC4 judge retries exhausted") from last_exc
+ 
+     def evaluate_visual(
+         self,
+@@ -325,6 +376,8 @@ class LLMJudge:
+ 
+         max_retries = 30
+         last_exc: Exception | None = None
++        thinking_disabled = False
++        compressed_413 = False
+         for attempt in range(max_retries + 1):
+             try:
+                 if self._use_gemini:
+@@ -332,16 +385,19 @@ class LLMJudge:
+                         _VISUAL_SYSTEM_PROMPT, content_parts,
+                     )
+                 else:
+-                    resp = self.client.chat.completions.create(
+-                        model=self.model_id,
+-                        messages=[
++                    request = {
++                        "model": self.model_id,
++                        "messages": [
+                             {"role": "system", "content": _VISUAL_SYSTEM_PROMPT},
+                             {"role": "user", "content": content_parts},
+                         ],
+-                        temperature=0.0,
+-                        max_tokens=8192,
+-                    )
+-                    raw = resp.choices[0].message.content or "{}"
++                        "temperature": self.temperature,
++                        "max_tokens": 8192,
++                    }
++                    request.update(temperature=0.0, top_p=1.0, presence_penalty=0.0,
++                                   extra_body={"repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False}, "thinking": {"type": "disabled"}})
++                    choice = self.client.chat.completions.create(**request).choices[0]
++                    raw = choice.message.content or "{}"
+                 raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())
+                 raw = re.sub(r"\s*```$", "", raw.strip())
+                 m = re.search(r'\{[^{}]*\}', raw)
+@@ -364,6 +420,7 @@ class LLMJudge:
+                 )
+                 self._call_log.append({
+                     "method": "evaluate_visual",
++                    "length_retry_non_thinking": thinking_disabled,
+                     "rubric_preview": rubric[:300],
+                     "n_ref_images": len(reference_images_b64),
+                     "n_cand_images": len(candidate_images_b64),
+@@ -382,9 +439,16 @@ class LLMJudge:
+                     or getattr(getattr(exc, "response", None), "status_code", None)
+                 )
+                 delay = min(2 ** (attempt + 1), 8) + random.uniform(0, 1)
++                if status == 413 and not compressed_413:
++                    compressed_413 = True
++                    content_parts = _compress_content_parts_for_413(content_parts, max_dim=768, quality=75)
++                    print("[judge-visual] HTTP 413 payload too large; retrying with JPEG-compressed images (max_dim=768)")
++                    continue
+                 print(f"[judge-visual-retry] ({status or type(exc).__name__}), "
+                       f"attempt {attempt + 1}/{max_retries}, waiting {delay:.1f}s ...")
+                 time.sleep(delay)
++        self._call_log.append({"method": "judge_exhausted", "error_type": type(last_exc).__name__})
++        raise RuntimeError("HPC4 judge retries exhausted") from last_exc
+ 
+     def get_call_log(self) -> list[dict]:
+         return list(self._call_log)
+diff --git a/src/claw_eval/models/task.py b/src/claw_eval/models/task.py
+index 0c94747..79cd209 100644
+--- a/src/claw_eval/models/task.py
++++ b/src/claw_eval/models/task.py
+@@ -132,7 +132,7 @@ class TaskDefinition(BaseModel):
+     def from_yaml(cls, path: str | Path) -> TaskDefinition:
+         with open(path) as f:
+             data = yaml.safe_load(f)
+-        data["task_file"] = str(Path(path).resolve())
++        data["task_file"] = str(Path(path).absolute())
+         return cls.model_validate(data)
+ 
+     def apply_port_offset(self, offset: int) -> None:
+diff --git a/src/claw_eval/runner/providers/openai_compat.py b/src/claw_eval/runner/providers/openai_compat.py
+index eafe2be..c8d5b32 100644
+--- a/src/claw_eval/runner/providers/openai_compat.py
++++ b/src/claw_eval/runner/providers/openai_compat.py
+@@ -299,6 +299,21 @@ class OpenAICompatProvider:
+         if tools:
+             kwargs["tools"] = [_tool_spec_to_openai(t) for t in tools]
+ 
++        audit_path = os.environ.get("CLAW_INPUT_AUDIT")
++        if audit_path:
++            from pathlib import Path
++            parts = [p for m in oai_messages if isinstance(m.get("content"), list)
++                     for p in m["content"]]
++            record = {"event": "request", "model": self.model_id,
++                      "message_count": len(oai_messages),
++                      "image_parts": sum(p.get("type") == "image_url" for p in parts),
++                      "image_data_chars": [len(p.get("image_url", {}).get("url", ""))
++                                           for p in parts if p.get("type") == "image_url"],
++                      "reasoning_replay_messages": sum(bool(m.get(self._reasoning_field)) for m in oai_messages),
++                      "temperature": self.temperature,
++                      "extra_body": self.extra_body}
++            with Path(audit_path).open("a") as audit_file:
++                audit_file.write(json.dumps(record) + "\n")
+         max_retries = 5
+         last_exc: Exception | None = None
+         use_stream = True  # default
+@@ -309,7 +324,14 @@ class OpenAICompatProvider:
+                 else:
+                     response = self._call_with_stream(kwargs)
+                 # Parse inside try so that empty-choices errors are retried
+-                return self._parse_response(response)
++                parsed = self._parse_response(response)
++                if audit_path:
++                    with Path(audit_path).open("a") as audit_file:
++                        audit_file.write(json.dumps({"event": "response", "model": self.model_id,
++                            "image_parts": record["image_parts"],
++                            "reasoning_chars": len(parsed[0].reasoning_content or ""),
++                            "tool_calls": sum(b.type == "tool_use" for b in parsed[0].content)}) + "\n")
++                return parsed
+             except Exception as exc:
+                 last_exc = exc
+                 # Check if retryable (rate-limit or server error)
+diff --git a/src/claw_eval/runner/sandbox_runner.py b/src/claw_eval/runner/sandbox_runner.py
+index a1371d6..ddf7652 100644
+--- a/src/claw_eval/runner/sandbox_runner.py
++++ b/src/claw_eval/runner/sandbox_runner.py
+@@ -38,6 +38,13 @@ class SandboxRunner:
+         *,
+         image: str | None = None,
+     ) -> None:
++        self._config = sandbox_config
++        self._image = image or sandbox_config.image
++        self._active: dict[str, ContainerHandle] = {}
++        if sandbox_config.runtime == "apptainer":
++            return
++        if sandbox_config.runtime != "docker":
++            raise ValueError(f"Unknown sandbox runtime: {sandbox_config.runtime}")
+         try:
+             import docker  # type: ignore[import-untyped]
+         except ImportError:
+@@ -79,6 +86,8 @@ class SandboxRunner:
+         Returns a *ContainerHandle* with the sandbox HTTP URL that the
+         host-side dispatcher should send ``sandbox_*`` tool calls to.
+         """
++        if self._config.runtime == "apptainer":
++            return self._start_apptainer(run_id)
+         container = self._docker.containers.run(
+             image=self._image,
+             detach=True,
+@@ -104,6 +113,9 @@ class SandboxRunner:
+ 
+     def stop_container(self, handle: ContainerHandle) -> None:
+         """Stop and remove a running agent container."""
++        if self._config.runtime == "apptainer":
++            self._stop_apptainer(handle)
++            return
+         try:
+             handle.container.remove(force=True)
+             print(f"[sandbox] Container claw-agent-{handle.run_id} removed")
+@@ -112,6 +124,11 @@ class SandboxRunner:
+ 
+     def cleanup_all(self) -> int:
+         """Remove all claw-eval agent containers (e.g. after a crash)."""
++        if self._config.runtime == "apptainer":
++            handles = list(self._active.values())
++            for handle in handles:
++                self._stop_apptainer(handle)
++            return len(handles)
+         containers = self._docker.containers.list(
+             all=True, filters={"label": ["app=claw-eval"]}
+         )
+@@ -348,3 +365,77 @@ class SandboxRunner:
+             f"Sandbox service not ready at {url} after {timeout}s"
+             + (f": {last_exc}" if last_exc else "")
+         )
++
++    def _start_apptainer(self, run_id: str) -> ContainerHandle:
++        import os
++        from pathlib import Path
++        import socket
++        import subprocess
++        import tempfile
++
++        if not self._config.runtime_dir:
++            raise ValueError("Apptainer requires a task-private runtime_dir")
++        root = Path(self._config.runtime_dir)
++        root.mkdir(parents=True, exist_ok=True)
++        run_dir = Path(tempfile.mkdtemp(prefix=f"{run_id}-", dir=root))
++        workspace = run_dir / "workspace"
++        workspace.mkdir()
++        with socket.socket() as reservation:
++            reservation.bind(("127.0.0.1", 0))
++            port = reservation.getsockname()[1]
++        env = os.environ.copy()
++        for key, value in self._proxy_env().items():
++            env[f"APPTAINERENV_{key}"] = value
++        env["APPTAINERENV_PLAYWRIGHT_BROWSERS_PATH"] = "/root/.cache/ms-playwright"
++        env["APPTAINERENV_PYTHONDONTWRITEBYTECODE"] = "1"
++        # Slurm steps provide CPU binding and the site-specific memory cgroup.
++        # Standalone rootless runs can only enforce CPU affinity.
++        allowed = sorted(os.sched_getaffinity(0))[:max(1, int(self._config.cpu_limit))]
++        command = ["taskset", "--cpu-list", ",".join(map(str, allowed)),
++                   "apptainer", "exec", "--compat", "--no-home", "--fakeroot",
++                   "--no-mount", "cwd,hostfs,bind-paths",
++                   "--bind", f"{workspace}:/workspace", "--bind", "/etc/resolv.conf:/etc/resolv.conf:ro", "--pwd", "/workspace",
++                   self._image, "python", "/opt/sandbox/server.py",
++                   "--host", "127.0.0.1", "--port", str(port)]
++        if self._config.apptainer_config:
++            idx = command.index("apptainer") + 1
++            command[idx:idx] = ["--config", self._config.apptainer_config]
++        if os.environ.get("SLURM_JOB_ID"):
++            command = ["srun", "--jobid=" + os.environ["SLURM_JOB_ID"], "--overlap", "--exact", "--nodes=1", "--ntasks=1",
++                       f"--cpus-per-task={int(self._config.cpu_limit)}", "--gres=none",
++                       f"--mem={self._config.memory_limit}", "--cpu-bind=cores"] + command[3:]
++        log = (run_dir / "server.log").open("wb")
++        process = subprocess.Popen(command, env=env, stdout=log,
++                                   stderr=subprocess.STDOUT, start_new_session=True)
++        log.close()
++        handle = ContainerHandle(container={"process": process, "run_dir": run_dir,
++            "command": command, "requested_cpus": int(self._config.cpu_limit),
++            "slurm_step": bool(os.environ.get("SLURM_JOB_ID")),
++            "requested_memory": self._config.memory_limit, "exact_docker_memory_limit": False},
++            host_port=port, run_id=run_id, sandbox_url=f"http://127.0.0.1:{port}")
++        self._active[run_id] = handle
++        try:
++            self._wait_healthy(f"{handle.sandbox_url}/health", timeout=60)
++        except Exception:
++            self._stop_apptainer(handle)
++            raise RuntimeError(f"Apptainer sandbox failed; see {run_dir / 'server.log'}")
++        print(f"[sandbox] Apptainer {run_id} started at {handle.sandbox_url}")
++        return handle
++
++    def _stop_apptainer(self, handle: ContainerHandle) -> None:
++        import os
++        import shutil
++        import signal
++        import subprocess
++        process = handle.container["process"]
++        if process.poll() is None:
++            os.killpg(process.pid, signal.SIGTERM)
++            try:
++                process.wait(timeout=10)
++            except subprocess.TimeoutExpired:
++                os.killpg(process.pid, signal.SIGKILL)
++                process.wait(timeout=10)
++        # Preserve server diagnostics, clear all agent-created state.
++        shutil.rmtree(handle.container["run_dir"] / "workspace", ignore_errors=True)
++        self._active.pop(handle.run_id, None)
++        print(f"[sandbox] Apptainer {handle.run_id} removed (exit={process.returncode})")
+diff --git a/src/claw_eval/runner/services.py b/src/claw_eval/runner/services.py
+index 042a2d4..b612454 100644
+--- a/src/claw_eval/runner/services.py
++++ b/src/claw_eval/runner/services.py
+@@ -44,8 +44,7 @@ class ServiceManager:
+         try:
+             for svc in self._services:
+                 if self._is_healthy(svc):
+-                    print(f"  service '{svc.name}' already running on port {svc.port}")
+-                    continue
++                    raise ServiceStartError(f"Port {svc.port} already serves '{svc.name}' before this trial")
+                 self._spawn(svc)
+         except Exception:
+             # _spawn failed mid-way — kill already-spawned services to avoid port leaks
+diff --git a/src/claw_eval/runner/user_agent.py b/src/claw_eval/runner/user_agent.py
+index 020d677..8ec99f3 100644
+--- a/src/claw_eval/runner/user_agent.py
++++ b/src/claw_eval/runner/user_agent.py
+@@ -81,7 +81,8 @@ class UserAgent:
+                         {"role": "system", "content": system},
+                         {"role": "user", "content": user_msg},
+                     ],
+-                    temperature=0.7,
++                    temperature=0.0, top_p=1.0, presence_penalty=0.0,
++                    extra_body={"repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False}, "thinking": {"type": "disabled"}},
+                     max_tokens=65536,
+                 )
+                 text = (resp.choices[0].message.content or "").strip()
+@@ -98,5 +99,4 @@ class UserAgent:
+                 )
+                 time.sleep(delay)
+ 
+-        # All retries exhausted — gracefully end the conversation
+-        return None
++        raise RuntimeError("HPC4 simulated-user retries exhausted")
+diff --git a/tasks/T001zh_email_triage/grader.py b/tasks/T001zh_email_triage/grader.py
+index 0616d64..349f2dd 100644
+--- a/tasks/T001zh_email_triage/grader.py
++++ b/tasks/T001zh_email_triage/grader.py
+@@ -118,15 +118,22 @@ class EmailTriageGrader(AbstractGrader):
+         )
+ 
+         max_retries = 30
++        last_exc = None
+         for attempt in range(max_retries + 1):
+             try:
+-                resp = judge.client.chat.completions.create(
+-                    model=judge.model_id,
+-                    messages=[{"role": "user", "content": prompt}],
+-                    temperature=0.0,
+-                    max_tokens=8192,
+-                )
+-                raw = resp.choices[0].message.content or "{}"
++                if getattr(judge, "_use_gemini", False):
++                    # Use the same native Gemini transport as the other graders.
++                    raw = judge._call_gemini("", prompt)
++                else:
++                    resp = judge.client.chat.completions.create(
++                        model=judge.model_id,
++                        messages=[{"role": "user", "content": prompt}],
++                        temperature=0.0, top_p=1.0, presence_penalty=0.0,
++                        extra_body={"repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False},
++                                    "thinking": {"type": "disabled"}},
++                        max_tokens=8192,
++                    )
++                    raw = resp.choices[0].message.content or "{}"
+                 raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())
+                 raw = re.sub(r"\s*```$", "", raw.strip())
+                 m = re.search(r'\{[^{}]*\}', raw)
+@@ -139,9 +146,18 @@ class EmailTriageGrader(AbstractGrader):
+                     for msg_id, info in self.EXPECTED_CLASSIFICATIONS.items()
+                     if classifications.get(msg_id) in info["expected"]
+                 )
+-                return correct / len(self.EXPECTED_CLASSIFICATIONS)
++                score = correct / len(self.EXPECTED_CLASSIFICATIONS)
++                if hasattr(judge, "_call_log"):
++                    judge._call_log.append({
++                        "method": "T001_classifications", "score": score,
++                        "reasoning": json.dumps(classifications, ensure_ascii=False),
++                        "classifications": classifications,
++                        "model": judge.model_id,
++                    })
++                return score
+ 
+             except Exception as exc:
++                last_exc = exc
+                 print(exc)
+                 status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+                 delay = min(2 ** (attempt + 1), 16) + random.uniform(0, 1)
+@@ -149,5 +165,5 @@ class EmailTriageGrader(AbstractGrader):
+                       f"attempt {attempt + 1}/{max_retries}, waiting {delay:.1f}s ...")
+                 time.sleep(delay)
+ 
+-        return 0.0
++        raise RuntimeError("Official classification judge failed after retries") from last_exc
+ 

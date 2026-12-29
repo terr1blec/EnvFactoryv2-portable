@@ -1,0 +1,50 @@
+diff --git a/eval_client.py b/eval_client.py
+--- a/eval_client.py
++++ b/eval_client.py
+@@ -1121,6 +1121,11 @@
+             elif request_info == "unlimited":
+                 typer.echo(f"  📝 Requests: Unlimited")
+ 
++    if mode == "private" and os.environ.get("TOOLATHLON_SLURM_FOREGROUND") == "1":
++        asyncio.run(private_worker(server_url, final_job_id, client_id, base_url, None,
++                                   ws_proxy_port, output_dir, force_redownload, trust_env_in_httpx))
++        return
++
+     # Start background worker using subprocess with nohup-like behavior
+     import subprocess
+ 
+diff --git a/simple_client_ws.py b/simple_client_ws.py
+--- a/simple_client_ws.py
++++ b/simple_client_ws.py
+@@ -8,6 +8,8 @@
+ WS_CLIENT_VERSION = "1.3"
+ 
+ import asyncio
++import os
++from pathlib import Path
+ import httpx
+ import argparse
+ import json
+@@ -38,6 +40,11 @@
+         log(f"[Client] Using endpoint: {endpoint}")
+ 
+         # 调用真实的 LLM
++        if endpoint != "/chat/completions":
++            raise ValueError("Expected a Toolathlon chat-completions request")
++        if not llm_base_url.startswith("http://127.0.0.1:"):
++            raise ValueError("Expected a loopback inference address")
++        llm_api_key = Path(os.environ["TOOLATHLON_LOCAL_KEY_FILE"]).read_text().strip()
+         headers = {"Authorization": f"Bearer {llm_api_key}"}
+ 
+         # Filter out metadata fields (those starting with _) and internal fields
+@@ -46,7 +53,9 @@
+             if k not in ["request_id", "pushed", "_server_push_time"] and not k.startswith("_")
+         }
+ 
+-        async with httpx.AsyncClient(timeout=600.0) as client:  # 10 minutes timeout
++        filtered_data.update(top_k=20, min_p=0.0, repetition_penalty=1.0,
++                             chat_template_kwargs={"enable_thinking": True})
++        async with httpx.AsyncClient(timeout=600.0, trust_env=False) as client:  # 10 minutes timeout
+             llm_resp = await client.post(
+                 f"{llm_base_url}{endpoint}",  # Use the endpoint from metadata
+                 json=filtered_data,

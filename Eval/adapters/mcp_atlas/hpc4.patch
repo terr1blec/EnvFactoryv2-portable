@@ -1,0 +1,49 @@
+diff --git a/services/agent-harness/src/mcp-agent/schema.ts b/services/agent-harness/src/mcp-agent/schema.ts
+index e525544..eff4eaa 100644
+--- a/services/agent-harness/src/mcp-agent/schema.ts
++++ b/services/agent-harness/src/mcp-agent/schema.ts
+@@ -29,6 +29,7 @@ export const AssistantMessageSchema = z.object({
+       }),
+     )
+     .nullish(),
++  reasoning: z.string().nullish(),
+   reasoning_content: z.string().nullish(),
+ });
+ 
+diff --git a/services/agent-harness/src/mcp-agent/types.ts b/services/agent-harness/src/mcp-agent/types.ts
+index 42e8e5a..94285e2 100644
+--- a/services/agent-harness/src/mcp-agent/types.ts
++++ b/services/agent-harness/src/mcp-agent/types.ts
+@@ -79,6 +79,7 @@ export const AssistantMessageSchema = z.object({
+   role: z.literal('assistant'),
+   content: z.string().nullable().optional(),
+   tool_calls: z.array(ToolCallSchema).nullable().optional(),
++  reasoning: z.string().nullable().optional(),
+   reasoning_content: z.string().nullable().optional(),
+ });
+ export type AssistantMessage = z.infer<typeof AssistantMessageSchema>;
+diff --git a/services/scoring/score_claims.py b/services/scoring/score_claims.py
+--- a/services/scoring/score_claims.py
++++ b/services/scoring/score_claims.py
+@@ -363,7 +363,10 @@
+             try:
+                 self.request_count += 1
+ 
+-                url = f"{self.base_url}/v1/chat/completions"
++                # Google's official OpenAI-compatible API uses /v1beta/openai.
++                url = (f"{self.base_url}/chat/completions"
++                       if self.base_url.endswith("/v1beta/openai")
++                       else f"{self.base_url}/v1/chat/completions")
+                 api_key = random.choice(self.api_keys)
+                 headers = {
+                     "Authorization": f"Bearer {api_key}",
+@@ -372,7 +375,8 @@
+                 payload = {
+                     "model": self.config.model_name,
+                     "messages": [{"role": "user", "content": prompt}],
+-                    "temperature": temperature,
++                    "temperature": 0.0, "top_p": 1.0, "presence_penalty": 0.0,
++                    "repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False},
+                     "response_format": {
+                         "type": "json_schema",
+                         "json_schema": {
