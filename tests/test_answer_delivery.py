@@ -4,6 +4,7 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import asdict
+from decimal import Decimal
 
 import pytest
 
@@ -11,7 +12,7 @@ from src.data import process_data
 from src.data.task_bundle import save_task
 from src.gen.grade_gen import GradeGenContext
 from src.gen.grade_gen.bindings import validate_binding, validate_binding_paths
-from src.gen.grade_gen.evidence import qualification_evidence_digest, qualification_problem
+from src.gen.grade_gen.evidence import candidate_input_identity, qualification_evidence_digest, qualification_problem
 from src.gen.grade_gen.grade import (CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn,
                                    grade_spec_from_contract)
 from src.gen.grade_gen.state import evaluate_trials, validate_context
@@ -20,10 +21,10 @@ from src.gen.query_gen.query import Attempt, Task
 from src.gen.query_gen.review import parse_review
 from src.gen.task_contract import TaskCheck, TaskSpec, validate_evidence
 from src.rewards import tool_reward_fcn as reward
-from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+from src.rewards.answer_delivery import _numbers, contract_from_bindings, evaluate_delivery
 from src.utils.decorator import ModelOutputValidationError
 from src.utils.hashing import sha256_json
-from test_schema_exporter_versions import _identity, _legacy_sample, willow_manager  # noqa: F401
+from src.tools.tool_manager import ToolManager
 
 
 ENV = "SyntheticDesk"
@@ -596,21 +597,11 @@ def test_qualification_calibrates_state_labels_while_reports_carry_the_delivery_
     assert reports["near_miss_worksheet"].state_success is False
 
 
-def _review(answer_fields):
+def _review(answer_fields=None):
     return {
         "checks": [{"check_id": "relink", "verdict": "ok", "problem": ""},
                    {"check_id": "worksheet", "verdict": "ok", "problem": ""}],
-        "levers": [{"lever": "implicit_reference", "leak": ""}, {"lever": "derivation", "leak": ""}],
-        "clauses": [
-            {"sentence": 1, "kind": "obligation", "assertions": {"relink": {"relink": ["household_reference"]}},
-             "mandatory_fields": {}, "answer_fields": {}, "why": "relink compares the household",
-             "problem": "", "violation": ""},
-            {"sentence": 2, "kind": "obligation",
-             "assertions": {"worksheet": {"worksheet_rows": ["order_reference", "total_usd", "status"],
-                                          "worksheet_instant": ["read_at"]}},
-             "mandatory_fields": {}, "answer_fields": answer_fields,
-             "why": "the read rows and instant are compared; the reply states them", "problem": "", "violation": ""},
-        ],
+        "request_gaps": [],
     }
 
 
@@ -623,24 +614,13 @@ def test_review_accepts_requested_facts_frozen_for_the_reply():
     assert parse_review(_review(REQUESTED), SPEC, REQUEST, evidence)["accepted"] is True
 
 
-def test_review_blocks_requested_facts_that_no_answer_fact_delivers():
+def test_review_routes_missing_reply_facts_without_a_per_sentence_ledger():
     evidence = validate_evidence(raw_evidence(None), SPEC, REQUEST, require_bindings=True, tools=TOOLS)
-    result = parse_review(_review(REQUESTED), SPEC, REQUEST, evidence)
-    assert result["accepted"] is False
-    assert "no binding.answer_facts item freezes them" in result["feedback"][0]["problem"]
-    partial = validate_evidence(raw_evidence(ANSWER_FACTS[:1]), SPEC, REQUEST, require_bindings=True, tools=TOOLS)
-    result = parse_review(_review(REQUESTED), SPEC, REQUEST, partial)
-    assert result["accepted"] is False and "worksheet_instant" in result["feedback"][0]["problem"]
-
-
-def test_review_must_inventory_answer_fields_and_cite_frozen_row_assertions():
-    evidence = validate_evidence(raw_evidence(), SPEC, REQUEST, require_bindings=True, tools=TOOLS)
-    missing = _review(REQUESTED)
-    del missing["clauses"][1]["answer_fields"]
-    with pytest.raises(AssertionError, match="answer_fields"):
-        parse_review(missing, SPEC, REQUEST, evidence)
-    with pytest.raises(ModelOutputValidationError, match="answer_fields"):
-        parse_review(_review({"worksheet": {"invented": ["status"]}}), SPEC, REQUEST, evidence)
+    payload = _review()
+    payload["checks"][1].update(verdict="propose", problem="No answer_facts deliver the explicitly requested worksheet rows.")
+    result = parse_review(payload, SPEC, REQUEST, evidence)
+    assert not result["accepted"]
+    assert result["feedback"][0]["check_id"] == "worksheet"
 
 
 def test_reference_reply_without_requested_facts_goes_back_to_propose_before_paid_review():
@@ -668,10 +648,82 @@ WILLOW_REPLY = ("Recorded both receipts:\n- CPR-0001: ACTIVE, recorded 2026-09-0
                 "- FR-0001: active, recorded Sep 7, 2026 at 9:00 AM EDT")
 
 
+@pytest.fixture
+def willow_manager(tmp_path):
+    # This delivery fixture owns its receipt schema; exporter-version fixtures deliberately
+    # use a smaller numeric-only farm and are not valid receipt-grading artifacts.
+    source = tmp_path / "WillowBendFarm.py"
+    source.write_text('''from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class FarmState(BaseModel):
+    current_time: str = "2026-09-07T13:00:00+00:00"
+    chick_receipts: dict[str, dict] = Field(default_factory=dict)
+    feed_receipts: dict[str, dict] = Field(default_factory=dict)
+
+DATABASE_SCHEMA = [FarmState]
+
+class WillowBendFarm:
+    def __init__(self, config):
+        self.config = FarmState(**config)
+
+    @tool
+    def record_chick_placement(self) -> dict:
+        """Record custody of the arrived chicks."""
+        row = {"receipt_id": "CPR-0001", "status": "ACTIVE", "recorded_at": self.config.current_time}
+        self.config.chick_receipts[row["receipt_id"]] = row
+        return row
+
+    @tool
+    def record_feed_receipt(self) -> dict:
+        """Record custody of the arrived feed."""
+        row = {"receipt_id": "FR-0001", "status": "ACTIVE", "recorded_at": self.config.current_time}
+        self.config.feed_receipts[row["receipt_id"]] = row
+        return row
+
+TOOL_CLASS = WillowBendFarm
+''', encoding="utf-8")
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    assert manager.register_server("WillowBendFarm", str(source))
+    try:
+        yield manager
+    finally:
+        manager.shutdown()
+
+
 def _willow_with_answer_facts(willow_manager):
-    sample = _legacy_sample()
-    task = sample["scenarios"][0]["turns"][0]["best_task"]
-    task["query"] += " Then " + WILLOW_ASK + "."
+    query = "Record custody of the chicks and feed. Then " + WILLOW_ASK + "."
+    clock = "2026-09-07T13:00:00+00:00"
+    opening = {"WillowBendFarm": willow_manager.default_world("WillowBendFarm")}
+    final = deepcopy(opening)
+    receipts = [{"receipt_id": "CPR-0001", "status": "ACTIVE", "recorded_at": clock},
+                {"receipt_id": "FR-0001", "status": "ACTIVE", "recorded_at": clock}]
+    calls = [{"name": "willowbendfarm_record_chick_placement", "arguments": {}},
+             {"name": "willowbendfarm_record_feed_receipt", "arguments": {}}]
+    for collection, row in zip(("chick_receipts", "feed_receipts"), receipts):
+        final["WillowBendFarm"][collection] = {row["receipt_id"]: row}
+    task = {"candidate_index": 0, "query": query, "covered": ["phase_0"], "validity_status": "valid", "grade_trustworthy": True,
+            "spec": asdict(TaskSpec(goal="Record custody", rationale="Record the two arrived shipments", levers=[
+                {"lever": "implicit_reference", "realization": "Resolve arrived shipments"},
+                {"lever": "affected_set", "realization": "Both chicks and feed require receipts"}], checks=[
+                    TaskCheck("custody", "subgoal", query, "state", "Omit a receipt")])),
+            "reference": {"termination_reason": "assistant_final", "grade_score": 1.0,
+                "judge": {"decision": True, "request_satisfied": True, "check_results": {"custody": True}},
+                "final_state": final, "trajectory": [{"role": "user", "content": query},
+                    {"role": "assistant", "content": "", "tools": calls},
+                    {"role": "tool", "content": "", "tools": [
+                        {"name": call["name"], "result": json.dumps(row)} for call, row in zip(calls, receipts)]},
+                    {"role": "assistant", "content": WILLOW_REPLY}]},
+            "construction": {"tool_calls": [{"id": f"receipt_{i}", "tool": c["name"], "arguments": {}}
+                                              for i, c in enumerate(calls)]}}
+    turn = {"phase": "phase_0", "start_time": clock, "end_time": clock, "init_state": opening,
+            "final_state": final, "next_state": final, "tasks": [task], "best_task": task}
+    sample = {"id": "delivery-willow", "status": "finalized", "outcome": "succeeded", "error": "",
+              "envs": ["WillowBendFarm"], "persona": "Farm clerk", "scenarios": [{
+                  "narrative": "Farm intake", "start_time": clock, "end_time": clock, "state": opening,
+                  "final_state": final, "phases": [{"id": "phase_0", "envs": ["WillowBendFarm"],
+                      "status": "done", "skip_reason": "", "event": {"description": "Shipments arrived",
+                          "scheduled_at": clock, "situation": "Record custody"}}], "turns": [turn]}]}
     binding = validate_binding({
         "assertions": [{
             "id": "receipts", "op": "rows_equal", "scope": "custody receipts recorded for this placement and ticket",
@@ -689,8 +741,12 @@ def _willow_with_answer_facts(willow_manager):
     task["grade_fcn"] = bind_grade_spec(spec, WILLOW_OBSERVER)
     task["grade_spec"] = asdict(spec)
     task["reference"]["trajectory"][-1]["content"] = WILLOW_REPLY
-    task["construction"]["input_identity"] = _identity(willow_manager, sample)
-    task["construction"]["qualification"].update(
+    task["construction"]["input_identity"] = candidate_input_identity(
+        willow_manager, opening=opening, query=query, spec=task["spec"], evidence=task["construction"]["evidence"],
+        tool_calls=task["construction"]["tool_calls"], history="No previous conversation.",
+        opening_time=clock, active_envs=["WillowBendFarm"], exporter_version=1)
+    task["construction"]["qualification"] = dict(
+        status="qualified", contract_sha256=sha256_json(task["spec"]),
         input_sha256=task["construction"]["input_identity"]["digest"],
         grade_spec_sha256=sha256_json(task["grade_spec"]),
         grade_fcn_sha256=hashlib.sha256(task["grade_fcn"].encode()).hexdigest(),
@@ -701,7 +757,7 @@ def _willow_with_answer_facts(willow_manager):
 
 
 @pytest.mark.parametrize("threaded", [False, True])
-def test_new_answer_fact_artifact_is_enforced_after_save_export_and_reward(tmp_path, monkeypatch, willow_manager,
+def test_frozen_legacy_answer_fact_artifact_is_enforced_after_save_export_and_reward(tmp_path, monkeypatch, willow_manager,
                                                                          threaded):
     monkeypatch.setenv("TOOLAGENT_ROOT", str(tmp_path))
     sample, task = _willow_with_answer_facts(willow_manager)
@@ -729,18 +785,23 @@ def test_new_answer_fact_artifact_is_enforced_after_save_export_and_reward(tmp_p
 
 
 def test_frozen_legacy_grader_scores_identically_with_or_without_a_reply():
-    task = _legacy_sample()["scenarios"][0]["turns"][0]["best_task"]
-    assert hashlib.sha256(task["grade_fcn"].encode()).hexdigest() == task["construction"]["qualification"]["grade_fcn_sha256"]
-    grader = compile_grade_fcn(task["grade_fcn"])
+    source = '''
+CONSTRAINTS = []
+SUBGOALS = [{"id": "relink", "description": "Correct the household association"}]
+def evaluate(trajectory, initial_state, final_state):
+    owner = final_state["SyntheticDesk"]["orders"]["ORD-7103"]["household_reference"]
+    return {"constraints": [], "subgoals": [{"id": "relink", "passed": owner == "HH-22", "evidence": {"owner": owner}}]}
+'''
+    grader = compile_grade_fcn(source)
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    assert compile_grade_fcn(source).delivery is None
     assert grader.delivery is None
-    initial = task["reference"]["final_state"]
-    final = deepcopy(initial)
-    trajectory = task["reference"]["trajectory"]
-    silent = deepcopy(trajectory)
-    silent[-1]["content"] = ""
-    reports = [grader.evaluate(trajectory, initial, final).to_dict(), grader.evaluate(silent, initial, final).to_dict(),
-               grader.evaluate(trajectory, initial, final, include_final_reply=True).to_dict()]
+    trajectory = events(TABLE)
+    silent = events(None)
+    reports = [grader.evaluate(trajectory, INITIAL, FINAL).to_dict(), grader.evaluate(silent, INITIAL, FINAL).to_dict(),
+               grader.evaluate(trajectory, INITIAL, FINAL, include_final_reply=True).to_dict()]
     assert reports[0] == reports[1] == reports[2]
+    assert hashlib.sha256(source.encode()).hexdigest() == digest
     assert "delivery" not in reports[0] and reports[0]["success"] is True
 
 
@@ -838,3 +899,41 @@ def test_codex_review_edge_cases_for_delivery_scoping_and_corrections():
     assert evaluate_delivery(rem_contract, "Remaining balance: $190\nFees: $25")["passed"] is True
 
 
+@pytest.mark.parametrize("context", ["on 2026-07-17", "at 09:30", "at 09:30:10 PM"])
+def test_legacy_bare_numbers_ignore_only_unambiguous_dates_and_times(context):
+    assert _numbers(f"{context}; value = 31.8425", None) == [Decimal("31.8425")]
+    assert _numbers(context, None) == []
+
+
+def test_legacy_bare_numeric_delivery_keeps_competing_quantities_ambiguous():
+    contract = [{"check": "settle", "assertion": "facts", "quote": "Tell me the NAV", "key": "ref",
+                 "fields": {"ref": "id", "nav": "number"},
+                 "expected": [{"ref": "STL-2026-000032", "nav": 31.8425}]}]
+    reply = "Settled STL-2026-000032 (240 units on 2026-07-17) at 31.8425 NAV ($7,642.20)."
+    # The frozen bare-number contract cannot establish that 240 units is a
+    # foreign metric, so do not discard it merely to make the NAV answer pass.
+    assert not evaluate_delivery(contract, reply)["passed"]
+    clean = reply.replace("240 units on ", "on ")
+    assert evaluate_delivery(contract, clean)["passed"]
+    assert not evaluate_delivery(contract, clean.replace("31.8425", "31.8426"))["passed"]
+    assert not evaluate_delivery(contract, reply.replace("31.8425 NAV", ""))["passed"]
+
+
+@pytest.mark.parametrize("reply", ["Total: 3 items.", "3 records", "Total: 3 people"])
+def test_frozen_legacy_count_accepts_its_sole_value_with_units(reply):
+    contract = [{"check": "count", "assertion": "facts", "quote": "Tell me the count", "key": None,
+                 "fields": {"total": "number"}, "expected": [{"total": 3}]}]
+    assert evaluate_delivery(contract, reply)["passed"]
+    assert not evaluate_delivery(contract, reply.replace("3", "4"))["passed"]
+    assert not evaluate_delivery(contract, reply + " Another quantity: 4 units.")["passed"]
+    assert not evaluate_delivery(contract, reply + " Correction: 4 units.")["passed"]
+
+
+def test_foreign_currency_note_does_not_disable_usd_table_fallback():
+    contract = [{"check": "audit", "assertion": "facts", "quote": "Give the amount", "key": "ref",
+                 "fields": {"ref": "id", "total": "amount:USD"},
+                 "expected": [{"ref": "ORD-3", "total": 125}]}]
+    reply = "| Ref | Total USD | Note |\n| --- | --- | --- |\n| ORD-3 | 125 | EUR 9 comparison |"
+    assert evaluate_delivery(contract, reply)["passed"]
+    assert not evaluate_delivery(contract, reply.replace("| 125 |", "| 124 |"))["passed"]
+    assert not evaluate_delivery(contract, reply.replace("EUR 9", "USD 9"))["passed"]

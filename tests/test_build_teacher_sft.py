@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.sft import build_teacher_sft as sft  # noqa: E402
+from src.data.sft_messages import THINK_CLOSE, THINK_OPEN  # noqa: E402
 
 
 SAMPLE_TOOLS = [
@@ -123,6 +124,7 @@ def _make_messages(
 
 @pytest.mark.parametrize("encode", [json.dumps, lambda value: value])
 def test_failed_business_status_does_not_mask_a_successful_call(encode):
+    from src.utils.tool_result import is_error_tool_response
     from src.utils.trajectory import normalize_trajectory
 
     job = dict(job_reference="J-1", created_at="2026-01-01", updated_at="2026-01-02",
@@ -134,7 +136,9 @@ def test_failed_business_status_does_not_mask_a_successful_call(encode):
                dict(status="failed", request_id="t-1", created_at="a", updated_at="b"),
                dict(job, status="error"), dict(job, success=False), dict(job, ok=False),
                dict(job, error="invalid"), dict(job, message="denied"), dict(job, status_code=403)]
-    assert all(sft.is_error_tool_response(encode(row)) for row in refused)
+    # Runtime diagnostics are more conservative than SFT execution envelopes.
+    assert all(is_error_tool_response(encode(row)) for row in refused)
+    assert not sft.is_error_tool_response(encode({"status": "failed"}))
 
 
 def test_is_error_tool_response_and_counting():
@@ -151,12 +155,12 @@ def test_is_error_tool_response_and_counting():
     assert sft.count_tool_response_errors(msgs) == 2
 
 
-@pytest.mark.parametrize("first_response,second_response,think_loss", [
-    ('{"ok": true}', '{"error": "negative amount"}', True),
-    ('{"error": "missing bill"}', '{"error": "negative amount"}', False),
-    ('{"ok": true}', "Unknown function 'BadTool'.", False),
+@pytest.mark.parametrize("first_response,second_response", [
+    ('{"ok": true}', '{"error": "negative amount"}'),
+    ('{"error": "missing bill"}', '{"error": "negative amount"}'),
+    ('{"ok": true}', "Unknown function 'BadTool'."),
 ])
-def test_parallel_error_masks_call_group_independently_of_think(first_response, second_response, think_loss):
+def test_parallel_error_masks_call_group_and_think(first_response, second_response):
     msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},
@@ -179,7 +183,7 @@ def test_parallel_error_masks_call_group_independently_of_think(first_response, 
     assert tc_msgs[0]["loss"] is False
     assert tc_msgs[1]["loss"] is False
     assert swift_msgs[2]["content"] == "<think>\nTry two calls in parallel.\n</think>\n"
-    assert swift_msgs[2]["loss"] is think_loss
+    assert swift_msgs[2]["loss"] is False
 
 
 def test_malformed_call_masks_turn():
@@ -234,7 +238,7 @@ def test_leakage_before_stripping(history):
 def test_inline_reasoning_masked_independently_of_call_loss(narration):
     msgs = _make_messages(think=False, include_write=False)
     msgs[2]["content"] = f"<think>inspect</think>{narration}<think>retry</think>"
-    msgs[3]["content"] = '{"ok":false}'
+    msgs[3]["content"] = '{"ok":false,"detail":"tool execution failed"}'
     stats = Counter()
     swift = sft.openai_to_swift_messages(msgs, mask_errored_tool_calls=False, stats=stats)
     assert swift[2] == dict(role="assistant", content="<think>inspect</think>\n<think>retry</think>\n", loss=False)
@@ -261,8 +265,11 @@ def test_tool_turn_hygiene_and_supervised_think_limit():
 
     result = build(max_single_think_chars=1)
     swift = result["swift_rows"][0]["messages"]
-    assert [m["role"] for m in swift[2:]] == ["assistant", "tool_call", "tool_response", "assistant"]
+    assert [m["role"] for m in swift[2:]] == [
+        "assistant", "tool_call", "tool_response", "assistant", "assistant",
+    ]
     assert swift[2] == dict(role="assistant", content="<think>\ntoo long\n</think>\n", loss=False)
+    assert swift[-2] == dict(role="assistant", content=f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", loss=True)
     assert swift[-1] == dict(role="assistant", content=msgs[-1]["content"], loss=True)
     assert result["audit"]["masked_all_error_turn_thinks"] == result["audit"]["stripped_tool_turn_texts"] == 1
     assert result["openai_rows"][0]["messages"] == msgs and json.dumps(attempt) == original
@@ -270,8 +277,9 @@ def test_tool_turn_hygiene_and_supervised_think_limit():
     kept = build(strip_tool_turn_text=False)["swift_rows"][0]["messages"]
     assert kept[3] == dict(role="assistant", content="Fetching now.", loss=False)
     dropped = build(mask_all_error_turn_think=False, max_single_think_chars=7)
-    assert not dropped["swift_rows"] and dropped["audit"]["dropped_long_think"] == 2
-    assert dropped["audit"]["stripped_tool_turn_texts"] == 0
+    # The old reasoning opt-out cannot re-enable reasoning for masked actions.
+    assert dropped["swift_rows"] and dropped["audit"]["dropped_long_think"] == 0
+    assert dropped["swift_rows"][0]["messages"][2]["loss"] is False
     assert build(mask_all_error_turn_think=False, max_single_think_chars=8)["swift_rows"]
 
 
@@ -890,7 +898,7 @@ def test_builder_null_policy_before_counting(policy):
 
     tools = copy.deepcopy(SAMPLE_TOOLS)
     params = tools[0]["function"]["parameters"]
-    params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": ["null", "string"]})
+    params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": "string"})
     result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy=policy, token_counter=count)
     if policy == "drop-any-null":
         assert not seen and not result["swift_rows"] and result["audit"]["dropped_null_policy"] == 1
@@ -962,11 +970,12 @@ def test_strip_all_nullable_aligns_exports_and_dedup(prop):
     assert json.loads(swift["tools"])[0]["function"]["parameters"]["required"] == ["bill_id"]
 
 
-def test_recovered_malformed_inner_arguments_only_allowed_when_masked():
+def test_malformed_inner_arguments_rejected_even_when_masked():
     attempt = _selection_attempt("t", 0, (1, 1, 1), errors=1)
     attempt["messages"][4]["tool_calls"][0]["function"]["arguments"] = "{broken"
     result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS)
-    msgs = result["swift_rows"][0]["messages"]
+    assert not result["swift_rows"] and result["audit"]["dropped_audit_failed"] == 1
+    msgs = sft.openai_to_swift_messages(attempt["messages"])
     schemas = {t["function"]["name"]: t for t in SAMPLE_TOOLS}
     call = next(m for m in msgs if m["role"] == "tool_call" and "{broken" in m["content"])
     assert call["loss"] is False
@@ -976,7 +985,7 @@ def test_recovered_malformed_inner_arguments_only_allowed_when_masked():
     assert sft.audit_swift_row("r", msgs, schemas)["format_errors"]
 
 
-def test_rank_prefers_no_meta_then_shorter_think_without_penalizing_valid_null():
+def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
     attempts = []
     for rep, (think, value) in enumerate([("grader", "meta"), ("x" * 12001, "ok"), ("short", None),
                                          ("short", "winner")]):
@@ -985,10 +994,8 @@ def test_rank_prefers_no_meta_then_shorter_think_without_penalizing_valid_null()
         msgs[2]["tool_calls"][0]["function"]["arguments"] = json.dumps({"bill_id": value})
         attempts.append(dict(task_id="t", replicate=rep, success=True, reward=1, collateral_passed=True,
                              termination_reason="completed", messages=msgs))
-    tools = copy.deepcopy(SAMPLE_TOOLS)
-    tools[0]["function"]["parameters"]["properties"]["bill_id"]["nullable"] = True
-    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: tools, max_per_task=4)
-    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == [2, 3, 1, 0]
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS, max_per_task=4)
+    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == [3, 2, 1, 0]
     assert result["audit"]["max_single_think_gt12k_rows"] == result["audit"]["meta_gaming_rows"] == 1
 
 
@@ -1060,6 +1067,31 @@ def test_split_rows_by_group_prevents_family_and_ecosystem_leakage():
     train_ecos = {r["metadata"]["ecosystem"] for r in tr_e}
     val_ecos = {r["metadata"]["ecosystem"] for r in va_e}
     assert train_ecos.isdisjoint(val_ecos)
+
+
+def test_split_keeps_lifecycle_phases_and_shared_family_aliases_together():
+    linked = [
+        {"id": "life:1", "metadata": {"phase_id": "1"}},
+        {"id": "life:2", "metadata": {"phase_id": "2", "family_id": "a", "split_group": "shared"}},
+        {"id": "other:1", "metadata": {"phase_id": "1", "family_id": "b", "split_group": "shared"}},
+    ]
+    rows = [*linked, {"id": "separate:1", "metadata": {"phase_id": "1"}}]
+    train, val, stats = sft.split_rows_by_group(rows, val_ratio=0.5)
+    assert all(row in train for row in linked) or all(row in val for row in linked)
+    assert stats["train_groups"] == stats["val_groups"] == 1
+    assert stats["overlap_groups"] == 0
+    reverse_train, reverse_val, _ = sft.split_rows_by_group(rows[::-1], val_ratio=0.5)
+    assert {row["id"] for row in train} == {row["id"] for row in reverse_train}
+    assert {row["id"] for row in val} == {row["id"] for row in reverse_val}
+
+
+def test_ecosystem_split_requires_declared_provenance():
+    rows = [
+        {"id": "declared", "metadata": {"ecosystem": "EcoA"}},
+        {"id": "unknown", "metadata": {"envs": {"EcoA": {}}}},
+    ]
+    with pytest.raises(ValueError, match="requires declared ecosystem.*unknown"):
+        sft.split_rows_by_group(rows, val_ratio=0.5, group_by="ecosystem")
 
 
 def test_audit_hard_pool_and_reward_density():
@@ -1200,9 +1232,9 @@ def test_audit_swift_row_masked_envelope_and_loss_scale_zero():
     assert not bad_env["passed"] and any("unparseable tool_call json" in e for e in bad_env["format_errors"])
 
     base[3] = {"role": "tool_call", "content": '{"name":"get_bill","arguments":"{broken"}', "loss_scale": 0}
-    ok_ls0 = sft.audit_swift_row("r2", base, schema_by_name)
-    assert ok_ls0["passed"]
-
-
-
-
+    assert not sft.audit_swift_row("r2", base, schema_by_name)["passed"]
+    base[3]["content"] = '{"name":"get_bill","arguments":{}}'
+    assert not sft.audit_swift_row("r3", base, schema_by_name)["passed"]
+    base[3].pop("loss_scale")
+    base[3]["loss"] = False
+    assert sft.audit_swift_row("r4", base, schema_by_name)["passed"]

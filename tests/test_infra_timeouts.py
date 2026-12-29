@@ -70,6 +70,80 @@ async def test_a_silent_stream_times_out_and_is_closed(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_response_headers_use_request_deadline_before_stream_exists(monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def stalled_fetch(self, *args, **kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", stalled_fetch)
+    model = DegenGuardLitellmModel(model="m")
+    model.request_timeout = 0.02
+    model.idle_timeout = 1.0
+    # A huge completion budget must not expand the separate pre-header deadline.
+    with pytest.raises(litellm.Timeout, match="No response headers within"):
+        await model._fetch_response(None, [], ModelSettings(max_tokens=131072))
+    assert cancelled.is_set()
+    assert model.aborted_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_slow_headers_do_not_spend_the_chunk_idle_budget(monkeypatch):
+    chunks = _Chunks([0.0])
+
+    async def queued_fetch(self, *args, **kwargs):
+        await asyncio.sleep(0.05)
+        return None, chunks
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", queued_fetch)
+    monkeypatch.setattr(litellm, "stream_chunk_builder", lambda collected: SimpleNamespace(n=len(collected)))
+    model = DegenGuardLitellmModel(model="m")
+    model.request_timeout = 1.0
+    model.idle_timeout = 0.01
+    response = await model._fetch_response(None, [], ModelSettings(max_tokens=131072))
+    assert response.n == 1 and chunks.closed
+    assert model.aborted_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_disabled_header_deadline_preserves_upstream_timeout(monkeypatch):
+    async def failed_fetch(self, *args, **kwargs):
+        raise asyncio.TimeoutError("upstream deadline")
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", failed_fetch)
+    model = DegenGuardLitellmModel(model="m")
+    model.request_timeout = None
+    with pytest.raises(asyncio.TimeoutError, match="upstream deadline"):
+        await model._fetch_response(None, [], ModelSettings())
+    assert model.aborted_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_disabled_header_and_idle_deadlines_allow_a_direct_model_stream(monkeypatch):
+    chunks = _Chunks([0.01])
+    model = _model(monkeypatch, chunks, idle=None)
+    assert model.request_timeout == 900.0
+    model.request_timeout = None
+    response = await model._fetch_response(None, [], ModelSettings())
+    assert response.n == 1 and chunks.closed
+    assert model.aborted_requests == 0
+
+
+def test_model_loader_keeps_configured_header_and_idle_deadlines_separate(monkeypatch):
+    loaded = SimpleNamespace()
+    monkeypatch.setattr("src.gen.DegenGuardLitellmModel", lambda **_kwargs: loaded)
+    generator = object.__new__(_BareGen)
+    generator.config = SimpleNamespace(request_timeout=900.0, idle_timeout=300.0)
+    generator.template = SimpleNamespace(native_tool_calls=True)
+    generator.logger = SimpleNamespace(track_model=lambda _model: None)
+    assert generator._load_model("deepseek") is loaded
+    assert loaded.request_timeout == 900.0 and loaded.idle_timeout == 300.0
+
+
+@pytest.mark.asyncio
 async def test_the_total_cap_is_raised_to_fit_max_tokens(monkeypatch):
     async def parent(self, *args, **kwargs):
         await asyncio.sleep(0.1)
@@ -314,7 +388,10 @@ def test_a_crashing_grader_is_not_reported_as_graded(monkeypatch, report, crashe
 
     monkeypatch.setattr(module, "compile_grade_fcn_cache", lambda code, timeout=None: Crashing())
     monkeypatch.setattr(module, "get_tool_parser", lambda fmt: Parser())
-    result = module.compute_tool_reward_fcn("src", "", "[]", {"grade_fcn": "code"})
+    result = module.compute_tool_reward_fcn(
+        "src", "", "[]",
+        {"grade_fcn": "code", "executed_trajectory": [], "rollout_state": {}},
+    )
     # The grader ran and reported its own crash; a stub that raised would only exercise the generic except
     assert evaluated and result["graded"] == 0.0 and result["score"] == 0.0
     # Only a crash is scored 0 in training; a timeout stays ungraded so the sample is dropped
@@ -434,4 +511,3 @@ async def test_gateway_reasoning_content_policy_rejection_retries_once_without_p
     with pytest.raises(litellm.APIError):
         await model._fetch_response(None, original, ModelSettings())
     assert len(seen_inputs) == 1
-

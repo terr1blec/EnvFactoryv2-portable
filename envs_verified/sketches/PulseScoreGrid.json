@@ -1,0 +1,730 @@
+{
+  "name": "PulseScoreGrid",
+  "description": "The QA reporting analyst's spreadsheet for Kestrel Outfitters' Retail Support weekly review: the July 2026 CSAT & QA Review workbook, sheet Week 28, supporting arbitrary rectangular range reads and raw rectangular writes, locked header and prior-week regions, verbatim persistence of every accepted write, and a per-write audit of submitted and prior values.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook",
+      "role": "The single spreadsheet container the QA reporting analyst works in: July 2026 CSAT & QA Review, the July 2026 CSAT & QA Review workbook for Kestrel Outfitters' Retail Support weekly review, holding the sheet list and the revision counter that orders every write.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the shared opening instant 2026-07-20T14:00:00Z with revision 0 and an empty write audit; every accepted write_range increments revision by one and appends one WriteRecord; observed through get_workbook, read_range, batch_read_ranges and list_writes; never created, renamed or deleted by any tool.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Local workbook identifier SS-JUL2026-CSATQA, echoed by every read and write response."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Workbook title, exactly 'July 2026 CSAT & QA Review'."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Spreadsheet locale en_US; the grid applies no locale coercion to stored values."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Spreadsheet time zone America/Denver, used only to render write timestamps in the audit; no filtering by it."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "0 at opening; incremented once per accepted write; the highest revision is the authoritative state of any cell."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "A named two-dimensional grid whose bounds, frozen rows and used extent the operator checks before reading or writing a rectangle.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening: Week 28 (index 0) holds the score rows and blank summary block, Week 27 (index 1) holds a completed earlier-week summary, Definitions (index 2) holds the QA/CSAT scale and rounding text. Shape never changes, no sheet is added, deleted, sorted or cleared; contents are read by read_range/batch_read_ranges and changed only by write_range; used_range is recomputed from current cell content on each get_workbook.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Local sheet id: 1001 Week 28, 1002 Week 27, 1003 Definitions."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Sheet title used as the sheet_title argument: 'Week 28', 'Week 27', 'Definitions'."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Position in the workbook, 0-based; Week 28 is the active sheet."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Grid row bound: 200 for Week 28, 60 for Week 27, 40 for Definitions; ranges beyond it are refused."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Grid column bound: 10 (A-J) for Week 28 and Week 27, 6 (A-F) for Definitions; ranges beyond it are refused."
+        },
+        {
+          "name": "frozen_row_count",
+          "type": "integer",
+          "description": "Frozen header rows: 3 on Week 28 and Week 27, 0 on Definitions; informational, locks come from ProtectedRange."
+        },
+        {
+          "name": "frozen_column_count",
+          "type": "integer",
+          "description": "Frozen columns, 0 on every sheet."
+        },
+        {
+          "name": "used_range",
+          "type": "string",
+          "description": "A1 rectangle of the sheet's non-empty extent, e.g. \"'Week 28'!A1:G26\", so the operator can locate the block without guessing."
+        }
+      ]
+    },
+    {
+      "name": "ProtectedRange",
+      "role": "A locked rectangle that makes header, summary-label, prior-week and definitions cells read-only, so a write can never silently rewrite reference text while raw score and summary value cells stay editable.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and listed by get_workbook; there is no unprotect operation in this member. A write_range touching any cell of a protected range is refused atomically and creates no WriteRecord and no revision; reads of the same cells always succeed, which is how 'protected cells unchanged' is verified.",
+      "fields": [
+        {
+          "name": "protected_range_id",
+          "type": "integer",
+          "description": "Local id 1-4, stable across the workbook's life."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Sheet the lock applies to: 'Week 28', 'Week 27' or 'Definitions'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Why the region is locked: 'title rows and column header', 'summary labels', 'locked prior week', 'locked definitions'."
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "Inclusive A1 rectangle, resolved from the source API's 0-based GridRange as a local convenience: \"'Week 28'!A1:J4\", \"'Week 28'!A22:B26\", \"'Week 27'!A1:J60\", \"'Definitions'!A1:F40\"."
+        },
+        {
+          "name": "warning_only",
+          "type": "boolean",
+          "description": "Always false: every listed range is a hard restriction, not a warning the caller may ignore."
+        }
+      ]
+    },
+    {
+      "name": "ScoreRow",
+      "role": "One exported quality row in the Week 28 block: the join target for PulseTickets case_ref values and the raw evidence the analyst averages, kept visible even when the case turns out ineligible.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening in rows 5-15 of Week 28 (eleven rows) mixing five eligible closed cases with pending, cancelled, out-of-window, same-name-decoy and reopened-but-listed-closed rows plus one mistyped case_ref. No tool adds, deletes, sorts, filters or hides a row. Cells A-G of rows 5-21 are unlocked, so any of them can be overwritten verbatim by write_range (e.g. the quality lead correcting a disputed qa_score) and restored from WriteRecord.prior_values with an ordinary corrective write.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Column A, KO-##### ticket id, the only join key to PulseTickets; unique within the block except that one row carries the mistyped ref 'KO-5185Z'."
+        },
+        {
+          "name": "queue_code",
+          "type": "string",
+          "description": "Column B, 'RTL-SUPPORT' in scope; the same-name decoy row carries 'WEB-SUPPORT'. Non-authoritative export text the grid never filters on."
+        },
+        {
+          "name": "agent_name",
+          "type": "string",
+          "description": "Column C, display name only (Marisol Vega, Diego Ramos, Priya Nair, Tomas Beck); 'Marisol Vega' appears on both an in-scope row and the other-queue decoy, so joining by name is wrong by construction."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Column D, ISO-8601 UTC export timestamp such as 2026-07-09T16:42:00Z; blank on pending and cancelled rows."
+        },
+        {
+          "name": "status_snapshot",
+          "type": "string",
+          "description": "Column E, one of closed, pending, cancelled, reopened, exported when the block was built; may be stale (KO-51852 says closed while PulseTickets records a reopen after closure). Never authoritative."
+        },
+        {
+          "name": "qa_score",
+          "type": "number",
+          "description": "Column F, 0-100; 0 is a genuine score (KO-51844) that must stay in any QA average; empty string means not scored."
+        },
+        {
+          "name": "csat",
+          "type": "number",
+          "description": "Column G, 1-5 survey answer; empty string means no survey response (KO-51845) and never 0, so the surveyed denominator is derivable from the cells."
+        }
+      ]
+    },
+    {
+      "name": "SummaryBlock",
+      "role": "The five-cell figure block that the analyst fills and both peer systems copy, so one set of counts and averages exists in one place.",
+      "visibility": "direct",
+      "lifecycle": "Labels B22:B26 are locked and seeded with exact text at opening; the five value cells C22:C26 are blank and unlocked. write_range fills them (normally in one rectangular write) and read_range/batch_read_ranges read them back; the grid never computes, validates or rounds them, and a later raw-score correction leaves them untouched so the disagreement stays visible until the analyst rewrites them.",
+      "fields": [
+        {
+          "name": "labels",
+          "type": "string",
+          "description": "Locked text in B22:B26: 'Eligible closed cases', 'Cases with survey answer', 'Cases with QA score', 'CSAT average (1-5)', 'QA average (0-100)'."
+        },
+        {
+          "name": "eligible_closed_cases_cell",
+          "type": "string",
+          "description": "Cell C22, blank at opening; stores the exact scalar written, e.g. \"5\"; not derived by the grid."
+        },
+        {
+          "name": "survey_answer_cases_cell",
+          "type": "string",
+          "description": "Cell C23, blank at opening; the surveyed denominator, e.g. \"4\"."
+        },
+        {
+          "name": "qa_score_cases_cell",
+          "type": "string",
+          "description": "Cell C24, blank at opening; the QA-scored denominator, e.g. \"5\"."
+        },
+        {
+          "name": "csat_average_cell",
+          "type": "string",
+          "description": "Cell C25, blank at opening; the CSAT 1-5 average already rounded one decimal half-up by the analyst, e.g. \"3.5\", stored verbatim."
+        },
+        {
+          "name": "qa_average_cell",
+          "type": "string",
+          "description": "Cell C26, blank at opening; the QA 0-100 average already rounded one decimal half-up, e.g. \"67.0\"; the grid never rounds."
+        }
+      ]
+    },
+    {
+      "name": "WriteRecord",
+      "role": "Per-write audit entry recording what a rectangle held before and after, so an accidental write can be identified, its prior values recovered and the authoritative revision named.",
+      "visibility": "direct",
+      "lifecycle": "Appended exactly once by each accepted write_range; never updated or deleted; listed newest-first by list_writes; a refused write (bad range, locked cell, malformed payload) creates no record, so the audit only ever contains persisted edits.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "The workbook revision produced by this write, 1-based and strictly increasing."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Sheet the write landed on, e.g. 'Week 28'."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "Resolved inclusive rectangle actually reported as updated, e.g. \"'Week 28'!C22:C26\"."
+        },
+        {
+          "name": "updated_rows",
+          "type": "integer",
+          "description": "Row count of the requested rectangle."
+        },
+        {
+          "name": "updated_columns",
+          "type": "integer",
+          "description": "Column count of the requested rectangle."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "updated_rows times updated_columns."
+        },
+        {
+          "name": "submitted_values",
+          "type": "array",
+          "description": "2-D array of scalars exactly as submitted, preserving JSON type (string '67.0' vs number 67) and blank entries."
+        },
+        {
+          "name": "prior_values",
+          "type": "array",
+          "description": "2-D array of the same shape holding each target cell's stored value before the write, with \"\" where the cell was blank; the recovery source for an accidental overwrite."
+        },
+        {
+          "name": "written_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the write from the environment clock, 2026-07-20T14:00:00Z for writes made at opening."
+        },
+        {
+          "name": "written_at_denver",
+          "type": "string",
+          "description": "Same instant rendered in America/Denver, e.g. 2026-07-20T08:00:00-06:00."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "batch_read_ranges",
+      "goal": "Read several rectangles in one verification pass — for example the ticket/agent/QA/CSAT region and the summary block, or Week 28 together with the locked Week 27 reference — so the analyst can compare changed cells, untouched rows and protected cells against the figures she published.",
+      "behavior": "Takes an ordered list of {sheet_title, a1_range} entries and returns one ValueRange per entry, in request order, using the same canonical rules as read_range: closed rectangles inside grid bounds, trailing blank rows/columns trimmed, interior and leading blanks as \"\", values omitted when an entry's rectangle is entirely blank, stored scalars returned unchanged, protected cells readable. All-or-nothing: if any entry fails to parse, names an unknown sheet or exceeds grid limits, the whole call refuses with 400 INVALID_ARGUMENT quoting the first failing range and returns no valueRanges. Never changes revision or audit state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Ordered list of objects, each with 'sheet_title' (exact title from get_workbook) and 'a1_range' (closed rectangle such as 'F5:G15'); at least one entry is required.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "ranges",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'ROWS' (default) or 'COLUMNS', applied to every entry.",
+          "nullable": true,
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "SS-JUL2026-CSATQA",
+            "revision": 0,
+            "valueRanges": [
+              {
+                "range": "'Week 28'!F5:G9",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    88,
+                    5
+                  ],
+                  [
+                    74,
+                    4
+                  ],
+                  [
+                    0,
+                    3
+                  ],
+                  [
+                    92,
+                    ""
+                  ],
+                  [
+                    81,
+                    2
+                  ]
+                ]
+              },
+              {
+                "range": "'Week 28'!C22:C26",
+                "majorDimension": "ROWS"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unable to parse range: 'Week 27'!A1:J99"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workbook",
+      "goal": "Give the analyst the workbook's structure — sheet titles, grid bounds, frozen rows, used extents and the A1 rectangles of every locked region — so she can locate Week 28's score rows and the summary block and know before writing which cells are protected. This member serves one workbook, so there is no id argument.",
+      "behavior": "Pure read of the single local workbook; no state change. Returns properties, current revision, and for each sheet its properties, gridProperties, usedRange recomputed from current cell content (so it moves after a write) and protectedRanges resolved to inclusive A1 strings (a local convenience; the source API returns 0-based GridRange indices). Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "SS-JUL2026-CSATQA",
+            "properties": {
+              "title": "July 2026 CSAT & QA Review",
+              "locale": "en_US",
+              "timeZone": "America/Denver"
+            },
+            "revision": 0,
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 1001,
+                  "title": "Week 28",
+                  "index": 0,
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 10,
+                    "frozenRowCount": 3,
+                    "frozenColumnCount": 0
+                  }
+                },
+                "usedRange": "'Week 28'!A1:G26",
+                "protectedRanges": [
+                  {
+                    "protectedRangeId": 1,
+                    "description": "title rows and column header",
+                    "range": "'Week 28'!A1:J4",
+                    "warningOnly": false
+                  },
+                  {
+                    "protectedRangeId": 2,
+                    "description": "summary labels",
+                    "range": "'Week 28'!A22:B26",
+                    "warningOnly": false
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "sheetId": 1002,
+                  "title": "Week 27",
+                  "index": 1,
+                  "gridProperties": {
+                    "rowCount": 60,
+                    "columnCount": 10,
+                    "frozenRowCount": 3,
+                    "frozenColumnCount": 0
+                  }
+                },
+                "usedRange": "'Week 27'!A1:G22",
+                "protectedRanges": [
+                  {
+                    "protectedRangeId": 3,
+                    "description": "locked prior week",
+                    "range": "'Week 27'!A1:J60",
+                    "warningOnly": false
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "sheetId": 1003,
+                  "title": "Definitions",
+                  "index": 2,
+                  "gridProperties": {
+                    "rowCount": 40,
+                    "columnCount": 6,
+                    "frozenRowCount": 0,
+                    "frozenColumnCount": 0
+                  }
+                },
+                "usedRange": "'Definitions'!A1:B7",
+                "protectedRanges": [
+                  {
+                    "protectedRangeId": 4,
+                    "description": "locked definitions",
+                    "range": "'Definitions'!A1:F40",
+                    "warningOnly": false
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_writes",
+      "goal": "Show the write audit trail so the analyst can identify an accidental write to the wrong unlocked row, recover the exact prior values of that rectangle, and name which revision of a cell is authoritative after a corrective write.",
+      "behavior": "Pure read returning WriteRecords newest revision first, optionally restricted to one sheet and to writes whose rectangle intersects a given rectangle. prior_values and submitted_values are returned in the shape of the write, with \"\" for cells that were blank before. revision in the envelope is the current workbook revision. Never changes state; superseded writes are never removed, so the audit remains the only place holding pre-correction evidence. Refusals: 400 INVALID_ARGUMENT for an unknown sheet title, an unparsable filter rectangle, an a1_range supplied without sheet_title, or a limit outside 1-100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, an exact title such as 'Week 28'; omit for all sheets.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, a closed rectangle relative to sheet_title; only writes whose rectangle intersects it are returned. Requires sheet_title.",
+          "nullable": true,
+          "name": "a1_range",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum records returned, 1-100, newest first; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "SS-JUL2026-CSATQA",
+            "revision": 1,
+            "writes": [
+              {
+                "revision": 1,
+                "sheet_title": "Week 28",
+                "a1_range": "'Week 28'!C22:C26",
+                "updated_rows": 5,
+                "updated_columns": 1,
+                "updated_cells": 5,
+                "submitted_values": [
+                  [
+                    "5"
+                  ],
+                  [
+                    "4"
+                  ],
+                  [
+                    "5"
+                  ],
+                  [
+                    "3.5"
+                  ],
+                  [
+                    "67.0"
+                  ]
+                ],
+                "prior_values": [
+                  [
+                    ""
+                  ],
+                  [
+                    ""
+                  ],
+                  [
+                    ""
+                  ],
+                  [
+                    ""
+                  ],
+                  [
+                    ""
+                  ]
+                ],
+                "written_at": "2026-07-20T14:00:00Z",
+                "written_at_denver": "2026-07-20T08:00:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "success_empty",
+          "return": {
+            "spreadsheetId": "SS-JUL2026-CSATQA",
+            "revision": 0,
+            "writes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Sheet not found: 'Week 99'"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Read one rectangular range so the analyst can join PulseTickets case refs to the Week 28 QA and survey cells, read the five summary cells back after writing them, and read locked reference regions (Definitions scales, the completed Week 27 block) without changing anything.",
+      "behavior": "Reads the inclusive A1 rectangle from the named sheet and returns the stored scalars in row-major order; major_dimension COLUMNS transposes each source column into one returned row. The rectangle must be closed (open-ended A:G or 5:9 are refused), inside the sheet's grid bounds and on an existing sheet. Trailing all-blank rows, then trailing all-blank columns, are trimmed; remaining interior and leading blanks are returned as \"\" so a blank CSAT stays distinct from 0. If the whole rectangle is blank the response omits values. Values are returned exactly as stored — no coercion, rounding, formatting or formula evaluation — and reads of protected cells always succeed, never changing revision or audit. Refusals: 400 INVALID_ARGUMENT 'Unable to parse range: …' for an unparsable rectangle, an unknown sheet title or a range outside the grid (message family 'Range (…) exceeds grid limits. Max rows: 200, Max columns: 10').",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact sheet title from get_workbook: 'Week 28', 'Week 27' or 'Definitions'.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed inclusive rectangle relative to the sheet, e.g. 'A5:G15', 'C22:C26', '$A$5:$G$15' or a single cell 'C22'. Open-ended forms (A:G, 5:9) and a sheet prefix are refused.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'ROWS' (default) returns one array per sheet row; 'COLUMNS' returns one array per source column.",
+          "nullable": true,
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "'Week 28'!A5:G8",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "KO-51842",
+                "RTL-SUPPORT",
+                "Marisol Vega",
+                "2026-07-09T16:42:00Z",
+                "closed",
+                88,
+                5
+              ],
+              [
+                "KO-51843",
+                "RTL-SUPPORT",
+                "Marisol Vega",
+                "2026-07-08T18:05:00Z",
+                "closed",
+                74,
+                4
+              ],
+              [
+                "KO-51844",
+                "RTL-SUPPORT",
+                "Diego Ramos",
+                "2026-07-07T20:11:00Z",
+                "closed",
+                0,
+                3
+              ],
+              [
+                "KO-51845",
+                "RTL-SUPPORT",
+                "Priya Nair",
+                "2026-07-10T15:30:00Z",
+                "closed",
+                92,
+                ""
+              ]
+            ]
+          }
+        },
+        {
+          "label": "success_all_blank",
+          "return": {
+            "range": "'Week 28'!C22:C26",
+            "majorDimension": "ROWS"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unable to parse range: 'Week 28'!A5:Q9999"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Persist the analyst's figures — normally the five summary values in C22:C26 with one rectangular write — or a correction to a raw QA/survey cell, and return exactly what was applied so she can read the cells back and compare them with the figures she publishes to PulseMail and PulseChannel.",
+      "behavior": "Preconditions: sheet_title exists, a1_range parses as a closed rectangle inside the grid, values is a non-empty 2-D array of equal-length scalar rows, the rectangle touches no ProtectedRange cell, and value_input_option is RAW. Effect: the submitted scalars are stored verbatim (JSON type preserved) starting at the rectangle's top-left cell; cells in the rectangle beyond the supplied rows/columns keep their current content; one WriteRecord is appended with submitted_values and prior_values; workbook revision increases by exactly one. Returns an UpdateValuesResponse-shaped body plus the new revision. Any syntactically valid write is accepted with 200 even if it lands on score rows, overwrites a raw score, skips a figure, or carries wrong numbers or text — nothing about the values' meaning, row's status_snapshot, queue_code or case_ref existence is inspected, and nothing is autocorrected. Refusals, each atomic with no stored value, no revision and no audit record: 400 INVALID_ARGUMENT for an unparsable range, unknown sheet, rectangle outside grid bounds, ragged or empty payload, rows/columns exceeding the rectangle ('Requested writing within range [C22:C26], but tried writing to column [D]'), null entries, or a value_input_option other than RAW; 403 PERMISSION_DENIED when the rectangle touches any locked cell ('Attempted to modify a protected cell or object at 'Week 28'!A22:B26. Please contact the spreadsheet owner to remove protection if you need to edit.').",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact target sheet title from get_workbook; 'Week 28' for the summary block and the score rows.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed inclusive target rectangle relative to the sheet, e.g. 'C22:C26', 'A5:G5' or a single cell 'F7'; must lie inside the grid.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "2-D array with one inner array per row of scalars (string, number or boolean; \"\" writes a blank; null is refused). Rows must be equal length and must not exceed the rectangle; a smaller payload writes only its top-left sub-rectangle and leaves the rest as it was.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Only 'RAW' is accepted (store as entered, no parsing); 'USER_ENTERED' is refused with 400 because coercion would break verbatim storage.",
+          "name": "value_input_option",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "SS-JUL2026-CSATQA",
+            "updatedRange": "'Week 28'!C22:C26",
+            "updatedRows": 5,
+            "updatedColumns": 1,
+            "updatedCells": 5,
+            "updatedData": {
+              "range": "'Week 28'!C22:C26",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "5"
+                ],
+                [
+                  "4"
+                ],
+                [
+                  "5"
+                ],
+                [
+                  "3.5"
+                ],
+                [
+                  "67.0"
+                ]
+              ]
+            },
+            "revision": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 403,
+              "status": "PERMISSION_DENIED",
+              "message": "Attempted to modify a protected cell or object at 'Week 28'!A22:B26. Please contact the spreadsheet owner to remove protection if you need to edit."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

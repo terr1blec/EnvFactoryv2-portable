@@ -55,6 +55,14 @@ def test_hpc4_effort_normalization_and_tiered_routing():
     assert ms_none.extra_body["chat_template_kwargs"] == {"thinking": False}
 
 
+@pytest.mark.parametrize("provider", ["deepseek", "deepseek-pro"])
+def test_deepseek_flash_normalizes_unsupported_medium_effort(provider):
+    cfg = QueryGenConfig(model=provider, reasoning_effort="high")
+    gen = _DummyGen(cfg)
+    settings = gen._load_model_setting(effort="medium", max_tokens=32768, provider=provider)
+    assert settings.extra_body["reasoning_effort"] == "high"
+
+
 def test_contrast_compact_patch_step_and_trailing_comma_json():
     plan = [
         {"id": "read_po", "tool": "env_list_orders", "arguments": {}},
@@ -425,12 +433,12 @@ def test_diagnose_uncovered_variation_targets_explains_identical_state_and_dupli
     assert "duplicated variation_good" in joined
 
 
-def test_receipt_instructions_accepts_context_keyword():
+def test_receipt_instructions_no_longer_override_judge_authority():
     import inspect
     from src.gen.grade_gen import contrast
 
     src = inspect.getsource(contrast.execute_contrast_case)
-    assert "def receipt_instructions(context, agent):" in src
+    assert "receipt_instructions" not in src
 
 
 def test_contrastive_family_concurrency_cli_and_review_conciseness():
@@ -445,8 +453,9 @@ def test_contrastive_family_concurrency_cli_and_review_conciseness():
     assert args.p1_contrastive_family is True
     assert args.p1_contrastive_family_variants == 3
     assert args.p1_contrastive_family_concurrency == 3
-    assert "# Concise Verification" in REVIEW_AGENT_PROMPT
-    assert REVIEW_AGENT_PROMPT.index("# Concise Verification") < REVIEW_AGENT_PROMPT.index("# Output")
+    assert '"request_gaps"' in REVIEW_AGENT_PROMPT
+    assert "finding concise" in REVIEW_AGENT_PROMPT
+    assert '"clauses":' not in REVIEW_AGENT_PROMPT
 
 
 def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
@@ -468,7 +477,8 @@ def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
     assert "<decision>" not in parsed["evidence"]
 
 
-def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
+@pytest.mark.parametrize("route", ["propose", "design", "inaccessible_evidence"])
+def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch, route):
     import asyncio
     from types import SimpleNamespace
     import yaml
@@ -479,15 +489,18 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
 
     # 1. Config validation & YAML check
     cfg_default = QueryGenConfig(max_repairs=1)
-    assert cfg_default.max_contract_repairs is None
+    assert cfg_default.max_contract_repairs == 1
     cfg_two = QueryGenConfig(max_repairs=1, max_contract_repairs=2)
     assert cfg_two.max_contract_repairs == 2
     with pytest.raises(ValueError, match="max_contract_repairs"):
         QueryGenConfig(max_repairs=1, max_contract_repairs=-1)
 
     loaded_cfg = Gen.load_config(QueryGenConfig, Path("configs/gen/gen.yaml"))
-    assert loaded_cfg.max_repairs == 1
+    assert loaded_cfg.max_repairs == 2
     assert loaded_cfg.max_contract_repairs == 2
+    assert loaded_cfg.max_binding_repairs == 5
+    with pytest.raises(ValueError, match="max_binding_repairs"):
+        QueryGenConfig(max_binding_repairs=-1)
 
     # 2. _repair_grade_contract runs Round 2 with previous_rejection when max_repairs=1, max_contract_repairs=2
     gen = object.__new__(QueryGen)
@@ -516,6 +529,8 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     async def fake_propose(self_gen, context, candidate, *, sub_id, preserved_evidence, feedback):
         seen_feedbacks.append(feedback)
         round_num = len(seen_feedbacks)
+        if route == "inaccessible_evidence":
+            return {"rejection": {"reason": route, "evidence": "Unavailable in this world"}}
         return {
             "task": {"request": parent.query, "reference_reply": "Done."},
             "tool_calls": [{"name": "approve", "arguments": {"id": 1}}],
@@ -527,7 +542,8 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     async def fake_judge(self_gen, context, candidate):
         judge_calls["n"] += 1
         if judge_calls["n"] == 1:
-            return {"accepted": False, "reason": "defect", "route": "review", "feedback": [{"check_id": "c1", "evidence": "Round 1 missed scope"}]}
+            return {"accepted": False, "reason": "defect", "route": route, "feedback": [
+                {"check_id": "c1", "evidence": "Round 1 missed scope, not inaccessible_evidence"}]}
         return {"accepted": True}
 
     async def fake_qualify(context, candidate):
@@ -539,6 +555,10 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     gen._qualify_grade = fake_qualify
 
     result = asyncio.run(gen._repair_grade_contract(ctx, parent))
+    if route != "propose":
+        assert result is parent and len(seen_feedbacks) == 1
+        assert judge_calls["n"] == int(route == "design")
+        return
     assert len(seen_feedbacks) == 2
     assert "Round 1 missed scope" in seen_feedbacks[1]
     assert "Address every finding in both the Grade audit defect and the previous candidate-judge rejection" in seen_feedbacks[1]
@@ -721,9 +741,5 @@ def test_readonly_variant_zero_write_gate_and_step_mutation_tracking():
     assert "mutated_steps" not in stale_task.construction["execution"]
     assert "mutated_envs" not in stale_task.construction["execution"]
     assert stale_task.construction["execution"]["readonly_checked"] is True
-
-
-
-
 
 

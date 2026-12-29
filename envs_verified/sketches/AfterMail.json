@@ -1,0 +1,602 @@
+{
+  "name": "AfterMail",
+  "description": "Pine & Parcel's shared customer-complaints mailbox for the post-sale resolutions desk in Raleigh: message and thread search, thread and message readback, verbatim sends to freely composed recipients, and label lookup and changes. Accepted sends persist exactly as composed, with no identity, order, amount or resolution validation and no autocorrection.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "The signed-in Pine & Parcel resolutions desk account that owns every stored message and is the only outbound sender; its fixed identity is stamped onto outbound headers so readback shows who wrote to the customer.",
+      "visibility": "internal",
+      "lifecycle": "Created with the environment and never changed by any tool. Read indirectly through the From header of every outbound message returned by get_message, get_thread or a SENT search; its history_id counter is incremented each time a message is stored or a label membership changes and is reported as Message.history_id / Thread.history_id.",
+      "fields": [
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Fixed mailbox address resolutions@pineandparcel.example, used as the From address on every outbound message and as the To of seeded inbound complaints."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Fixed display name Pine & Parcel Resolutions, rendered with address as `Pine & Parcel Resolutions <resolutions@pineandparcel.example>` in the From header of outbound messages."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Fixed IANA zone America/New_York; drives the -0400 rendering of stored Date headers and the day boundaries used by after:/before: search operators."
+        },
+        {
+          "name": "history_id",
+          "type": "integer",
+          "description": "Monotone counter starting at 44128 at opening; incremented by one on every stored message or label change and copied into the affected message's and thread's history_id."
+        }
+      ]
+    },
+    {
+      "name": "Label",
+      "role": "The closed catalogue of labels used to filter searches and to record non-content facts (duplicate follow-up triage, misdirected send) without altering a stored message.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening; readable through list_labels. Ids are only referenced by search_messages.label_ids and changed by modify_message_labels; labels are never created, renamed or deleted by any tool.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Label identifier: the eight system ids INBOX, SENT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM, DRAFT plus the two user ids Label_71 and Label_72."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name; system labels repeat their id (INBOX, SENT, ...), user labels are `duplicate-follow-up` (Label_71) and `misdirected` (Label_72)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "`system` for the eight Gmail-vocabulary ids, `user` for the two desk labels."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Groups messages that belong to one conversation so an agent can read a complaint, the desk's acknowledgement and a follow-up (or a correction reply) together; grouping is the mailbox's only relatedness signal and proves nothing about identity or eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Created implicitly when a message is stored without a thread target; extended by send_message when thread_id or in_reply_to is supplied. Read through get_thread and located through search_messages stubs. Seeded with three threads at opening: the PP-104882 complaint thread, the same-name decoy thread and an unrelated case thread; no tool renames, merges, splits or deletes a thread.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned opaque thread id (16 lowercase hex characters); returned in every message stub/resource as threadId and accepted by get_thread and send_message."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short server-generated fragment of the thread's first message body, used only for scanning a thread list."
+        },
+        {
+          "name": "history_id",
+          "type": "integer",
+          "description": "Mailbox history_id value at the thread's most recent change."
+        },
+        {
+          "name": "message_ids",
+          "type": "array",
+          "description": "Ids of the thread's messages ordered by internal_date ascending; each resolves through get_message. Seeded thread 18f1a2b3c4d5e601 holds 18f1a2b3c4d5e611, 18f1a2b3c4d5e612, 18f1a2b3c4d5e613; 18f1a2b3c4d5e602 holds 18f1a2b3c4d5e621; 18f1a2b3c4d5e603 holds 18f1a2b3c4d5e631, 18f1a2b3c4d5e632."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "One stored email, inbound or outbound: the immutable proof of what a customer wrote and of exactly what the desk sent, including recipient, subject and decoded body.",
+      "visibility": "direct",
+      "lifecycle": "Inbound messages are seeded at opening; outbound messages are created only by send_message and are final from that moment. Fields other than label_ids never change; get_message and get_thread read them, search_messages locates them, modify_message_labels changes label membership only. Seeded messages: 18f1a2b3c4d5e611 inbound 2026-07-15T14:22:00Z from Maya Chen <maya.chen.nc@example.com> (the PP-104882 owner, address aligned with the order desk's seeded customer email) subject `Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)`, INBOX+UNREAD, describing a torn seam on the second cover with no amount and no requested resolution; 18f1a2b3c4d5e612 outbound 2026-07-16T15:12:00Z acknowledgement in the same thread, SENT, promising investigation and no amount; 18f1a2b3c4d5e613 inbound 2026-07-18T14:05:00Z `Re: … (C-2026-0718-204)`, INBOX+UNREAD, In-Reply-To the acknowledgement, chasing the same unit; 18f1a2b3c4d5e621 inbound 2026-07-16T13:40:00Z from the same-name decoy `Maya Chen <maya.chen.raleigh@example.net>` about order PP-104905 and complaint C-2026-0716-071, INBOX+UNREAD; 18f1a2b3c4d5e631 inbound 2026-07-14T18:10:00Z from Ruben Alvarez about order PP-104773, INBOX; 18f1a2b3c4d5e632 outbound 2026-07-15T13:05:00Z prior reply on that unrelated case, SENT.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned opaque message id (16 lowercase hex characters); the customer-message reference downstream members cite. Assigned by send_message for outbound messages."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Id of the containing Thread; supplied, or resolved through in_reply_to, or newly created at send time. Returned as threadId."
+        },
+        {
+          "name": "label_ids",
+          "type": "array",
+          "description": "Label ids currently on the message; INBOX marks inbound and SENT marks outbound (direction is derived from these ids, never stored separately). UNREAD is removed only by an explicit modify_message_labels call."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Server-generated fragment of the decoded body (whitespace collapsed, first ~100 characters); never a substitute for the body."
+        },
+        {
+          "name": "history_id",
+          "type": "integer",
+          "description": "Mailbox history_id value at the message's last change (store or label edit)."
+        },
+        {
+          "name": "internal_date",
+          "type": "string",
+          "description": "Epoch milliseconds as a decimal string; for seeded messages it is the seeded instant, for outbound messages the current_time at acceptance. Governs search ordering and thread message order and is independent of the Date header text."
+        },
+        {
+          "name": "size_estimate",
+          "type": "integer",
+          "description": "Size in bytes of the stored RFC 5322 source returned as raw."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Object with mime_type (always `text/plain`), headers (array of {name, value} in order From, To, Cc, Bcc, Subject, Date, Message-ID, In-Reply-To, References — Cc/Bcc/In-Reply-To/References present only when set) and body ({size: integer bytes, data: base64url of the exact composed text/plain body})."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "Base64url RFC 5322 source of exactly the stored message (headers + body); returned only when get_message or get_thread is called with format=raw, in which case payload is omitted."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_message",
+      "goal": "Independent readback of a single message's stored recipient, subject, body and timestamp so an agent can verify what a customer wrote or exactly what was sent, separately from any send response.",
+      "behavior": "Returns one stored message as a Gmail-shaped resource: id, threadId, labelIds, snippet, historyId, internalDate (epoch-ms string), sizeEstimate, and payload {mimeType, headers[{name,value}], body{size, data}} with data the base64url of the exact stored text/plain body. format=full is the default; metadata returns headers only (body without data) and, when metadata_headers is supplied, only those header names; minimal returns id, threadId, labelIds, internalDate; raw returns id, threadId, labelIds, sizeEstimate and raw (base64url RFC 5322) with payload omitted. This is the independent readback of what was actually stored, including To, From, Subject, Date and the decoded body. Unknown message_id returns the 404 refusal; pure read that leaves labels and content untouched.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from search_messages, get_thread or send_message.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "full (default) with headers and base64url body data; metadata with headers only; minimal with id, threadId, labelIds, internalDate; raw with the base64url RFC 5322 source and no payload.",
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names such as [\"To\",\"Subject\",\"Date\"]; honored only when format is metadata, otherwise ignored.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f1a2b3c4d5e611",
+            "threadId": "18f1a2b3c4d5e601",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "The second duvet cover arrived with a torn seam…",
+            "historyId": "44128",
+            "internalDate": "1784125320000",
+            "sizeEstimate": 1874,
+            "payload": {
+              "partId": "",
+              "mimeType": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Maya Chen <maya.chen.nc@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Wed, 15 Jul 2026 10:22:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9x2@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 512,
+                "data": "VGhlIHNlY29uZCBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uLi4"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Reads the whole conversation around a complaint so the agent can see the original message, the desk's earlier reply and a follow-up (or a correction reply) in one place; the complaint and order references it exposes are handed to the order, tracking and returns desks.",
+      "behavior": "Returns the thread resource {id, snippet, historyId, messages[]} where messages are ordered by internal_date ascending and each element is a full message resource unless format narrows it: full (default) includes headers and base64url body data, metadata includes headers only (no body data), minimal returns only id, threadId, labelIds and internalDate, raw returns each message with raw base64url RFC 5322 source and no payload. A thread_id that does not exist returns the 404 refusal and changes nothing. Pure read: opening a thread never clears UNREAD or any other label.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id from a search stub (threadId) or a message resource.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "full (default) with headers and base64url body data; metadata with headers only; minimal with id, threadId, labelIds, internalDate; raw with the base64url RFC 5322 source and no payload.",
+          "nullable": true,
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f1a2b3c4d5e601",
+            "snippet": "The second duvet cover arrived with a torn seam. The first one you already refunded on 10 July…",
+            "historyId": "44130",
+            "messages": [
+              {
+                "id": "18f1a2b3c4d5e611",
+                "threadId": "18f1a2b3c4d5e601",
+                "labelIds": [
+                  "INBOX",
+                  "UNREAD"
+                ],
+                "internalDate": "1784125320000",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "From",
+                      "value": "Maya Chen <maya.chen.nc@example.com>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)"
+                    }
+                  ],
+                  "body": {
+                    "size": 512,
+                    "data": "VGhlIHNlY29uZCBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uLi4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_labels",
+      "goal": "Supplies the label vocabulary an agent needs to filter searches by direction or triage state and to record duplicate-follow-up and misdirected-send markers after reading them.",
+      "behavior": "Returns {labels: [{id, name, type}]} for the ten seeded labels: the eight system ids INBOX, SENT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM, DRAFT (type system) and the desk labels Label_71 `duplicate-follow-up` and Label_72 `misdirected` (type user). No parameters, no pagination, no state change. This is the only way to obtain valid label ids for search_messages.label_ids and modify_message_labels.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "labels": [
+              {
+                "id": "INBOX",
+                "name": "INBOX",
+                "type": "system"
+              },
+              {
+                "id": "SENT",
+                "name": "SENT",
+                "type": "system"
+              },
+              {
+                "id": "UNREAD",
+                "name": "UNREAD",
+                "type": "system"
+              },
+              {
+                "id": "Label_71",
+                "name": "duplicate-follow-up",
+                "type": "user"
+              },
+              {
+                "id": "Label_72",
+                "name": "misdirected",
+                "type": "user"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "modify_message_labels",
+      "goal": "Records the desk's judgement about an existing message — tagging C-2026-0718-204 as duplicate-follow-up, clearing UNREAD once read, or tagging a misfired reply misdirected — so later searches and the closure handoff can reference that triage without editing content.",
+      "behavior": "Adds and removes label membership on one stored message and returns the updated resource {id, threadId, labelIds, historyId, internalDate}. Recipients, subject, body and internalDate can never change here — this operation records triage only. Both lists are optional but at least one must be supplied and each id must exist in list_labels, otherwise the 400 refusal names the unknown or missing label id. Adding a label already present or removing one already absent is a no-op that still returns 200 with the unchanged label set. A label removal takes effect immediately for later searches, so removing SENT from a misfired message hides it from a plain in:sent search until in:anywhere is used; UNREAD removal marks the message read. Unknown message_id returns the 404 refusal. The business meaning of a label is never validated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stored message id from search_messages, get_thread or send_message.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Label ids to add, from list_labels (for example [\"Label_71\"] to tag the follow-up duplicate-follow-up, or [\"Label_72\"] for a misfired send).",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "add_label_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Label ids to remove, from list_labels (for example [\"UNREAD\"]).",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "remove_label_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f1a2b3c4d5e613",
+            "threadId": "18f1a2b3c4d5e601",
+            "labelIds": [
+              "INBOX",
+              "Label_71"
+            ],
+            "historyId": "44131",
+            "internalDate": "1784383500000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unknown label id: Label_99",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_messages",
+      "goal": "Discovery step: locate complaint messages, the desk's own sent replies and later correction sends by text, header or label, because no other tool lists messages. The returned ids feed get_message, get_thread and the downstream customer-message reference.",
+      "behavior": "Searches stored messages and returns only id/threadId stubs — never subject or body — so every hit must be opened with get_message or get_thread. Bare query terms match From, To, Cc, Subject or decoded body text case-insensitively; supported operators are from:, to:, subject:, label:<id-or-name>, in:sent, in:anywhere, after:YYYY/MM/DD and before:YYYY/MM/DD (interpreted in America/New_York day boundaries), and a leading '-' negates a term or operator. label_ids requires the message to carry every listed id; label_ids and q combine with AND. SPAM/TRASH messages are excluded unless include_spam_trash is true. Results are ordered by internal_date descending and paged by the opaque nextPageToken (omit it for the first page; omit nextPageToken in the response when the last page is reached). max_results defaults to 100 and is capped at 500. No state is changed. An unparsable query or an unknown page_token returns the 400 refusal and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Gmail-style query; bare terms match From, To, Cc, Bcc, Subject or body text case-insensitively. Operators: from:, to:, cc:, bcc:, subject:, label:<id-or-name>, in:sent, in:anywhere, after:YYYY/MM/DD, before:YYYY/MM/DD (day boundaries in America/New_York); a leading '-' negates a term or operator. Omit to match every message.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Label ids from list_labels that every hit must carry; combines with q.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "label_ids",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include SPAM/TRASH messages; default false.",
+          "name": "include_spam_trash",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 100, capped at 500.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor copied from a previous response's nextPageToken.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "18f1a2b3c4d5e611",
+                "threadId": "18f1a2b3c4d5e601"
+              },
+              {
+                "id": "18f1a2b3c4d5e613",
+                "threadId": "18f1a2b3c4d5e601"
+              }
+            ],
+            "nextPageToken": "0987654321",
+            "resultSizeEstimate": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid query",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Composes and sends the customer reply — and any later correction reply — to freely chosen recipients, because it is the only way a message reaches a customer's mailbox and the only way the desk's outbound record comes into existence.",
+      "behavior": "Validates syntax only, then stores one message verbatim and returns HTTP-style 200. Checks: at least one address across to (required), cc and bcc; every address must match addr-spec (local@domain, no spaces, a single @, a dot in the domain) — otherwise the 400 refusal naming the offending header (`Invalid To header`, `Invalid Cc header` or `Invalid Bcc header`); the encoded message must be under 25 MB. Nothing else is checked: no recipient identity, order ownership, amount, resolution, claim status, subject presence or body content is validated, normalised, completed or corrected. On acceptance the mailbox stamps the server-assigned fields only — id (fresh 16-hex-character opaque id), threadId (the supplied or resolved thread, otherwise a new thread whose snippet comes from this body), labelIds [\"SENT\"], historyId, internalDate (current_time as epoch-ms string) and sizeEstimate — plus headers From `Pine & Parcel Resolutions <resolutions@pineandparcel.example>`, To/Cc/Bcc joined by `, ` in the order supplied, Subject exactly as given (empty string when omitted), Date rendered in America/New_York, a generated Message-ID, and In-Reply-To/References when in_reply_to resolves. thread_id must exist or the 404 refusal is returned; in_reply_to accepts either a Message-ID header value (for example `<CAF9x2@pinetest.example>`) or a stored message id and appends to that message's thread. A misfire to a wrong but valid address or a body missing the order, amount or resolution is a success: it returns 200 and the exact content is readable forever, so the only correction is another send_message (optionally into the same thread) plus optional labelling. Nothing is created before a successful validation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Recipient addresses, at least one; any syntactically valid addr-spec is accepted, including the same-name decoy maya.chen.raleigh@example.net. The PP-104882 owner is maya.chen.nc@example.com.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Carbon-copy addresses, each a valid addr-spec; stored in the Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Blind-copy addresses, each a valid addr-spec; stored in the Bcc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subject line stored exactly as given; omitted means an empty Subject header and no 'Re:' prefix is added.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plain-text body stored byte-for-byte as given; omitted means an empty body.",
+          "nullable": true,
+          "name": "body_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread id to append to, for example 18f1a2b3c4d5e601 for the PP-104882 complaint thread; omit to start a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Message being answered, as a stored message id or its Message-ID header value; sets In-Reply-To/References and supplies the thread when thread_id is omitted.",
+          "nullable": true,
+          "name": "in_reply_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f4d7e8a9b0c121",
+            "threadId": "18f1a2b3c4d5e601",
+            "labelIds": [
+              "SENT"
+            ],
+            "status": 200
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid To header",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

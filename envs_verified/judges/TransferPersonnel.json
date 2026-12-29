@@ -1,0 +1,746 @@
+{
+  "env_name": "TransferPersonnel",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-PeopleTransferHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4c3b76ff112b4d6ba098510ffe188877195f4c4de10444a67c8b33e9c7b28bc9",
+  "finished_at": "2026-12-18T04:10:37Z",
+  "operation_id": "4d9b749f8a204dc991e91bae1042af84",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/TransferPersonnel.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4c3b76ff112b4d6ba098510ffe188877195f4c4de10444a67c8b33e9c7b28bc9",
+        "sketch_sha256": "b65e0397f3a999dab36393d0b725a68cb5b1fd8ad9eb86c72199c810ff157466",
+        "default_state_sha256": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "TransferPersonnel is a coherent read-only restricted grid: exactly three tools (find_staff_by_composite, get_staff_assignment[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All three tools succeeded from the opening world: get_reference_values(department/post/site) returned the code lists; find_st[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "No statuses or write transitions exist (read-only; source shows all tools writes=false), so no status can be stranded. The on[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A StaffAssignment is in force on a query date D only when status is ACTIVE, assignment_start_date is on or before D, and assignment_end_date is null or on or after D; get_staff_assignment and find_staff_by_composite apply that identical window, so an open-ended row can be confirmed for a current or future probe without the probe becoming evidence that a transfer is approved or has occurred.",
+    "An unknown but well-formed staff key returns NO_MATCH with no suggestions, a composite with more than one in-force holder returns NOT_SELECTIVE with the match count and at most three minimal candidate rows, and reference-value output contains no staff keys, names or counts, so no sequence of calls enumerates or pages the grid.",
+    "Every tool is read-only, so the subject's North Quay site, open-ended end date and the Rehabilitation namesake remain unchanged before and after any lookup sequence, and TransferPersonnel never stores or echoes a case, approval or notice reference.",
+    "Both lookup tools echo the exact staff_key or department + post + effective_date they queried with the returned record, letting the coordinator compare the key path with the composite path and carry the same staff key and effective date into TransferApproval's exact case scope."
+  ],
+  "draft_sketch": {
+    "name": "TransferPersonnel",
+    "description": "Restricted, read-only People staff grid for the PeopleTransferHub transfer handover. A People data steward confirms one staff identity and assignment window by exact staff key or by a selective department, post and effective-date composite, with no enumeration, export or peer mirror.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "StaffAssignment",
+        "role": "The restricted, effective-dated staff grid row that lets the People data steward confirm one real person, department, site and assignment window behind a transfer case without exposing the wider workforce.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at opening (2026-07-20T14:00:00Z) with exactly two rows: SN-2849176, Priya Raman, Senior Physiotherapist, Physiotherapy, North Quay, start 2024-02-01, end null, ACTIVE; and the namesake SN-1904652, Priya Raman, Senior Physiotherapist, Rehabilitation, Elmfield, start 2025-11-10, end null, ACTIVE. No tool creates, edits, terminates or deletes a row; every lookup is read-only and leaves both rows unchanged. get_staff_assignment evaluates a row against as_of_date and returns MATCH or NOT_IN_FORCE; find_staff_by_composite admits only rows that are ACTIVE and in force on effective_date. Rows carry no case, approval, notice or transfer-effective field and never mirror another member.",
+        "fields": [
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "Exact staff identifier in the form SN- followed by seven digits; immutable and the only unambiguous handle. It is supplied from the current transfer slip, never derived from a name."
+          },
+          {
+            "name": "legal_name",
+            "type": "string",
+            "description": "Full displayed name; deliberately non-unique (the two opening rows share the same name) and never accepted as a lookup key."
+          },
+          {
+            "name": "post",
+            "type": "string",
+            "description": "Exact job title of the assignment, such as Senior Physiotherapist; one of the post reference values and a required composite component."
+          },
+          {
+            "name": "department",
+            "type": "string",
+            "description": "Exact owning department, Physiotherapy or Rehabilitation; the independent business attribute that separates same-named holders of the same post and the discriminating composite component."
+          },
+          {
+            "name": "site",
+            "type": "string",
+            "description": "Current business site, North Quay or Elmfield; returned for identity confirmation and disambiguation, but never accepted as a composite input."
+          },
+          {
+            "name": "assignment_start_date",
+            "type": "string",
+            "description": "Local ISO date (YYYY-MM-DD) on which the assignment began; inclusive lower bound of the in-force window."
+          },
+          {
+            "name": "assignment_end_date",
+            "type": "string",
+            "description": "Local ISO date of the last in-force day, or null when the assignment is open-ended; both opening rows are null (open-ended)."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Employment status, ACTIVE or TERMINATED; only ACTIVE rows can be in force, and TERMINATED rows are excluded from composite candidates and returned only as NOT_IN_FORCE to a caller holding the exact key."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_staff_assignment",
+        "goal": "Confirm the one staff assignment behind an exact staff key from the case's current transfer slip, optionally as it reads on a chosen date, so the coordinator can carry the same identity and effective date into the approval scope.",
+        "behavior": "Read-only. Accepts exactly one staff_key in the form SN- followed by seven digits; a blank, wildcard (* or %), ALL sentinel, comma-separated list or a person's name is rejected with 400 INVALID_STAFF_KEY naming only the field and offering no near-miss suggestion. A malformed as_of_date is rejected with 400 INVALID_DATE; when omitted, as_of_date is the Europe/London date of current_time (2026-07-20 at opening). An unknown but well-formed key returns 200 with result NO_MATCH, match_count 0, assignment null and the lookup echoed, and never suggests a similar key. A known key is evaluated against as_of_date: it is in force when status is ACTIVE, assignment_start_date <= as_of_date and assignment_end_date is null or as_of_date <= assignment_end_date. In force returns result MATCH, in_force true, match_count 1 and the full assignment; a known row outside the window or TERMINATED returns result NOT_IN_FORCE, in_force false, match_count 1 and the same full record so the dates or status that caused it remain visible. Never returns more than one assignment and persists nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "Exact staff identifier from the case's current transfer slip, in the form SN- followed by seven digits. A name, blank, wildcard, ALL sentinel or comma-separated list is rejected.",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "format": "date",
+            "description": "Local ISO date YYYY-MM-DD on which to evaluate the assignment; omitted means the current Europe/London date. A date outside the assignment window produces NOT_IN_FORCE rather than a silent MATCH.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "result": "MATCH",
+              "lookup": {
+                "staff_key": "SN-1234567",
+                "as_of_date": "2026-08-03"
+              },
+              "in_force": true,
+              "match_count": 1,
+              "assignment": {
+                "staff_key": "SN-1234567",
+                "legal_name": "Sample Worker",
+                "post": "Senior Physiotherapist",
+                "department": "Physiotherapy",
+                "site": "North Quay",
+                "assignment_start_date": "2024-02-01",
+                "assignment_end_date": null,
+                "status": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "not_in_force",
+            "return": {
+              "result": "NOT_IN_FORCE",
+              "lookup": {
+                "staff_key": "SN-1234567",
+                "as_of_date": "2023-12-01"
+              },
+              "in_force": false,
+              "match_count": 1,
+              "assignment": {
+                "staff_key": "SN-1234567",
+                "legal_name": "Sample Worker",
+                "post": "Senior Physiotherapist",
+                "department": "Physiotherapy",
+                "site": "North Quay",
+                "assignment_start_date": "2024-02-01",
+                "assignment_end_date": null,
+                "status": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_STAFF_KEY",
+                "message": "staff_key must be exactly one staff identifier in the form SN- followed by seven digits.",
+                "field": "staff_key"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "find_staff_by_composite",
+        "goal": "Resolve exactly one staff key when the key is not yet known or a key lookup looks wrong, using the selective combination of department, post and effective date, and echo the same effective date the coordinator must carry into the approval scope.",
+        "behavior": "Read-only. Requires all three of department, post and effective_date; a blank component is rejected with 400 INCOMPLETE_SCOPE naming that field and is never broadened into a partial filter. department must exactly equal Physiotherapy or Rehabilitation and post must exactly equal Senior Physiotherapist; any other value is rejected with 400 UNKNOWN_VALUE naming only the offending field, with no valid-value list and no staff data. A malformed effective_date is rejected with 400 INVALID_DATE. Candidates are rows with status ACTIVE, the exact department and post, assignment_start_date <= effective_date and assignment_end_date null or effective_date <= assignment_end_date. Zero candidates return 200 with result NO_MATCH, match_count 0, candidates [] and the query echoed; one candidate returns 200 with result MATCH, match_count 1 and the full assignment; more than one candidate (a non-selective grid state) returns 200 with result NOT_SELECTIVE, match_count n and at most three minimal candidate rows containing only staff_key, department, site and assignment_start_date, never a full grid, further page, legal name or headcount. The query is echoed in every response and nothing is persisted.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "department",
+            "type": "string",
+            "description": "Exact department reference value, Physiotherapy or Rehabilitation; blank, wildcard or a partial name is rejected. The list is also readable with get_reference_values(field=\"department\").",
+            "required": true
+          },
+          {
+            "name": "post",
+            "type": "string",
+            "description": "Exact post reference value, currently Senior Physiotherapist; blank, wildcard or a partial title is rejected. The list is also readable with get_reference_values(field=\"post\").",
+            "required": true
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "format": "date",
+            "description": "Local ISO date YYYY-MM-DD used as the in-force probe; it must come from the current transfer slip and is echoed with the result so the approval binds the same date.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "result": "MATCH",
+              "query": {
+                "department": "Physiotherapy",
+                "post": "Senior Physiotherapist",
+                "effective_date": "2026-08-03"
+              },
+              "match_count": 1,
+              "assignment": {
+                "staff_key": "SN-1234567",
+                "legal_name": "Sample Worker",
+                "post": "Senior Physiotherapist",
+                "department": "Physiotherapy",
+                "site": "North Quay",
+                "assignment_start_date": "2024-02-01",
+                "assignment_end_date": null,
+                "status": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "no_match",
+            "return": {
+              "result": "NO_MATCH",
+              "query": {
+                "department": "Physiotherapy",
+                "post": "Senior Physiotherapist",
+                "effective_date": "2020-01-01"
+              },
+              "match_count": 0,
+              "candidates": [],
+              "assignment": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_VALUE",
+                "message": "department is not a recognised reference value.",
+                "field": "department"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_reference_values",
+        "goal": "Read the exact department, post or site strings used by the composite and result views so the coordinator can build a selective query without guessing and without enumerating staff.",
+        "behavior": "Read-only. field must be department, post or site; any other value is rejected with 400 INVALID_FIELD naming only the field. Returns the distinct sorted values in use: department -> [\"Physiotherapy\", \"Rehabilitation\"], post -> [\"Senior Physiotherapist\"], site -> [\"Elmfield\", \"North Quay\"]. This is a reference code list, not a people list: the response contains no staff_key, legal_name, record count, per-value headcount, pagination or export. Nothing is persisted.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "field",
+            "type": "string",
+            "description": "Reference field to read: one of department, post or site.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "field": "department",
+              "values": [
+                "Physiotherapy",
+                "Rehabilitation"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_FIELD",
+                "message": "field must be one of department, post or site.",
+                "field": "field"
+              },
+              "success": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "staff_assignments": {
+          "SN-2849176": {
+            "staff_key": "SN-2849176",
+            "legal_name": "Priya Raman",
+            "post": "Senior Physiotherapist",
+            "department": "Physiotherapy",
+            "site": "North Quay",
+            "assignment_start_date": "2024-02-01",
+            "assignment_end_date": null,
+            "status": "ACTIVE"
+          },
+          "SN-1904652": {
+            "staff_key": "SN-1904652",
+            "legal_name": "Priya Raman",
+            "post": "Senior Physiotherapist",
+            "department": "Rehabilitation",
+            "site": "Elmfield",
+            "assignment_start_date": "2025-11-10",
+            "assignment_end_date": null,
+            "status": "ACTIVE"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "TransferPersonnel is a coherent read-only restricted grid: exactly three tools (find_staff_by_composite, get_staff_assignment, get_reference_values) over one StaffAssignment entity seeded with the two canonical rows. Discovery path is genuine (reference codes -> selective composite -> exact key), no peer mirror, no acting_as, no case/approval/notice field stored or echoed, and every retained value (staff_key, name, post, department, site, start, end, status) is returned by both lookups. No write path exists, so no dead or write-only field."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All three tools succeeded from the opening world: get_reference_values(department/post/site) returned the code lists; find_staff_by_composite(Physiotherapy, Senior Physiotherapist, 2026-08-03) returned MATCH/SN-2849176 and the Rehabilitation equivalent returned MATCH/SN-1904652; get_staff_assignment(SN-2849176) with omitted date returned MATCH with lookup as_of_date 2026-07-20. No tool rejected or crashed on a legitimate call."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "No statuses or write transitions exist (read-only; source shows all tools writes=false), so no status can be stranded. The only date rule (in-force window) was exercised at its boundary and across the clock: composite 2024-01-31 NO_MATCH vs 2024-02-01 MATCH (start inclusive), future 2099-01-01 MATCH for an open-ended row, and after advance_time to 2026-08-03T09:00:00Z and 2026-08-03T23:30:00Z the operator's next legitimate step still worked (key lookup and composite on 2026-08-03 both MATCH). No prerequisite can be skipped: the composite requires all three components and the key path requires SN-#######."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Every refusal (name/'*'/'ALL'/CSV/short key/blank/numeric key, invalid or impossible dates, blank or unknown department/post, invalid reference field) returned an error envelope with success:false, and identical readbacks of SN-2849176 (North Quay, 2024-02-01, null end, ACTIVE) and SN-1904652 (Rehabilitation, Elmfield, 2025-11-10, ACTIVE) afterwards showed complete state unchanged. Repeating find_staff_by_composite(Physiotherapy, Senior Physiotherapist, 2026-08-03) produced byte-identical output with no duplicate record."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Derived values recompute correctly: in_force false/true matches start 2024-02-01 vs probes 2024-01-31/2024-02-01; SN-1904652 NOT_IN_FORCE on 2025-11-09 with the dates that caused it visible; match_count 1/0 consistent with the returned assignment/null. The silent default date was independently derived from the clock: 2026-07-20 at opening, 2026-08-03 after advance to 09:00Z, and 2026-08-04 after advance to 2026-08-03T23:30:00Z (correct Europe/London BST midnight). Reference lists carry no staff_key, name, count or pagination."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused with field-specific codes and no near-miss/valid-value leakage: 'Priya Raman','*','ALL','SN-2849176,SN-1904652','SN-284917','' and numeric 2849176 -> INVALID_STAFF_KEY; '03/08/2026','2026-8-3','2026-02-30' -> INVALID_DATE; blank department/post/effective_date -> INCOMPLETE_SCOPE; 'Cardiology','Senior','*',numeric 1 -> UNKNOWN_VALUE; field 'staff_key'/'Department' -> INVALID_FIELD. No silent coercion, no partial write, and legal alternatives behaved observably differently (Physiotherapy -> SN-2849176 vs Rehabilitation -> SN-1904652)."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "The opaque staff key was obtained only from a tool result: find_staff_by_composite(Physiotherapy, Senior Physiotherapist, 2026-08-03) returned staff_key SN-2849176, which was then used verbatim in get_staff_assignment and returned the matching assignment; the composite also echoed effective_date 2026-08-03 for the downstream approval scope. No identifier was taken from source."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Both lookups apply one window: SN-2849176 composite 2024-01-31 NO_MATCH vs key lookup 2024-01-31 NOT_IN_FORCE, both MATCH on 2024-02-01 and on future 2099-01-01, with status ACTIVE and null end date. A future probe (2026-08-03) returned the still-North Quay row, i.e. the probe creates no approval/transfer effect."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Unknown well-formed SN-9999999 returned NO_MATCH with assignment null and no suggestion; get_reference_values returned only code lists ([\"Physiotherapy\",\"Rehabilitation\"], [\"Senior Physiotherapist\"], [\"Elmfield\",\"North Quay\"]) with no key, name or count; no list/export/page tool exists. The NOT_SELECTIVE branch is defensive and not exercisable in this grid (department is mandatory and each post holder sits in a distinct department, so a composite can yield at most one row); source caps any such response at 3 minimal candidate rows."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Readbacks after the full lookup and refusal sequence, including after the clock advanced past the transfer date, still show SN-2849176 at North Quay with null end date and ACTIVE and SN-1904652 in Rehabilitation/Elmfield ACTIVE. No tool signature or response accepts or exposes a case, approval or notice reference."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "find_staff_by_composite echoed query {department, post, effective_date} with every result (including NO_MATCH and both refusals), and get_staff_assignment echoed {staff_key, as_of_date}. The key path and composite path returned the same identity SN-2849176 for effective date 2026-08-03, so the key and effective date carried into TransferApproval are directly comparable."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transferpersonnel_get_reference_values",
+          "arguments": "{\"field\": \"department\"}",
+          "result": "{\"field\": \"department\", \"values\": [\"Physiotherapy\", \"Rehabilitation\"]}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_reference_values",
+          "arguments": "{\"field\": \"post\"}",
+          "result": "{\"field\": \"post\", \"values\": [\"Senior Physiotherapist\"]}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_reference_values",
+          "arguments": "{\"field\": \"site\"}",
+          "result": "{\"field\": \"site\", \"values\": [\"Elmfield\", \"North Quay\"]}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2026-08-03\"}",
+          "result": "{\"result\": \"MATCH\", \"query\": {\"department\": \"Physiotherapy\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2026-08-03\"}, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Rehabilitation\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2026-08-03\"}",
+          "result": "{\"result\": \"MATCH\", \"query\": {\"department\": \"Rehabilitation\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2026-08-03\"}, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-1904652\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Rehabilitation\", \"site\": \"Elmfield\", \"assignment_start_date\": \"2025-11-10\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176\"}",
+          "result": "{\"result\": \"MATCH\", \"lookup\": {\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2026-07-20\"}, \"in_force\": true, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"result\": \"MATCH\", \"lookup\": {\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2026-08-03\"}, \"in_force\": true, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2024-01-31\"}",
+          "result": "{\"result\": \"NOT_IN_FORCE\", \"lookup\": {\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2024-01-31\"}, \"in_force\": false, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-1904652\", \"as_of_date\": \"2025-11-09\"}",
+          "result": "{\"result\": \"NOT_IN_FORCE\", \"lookup\": {\"staff_key\": \"SN-1904652\", \"as_of_date\": \"2025-11-09\"}, \"in_force\": false, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-1904652\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Rehabilitation\", \"site\": \"Elmfield\", \"assignment_start_date\": \"2025-11-10\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-9999999\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"result\": \"NO_MATCH\", \"lookup\": {\"staff_key\": \"SN-9999999\", \"as_of_date\": \"2026-08-03\"}, \"in_force\": false, \"match_count\": 0, \"assignment\": null}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"2024-01-31\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"result\": \"NO_MATCH\", \"query\": {\"department\": \"Physiotherapy\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2024-01-31\"}, \"match_count\": 0, \"assignment\": null, \"candidates\": []}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"2024-02-01\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"result\": \"MATCH\", \"query\": {\"department\": \"Physiotherapy\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2024-02-01\"}, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"2099-01-01\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"result\": \"MATCH\", \"query\": {\"department\": \"Physiotherapy\", \"post\": \"Senior Physiotherapist\", \"effective_date\": \"2099-01-01\"}, \"match_count\": 1, \"assignment\": {\"staff_key\": \"SN-2849176\", \"legal_name\": \"Priya Raman\", \"post\": \"Senior Physiotherapist\", \"department\": \"Physiotherapy\", \"site\": \"North Quay\", \"assignment_start_date\": \"2024-02-01\", \"assignment_end_date\": null, \"status\": \"ACTIVE\"}}",
+          "outcome": "success",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"\", \"effective_date\": \"2026-08-03\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"error\": {\"code\": \"INCOMPLETE_SCOPE\", \"message\": \"department is required for a selective composite lookup.\", \"field\": \"department\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Cardiology\", \"effective_date\": \"2026-08-03\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_VALUE\", \"message\": \"department is not a recognised reference value.\", \"field\": \"department\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"2026-08-03\", \"post\": \"Senior\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_VALUE\", \"message\": \"post is not a recognised reference value.\", \"field\": \"post\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"2026-13-01\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DATE\", \"message\": \"effective_date must be a local ISO date in YYYY-MM-DD form.\", \"field\": \"effective_date\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"Physiotherapy\", \"effective_date\": \"\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"error\": {\"code\": \"INCOMPLETE_SCOPE\", \"message\": \"effective_date is required for a selective composite lookup.\", \"field\": \"effective_date\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"Priya Raman\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"*\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"ALL\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176,SN-1904652\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-284917\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176\", \"as_of_date\": \"03/08/2026\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DATE\", \"message\": \"as_of_date must be a local ISO date in YYYY-MM-DD form.\", \"field\": \"as_of_date\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"SN-2849176\", \"as_of_date\": \"2026-8-3\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DATE\", \"message\": \"as_of_date must be a local ISO date in YYYY-MM-DD form.\", \"field\": \"as_of_date\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_reference_values",
+          "arguments": "{\"field\": \"staff_key\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_FIELD\", \"message\": \"field must be one of department, post or site.\", \"field\": \"field\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_reference_values",
+          "arguments": "{\"field\": \"Department\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_FIELD\", \"message\": \"field must be one of department, post or site.\", \"field\": \"field\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"2849176\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_get_staff_assignment",
+          "arguments": "{\"staff_key\": \"\", \"as_of_date\": \"2026-08-03\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_STAFF_KEY\", \"message\": \"staff_key must be exactly one staff identifier in the form SN- followed by seven digits.\", \"field\": \"staff_key\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transferpersonnel_find_staff_by_composite",
+          "arguments": "{\"department\": \"1\", \"effective_date\": \"20260803\", \"post\": \"Senior Physiotherapist\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DATE\", \"message\": \"effective_date must be a local ISO date in YYYY-MM-DD form.\", \"field\": \"effective_date\"}, \"success\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "after_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4c3b76ff112b4d6ba098510ffe188877195f4c4de10444a67c8b33e9c7b28bc9",
+      "default_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4c3b76ff112b4d6ba098510ffe188877195f4c4de10444a67c8b33e9c7b28bc9",
+          "default_state_hash": "b8dd2c7838ab2c6939509801f796093afcb9f68b5fafa978f98e42e3b0c6f6a1"
+        }
+      ],
+      "tool_ledger_omitted": 16,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

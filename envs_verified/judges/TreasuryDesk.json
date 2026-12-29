@@ -1,0 +1,2302 @@
+{
+  "env_name": "TreasuryDesk",
+  "registered": true,
+  "run_id": "20261215_063409_19a25694",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "6cf5a1401638e3651ccdecc071d37c93606e910144c853a5bc72effe4c679a40",
+  "finished_at": "2026-12-14T23:15:13Z",
+  "operation_id": "4161c9c0fc204f978c2e882c684a4148",
+  "artifact": "envs_verified/judges/TreasuryDesk.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "6cf5a1401638e3651ccdecc071d37c93606e910144c853a5bc72effe4c679a40",
+        "sketch_sha256": "2bfcdd00c3439b9df015e56ac8da712e96d4d8a0514c8c7333b99e1eef6b4c94",
+        "default_state_sha256": "ebe27e0c1fd4d9c09949ed8073ed4f8dcf3785acd817ed7243efcb0a8192a1b7",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent local desk: seeded REQ-2026-0718-BUOYS (POLICY_CHECK_READY, APR-0001/0002, INV-NSM-0719) plus 3 cases I opened ([TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool produced a legitimate success: get_case, search_cases (scoped), open_request (auto REQ-2026-0720-0001 and [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "All non-terminal statuses were left and entered by real tools: APPROVAL_NEEDED→POLICY_CHECK_READY→READY_FOR_LEDGER→PRESENTED→[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every fact-changing or forward-moving write names the current case_version and is refused with STALE_VERSION otherwise; correct_request only appends an immutable case version, and the approvals, pins, presentations and unlock observations made against an earlier fingerprint stay readable but read stale once any case fact or approval changes.",
+    "A RulePin governs only while the case request_date lies inside its effective window and fund_code and action_code equal the values it was resolved for: changing request_date, fund_code or action_code supersedes the pin automatically and blocks present_to_ledger until a fresh pin is recorded, replacement requires supersedes_pin_id plus a reason, the superseded text stays readable, and amount or category changes keep the pin ACTIVE with needs_recheck true.",
+    "present_to_ledger requires policy_check_ready plus an applicable ACTIVE pin and reports approval_coverage without enforcing it, and a FundLedger refusal is stored as a VERIFICATION_REFUSED observation after which the case derives to APPROVAL_NEEDED until every active approval ceiling reaches the corrected amount, so revised Commodore and Treasurer approvals each at or above the new total are what restore READY_FOR_LEDGER.",
+    "record_execution is accepted only against an accepted unlock whose fingerprint still equals the current case facts and whose executed_at falls inside the half-open window from verified_at to expires_at; once current_time reaches expires_at the unlock reads effective_status EXPIRED, execution is refused, and record_unlock_closure (EXPIRED or REVOKED) returns the case to READY_FOR_LEDGER so it must be presented and verified again before a fresh unlock exists.",
+    "amount_total always equals the sum of the itemized USD lines at 2 decimals, coverage compares the minimum ACTIVE approved ceiling against that unrounded total, and revised approvals for a higher amount are appended as new ApprovalRecords while the earlier ones stay ACTIVE until explicitly withdrawn, with a withdrawn approval never reviving and every presentation or unlock that included it reading stale.",
+    "PAID is terminal: a case with a posted execution refuses corrections, approvals, case withdrawal, pins and presentations, so rework means a FundLedger reversal plus a new case, while WITHDRAWN blocks those same writes yet keeps approvals, pins, presentations, refusals and closures readable and reports the still-open unlock reference that FundLedger must revoke."
+  ],
+  "draft_sketch": {
+    "name": "TreasuryDesk",
+    "description": "The Cohasset Rowing Club treasurer's treasury case desk: it opens and version-corrects USD expense requests with payee, itemized invoice evidence, fund and action codes and officer approval ceilings, pins the ClubBylaws rule version, hands the case to the FundLedger bookkeeper, and records the reported unlock, refusal, expiry and posted ledger entry back onto the case.",
+    "domain": "finance",
+    "entities": [
+      {
+        "name": "TreasuryRequest",
+        "role": "The expense case the club treasurer owns: one payee, one fund/action pair, itemized expense lines, invoice evidence, officer approvals, a pinned ClubBylaws rule version and the reported ledger standing. It is the desk work unit and the cross-member business key used with ClubBylaws and FundLedger.",
+        "visibility": "direct",
+        "lifecycle": "Created by open_request as version 1; officer approvals appended by record_approval and retired (never edited) by withdraw_approval; facts superseded by correct_request, which appends an immutable CaseVersion; the governing rule snapshot added by pin_rule_version; handed to the bookkeeper by present_to_ledger; standing becomes PRESENTED and then VERIFIED as FundLedger outcomes are recorded by record_verification; record_unlock_closure returns it to READY_FOR_LEDGER; record_execution makes it terminal PAID and freezes every fact; withdraw_request makes it terminal WITHDRAWN. standing and readiness are recomputed from stored facts plus current_time on every read and write and are never supplied by a caller, in this precedence: WITHDRAWN, then PAID, then VERIFIED (an open accepted unlock on the current fingerprint), then PRESENTED (an unverified presentation on the current fingerprint), then APPROVAL_NEEDED when there is no active approval or an active ceiling is below amount_total, then READY_FOR_LEDGER when an applicable ACTIVE pin exists, otherwise POLICY_CHECK_READY.",
+        "fields": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Immutable business key shared with the other consoles; the opening case is REQ-2026-0718-BUOYS. When the caller omits it the desk issues REQ-YYYY-MMDD-NNNN from request_date and a sequential counter, and only a successfully created case consumes a reference."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Optimistic concurrency token: 1 at creation, incremented once per accepted correct_request; version-bound writes must echo the current value."
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "Derived case standing: APPROVAL_NEEDED, POLICY_CHECK_READY, READY_FOR_LEDGER, PRESENTED, VERIFIED, PAID or WITHDRAWN, computed in the precedence order given in the lifecycle."
+          },
+          {
+            "name": "requester_name",
+            "type": "string",
+            "description": "Person who asked for the spend (opening: Dana Whitcomb)."
+          },
+          {
+            "name": "requester_role",
+            "type": "string",
+            "description": "Descriptive requester role from the local lookup: REGATTA_CHAIR, MEMBER, COACH or COMMODORE."
+          },
+          {
+            "name": "request_date",
+            "type": "string",
+            "description": "Local America/New_York date (YYYY-MM-DD) that governs which ClubBylaws rule version applies; never later than the current local date and preserved unchanged through every correction."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "When version 1 was recorded, ISO 8601 with offset rendered in America/New_York (opening: 2026-07-20T09:38:00-04:00)."
+          },
+          {
+            "name": "payee",
+            "type": "object",
+            "description": "The referenced payee record {payee_id, name} rather than a re-typed name; the name is what FundLedger verifies."
+          },
+          {
+            "name": "fund_code",
+            "type": "string",
+            "description": "Exact uppercase business code from the shared closed set: GENERAL, REGATTA or EQUIPMENT. The desk never classifies a fund as restricted."
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Exact uppercase business code from the shared closed set: VENDOR_PAYMENT, MEMBER_REIMBURSEMENT or FUND_TRANSFER."
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "Ordered itemized expense lines of shape {line_id, category_code, description, amount, service_period}; at least one, each amount a positive USD decimal string with 2 fraction digits, category_code from the local recording taxonomy, service_period optional."
+          },
+          {
+            "name": "amount_total",
+            "type": "string",
+            "description": "Derived sum of the line amounts as a USD decimal string with 2 fraction digits; the caller never supplies it and it is recomputed on every version."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "Always USD."
+          },
+          {
+            "name": "invoice",
+            "type": "object",
+            "description": "Vendor document evidence {kind, document_number, document_date, received_at, evidence objects with file_name, content_type and ref}; document_number (opening: INV-NSM-0719) is what makes the invoice itemized and is what the handoff packet carries."
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "Timestamp the treasurer withdrew the case, or null; once set the case is terminal WITHDRAWN."
+          },
+          {
+            "name": "withdrawal_reason",
+            "type": "string",
+            "description": "Reason recorded with the withdrawal, retained and readable."
+          },
+          {
+            "name": "readiness",
+            "type": "object",
+            "description": "Derived checks {policy_check_ready, policy_check_reasons, ledger_handoff_ready, handoff_reasons, approval_coverage} where approval_coverage holds active_count, min_active_ceiling and covers_amount; covers_amount is arithmetic only (minimum active ceiling against the unrounded total) and never asserts that policy is satisfied."
+          }
+        ]
+      },
+      {
+        "name": "CaseVersion",
+        "role": "Immutable snapshot of the case facts at each version, so a correction never overwrites the evidence a rule pin, presentation or unlock was made against.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by open_request (version 1) and by every accepted correct_request; never updated or deleted. Read through get_case and used to judge whether a RulePin, RuleCheckNote, PresentationRecord or LedgerObservation still matches the current facts.",
+        "fields": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Version number, increasing by one from 1."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Timestamp the version was recorded, with America/New_York offset; corrections are stamped with the desk clock at call time."
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Reason the treasurer gave for this version, null on version 1."
+          },
+          {
+            "name": "facts",
+            "type": "object",
+            "description": "Full fact snapshot holding requester_name, requester_role, request_date, payee, fund_code, action_code, lines, amount_total, currency and invoice; the most recent snapshot is the case public state."
+          },
+          {
+            "name": "change_log",
+            "type": "array",
+            "description": "Field-level differences from the previous version as {field, old_value, new_value} rows; empty on version 1."
+          }
+        ]
+      },
+      {
+        "name": "ApprovalRecord",
+        "role": "An officer recorded approval of a specific USD ceiling for one case; approval evidence is separate from policy and from execution, and the ceiling is what determines coverage of a corrected amount.",
+        "visibility": "indirect",
+        "lifecycle": "Appended ACTIVE by record_approval; retired by withdraw_approval, which only moves status to WITHDRAWN and keeps the record readable. Records are never edited or deleted, a withdrawn approval never revives, and approvals are not rewritten when a correction raises the amount - they simply stop covering it until revised approvals are appended.",
+        "fields": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Desk-issued identifier such as APR-0001, cited in the handoff packet and used by withdraw_approval."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Case version current when the approval was recorded."
+          },
+          {
+            "name": "role_code",
+            "type": "string",
+            "description": "Officer role from the local roster: COMMODORE, VICE_COMMODORE, TREASURER, SECRETARY or REAR_COMMODORE; whether a role satisfies a bylaw line is not decided here."
+          },
+          {
+            "name": "approver_name",
+            "type": "string",
+            "description": "Named officer who approved."
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "When the officer decided, ISO 8601 with offset; never later than current_time."
+          },
+          {
+            "name": "approved_amount",
+            "type": "string",
+            "description": "Ceiling the officer approved, USD decimal string with 2 fraction digits."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "USD."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional note supplied with the decision, retained and readable."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE or WITHDRAWN; only active approvals contribute to coverage."
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "Timestamp the approval was withdrawn, or null."
+          },
+          {
+            "name": "withdrawal_reason",
+            "type": "string",
+            "description": "Reason recorded with the withdrawal, or null."
+          }
+        ]
+      },
+      {
+        "name": "RulePin",
+        "role": "The treasurer verbatim snapshot of the single ClubBylaws rule version governing the case, with its requirement lines exactly as returned; the desk keeps no rule catalog, thresholds or restriction flags of its own.",
+        "visibility": "indirect",
+        "lifecycle": "Created by pin_rule_version against a case version and the request_date, fund_code and action_code that were resolved with ClubBylaws. Replaced only by supersession: an explicit new pin naming supersedes_pin_id becomes ACTIVE and the old one becomes SUPERSEDED with a reason, keeping its text readable; a correction that changes request_date, fund_code or action_code supersedes the pin automatically so presentation blocks until a fresh pin is recorded. Amount or category changes keep the pin ACTIVE with needs_recheck true.",
+        "fields": [
+          {
+            "name": "pin_id",
+            "type": "string",
+            "description": "Desk-issued pin identifier such as PIN-0001, cited by record_rule_check and by the handoff packet."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Case version the pin was recorded against; compared with the current version to derive needs_recheck."
+          },
+          {
+            "name": "rule_reference",
+            "type": "string",
+            "description": "The ClubBylaws-issued rule version identifier exactly as returned by the secretary, stored verbatim."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "Local date the pinned rule version takes effect."
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Local date the rule version stops applying, or null when open-ended."
+          },
+          {
+            "name": "requirement_lines",
+            "type": "array",
+            "description": "Ordered requirement lines of shape {line_id, text} stored verbatim, never paraphrased, summarized or re-thresholded."
+          },
+          {
+            "name": "applies_to",
+            "type": "object",
+            "description": "The facts the pin was resolved for: request_date, fund_code and action_code; any divergence supersedes the pin."
+          },
+          {
+            "name": "resolved_at",
+            "type": "string",
+            "description": "When ClubBylaws resolved this rule version, as reported by the caller; must be at or after the case recorded_at and not after current_time."
+          },
+          {
+            "name": "pinned_at",
+            "type": "string",
+            "description": "Desk clock time the pin was recorded."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Always ClubBylaws, marking that the desk owns only the snapshot."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ACTIVE or SUPERSEDED."
+          },
+          {
+            "name": "supersedes_pin_id",
+            "type": "string",
+            "description": "Earlier pin this one replaced, or null."
+          },
+          {
+            "name": "superseded_reason",
+            "type": "string",
+            "description": "Why this pin stopped governing, or null while ACTIVE."
+          },
+          {
+            "name": "needs_recheck",
+            "type": "boolean",
+            "description": "Derived: the pin was recorded against an earlier case version, so a fresh advisory comparison and a fresh presentation are required."
+          }
+        ]
+      },
+      {
+        "name": "RuleCheckNote",
+        "role": "The treasurer advisory comparison of recorded case evidence against each pinned requirement line; it documents reasoning without changing authorization, policy meaning or ledger state.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by record_rule_check against one pin and the case version current at that moment, read back through get_case. It never changes standing, never blocks or permits presentation, and a later correction simply leaves it flagged as made against an earlier version while a fresh comparison may be recorded.",
+        "fields": [
+          {
+            "name": "check_id",
+            "type": "string",
+            "description": "Desk-issued identifier such as CHK-0001."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "pin_id",
+            "type": "string",
+            "description": "Pin whose requirement lines were compared; must belong to the same case."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Case version the comparison was made against."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "Desk clock time the note was appended."
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "One row per compared requirement line {line_id, outcome, note, evidence_refs}; outcome is MET, NOT_MET or UNDETERMINED and line_id must exist in the pin requirement_lines."
+          }
+        ]
+      },
+      {
+        "name": "PresentationRecord",
+        "role": "The auditable handoff attempt that carries one case version to FundLedger, fixing the exact rule reference, payee, amount, fund and action codes and approvals the bookkeeper must verify.",
+        "visibility": "indirect",
+        "lifecycle": "Created by present_to_ledger when the handoff gate passes; read back through get_case, bound to the case version and fingerprint it was created from. It never changes standing by itself: it supplies the presentation the bookkeeper answers, and it reads stale once any case fact or approval changes or the case version advances. A presentation with no recorded verification is what blocks a second presentation of the same facts.",
+        "fields": [
+          {
+            "name": "presentation_id",
+            "type": "string",
+            "description": "Desk-issued identifier such as PRS-0001, echoed by record_verification."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Case version presented."
+          },
+          {
+            "name": "fingerprint",
+            "type": "string",
+            "description": "Opaque desk-computed fingerprint of the facts presented; the bookkeeper must echo it back when reporting verification."
+          },
+          {
+            "name": "packet",
+            "type": "object",
+            "description": "The exact handoff payload: case_reference, case_version, fingerprint, rule_reference, pin_id, payee_name, amount_total, currency, fund_code, action_code, request_date, invoice_document_number, invoice_document_date, approvals (approval_id, role_code, approver_name, approved_amount, decided_at) and approval_coverage."
+          },
+          {
+            "name": "presented_at",
+            "type": "string",
+            "description": "Desk clock time of the handoff."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional note the treasurer attached to the handoff, or null."
+          },
+          {
+            "name": "stale",
+            "type": "boolean",
+            "description": "Derived: the fingerprint no longer matches the current case facts, so the handoff cannot support a verification."
+          },
+          {
+            "name": "verification_outcome",
+            "type": "string",
+            "description": "Derived: ACCEPTED or REFUSED once a ledger observation is bound to this presentation, otherwise null."
+          }
+        ]
+      },
+      {
+        "name": "LedgerObservation",
+        "role": "The desk record of what FundLedger reported for a presented case - verification acceptance with an unlock, verification refusal, unlock expiry or revocation, and posted execution. It is always a claim about another member state, never authoritative ledger state.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by record_verification (VERIFICATION_ACCEPTED or VERIFICATION_REFUSED), by record_unlock_closure (UNLOCK_CLOSED) and by record_execution (EXECUTION_POSTED); never edited. Each observation is bound to a presentation, a case version and the fingerprint FundLedger answered, and reads stale when the current fingerprint differs. Unlock observations carry a derived effective_status (OPEN, EXPIRED, CLOSED or EXECUTED) computed from current_time, expires_at and the recorded closure.",
+        "fields": [
+          {
+            "name": "observation_id",
+            "type": "string",
+            "description": "Desk-issued identifier such as OBS-0001."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Owner case business key."
+          },
+          {
+            "name": "case_version",
+            "type": "integer",
+            "description": "Case version presented when the outcome was reported."
+          },
+          {
+            "name": "presentation_id",
+            "type": "string",
+            "description": "Presentation the bookkeeper answered."
+          },
+          {
+            "name": "fingerprint",
+            "type": "string",
+            "description": "Fingerprint the bookkeeper reported against; compared with current facts to derive stale."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "VERIFICATION_ACCEPTED, VERIFICATION_REFUSED, UNLOCK_CLOSED or EXECUTION_POSTED."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Always FundLedger."
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "When the bookkeeper reported the outcome; never before the presentation and never after current_time."
+          },
+          {
+            "name": "unlock",
+            "type": "object",
+            "description": "For accepted or closed unlocks: unlock_reference, verified_at and expires_at as reported by FundLedger; null otherwise."
+          },
+          {
+            "name": "refusal",
+            "type": "object",
+            "description": "For refusals: reason_codes array and reason_text as reported; null otherwise."
+          },
+          {
+            "name": "closure",
+            "type": "object",
+            "description": "For unlock closures: closure (EXPIRED or REVOKED), closed_at and reason; null otherwise."
+          },
+          {
+            "name": "execution",
+            "type": "object",
+            "description": "For posted executions: ledger_entry_reference, posted_amount, currency, fund_code, executed_at and optional available_balance_after as reported; null otherwise."
+          },
+          {
+            "name": "effective_status",
+            "type": "string",
+            "description": "Derived for unlock observations: OPEN while inside the validity window with no closure, EXPIRED once current_time reaches expires_at without execution, CLOSED after a recorded revocation or expiry, EXECUTED after posting."
+          },
+          {
+            "name": "stale",
+            "type": "boolean",
+            "description": "Derived: the observed fingerprint differs from the current case fingerprint, so the outcome cannot be used to execute."
+          }
+        ]
+      },
+      {
+        "name": "Payee",
+        "role": "The local payee record referenced by cases, so a vendor name is stored once and referenced rather than re-typed, and so duplicate invoice documents can be detected per payee.",
+        "visibility": "indirect",
+        "lifecycle": "Created implicitly by open_request when a payee name is first used, reused by later cases and by corrections that keep the same name, and read back through get_case and search_cases. It is a business record, not an eligibility list.",
+        "fields": [
+          {
+            "name": "payee_id",
+            "type": "string",
+            "description": "Desk-issued identifier such as PAY-0001."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Payee display name, unique across the desk (opening: North Shore Marine LLC)."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Desk clock time the payee record was first used."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_request",
+        "goal": "Records a new club expense request as case version 1 so it can be approved, pinned to a ClubBylaws rule version and later handed to the bookkeeper; the caller gets the case reference the other consoles use.",
+        "behavior": "Creates a TreasuryRequest at case_version 1, plus a Payee record reused by name. Recomputes amount_total as the exact sum of the line amounts (the caller never sends a total) and derives standing and readiness. Validates that fund_code and action_code are in the shared closed sets, requester_role is in the local lookup, request_date and invoice_document_date are not later than the current local date, every line carries a category_code from the local taxonomy, a description and a positive USD amount with 2 decimals, invoice_document_number is non-blank and no other non-withdrawn case already cites the same document number for the same payee. A case_reference already in use is refused, and a refused call creates nothing and consumes no reference. Returns the case object, its fingerprint and readiness; a new case stands APPROVAL_NEEDED because it has no approvals yet.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "requester_name",
+            "type": "string",
+            "description": "Person asking for the spend, recorded as attribution (opening case: Dana Whitcomb).",
+            "required": true
+          },
+          {
+            "name": "requester_role",
+            "type": "string",
+            "description": "Descriptive requester role: REGATTA_CHAIR, MEMBER, COACH or COMMODORE.",
+            "required": true
+          },
+          {
+            "name": "request_date",
+            "type": "string",
+            "description": "Local America/New_York date (YYYY-MM-DD) that governs which ClubBylaws rule version applies; not later than the current local date and preserved by later corrections.",
+            "required": true
+          },
+          {
+            "name": "fund_code",
+            "type": "string",
+            "description": "One of GENERAL, REGATTA, EQUIPMENT.",
+            "required": true
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "One of VENDOR_PAYMENT, MEMBER_REIMBURSEMENT, FUND_TRANSFER.",
+            "required": true
+          },
+          {
+            "name": "payee_name",
+            "type": "string",
+            "description": "Payee display name; matched case-insensitively to an existing payee record or created new.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "At least one itemized expense line object with keys category_code (BUOY_RENTAL, SAFETY_BOAT_FUEL, REGATTA_ENTRY_FEE, OFFICIALS_FEES, EQUIPMENT_MAINTENANCE, BOAT_STORAGE, COACHING, INSURANCE), description (string), amount (positive USD decimal string with 2 fraction digits) and optional service_period object with start_date and end_date.",
+            "required": true
+          },
+          {
+            "name": "invoice_document_number",
+            "type": "string",
+            "description": "Vendor document number that makes the invoice itemized, for example INV-NSM-0719.",
+            "required": true
+          },
+          {
+            "name": "invoice_document_date",
+            "type": "string",
+            "description": "Local date shown on the vendor document; not later than the current local date.",
+            "required": true
+          },
+          {
+            "name": "invoice_kind",
+            "type": "string",
+            "description": "Document kind: INVOICE, RECEIPT or NOTE.",
+            "required": false,
+            "default": "INVOICE"
+          },
+          {
+            "name": "invoice_evidence",
+            "type": "object",
+            "description": "Optional stored document handle with keys file_name, content_type and ref; no file upload happens, the desk stores what the caller already holds.",
+            "required": false
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Optional caller-supplied business key; when omitted the desk issues REQ-YYYY-MMDD-NNNN.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "APPROVAL_NEEDED",
+                "requester": {
+                  "name": "Dana Whitcomb",
+                  "role": "REGATTA_CHAIR"
+                },
+                "request_date": "2026-07-20",
+                "recorded_at": "2026-07-20T09:38:00-04:00",
+                "payee": {
+                  "payee_id": "PAY-0001",
+                  "name": "North Shore Marine LLC"
+                },
+                "fund_code": "REGATTA",
+                "action_code": "VENDOR_PAYMENT",
+                "currency": "USD",
+                "lines": [
+                  {
+                    "line_id": "1",
+                    "category_code": "BUOY_RENTAL",
+                    "description": "Buoy rentals 18-19 Jul 2026",
+                    "amount": "940.00",
+                    "service_period": {
+                      "start_date": "2026-07-18",
+                      "end_date": "2026-07-19"
+                    }
+                  },
+                  {
+                    "line_id": "2",
+                    "category_code": "SAFETY_BOAT_FUEL",
+                    "description": "Safety-boat fuel 18-19 Jul 2026",
+                    "amount": "344.50",
+                    "service_period": null
+                  }
+                ],
+                "amount_total": "1284.50",
+                "invoice": {
+                  "kind": "INVOICE",
+                  "document_number": "INV-NSM-0719",
+                  "document_date": "2026-07-19",
+                  "received_at": "2026-07-19T17:20:00-04:00",
+                  "evidence": {
+                    "file_name": "INV-NSM-0719.pdf",
+                    "content_type": "application/pdf",
+                    "ref": "ATT-NSM-0719"
+                  }
+                },
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "readiness": {
+                  "policy_check_ready": false,
+                  "policy_check_reasons": [
+                    "NO_ACTIVE_APPROVAL"
+                  ],
+                  "ledger_handoff_ready": false,
+                  "handoff_reasons": [
+                    "NO_ACTIVE_APPROVAL",
+                    "NO_ACTIVE_RULE_PIN"
+                  ],
+                  "approval_coverage": {
+                    "active_count": 0,
+                    "min_active_ceiling": null,
+                    "covers_amount": false
+                  }
+                }
+              },
+              "fingerprint": "fp_9d2c41a70b3e"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CONFLICT",
+                "message": "Invoice INV-NSM-0719 for North Shore Marine LLC is already cited by case REQ-2026-0718-BUOYS.",
+                "field": "invoice_document_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_case",
+        "goal": "Reads one case in full - facts, versions, approvals, pins, advisory checks, handoffs and reported ledger standing - so the treasurer can see what the case needs next and what FundLedger answered.",
+        "behavior": "Looks the case up by business key and returns the current case object with derived standing and readiness, the immutable version history, all approval records with their status and ceilings, every rule pin with its verbatim requirement lines and needs_recheck flag, rule-check notes, presentation records with stale flags, and ledger observations with derived effective_status and stale flags. It never changes state and never advances an unlock or expiry; an unlock past expires_at simply reads effective_status EXPIRED. An unknown case_reference is refused.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case to read, for example REQ-2026-0718-BUOYS, as returned by open_request or search_cases.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "POLICY_CHECK_READY",
+                "request_date": "2026-07-20",
+                "amount_total": "1284.50",
+                "fund_code": "REGATTA",
+                "action_code": "VENDOR_PAYMENT",
+                "readiness": {
+                  "policy_check_ready": true,
+                  "policy_check_reasons": [],
+                  "ledger_handoff_ready": false,
+                  "handoff_reasons": [
+                    "NO_ACTIVE_RULE_PIN"
+                  ],
+                  "approval_coverage": {
+                    "active_count": 2,
+                    "min_active_ceiling": "1284.50",
+                    "covers_amount": true
+                  }
+                }
+              },
+              "fingerprint": "fp_9d2c41a70b3e",
+              "versions": [
+                {
+                  "case_version": 1,
+                  "created_at": "2026-07-20T09:38:00-04:00",
+                  "correction_reason": null,
+                  "change_log": []
+                }
+              ],
+              "approvals": [
+                {
+                  "approval_id": "APR-0001",
+                  "role_code": "COMMODORE",
+                  "approver_name": "Paul Ahearn",
+                  "decided_at": "2026-07-19T18:05:00-04:00",
+                  "approved_amount": "1284.50",
+                  "currency": "USD",
+                  "status": "ACTIVE",
+                  "withdrawn_at": null,
+                  "withdrawal_reason": null
+                }
+              ],
+              "pins": [],
+              "rule_checks": [],
+              "presentations": [],
+              "observations": []
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_cases",
+        "goal": "Finds cases the treasurer is working on without scanning the whole desk, so a case reference can be recovered from a fund, payee, action code or standing plus a bounded date range.",
+        "behavior": "Requires at least one scoping filter and refuses an unfiltered call. Filters combine with AND: fund_code, action_code, standing (derived value), payee_name (exact case-insensitive match) and a request_date range with request_date_from and request_date_to both inclusive. Returns newest first with total and limit, each item a summary carrying the identifiers needed by get_case; limit defaults to 25 and is capped at 100.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "fund_code",
+            "type": "string",
+            "description": "Restrict to cases in one fund: GENERAL, REGATTA or EQUIPMENT.",
+            "required": false
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Restrict to cases with one action code: VENDOR_PAYMENT, MEMBER_REIMBURSEMENT or FUND_TRANSFER.",
+            "required": false
+          },
+          {
+            "name": "standing",
+            "type": "string",
+            "description": "Restrict to one derived standing: APPROVAL_NEEDED, POLICY_CHECK_READY, READY_FOR_LEDGER, PRESENTED, VERIFIED, PAID or WITHDRAWN.",
+            "required": false
+          },
+          {
+            "name": "payee_name",
+            "type": "string",
+            "description": "Restrict to cases referencing this payee display name (case-insensitive exact match).",
+            "required": false
+          },
+          {
+            "name": "request_date_from",
+            "type": "string",
+            "description": "Inclusive lower bound on the case request_date, formatted YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "request_date_to",
+            "type": "string",
+            "description": "Inclusive upper bound on the case request_date, formatted YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum rows to return, capped at 100.",
+            "required": false,
+            "default": 25
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "case_reference": "REQ-2026-0718-BUOYS",
+                  "case_version": 1,
+                  "standing": "POLICY_CHECK_READY",
+                  "payee_name": "North Shore Marine LLC",
+                  "amount_total": "1284.50",
+                  "fund_code": "REGATTA",
+                  "action_code": "VENDOR_PAYMENT",
+                  "request_date": "2026-07-20",
+                  "recorded_at": "2026-07-20T09:38:00-04:00"
+                }
+              ],
+              "total": 1,
+              "limit": 25
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_reference_data",
+        "goal": "Supplies the closed club lookups the treasurer needs to record a case or an approval without free-form drift: fund codes, action codes, expense categories, officer roles and requester roles.",
+        "behavior": "Returns the five static local lookups plus the derived standing vocabulary in fixed order. Read-only; it deliberately contains no rule thresholds, no fund restriction flags, no ledger accounts and no balances, because those belong to ClubBylaws and FundLedger.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "fund_codes": [
+                "GENERAL",
+                "REGATTA",
+                "EQUIPMENT"
+              ],
+              "action_codes": [
+                "VENDOR_PAYMENT",
+                "MEMBER_REIMBURSEMENT",
+                "FUND_TRANSFER"
+              ],
+              "expense_categories": [
+                "BUOY_RENTAL",
+                "SAFETY_BOAT_FUEL",
+                "REGATTA_ENTRY_FEE",
+                "OFFICIALS_FEES",
+                "EQUIPMENT_MAINTENANCE",
+                "BOAT_STORAGE",
+                "COACHING",
+                "INSURANCE"
+              ],
+              "officer_roles": [
+                "COMMODORE",
+                "VICE_COMMODORE",
+                "TREASURER",
+                "SECRETARY",
+                "REAR_COMMODORE"
+              ],
+              "requester_roles": [
+                "REGATTA_CHAIR",
+                "MEMBER",
+                "COACH",
+                "COMMODORE"
+              ],
+              "standing_values": [
+                "APPROVAL_NEEDED",
+                "POLICY_CHECK_READY",
+                "READY_FOR_LEDGER",
+                "PRESENTED",
+                "VERIFIED",
+                "PAID",
+                "WITHDRAWN"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_approval",
+        "goal": "Appends an officer's approval of a USD ceiling for a case, which is the evidence FundLedger later verifies and the ceiling that must reach the case amount.",
+        "behavior": "Appends a new ACTIVE ApprovalRecord and recomputes standing and approval coverage; earlier approvals are untouched. Requires an existing case that is neither WITHDRAWN nor PAID, a role_code from the officer roster, a non-blank approver_name, decided_at not later than current_time and a positive USD approved_amount with 2 fraction digits. Refuses with NOT_FOUND for an unknown case, INVALID_STATE for a withdrawn or paid case, and VALIDATION_ERROR for a bad role or amount. Coverage is reported only: the desk never states that policy is satisfied.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case being approved, as returned by open_request or get_case.",
+            "required": true
+          },
+          {
+            "name": "role_code",
+            "type": "string",
+            "description": "Officer role of the approver: COMMODORE, VICE_COMMODORE, TREASURER, SECRETARY or REAR_COMMODORE.",
+            "required": true
+          },
+          {
+            "name": "approver_name",
+            "type": "string",
+            "description": "Named officer who approved.",
+            "required": true
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp of the decision with offset; must not be later than current_time.",
+            "required": true
+          },
+          {
+            "name": "approved_amount",
+            "type": "string",
+            "description": "The USD ceiling approved, as a decimal string with 2 fraction digits, for example 1284.50.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional note kept with the approval and readable later.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "approval": {
+                "approval_id": "APR-0002",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "role_code": "TREASURER",
+                "approver_name": "Susan Kelleher",
+                "decided_at": "2026-07-19T20:40:00-04:00",
+                "approved_amount": "1284.50",
+                "currency": "USD",
+                "note": null,
+                "status": "ACTIVE",
+                "withdrawn_at": null,
+                "withdrawal_reason": null
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "POLICY_CHECK_READY",
+                "readiness": {
+                  "policy_check_ready": true,
+                  "policy_check_reasons": [],
+                  "ledger_handoff_ready": false,
+                  "handoff_reasons": [
+                    "NO_ACTIVE_RULE_PIN"
+                  ],
+                  "approval_coverage": {
+                    "active_count": 2,
+                    "min_active_ceiling": "1284.50",
+                    "covers_amount": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "withdraw_approval",
+        "goal": "Retires an officer's approval that no longer stands, keeping the evidence readable, so a case whose approvals were withdrawn can no longer be presented or executed on that authority.",
+        "behavior": "Moves one ApprovalRecord from ACTIVE to WITHDRAWN and stores withdrawn_at and reason; nothing is edited or deleted and the approval never returns to ACTIVE. Requires withdrawn_at at or after the approval decided_at and not later than current_time, and a non-blank reason; refuses an already withdrawn approval and a case that is WITHDRAWN or PAID. Recomputes standing: the case falls back to APPROVAL_NEEDED when the remaining active ceilings no longer reach amount_total, and every open presentation or unlock observation whose fingerprint included the withdrawn approval now reads stale. Returns the updated approval and the case readiness summary.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case owning the approval.",
+            "required": true
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Approval to retire, as returned by record_approval or get_case, for example APR-0001.",
+            "required": true
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the approval was withdrawn, with offset.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why the approval no longer stands; retained and readable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "approval": {
+                "approval_id": "APR-0001",
+                "status": "WITHDRAWN",
+                "withdrawn_at": "2026-07-20T10:05:00-04:00",
+                "withdrawal_reason": "Commodore reconsiders the buoy invoice pending clarification"
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "APPROVAL_NEEDED",
+                "readiness": {
+                  "policy_check_ready": true,
+                  "policy_check_reasons": [],
+                  "ledger_handoff_ready": false,
+                  "handoff_reasons": [
+                    "NO_ACTIVE_RULE_PIN"
+                  ],
+                  "approval_coverage": {
+                    "active_count": 1,
+                    "min_active_ceiling": "1284.50",
+                    "covers_amount": true
+                  }
+                }
+              },
+              "stale_observations": []
+            }
+          }
+        ]
+      },
+      {
+        "name": "correct_request",
+        "goal": "Supersedes the recorded case facts with a new immutable version, so a corrected invoice amount, payee or code is recorded once with its reason instead of overwriting evidence.",
+        "behavior": "Requires the current case_version and appends a new CaseVersion with only the supplied fields changed, a field-level change_log and the caller's reason; prior versions stay readable and existing approvals are never rewritten. Revalidates the complete resulting record (closed fund, action and category codes, positive 2-decimal line amounts, recomputed amount_total, non-blank document number, dates not in the future, duplicate payee plus document number on another live case) and refuses when nothing would change. An APPROVAL record still standing stops covering a raised amount, so standing derives to APPROVAL_NEEDED until revised approvals are recorded; a change of request_date, fund_code or action_code supersedes the ACTIVE rule pin automatically and requires re-resolution; amount, payee or invoice changes keep the pin ACTIVE with needs_recheck true. Every earlier presentation and unlock observation becomes stale. Refuses with STALE_VERSION when expected_case_version is not current and INVALID_STATE when the case is WITHDRAWN or PAID.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case to correct.",
+            "required": true
+          },
+          {
+            "name": "expected_case_version",
+            "type": "integer",
+            "description": "The case_version the caller last read; the correction is refused if it is no longer current.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why the facts are being corrected; stored on the new version and readable.",
+            "required": true
+          },
+          {
+            "name": "payee_name",
+            "type": "string",
+            "description": "Replacement payee display name; unchanged when omitted.",
+            "required": false
+          },
+          {
+            "name": "fund_code",
+            "type": "string",
+            "description": "Replacement fund code: GENERAL, REGATTA or EQUIPMENT; changing it supersedes the rule pin.",
+            "required": false
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Replacement action code: VENDOR_PAYMENT, MEMBER_REIMBURSEMENT or FUND_TRANSFER; changing it supersedes the rule pin.",
+            "required": false
+          },
+          {
+            "name": "request_date",
+            "type": "string",
+            "description": "Replacement governing date YYYY-MM-DD, not later than the current local date; changing it supersedes the rule pin.",
+            "required": false
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "Complete replacement itemized lines with category_code, description, amount and optional service_period; amount_total is recomputed from them.",
+            "required": false
+          },
+          {
+            "name": "invoice_document_number",
+            "type": "string",
+            "description": "Replacement vendor document number; unchanged when omitted.",
+            "required": false
+          },
+          {
+            "name": "invoice_document_date",
+            "type": "string",
+            "description": "Replacement document date YYYY-MM-DD; unchanged when omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 2,
+                "standing": "APPROVAL_NEEDED",
+                "amount_total": "1369.50",
+                "lines": [
+                  {
+                    "line_id": "1",
+                    "category_code": "BUOY_RENTAL",
+                    "description": "Buoy rentals 18-19 Jul 2026",
+                    "amount": "1025.00",
+                    "service_period": {
+                      "start_date": "2026-07-18",
+                      "end_date": "2026-07-19"
+                    }
+                  },
+                  {
+                    "line_id": "2",
+                    "category_code": "SAFETY_BOAT_FUEL",
+                    "description": "Safety-boat fuel 18-19 Jul 2026",
+                    "amount": "344.50",
+                    "service_period": null
+                  }
+                ],
+                "readiness": {
+                  "policy_check_ready": true,
+                  "policy_check_reasons": [],
+                  "ledger_handoff_ready": false,
+                  "handoff_reasons": [
+                    "NO_ACTIVE_RULE_PIN"
+                  ],
+                  "approval_coverage": {
+                    "active_count": 2,
+                    "min_active_ceiling": "1284.50",
+                    "covers_amount": false
+                  }
+                }
+              },
+              "fingerprint": "fp_5b81ce0a4471",
+              "version": {
+                "case_version": 2,
+                "created_at": "2026-07-20T10:26:00-04:00",
+                "correction_reason": "Vendor corrected invoice INV-NSM-0719 to 1369.50",
+                "change_log": [
+                  {
+                    "field": "lines[0].amount",
+                    "old_value": "940.00",
+                    "new_value": "1025.00"
+                  },
+                  {
+                    "field": "amount_total",
+                    "old_value": "1284.50",
+                    "new_value": "1369.50"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "pin_rule_version",
+        "goal": "Records the single ClubBylaws rule version the secretary resolved for this case, verbatim, so the handoff to FundLedger cites an auditable policy snapshot instead of a paraphrase.",
+        "behavior": "Stores the rule_reference, effective window, verbatim requirement_lines, resolved_at and source ClubBylaws with the case facts that were resolved (request_date, fund_code, action_code) and the current case_version, then marks the case policy-resolved. Refuses when requirement_lines is empty, a line text is blank or a line_id repeats, when the case request_date is outside [effective_from, effective_to] or the window itself is inverted, when resolved_at is before the case recorded_at or after current_time, when expected_case_version is stale, when the case is WITHDRAWN or PAID, and when an ACTIVE pin already exists without supersedes_pin_id naming it. Supplying supersedes_pin_id plus supersede_reason marks the older pin SUPERSEDED and keeps its text readable; superseded pins are never edited.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case the rule governs.",
+            "required": true
+          },
+          {
+            "name": "expected_case_version",
+            "type": "integer",
+            "description": "The case_version the pin is recorded against; refused if not current.",
+            "required": true
+          },
+          {
+            "name": "rule_reference",
+            "type": "string",
+            "description": "Identifier of the ClubBylaws rule version exactly as the secretary returned it, for example BYLAWS-2026.2 s5.3.",
+            "required": true
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "Local date the rule version takes effect, YYYY-MM-DD.",
+            "required": true
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Local date the rule version stops applying, YYYY-MM-DD; omit or send null for open-ended.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "requirement_lines",
+            "type": "array",
+            "description": "The requirement lines exactly as returned by ClubBylaws, each an object with line_id and verbatim text.",
+            "required": true
+          },
+          {
+            "name": "resolved_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the secretary resolved the rule version, with offset; not before the case recorded_at and not after current_time.",
+            "required": true
+          },
+          {
+            "name": "supersedes_pin_id",
+            "type": "string",
+            "description": "Existing ACTIVE pin this one replaces; required when an active pin is already recorded.",
+            "required": false
+          },
+          {
+            "name": "supersede_reason",
+            "type": "string",
+            "description": "Why the earlier pin is replaced, for example a corrected or retired rule version; stored on the superseded pin.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "pin": {
+                "pin_id": "PIN-0001",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "rule_reference": "BYLAWS-2026.2 s5.3",
+                "effective_from": "2026-01-01",
+                "effective_to": null,
+                "requirement_lines": [
+                  {
+                    "line_id": "L1",
+                    "text": "Restricted-fund payments over USD 1,000 require two officer approvals."
+                  },
+                  {
+                    "line_id": "L2",
+                    "text": "An itemized vendor invoice must be attached."
+                  },
+                  {
+                    "line_id": "L3",
+                    "text": "The activity must fall in an eligible expense category."
+                  },
+                  {
+                    "line_id": "L4",
+                    "text": "Payment must be made within 30 days."
+                  }
+                ],
+                "applies_to": {
+                  "request_date": "2026-07-20",
+                  "fund_code": "REGATTA",
+                  "action_code": "VENDOR_PAYMENT"
+                },
+                "resolved_at": "2026-07-20T09:55:00-04:00",
+                "pinned_at": "2026-07-20T09:58:00-04:00",
+                "source": "ClubBylaws",
+                "status": "ACTIVE",
+                "supersedes_pin_id": null,
+                "superseded_reason": null,
+                "needs_recheck": false
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "READY_FOR_LEDGER"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_rule_check",
+        "goal": "Appends the treasurer's line-by-line comparison of case evidence against a pinned rule version, so the reasoning is auditable without the desk claiming policy authority.",
+        "behavior": "Appends one RuleCheckNote against a given pin and the case version current at call time. Requires a pin belonging to the same case and a line_id for every entry that exists in that pin requirement_lines, with outcome MET, NOT_MET or UNDETERMINED and an optional note and evidence_refs. It changes no approval, pin, standing, readiness or ledger standing, and an unknown case or pin is refused. A later correction leaves the note readable while needs_recheck on the pin signals that a fresh comparison is due.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case being compared.",
+            "required": true
+          },
+          {
+            "name": "pin_id",
+            "type": "string",
+            "description": "Pin whose requirement lines are compared, as returned by pin_rule_version or get_case.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "description": "One entry per compared requirement line, each an object with line_id, outcome (MET, NOT_MET or UNDETERMINED), optional note and optional evidence_refs array.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "rule_check": {
+                "check_id": "CHK-0001",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "pin_id": "PIN-0001",
+                "case_version": 1,
+                "recorded_at": "2026-07-20T10:04:00-04:00",
+                "lines": [
+                  {
+                    "line_id": "L1",
+                    "outcome": "MET",
+                    "note": "Commodore and Treasurer approvals both on file",
+                    "evidence_refs": [
+                      "APR-0001",
+                      "APR-0002"
+                    ]
+                  },
+                  {
+                    "line_id": "L4",
+                    "outcome": "UNDETERMINED",
+                    "note": "Anchor for the 30-day window is the bylaws meaning",
+                    "evidence_refs": []
+                  }
+                ]
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "READY_FOR_LEDGER"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "present_to_ledger",
+        "goal": "Hands one case version to the FundLedger bookkeeper with an auditable packet, so verification and the one-action unlock happen against an identified rule version, payee, amount and approval set.",
+        "behavior": "Records a PresentationRecord and returns the exact packet the bookkeeper verifies. The gate is: expected_case_version current, the case neither WITHDRAWN nor PAID, an applicable ACTIVE rule pin whose applies_to matches the current request_date, fund_code and action_code, at least one invoice document number and one itemized line, at least one ACTIVE approval, no accepted unlock for the current fingerprint that is still unclosed (an unlock past expires_at must first be closed with record_unlock_closure), and no earlier presentation of the same fingerprint still awaiting verification. Approval coverage (minimum active ceiling against the unrounded amount_total) is reported in the packet but does not block the handoff, because a shortfall is exactly what FundLedger is asked to refuse. A refusal lists every unmet handoff reason, emits no packet and leaves the case untouched.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case being handed off.",
+            "required": true
+          },
+          {
+            "name": "expected_case_version",
+            "type": "integer",
+            "description": "The case_version being presented; refused if not current.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional note stored with the handoff and readable later.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "presentation_id": "PRS-0001",
+              "case_reference": "REQ-2026-0718-BUOYS",
+              "case_version": 1,
+              "fingerprint": "fp_9d2c41a70b3e",
+              "presented_at": "2026-07-20T10:12:00-04:00",
+              "stale": false,
+              "verification_outcome": null,
+              "packet": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "fingerprint": "fp_9d2c41a70b3e",
+                "rule_reference": "BYLAWS-2026.2 s5.3",
+                "pin_id": "PIN-0001",
+                "payee_name": "North Shore Marine LLC",
+                "amount_total": "1284.50",
+                "currency": "USD",
+                "fund_code": "REGATTA",
+                "action_code": "VENDOR_PAYMENT",
+                "request_date": "2026-07-20",
+                "invoice_document_number": "INV-NSM-0719",
+                "invoice_document_date": "2026-07-19",
+                "approvals": [
+                  {
+                    "approval_id": "APR-0001",
+                    "role_code": "COMMODORE",
+                    "approver_name": "Paul Ahearn",
+                    "approved_amount": "1284.50",
+                    "decided_at": "2026-07-19T18:05:00-04:00"
+                  },
+                  {
+                    "approval_id": "APR-0002",
+                    "role_code": "TREASURER",
+                    "approver_name": "Susan Kelleher",
+                    "approved_amount": "1284.50",
+                    "decided_at": "2026-07-19T20:40:00-04:00"
+                  }
+                ],
+                "approval_coverage": {
+                  "active_count": 2,
+                  "min_active_ceiling": "1284.50",
+                  "covers_amount": true
+                }
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "PRESENTED"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_verification",
+        "goal": "Records what the bookkeeper reported after verifying a presented case: an accepted unlock with its reference, expiry and echoed fingerprint, or a refusal with its reason codes.",
+        "behavior": "Appends a VERIFICATION_ACCEPTED or VERIFICATION_REFUSED LedgerObservation bound to the latest presentation of the current facts; both outcomes are completed business records and the call succeeds for either. Requires a presentation for the current case_version and fingerprint that has no answer yet, observed_at at or after presented_at and not after current_time, and a case that is not WITHDRAWN. For ACCEPTED it also requires unlock_reference, an expires_at later than observed_at, an echoed_fingerprint equal to the current case fingerprint (an unlock for stale facts cannot be recorded as covering the case) and no earlier accepted unlock of this case still unclosed; the case then stands VERIFIED. For REFUSED it requires at least one reason code and stores the reported reasons, after which standing is recomputed and falls to APPROVAL_NEEDED while an active ceiling is still below amount_total. A mismatched fingerprint, a missing or already answered presentation and a second open unlock are refused with the shared error envelope and store nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case the bookkeeper verified.",
+            "required": true
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "ACCEPTED (an unlock was issued) or REFUSED (verification failed).",
+            "required": true
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the bookkeeper reported the outcome, with offset.",
+            "required": true
+          },
+          {
+            "name": "echoed_fingerprint",
+            "type": "string",
+            "description": "Fingerprint the bookkeeper verified, taken from the presentation packet; required for ACCEPTED and must equal the current case fingerprint.",
+            "required": false
+          },
+          {
+            "name": "unlock_reference",
+            "type": "string",
+            "description": "FundLedger unlock reference; required when outcome is ACCEPTED and used later by record_execution and record_unlock_closure.",
+            "required": false
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "End of the unlock validity window as reported by FundLedger; required when outcome is ACCEPTED and must be later than observed_at.",
+            "required": false
+          },
+          {
+            "name": "reason_codes",
+            "type": "array",
+            "description": "Refusal reason codes reported by FundLedger; required and non-empty when outcome is REFUSED.",
+            "required": false
+          },
+          {
+            "name": "reason_text",
+            "type": "string",
+            "description": "Free-text refusal explanation reported by FundLedger, or null.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_accepted",
+            "return": {
+              "observation": {
+                "observation_id": "OBS-0001",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "presentation_id": "PRS-0001",
+                "fingerprint": "fp_9d2c41a70b3e",
+                "kind": "VERIFICATION_ACCEPTED",
+                "source": "FundLedger",
+                "observed_at": "2026-07-20T10:18:00-04:00",
+                "unlock": {
+                  "unlock_reference": "UNL-4471",
+                  "verified_at": "2026-07-20T10:18:00-04:00",
+                  "expires_at": "2026-07-20T11:18:00-04:00"
+                },
+                "refusal": null,
+                "closure": null,
+                "execution": null,
+                "effective_status": "OPEN",
+                "stale": false
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "VERIFIED"
+              }
+            }
+          },
+          {
+            "label": "success_negative_outcome_recorded",
+            "writes": true,
+            "return": {
+              "observation": {
+                "observation_id": "OBS-0003",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 2,
+                "presentation_id": "PRS-0002",
+                "fingerprint": "fp_5b81ce0a4471",
+                "kind": "VERIFICATION_REFUSED",
+                "source": "FundLedger",
+                "observed_at": "2026-07-20T10:41:00-04:00",
+                "unlock": null,
+                "refusal": {
+                  "reason_codes": [
+                    "APPROVAL_CEILING_BELOW_AMOUNT"
+                  ],
+                  "reason_text": "Recorded approvals cover USD 1,284.50 against a requested USD 1,369.50."
+                },
+                "closure": null,
+                "execution": null,
+                "effective_status": null,
+                "stale": false
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 2,
+                "standing": "APPROVAL_NEEDED"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CONFLICT",
+                "message": "The echoed fingerprint fp_000000000000 does not match the current case facts fp_5b81ce0a4471; nothing was recorded.",
+                "field": "echoed_fingerprint"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_execution",
+        "goal": "Records the posted vendor-payment entry FundLedger executed against an unlocked action, closing the case as paid with the ledger reference the treasurer reports back.",
+        "behavior": "Appends an EXECUTION_POSTED LedgerObservation and makes the case terminal PAID, freezing its facts, approvals and pins. Requires an accepted unlock observation for the current fingerprint that is neither closed nor already executed, executed_at at or after both the presentation and the unlock verified_at and strictly before expires_at, posted_amount equal to the current amount_total, currency USD, fund_code equal to the case fund code, a non-blank ledger_entry_reference not already recorded on any case, and a case that is not WITHDRAWN. If current_time has already reached expires_at the execution is refused and the bookkeeper must expire the unlock and the treasurer must present the case again. An optional available_balance_after is stored as reported, never computed by the desk. Refusals store nothing and leave the case unchanged.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case that was executed.",
+            "required": true
+          },
+          {
+            "name": "ledger_entry_reference",
+            "type": "string",
+            "description": "FundLedger entry reference for the posted payment, for example LE-2026-0719-01; must be unique across the desk.",
+            "required": true
+          },
+          {
+            "name": "posted_amount",
+            "type": "string",
+            "description": "Amount posted, USD decimal string with 2 fraction digits; must equal the current case amount_total.",
+            "required": true
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "Posted currency; must be USD.",
+            "required": true
+          },
+          {
+            "name": "fund_code",
+            "type": "string",
+            "description": "Fund the entry was posted against; must equal the case fund code.",
+            "required": true
+          },
+          {
+            "name": "executed_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the entry was posted, with offset; inside the unlock validity window.",
+            "required": true
+          },
+          {
+            "name": "available_balance_after",
+            "type": "string",
+            "description": "Fund available balance the bookkeeper reported after posting, as a USD decimal string; stored as a claim, not computed here.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "observation": {
+                "observation_id": "OBS-0002",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "presentation_id": "PRS-0001",
+                "fingerprint": "fp_9d2c41a70b3e",
+                "kind": "EXECUTION_POSTED",
+                "source": "FundLedger",
+                "observed_at": "2026-07-20T14:00:00-04:00",
+                "unlock": {
+                  "unlock_reference": "UNL-4471",
+                  "verified_at": "2026-07-20T10:18:00-04:00",
+                  "expires_at": "2026-07-20T11:18:00-04:00"
+                },
+                "refusal": null,
+                "closure": null,
+                "execution": {
+                  "ledger_entry_reference": "LE-2026-0719-01",
+                  "posted_amount": "1284.50",
+                  "currency": "USD",
+                  "fund_code": "REGATTA",
+                  "executed_at": "2026-07-20T10:31:00-04:00",
+                  "available_balance_after": "2936.75"
+                },
+                "effective_status": "EXECUTED",
+                "stale": false
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "PAID",
+                "ledger_entry_reference": "LE-2026-0719-01"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_unlock_closure",
+        "goal": "Records that FundLedger expired or revoked an unlock, so the case stops reading as verified and must be presented and verified again before it can execute.",
+        "behavior": "Stores an UNLOCK_CLOSED observation carrying the closure kind, closed_at and reason against an accepted unlock observation of the same case. Requires that unlock to be neither already closed nor executed, closed_at at or after the unlock verified_at and not after current_time, a non-blank reason, and for EXPIRED that current_time has actually reached expires_at so an unexpired window is not closed early. After the closure the case leaves VERIFIED and derives to READY_FOR_LEDGER, or to APPROVAL_NEEDED when an active ceiling no longer reaches amount_total; the closed unlock can never be executed. Refusals store nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case owning the unlock.",
+            "required": true
+          },
+          {
+            "name": "unlock_reference",
+            "type": "string",
+            "description": "The FundLedger unlock reference recorded with the accepted verification.",
+            "required": true
+          },
+          {
+            "name": "closure",
+            "type": "string",
+            "description": "EXPIRED when the window lapsed, REVOKED when FundLedger cancelled it after a withdrawn approval or case.",
+            "required": true
+          },
+          {
+            "name": "closed_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the unlock stopped being valid, with offset.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why the unlock closed, retained and readable; for REVOKED this records the withdrawal that caused it.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "observation": {
+                "observation_id": "OBS-0004",
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "presentation_id": "PRS-0001",
+                "fingerprint": "fp_9d2c41a70b3e",
+                "kind": "UNLOCK_CLOSED",
+                "source": "FundLedger",
+                "observed_at": "2026-07-20T11:25:00-04:00",
+                "unlock": {
+                  "unlock_reference": "UNL-4471",
+                  "verified_at": "2026-07-20T10:18:00-04:00",
+                  "expires_at": "2026-07-20T11:18:00-04:00"
+                },
+                "refusal": null,
+                "closure": {
+                  "closure": "EXPIRED",
+                  "closed_at": "2026-07-20T11:18:00-04:00",
+                  "reason": "Unlock window lapsed without execution"
+                },
+                "execution": null,
+                "effective_status": "CLOSED",
+                "stale": false
+              },
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "READY_FOR_LEDGER"
+              },
+              "requires_reverification": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "withdraw_request",
+        "goal": "Withdraws a case the club no longer wants to pay, blocking every later approval, pin, handoff and execution while keeping the whole evidence trail readable.",
+        "behavior": "Sets withdrawn_at and withdrawal_reason and makes the case terminal WITHDRAWN. Requires the current case_version, withdrawn_at at or after the case recorded_at and not later than current_time, and a non-blank reason; refuses an already withdrawn case and a case with a posted execution, because posted facts are frozen and rework means a FundLedger reversal plus a new case. The response reports any still-open unlock reference that FundLedger must revoke, and the case, its approvals, pins, presentations, refusals and closures remain readable afterwards.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Business key of the case being withdrawn.",
+            "required": true
+          },
+          {
+            "name": "expected_case_version",
+            "type": "integer",
+            "description": "The case_version the caller last read; refused if it is no longer current.",
+            "required": true
+          },
+          {
+            "name": "withdrawn_at",
+            "type": "string",
+            "description": "ISO 8601 timestamp the treasurer withdrew the case, with offset.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why the case is withdrawn, for example the vendor cancelled the rental; retained and readable.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case": {
+                "case_reference": "REQ-2026-0718-BUOYS",
+                "case_version": 1,
+                "standing": "WITHDRAWN",
+                "withdrawn_at": "2026-07-20T10:52:00-04:00",
+                "withdrawal_reason": "Regatta committee cancelled the buoy rental"
+              },
+              "open_unlock_reference": "UNL-4471",
+              "approvals_still_readable": 2
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "payees": {
+          "PAY-0001": {
+            "payee_id": "PAY-0001",
+            "name": "North Shore Marine LLC",
+            "created_at": "2026-07-20T09:38:00-04:00"
+          }
+        },
+        "cases": {
+          "REQ-2026-0718-BUOYS": {
+            "case_reference": "REQ-2026-0718-BUOYS",
+            "case_version": 1,
+            "standing": "POLICY_CHECK_READY",
+            "requester_name": "Dana Whitcomb",
+            "requester_role": "REGATTA_CHAIR",
+            "request_date": "2026-07-20",
+            "recorded_at": "2026-07-20T09:38:00-04:00",
+            "payee": {
+              "payee_id": "PAY-0001",
+              "name": "North Shore Marine LLC"
+            },
+            "fund_code": "REGATTA",
+            "action_code": "VENDOR_PAYMENT",
+            "lines": [
+              {
+                "line_id": "1",
+                "category_code": "BUOY_RENTAL",
+                "description": "Buoy rentals 18-19 Jul 2026",
+                "amount": "940.00",
+                "service_period": {
+                  "start_date": "2026-07-18",
+                  "end_date": "2026-07-19"
+                }
+              },
+              {
+                "line_id": "2",
+                "category_code": "SAFETY_BOAT_FUEL",
+                "description": "Safety-boat fuel 18-19 Jul 2026",
+                "amount": "344.50",
+                "service_period": null
+              }
+            ],
+            "amount_total": "1284.50",
+            "currency": "USD",
+            "invoice": {
+              "kind": "INVOICE",
+              "document_number": "INV-NSM-0719",
+              "document_date": "2026-07-19",
+              "received_at": "2026-07-19T17:20:00-04:00",
+              "evidence": {
+                "file_name": "INV-NSM-0719.pdf",
+                "content_type": "application/pdf",
+                "ref": "ATT-NSM-0719"
+              }
+            },
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "readiness": {
+              "policy_check_ready": true,
+              "policy_check_reasons": [],
+              "ledger_handoff_ready": false,
+              "handoff_reasons": [
+                "NO_ACTIVE_RULE_PIN"
+              ],
+              "approval_coverage": {
+                "active_count": 2,
+                "min_active_ceiling": "1284.50",
+                "covers_amount": true
+              }
+            }
+          }
+        },
+        "case_versions": {
+          "REQ-2026-0718-BUOYS@v1": {
+            "case_reference": "REQ-2026-0718-BUOYS",
+            "case_version": 1,
+            "created_at": "2026-07-20T09:38:00-04:00",
+            "correction_reason": null,
+            "facts": {
+              "requester_name": "Dana Whitcomb",
+              "requester_role": "REGATTA_CHAIR",
+              "request_date": "2026-07-20",
+              "payee": {
+                "payee_id": "PAY-0001",
+                "name": "North Shore Marine LLC"
+              },
+              "fund_code": "REGATTA",
+              "action_code": "VENDOR_PAYMENT",
+              "lines": [
+                {
+                  "line_id": "1",
+                  "category_code": "BUOY_RENTAL",
+                  "description": "Buoy rentals 18-19 Jul 2026",
+                  "amount": "940.00",
+                  "service_period": {
+                    "start_date": "2026-07-18",
+                    "end_date": "2026-07-19"
+                  }
+                },
+                {
+                  "line_id": "2",
+                  "category_code": "SAFETY_BOAT_FUEL",
+                  "description": "Safety-boat fuel 18-19 Jul 2026",
+                  "amount": "344.50",
+                  "service_period": null
+                }
+              ],
+              "amount_total": "1284.50",
+              "currency": "USD",
+              "invoice": {
+                "kind": "INVOICE",
+                "document_number": "INV-NSM-0719",
+                "document_date": "2026-07-19",
+                "received_at": "2026-07-19T17:20:00-04:00",
+                "evidence": {
+                  "file_name": "INV-NSM-0719.pdf",
+                  "content_type": "application/pdf",
+                  "ref": "ATT-NSM-0719"
+                }
+              }
+            },
+            "change_log": []
+          }
+        },
+        "approvals": {
+          "APR-0001": {
+            "approval_id": "APR-0001",
+            "case_reference": "REQ-2026-0718-BUOYS",
+            "case_version": 1,
+            "role_code": "COMMODORE",
+            "approver_name": "Paul Ahearn",
+            "decided_at": "2026-07-19T18:05:00-04:00",
+            "approved_amount": "1284.50",
+            "currency": "USD",
+            "note": null,
+            "status": "ACTIVE",
+            "withdrawn_at": null,
+            "withdrawal_reason": null
+          },
+          "APR-0002": {
+            "approval_id": "APR-0002",
+            "case_reference": "REQ-2026-0718-BUOYS",
+            "case_version": 1,
+            "role_code": "TREASURER",
+            "approver_name": "Susan Kelleher",
+            "decided_at": "2026-07-19T20:40:00-04:00",
+            "approved_amount": "1284.50",
+            "currency": "USD",
+            "note": null,
+            "status": "ACTIVE",
+            "withdrawn_at": null,
+            "withdrawal_reason": null
+          }
+        },
+        "rule_pins": {},
+        "rule_checks": {},
+        "presentations": {},
+        "ledger_observations": {},
+        "case_seq": 0,
+        "payee_seq": 1,
+        "approval_seq": 2,
+        "pin_seq": 0,
+        "check_seq": 0,
+        "presentation_seq": 0,
+        "observation_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "treasurydesk_search_cases",
+          "arguments": "{\"fund_code\": \"REGATTA\"}",
+          "result": "{\"success\": true, \"items\": [{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"standing\": \"POLICY_CHECK_READY\", \"payee_name\": \"North Shore Marine LLC\", \"amount_total\": \"1284.50\", \"fund_code\": \"REGATTA\", \"action_code\": \"VENDOR_PAYMENT\", \"request_date\": \"2026-07-20\", \"recorded_at\": \"2026-07-20T09:38:00-04:00\"}], \"total\": 1, \"limit\": 25}",
+          "outcome": "success",
+          "before_state_hash": "ebe27e0c1fd4d9c09949ed8073ed4f8dcf3785acd817ed7243efcb0a8192a1b7",
+          "after_state_hash": "ebe27e0c1fd4d9c09949ed8073ed4f8dcf3785acd817ed7243efcb0a8192a1b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_search_cases",
+          "arguments": "{}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"At least one scoping filter is required.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ff5fc43cf61d5b8ab0056929df1bacd9e40b2612353173fafb294e5efbf98ae0",
+          "after_state_hash": "ff5fc43cf61d5b8ab0056929df1bacd9e40b2612353173fafb294e5efbf98ae0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_get_case",
+          "arguments": "{\"case_reference\": \"REQ-2026-0000-NOPE\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No treasury case REQ-2026-0000-NOPE exists.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "ff5fc43cf61d5b8ab0056929df1bacd9e40b2612353173fafb294e5efbf98ae0",
+          "after_state_hash": "ff5fc43cf61d5b8ab0056929df1bacd9e40b2612353173fafb294e5efbf98ae0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_rule_check",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"pin_id\": \"PIN-0001\", \"lines\": [{\"line_id\": \"L1\", \"outcome\": \"MET\", \"note\": \"Commodore and Treasurer approvals both on file\", \"evidence_refs\": [\"APR-0001\", \"APR-0002\"]}, {\"line_id\": \"L2\", \"outcome\": \"MET\", \"note\": \"INV-NSM-0719 with two itemized lines\", \"evidence_refs\": [\"INV-NSM-0719\"]}, {\"line_id\": \"L3\", \"outcome\": \"MET\", \"note\": \"BUOY_RENTAL and SAFETY_BOAT_FUEL are eligible categories\"}, {\"line_id\": \"L4\", \"outcome\": \"UNDETERMINED\", \"note\": \"Anchor for the 30-day window is ClubBylaws' meaning\"}]}",
+          "result": "{\"success\": true, \"rule_check\": {\"check_id\": \"CHK-0001\", \"case_reference\": \"REQ-2026-0718-BUOYS\", \"pin_id\": \"PIN-0001\", \"case_version\": 1, \"recorded_at\": \"2026-07-20T10:00:00-04:00\", \"lines\": [{\"line_id\": \"L1\", \"outcome\": \"MET\", \"note\": \"Commodore and Treasurer approvals both on file\", \"evidence_refs\": [\"APR-0001\", \"APR-0002\"]}, {\"line_id\": \"L2\", \"outcome\": \"MET\", \"note\": \"INV-NSM-0719 with two itemized lines\", \"evidence_refs\": [\"INV-NSM-0719\"]}, {\"line_id\": \"L3\", \"outcome\": \"MET\", \"note\": \"BUOY_RENTAL and SAFETY_BOAT_FUEL are eligible categories\", \"evidence_refs\": []}, {\"line_id\": \"L4\", \"outcome\": \"UNDETERMINED\", \"note\": \"Anchor for the 30-day window is ClubBylaws' meaning\", \"evidence_refs\": []}]}, \"case\": {\"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"standing\": \"READY_FOR_LEDGER\", \"readiness\": {\"policy_check_ready\": true, \"policy_check_reasons\": [], \"ledger_handoff_ready\": true, \"handoff_reasons\": [], \"approval_coverage\": {\"active_count\": 2, \"min_active_ceiling\": \"1284.50\", \"covers_amount\": true}}}}",
+          "outcome": "success",
+          "before_state_hash": "ff5fc43cf61d5b8ab0056929df1bacd9e40b2612353173fafb294e5efbf98ae0",
+          "after_state_hash": "5cadfdc9f986ce4e1866cacf9d2c8abadef1ae76080bbff12bebd5bf6a213245",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_pin_rule_version",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"effective_from\": \"2026-01-01\", \"expected_case_version\": 1, \"requirement_lines\": [{\"line_id\": \"L1\", \"text\": \"Second parallel snapshot.\"}], \"resolved_at\": \"2026-07-20T09:56:00-04:00\", \"rule_reference\": \"BYLAWS-2026.2 s5.3\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CONFLICT\", \"message\": \"An ACTIVE rule pin already exists; supply supersedes_pin_id and supersede_reason to replace it.\", \"field\": \"supersedes_pin_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5cadfdc9f986ce4e1866cacf9d2c8abadef1ae76080bbff12bebd5bf6a213245",
+          "after_state_hash": "5cadfdc9f986ce4e1866cacf9d2c8abadef1ae76080bbff12bebd5bf6a213245",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_present_to_ledger",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"expected_case_version\": 1, \"note\": \"Handing the regatta buoy invoice to FundLedger for verification.\"}",
+          "result": "{\"success\": true, \"presentation_id\": \"PRS-0001\", \"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"fingerprint\": \"fp_f3ee255bb2a4\", \"presented_at\": \"2026-07-20T10:00:00-04:00\", \"stale\": false, \"verification_outcome\": null, \"packet\": {\"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"fingerprint\": \"fp_f3ee255bb2a4\", \"rule_reference\": \"BYLAWS-2026.2 s5.3\", \"pin_id\": \"PIN-0001\", \"payee_name\": \"North Shore Marine LLC\", \"amount_total\": \"1284.50\", \"currency\": \"USD\", \"fund_code\": \"REGATTA\", \"action_code\": \"VENDOR_PAYMENT\", \"request_date\": \"2026-07-20\", \"invoice_document_number\": \"INV-NSM-0719\", \"invoice_document_date\": \"2026-07-19\", \"approvals\": [{\"approval_id\": \"APR-0001\", \"role_code\": \"COMMODORE\", \"approver_name\": \"Paul Ahearn\", \"approved_amount\": \"1284.50\", \"decided_at\": \"2026-07-19T18:05:00-04:00\"}, {\"approval_id\": \"APR-0002\", \"role_code\": \"TREASURER\", \"approver_name\": \"Susan Kelleher\", \"approved_amount\": \"1284.50\", \"decided_at\": \"2026-07-19T20:40:00-04:00\"}], \"approval_coverage\": {\"active_count\": 2, \"min_active_ceiling\": \"1284.50\", \"covers_amount\": true}}, \"case\": {\"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"standing\": \"PRESENTED\", \"readiness\": {\"policy_check_ready\": true, \"policy_check_reasons\": [], \"ledger_handoff_ready\": false, \"handoff_reasons\": [\"PENDING_PRESENTATION\"], \"approval_coverage\": {\"active_count\": 2, \"min_active_ceiling\": \"1284.50\", \"covers_amount\": true}}}}",
+          "outcome": "success",
+          "before_state_hash": "5cadfdc9f986ce4e1866cacf9d2c8abadef1ae76080bbff12bebd5bf6a213245",
+          "after_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_present_to_ledger",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"expected_case_version\": 1}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_READY\", \"message\": \"The case is not ready for ledger handoff: PENDING_PRESENTATION.\", \"unmet_reasons\": [\"PENDING_PRESENTATION\"]}}",
+          "outcome": "rejected",
+          "before_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "after_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_verification",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"echoed_fingerprint\": \"fp_000000000000\", \"outcome\": \"ACCEPTED\", \"observed_at\": \"2026-07-20T10:18:00-04:00\", \"unlock_reference\": \"UNL-4471\", \"expires_at\": \"2026-07-20T11:18:00-04:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"observed_at must not be later than current_time.\", \"field\": \"observed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "after_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_verification",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"echoed_fingerprint\": \"fp_000000000000\", \"expires_at\": \"2026-07-20T11:18:00-04:00\", \"observed_at\": \"2026-07-20T10:02:00-04:00\", \"outcome\": \"ACCEPTED\", \"unlock_reference\": \"UNL-4471\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"observed_at must not be later than current_time.\", \"field\": \"observed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "after_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_execution",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"currency\": \"USD\", \"executed_at\": \"2026-07-20T10:05:00-04:00\", \"fund_code\": \"REGATTA\", \"ledger_entry_reference\": \"LE-2026-0719-01\", \"posted_amount\": \"1284.50\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"executed_at must not be later than current_time.\", \"field\": \"executed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "after_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T14:10:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T14:10:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "7bf25950e64091d19d39e9406130aae962826204b053ce18c7ee26e9893a770d",
+          "after_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_verification",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"echoed_fingerprint\": \"fp_000000000000\", \"expires_at\": \"2026-07-20T11:18:00-04:00\", \"observed_at\": \"2026-07-20T10:02:00-04:00\", \"outcome\": \"ACCEPTED\", \"unlock_reference\": \"UNL-4471\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CONFLICT\", \"message\": \"The echoed fingerprint fp_000000000000 does not match the current case facts fp_f3ee255bb2a4; nothing was recorded.\", \"field\": \"echoed_fingerprint\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "after_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_execution",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"currency\": \"USD\", \"executed_at\": \"2026-07-20T10:03:00-04:00\", \"fund_code\": \"REGATTA\", \"ledger_entry_reference\": \"LE-2026-0719-01\", \"posted_amount\": \"1284.50\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CONFLICT\", \"message\": \"No accepted unlock on the current case facts is open for execution.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "after_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_verification",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"echoed_fingerprint\": \"fp_f3ee255bb2a4\", \"expires_at\": \"2026-07-20T11:18:00-04:00\", \"observed_at\": \"2026-07-20T10:05:00-04:00\", \"outcome\": \"ACCEPTED\", \"unlock_reference\": \"UNL-4471\"}",
+          "result": "{\"success\": true, \"observation\": {\"observation_id\": \"OBS-0001\", \"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"presentation_id\": \"PRS-0001\", \"fingerprint\": \"fp_f3ee255bb2a4\", \"kind\": \"VERIFICATION_ACCEPTED\", \"source\": \"FundLedger\", \"observed_at\": \"2026-07-20T10:05:00-04:00\", \"unlock\": {\"unlock_reference\": \"UNL-4471\", \"verified_at\": \"2026-07-20T10:05:00-04:00\", \"expires_at\": \"2026-07-20T11:18:00-04:00\"}, \"refusal\": null, \"closure\": null, \"execution\": null, \"effective_status\": \"OPEN\", \"stale\": false}, \"case\": {\"case_reference\": \"REQ-2026-0718-BUOYS\", \"case_version\": 1, \"standing\": \"VERIFIED\", \"readiness\": {\"policy_check_ready\": true, \"policy_check_reasons\": [], \"ledger_handoff_ready\": false, \"handoff_reasons\": [\"UNCLOSED_UNLOCK\"], \"approval_coverage\": {\"active_count\": 2, \"min_active_ceiling\": \"1284.50\", \"covers_amount\": true}}}}",
+          "outcome": "success",
+          "before_state_hash": "cbfe2b711d07c18c5a6ad6e3573fefe1b44d95524f350c9b04a4ab5c9319f334",
+          "after_state_hash": "9bb9bcfb20b4056f87723aa24b208e98069b3a66ff8d3b6daf462d369265b901",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_execution",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"currency\": \"USD\", \"executed_at\": \"2026-07-20T10:08:00-04:00\", \"fund_code\": \"REGATTA\", \"ledger_entry_reference\": \"LE-2026-0719-01\", \"posted_amount\": \"1369.50\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"posted_amount 1369.50 does not equal the current case total 1284.50.\", \"field\": \"posted_amount\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9bb9bcfb20b4056f87723aa24b208e98069b3a66ff8d3b6daf462d369265b901",
+          "after_state_hash": "9bb9bcfb20b4056f87723aa24b208e98069b3a66ff8d3b6daf462d369265b901",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_correct_request",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"expected_case_version\": 1, \"lines\": [{\"amount\": \"1025.00\", \"category_code\": \"BUOY_RENTAL\", \"description\": \"Buoy rentals 18-19 Jul 2026\"}, {\"amount\": \"344.50\", \"category_code\": \"SAFETY_BOAT_FUEL\", \"description\": \"Safety-boat fuel 18-19 Jul 2026\"}], \"reason\": \"Vendor corrected invoice\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_STATE\", \"message\": \"Case REQ-2026-0718-BUOYS is PAID; posted or withdrawn facts are frozen.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_approval",
+          "arguments": "{\"approved_amount\": \"1369.50\", \"approver_name\": \"Susan Kelleher\", \"case_reference\": \"REQ-2026-0718-BUOYS\", \"decided_at\": \"2026-07-20T10:09:00-04:00\", \"role_code\": \"TREASURER\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_STATE\", \"message\": \"Case REQ-2026-0718-BUOYS is PAID and cannot receive approvals.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_withdraw_request",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"expected_case_version\": 1, \"reason\": \"Regatta committee cancelled\", \"withdrawn_at\": \"2026-07-20T10:09:00-04:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_STATE\", \"message\": \"A posted execution freezes the case; use a FundLedger reversal and a new case instead.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_present_to_ledger",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"expected_case_version\": 1}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_STATE\", \"message\": \"Case REQ-2026-0718-BUOYS is PAID and cannot be presented.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_execution",
+          "arguments": "{\"case_reference\": \"REQ-2026-0718-BUOYS\", \"currency\": \"USD\", \"executed_at\": \"2026-07-20T10:09:00-04:00\", \"fund_code\": \"REGATTA\", \"ledger_entry_reference\": \"LE-2026-0719-02\", \"posted_amount\": \"1284.50\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CONFLICT\", \"message\": \"No accepted unlock on the current case facts is open for execution.\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_open_request",
+          "arguments": "{\"action_code\": \"VENDOR_PAYMENT\", \"fund_code\": \"REGATTA\", \"invoice_document_date\": \"2026-07-19\", \"invoice_document_number\": \"INV-NSM-0719\", \"lines\": [{\"amount\": \"1284.50\", \"category_code\": \"BUOY_RENTAL\", \"description\": \"Duplicate attempt\"}], \"payee_name\": \"North Shore Marine LLC\", \"request_date\": \"2026-07-20\", \"requester_name\": \"Dana Whitcomb\", \"requester_role\": \"REGATTA_CHAIR\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CONFLICT\", \"message\": \"Invoice INV-NSM-0719 for North Shore Marine LLC is already cited by case REQ-2026-0718-BUOYS.\", \"field\": \"invoice_document_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "after_state_hash": "af965565e716322875cd0ceaaa42140a225e756b2db4334e6c0b0c5d49c226ad",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "treasurydesk_record_approval",
+          "arguments": "{\"approved_amount\": \"1284.50\", \"approver_name\": \"Paul Ahearn\", \"case_reference\": \"REQ-2026-0720-0001\", \"decided_at\": \"2026-07-20T10:09:00-04:00\", \"role_code\": \"COMMODORE\"}",
+          "result": "{\"success\": true, \"approval\": {\"approval_id\": \"APR-0003\", \"case_reference\": \"REQ-2026-0720-0001\", \"case_version\": 1, \"role_code\": \"COMMODORE\", \"approver_name\": \"Paul Ahearn\", \"decided_at\": \"2026-07-20T10:09:00-04:00\", \"approved_amount\": \"1284.50\", \"currency\": \"USD\", \"note\": null, \"status\": \"ACTIVE\", \"withdrawn_at\": null, \"withdrawal_reason\": null}, \"case\": {\"case_reference\": \"REQ-2026-0720-0001\", \"case_version\": 1, \"standing\": \"POLICY_CHECK_READY\", \"readiness\": {\"policy_check_ready\": true, \"policy_check_reasons\": [], \"ledger_handoff_ready\": false, \"handoff_reasons\": [\"NO_ACTIVE_RULE_PIN\"], \"approval_coverage\": {\"active_count\": 1, \"min_active_ceiling\": \"1284.50\", \"covers_amount\": true}}}}",
+          "outcome": "success",
+          "before_state_hash": "d3aa5c633811902a19ac2c8b80fb409b7695b0195c83d6e504cf52fa842adee0",
+          "after_state_hash": "072cdfe9634d7b8ff59def8071f1bb4ae82c3b11a5cc674f9cfcafd4538c357a",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "6cf5a1401638e3651ccdecc071d37c93606e910144c853a5bc72effe4c679a40",
+      "default_state_hash": "ebe27e0c1fd4d9c09949ed8073ed4f8dcf3785acd817ed7243efcb0a8192a1b7",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "6cf5a1401638e3651ccdecc071d37c93606e910144c853a5bc72effe4c679a40",
+          "default_state_hash": "ebe27e0c1fd4d9c09949ed8073ed4f8dcf3785acd817ed7243efcb0a8192a1b7"
+        }
+      ],
+      "tool_ledger_omitted": 69,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

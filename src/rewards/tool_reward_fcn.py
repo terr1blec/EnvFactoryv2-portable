@@ -72,6 +72,17 @@ def get_grade_states(extra_info: dict) -> tuple[dict, dict]:
     return initial_state, final_state
 
 
+def has_complete_rollout_state(extra_info: dict) -> bool:
+    """Whether host-recorded rollout_state covers every opening environment."""
+    if not isinstance(extra_info, dict) or "rollout_state" not in extra_info:
+        return False
+    state = to_JSON(extra_info.get("rollout_state"))
+    if not isinstance(state, dict):
+        return False
+    initial = to_JSON(extra_info.get("initial_state") or {})
+    return not isinstance(initial, dict) or set(initial) <= set(state)
+
+
 @dataclass(frozen=True)
 class AttemptEvidence:
     initial_state: dict
@@ -86,7 +97,7 @@ class AttemptEvidence:
 
 def parse_attempt_evidence(extra_info, solution_str, tool_format="qwen3", strict_evidence=False):
     host = "executed_trajectory" in extra_info
-    present = "rollout_state" in extra_info and isinstance(to_JSON(extra_info["rollout_state"]), dict)
+    present = has_complete_rollout_state(extra_info)
     if strict_evidence and (not host or not present):
         raise ValueError("strict evidence requires executed_trajectory and rollout_state")
     events = extra_info["executed_trajectory"] if host else get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
@@ -149,6 +160,12 @@ def compute_tool_reward_fcn(
         )
 
     try:
+        # A bound grader must see the host-captured terminal state. Treating a
+        # missing rollout_state as final==initial silently turns stateful
+        # failures into valid zero-information training examples.
+        if evidence.completeness == "missing_rollout_state":
+            return _reward(graded=0.0, grader_error=0.0,
+                           **{**metadata, "error_category": "missing_rollout_state"})
         if threading.current_thread() is not threading.main_thread():
             # asyncio.to_thread cannot use SIGALRM, and cancelling an executor
             # future leaves its Python code running. A spawned interpreter has
@@ -171,11 +188,6 @@ def compute_tool_reward_fcn(
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
         trajectory = evidence.events
         initial_state, final_state = evidence.initial_state, evidence.final_state
-        if not get_state(extra_info):
-            logger.warning(
-                "⚠️ compute_tool_reward_fcn: rollout_state missing; "
-                "using initial_state as final_state"
-            )
         report = grade_fcn.evaluate(trajectory, initial_state, final_state)
         if report.error:
             # Keep crashes distinguishable from timeouts. graded=0 marks an

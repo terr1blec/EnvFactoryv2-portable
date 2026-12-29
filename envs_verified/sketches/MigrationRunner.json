@@ -1,0 +1,718 @@
+{
+  "name": "MigrationRunner",
+  "description": "Release-manager change registry for Kestrel Freight's isolated SQLite release lab in Manchester: stores versioned, byte-exact SQL change requests with base and target revisions, issues and withdraws execution approvals, emits the approved handoff for the database engineer, and records hold or release decisions. It never opens or executes against a database.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "ChangeRequest",
+      "role": "The versioned change record the release manager works from: identity, site scope, fixed base/target revisions, trial window, latest version pointer, lifecycle status and last recorded release state.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with CR-198 (released, base 16 -> 17), CR-203 (approval_withdrawn lookalike at EAS) and CR-204 (submitted, base 17 -> 18). status and current_approval_id move only through approve_change (submitted/approval_withdrawn/held -> approved), withdraw_approval (approved -> approval_withdrawn), revise_change_text (anything except released -> submitted) and record_release_decision (-> held or released); read back through list_change_requests, get_change_request and get_execution_handoff.",
+      "fields": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Stable business key such as CR-204; immutable, never reused for a different change."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short human label used to identify the change in list pages (e.g. 'Northgate dispatch order v2 schema and backfill')."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Depot scope: NTH (Northgate, CR-204), SOU or EAS; used as the site_code list filter."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "description": "Revision the change expects the database to already be at (CR-204 = 17); fixed at creation and confirmed, never re-set."
+        },
+        {
+          "name": "target_revision",
+          "type": "integer",
+          "description": "Revision the change produces (CR-204 = 18); fixed at creation, lab convention base+1."
+        },
+        {
+          "name": "trial_window_start",
+          "type": "string",
+          "description": "ISO 8601 with offset, e.g. 2026-07-20T15:00:00+01:00 (Europe/London); informational scope of the lab trial."
+        },
+        {
+          "name": "trial_window_end",
+          "type": "string",
+          "description": "ISO 8601 with offset, e.g. 2026-07-20T16:00:00+01:00; informational window end, carries no expiry effect on approvals."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Highest ChangeRequestVersion number; incremented only by revise_change_text."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of submitted, approved, approval_withdrawn, held, released."
+        },
+        {
+          "name": "current_approval_id",
+          "type": "string",
+          "description": "The approval that is current right now (e.g. APR-204-01); null when none, cleared by withdraw_approval, revise_change_text and record_release_decision(release)."
+        },
+        {
+          "name": "release_state",
+          "type": "string",
+          "description": "pending until a release decision exists, then not_released (hold) or released."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of first submission (CR-204 = 2026-07-20T13:05:00+00:00)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the last mutation, taken from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "ChangeRequestVersion",
+      "role": "Immutable evidence of exactly which SQL was proposed for a change version, with its SHA-256 identity; a correction appends a version rather than rewriting one.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 of each seeded change exists at opening; revise_change_text appends version current_version+1 and retires nothing (old versions stay readable); every version is read through get_change_request's version history and, for the current version, supplies the handoff sql_text and the sha256 that decides approval currency.",
+      "fields": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Owning change; part of the composite key with version."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based sequence within the change; the highest value equals ChangeRequest.current_version."
+        },
+        {
+          "name": "sql_text",
+          "type": "string",
+          "description": "The exact statements stored verbatim and returned byte-identically in the handoff (never reformatted, always \\n separated). CR-204 version 1 is seeded with exactly: CREATE TABLE dispatch_orders_v2 (\n  order_id TEXT PRIMARY KEY,\n  depot_id TEXT NOT NULL REFERENCES depots(depot_id),\n  customer_ref TEXT NOT NULL,\n  dispatched_on TEXT,\n  total_pence INTEGER NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('paid','open','void','cancelled'))\n);\nINSERT INTO dispatch_orders_v2 (order_id, depot_id, customer_ref, dispatched_on, total_pence, status) SELECT order_id, depot_id, customer_ref, dispatched_on, total_pence, status FROM dispatch_orders WHERE status = 'paid';\nINSERT INTO dispatch_orders_v2 (order_id, depot_id, customer_ref, dispatched_on, total_pence, status) SELECT order_id, depot_id, customer_ref, dispatched_on, total_pence, status FROM dispatch_orders WHERE status = 'cancelled'; — CR-198 version 1 is 'CREATE INDEX idx_dispatch_orders_depot ON dispatch_orders (depot_id);' and CR-203 version 1 is 'CREATE INDEX idx_dispatch_orders_status ON dispatch_orders (status);'."
+        },
+        {
+          "name": "sql_sha256",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 over the UTF-8 bytes of sql_text exactly as stored, computed when the version is stored; the approval must carry this same value to stay current."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Why this version was stored (e.g. 'add open status to backfill coverage'); required on revise and shown in version history."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this one replaces, or null for version 1."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp from the environment clock when the version was stored."
+        }
+      ]
+    },
+    {
+      "name": "ExecutionApproval",
+      "role": "The artifact that authorizes MigrationDB to run one specific change version at one specific base revision; its status is what makes an already emitted handoff current or stale.",
+      "visibility": "direct",
+      "lifecycle": "Created only by approve_change with status active and the current version's sql_sha256; ended by withdraw_approval (withdrawn, with end reason) or by a later revise_change_text (superseded, later back-linked by superseded_by_approval_id at the next approve_change); read in get_change_request's approval history and consumed by get_execution_handoff's currency check.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Allocated as APR-<numeric part of change_id>-<two-digit sequence>: first approval of CR-204 is APR-204-01, the re-approval APR-204-02. Seeded: APR-198-01 active, APR-203-01 withdrawn."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "The change this approval authorizes; passed back by the operator to withdraw_approval."
+        },
+        {
+          "name": "change_version",
+          "type": "integer",
+          "description": "The ChangeRequestVersion number that was current when the approval was issued."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "description": "Copy of the change's base revision at issue time (CR-204 = 17)."
+        },
+        {
+          "name": "target_revision",
+          "type": "integer",
+          "description": "Copy of the change's target revision at issue time (CR-204 = 18)."
+        },
+        {
+          "name": "sql_sha256",
+          "type": "string",
+          "description": "Digest of the approved version's sql_text; approval is not current if it differs from the current version's digest."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of active, withdrawn, superseded."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp from the environment clock."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional justification supplied at approval, readable in approval history."
+        },
+        {
+          "name": "ended_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when the approval stopped being active, or null."
+        },
+        {
+          "name": "end_reason",
+          "type": "string",
+          "description": "The operator's withdrawal reason, or a supersede marker such as 'superseded by revised change text'; null while active."
+        },
+        {
+          "name": "superseded_by_approval_id",
+          "type": "string",
+          "description": "For superseded approvals, the approval that replaced it (APR-204-02), filled in at the next approve_change; null until then."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseDecision",
+      "role": "Append-only record of the release manager's hold or release decision for a change, carrying the opaque downstream audit reference the decision was taken on.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by record_release_decision; each new decision sets the owning change's status (held or released) and release_state (not_released or released); read in get_change_request's release_decisions history for independent confirmation that CR-204 was not released.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Allocated as DEC-<numeric part of change_id>-<two-digit sequence>; seeded CR-198 decision DEC-198-01."
+        },
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "The change decided on."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "hold or release."
+        },
+        {
+          "name": "audit_ref",
+          "type": "string",
+          "description": "Opaque external evidence reference supplied by the operator, e.g. AUD-204-01; stored verbatim and never validated or dereferenced by this registry."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional manager note for the decision, readable in decision history."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp from the environment clock."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "approve_change",
+      "goal": "Record the release manager's execution approval for the current version at the confirmed base and target revisions, producing the approval_id that authorizes MigrationDB to run it.",
+      "behavior": "Preconditions: the change exists, is not released, its status is submitted, approval_withdrawn or held, it has no active approval, the current version passes the same lexical guard as revise_change_text, and the confirmed revisions equal the stored pair. Effect: issues the next approval_id APR-<numeric part of change_id>-<two-digit sequence> with status active, change_version = current_version, copies of base_revision and target_revision and the current version's sql_sha256; sets change status approved and current_approval_id; sets superseded_by_approval_id on the earlier superseded approval of the same change to the new id if that back-link is still empty; refreshes updated_at from the clock. Nothing is executed, no SQL is syntax-checked beyond the lexical guard, and no database is opened. Refusals leave all state unchanged: change_not_found, change_released, approval_already_active (withdraw it first), invalid_change_status, base_revision_mismatch, target_revision_mismatch, or the sql_text guard codes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change to approve, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Base revision the operator confirmed (17 for CR-204).",
+          "name": "confirmed_base_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Target revision the operator confirmed (18 for CR-204).",
+          "name": "confirmed_target_revision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional approval justification stored on the approval record.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval": {
+              "approval_id": "APR-204-01",
+              "change_id": "CR-204",
+              "change_version": 1,
+              "base_revision": 17,
+              "target_revision": 18,
+              "sql_sha256": "<current version digest>",
+              "status": "active",
+              "issued_at": "2026-07-20T14:00:00+00:00",
+              "note": "trial approved for Northgate window"
+            },
+            "change_status": "approved",
+            "handoff_available": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "base_revision_mismatch",
+              "message": "confirmed_base_revision 16 does not match the stored base revision 17 of CR-204",
+              "field": "confirmed_base_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_change_request",
+      "goal": "Full independent readback of one change: revisions, exact current SQL with its digest, version history, approval history with statuses and end reasons, and release decisions, so the operator can confirm what will be handed to MigrationDB and later confirm CR-204 was never released.",
+      "behavior": "Read-only; never opens a database. Returns the change record with change_id, title, site_code, base_revision, target_revision, trial_window_start, trial_window_end, current_version, status, current_approval_id, release_state, submitted_at, updated_at; current_version_detail with version, sql_text (byte-exact), sql_sha256, change_note, supersedes_version, created_at; versions[] summaries (version, sql_sha256, change_note, supersedes_version, created_at); approvals[] with approval_id, change_version, status, base_revision, target_revision, sql_sha256, issued_at, note, ended_at, end_reason, superseded_by_approval_id; release_decisions[] with decision_id, decision, audit_ref, note, decided_at; and the derived booleans approval_current (an active approval is current_approval_id and its sql_sha256 matches the current version) and handoff_available (approval_current and change status is approved). Unknown change_id returns the refusal envelope with code change_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key to read, e.g. CR-204, from list_change_requests.",
+          "name": "change_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_request": {
+              "change_id": "CR-204",
+              "title": "Northgate dispatch order v2 schema and backfill",
+              "site_code": "NTH",
+              "base_revision": 17,
+              "target_revision": 18,
+              "trial_window_start": "2026-07-20T15:00:00+01:00",
+              "trial_window_end": "2026-07-20T16:00:00+01:00",
+              "current_version": 1,
+              "status": "submitted",
+              "current_approval_id": null,
+              "release_state": "pending",
+              "submitted_at": "2026-07-20T13:05:00+00:00",
+              "updated_at": "2026-07-20T13:05:00+00:00",
+              "approval_current": false,
+              "handoff_available": false,
+              "current_version_detail": {
+                "version": 1,
+                "sql_text": "CREATE TABLE dispatch_orders_v2 (...);\nINSERT INTO dispatch_orders_v2 (...) SELECT ... WHERE status = 'paid';\nINSERT INTO dispatch_orders_v2 (...) SELECT ... WHERE status = 'cancelled';",
+                "sql_sha256": "<hex digest computed at store time>",
+                "change_note": "initial candidate",
+                "supersedes_version": null,
+                "created_at": "2026-07-20T13:05:00+00:00"
+              },
+              "versions": [
+                {
+                  "version": 1,
+                  "sql_sha256": "<hex digest computed at store time>",
+                  "change_note": "initial candidate",
+                  "supersedes_version": null,
+                  "created_at": "2026-07-20T13:05:00+00:00"
+                }
+              ],
+              "approvals": [],
+              "release_decisions": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "change_not_found",
+              "message": "No change request with change_id CR-999",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_execution_handoff",
+      "goal": "The MigrationDB-facing read: emit the approved change's exact wire so the database engineer can run it, and refuse instead of handing over a stale, withdrawn or superseded approval.",
+      "behavior": "Read-only. Emits exactly change_id (string), base_revision (integer), target_revision (integer), sql_text (string, the current version's byte-exact text), approval_id (string) and nothing else, and only when the approval is current: the approval is active, is current_approval_id, its sql_sha256 equals the current version's digest, and the change status is approved. Refusals return the envelope with code change_not_found, change_released (change status released, checked first), then resolved from the newest approval of the change: no_approval (no approval ever issued), approval_withdrawn, approval_superseded, change_held (active approval but the change is held), sql_changed_since_approval (digest mismatch, defensive), or change_not_approved. Nothing is written and no SQL is executed or parsed beyond the stored text.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The approved change to hand over, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_id": "CR-204",
+            "base_revision": 17,
+            "target_revision": 18,
+            "sql_text": "CREATE TABLE dispatch_orders_v2 (\n  order_id TEXT PRIMARY KEY,\n  ...elided in this example; the field carries the complete byte-exact stored text...\n);\nINSERT INTO dispatch_orders_v2 (...) SELECT ... WHERE status = 'paid';\nINSERT INTO dispatch_orders_v2 (...) SELECT ... WHERE status = 'cancelled';",
+            "approval_id": "APR-204-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_withdrawn",
+              "message": "CR-204 has no current execution approval; the newest approval APR-204-01 was withdrawn",
+              "field": "change_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_change_requests",
+      "goal": "Locate the candidate change in the registry (for example the Northgate change at base revision 17) before approving it; feeds get_change_request with the change_id the operator settles on.",
+      "behavior": "Read-only. Applies the supplied filters together (status, site_code, base_revision) over all change requests, orders results by change_id ascending, and returns one bounded page. limit is 1-20 (default 2) and offset is >= 0 (default 0); sql_text is never included. truncated is true exactly when further matching rows exist beyond this page; next_offset is offset+returned in that case and null when the page is exhausted (so an empty page is a legitimate short result, e.g. status=approved at opening). With the opening fixture, the default call returns CR-198 and CR-203, truncated true, next_offset 2. Invalid status, site_code, limit or offset returns the refusal envelope with code invalid_request and the offending field; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact status filter.",
+          "enum": [
+            "submitted",
+            "approved",
+            "approval_withdrawn",
+            "held",
+            "released",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional depot scope filter.",
+          "enum": [
+            "NTH",
+            "SOU",
+            "EAS",
+            null
+          ],
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional filter on the stored base revision, e.g. 17.",
+          "nullable": true,
+          "name": "base_revision",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-20; defaults to 2.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based start offset; pass the previous next_offset to continue.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "change_id": "CR-198",
+                "title": "Add dispatch depot index",
+                "site_code": "NTH",
+                "base_revision": 16,
+                "target_revision": 17,
+                "current_version": 1,
+                "status": "released",
+                "has_current_approval": false,
+                "release_state": "released"
+              },
+              {
+                "change_id": "CR-203",
+                "title": "Eastfield dispatch order index",
+                "site_code": "EAS",
+                "base_revision": 17,
+                "target_revision": 18,
+                "current_version": 1,
+                "status": "approval_withdrawn",
+                "has_current_approval": false,
+                "release_state": "pending"
+              }
+            ],
+            "returned": 2,
+            "next_offset": 2,
+            "truncated": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "status must be one of submitted, approved, approval_withdrawn, held, released",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_release_decision",
+      "goal": "Record the release manager's hold or release outcome for a change together with the opaque audit reference it rests on, so the closed trial is visible independently of MigrationChecks and MigrationRestore.",
+      "behavior": "Preconditions: the change exists, audit_ref is non-empty, decision is hold or release, and the change is not already released. hold is accepted from submitted, approved, approval_withdrawn or held; release requires the change status to be approved or held and requires that an approval has been issued for the current version. This registry never judges pass/fail, counts or digests: audit_ref is stored verbatim and never validated or dereferenced. Effect: appends a ReleaseDecision with the next decision_id DEC-<numeric part>-<sequence> and decided_at from the clock, sets status held or released and release_state not_released or released; release also clears current_approval_id while the approval rows stay active in history for audit. Earlier decisions, versions and approvals are never rewritten. Refusals leave state unchanged: change_not_found, change_released, invalid_decision, invalid_request with field audit_ref when blank, invalid_change_status for a release from submitted or approval_withdrawn, no_approval_for_current_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change being decided, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hold or release.",
+          "enum": [
+            "hold",
+            "release"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty opaque evidence reference from the downstream desk, e.g. AUD-204-01.",
+          "name": "audit_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional manager note stored with the decision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_decision": {
+              "decision_id": "DEC-204-01",
+              "change_id": "CR-204",
+              "decision": "hold",
+              "audit_ref": "AUD-204-01",
+              "note": "release blocked until a corrected change is approved",
+              "decided_at": "2026-07-20T14:45:00+00:00"
+            },
+            "change_status": "held",
+            "release_state": "not_released"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_approval_for_current_version",
+              "message": "CR-204 version 1 was never approved, so it cannot be released",
+              "field": "decision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_change_text",
+      "goal": "Store a corrected SQL version for a change (for example the paid-and-open backfill that replaces the paid-only version 1) without rewriting the defective evidence, and retire any approval that covered the old text.",
+      "behavior": "Preconditions: the change exists and is not released; the new text passes the lexical guard and differs from the current version's text. Guard: trimmed text non-empty; must end with ';' after trailing whitespace so at least one terminated statement is stored; word-boundary, case-insensitive matches of ATTACH, DETACH, BEGIN, COMMIT, ROLLBACK or SAVEPOINT are refused because the transaction envelope belongs to MigrationDB; any mention of _revision_ledger is refused. Effect: appends ChangeRequestVersion current_version+1 with sql_sha256 computed over the UTF-8 bytes of the text exactly as supplied, sets supersedes_version, sets current_version, status submitted, current_approval_id null; an active approval becomes superseded with ended_at and end_reason 'superseded by revised change text' left for the next approval to back-link; earlier versions, approvals and decisions stay readable. Returns the same full record shape as get_change_request, showing the new version. Refusals (whole state unchanged): change_not_found, change_released, invalid_request with field sql_text for empty_text, sql_not_terminated, forbidden_statement or forbidden_ledger_reference, and unchanged_sql when the text equals the current version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Change to revise, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement statements, stored verbatim; must be non-empty, end with ';', and contain no ATTACH/DETACH, no BEGIN/COMMIT/ROLLBACK/SAVEPOINT and no _revision_ledger reference.",
+          "name": "sql_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for the new version.",
+          "name": "change_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "change_request": {
+              "change_id": "CR-204",
+              "current_version": 2,
+              "status": "submitted",
+              "current_approval_id": null,
+              "release_state": "not_released",
+              "approval_current": false,
+              "handoff_available": false,
+              "current_version_detail": {
+                "version": 2,
+                "sql_text": "... WHERE status IN ('paid','open');",
+                "sql_sha256": "<recomputed hex digest>",
+                "change_note": "backfill paid and open, keep void excluded",
+                "supersedes_version": 1,
+                "created_at": "2026-07-20T14:20:00+00:00"
+              },
+              "versions": [
+                {
+                  "version": 1,
+                  "sql_sha256": "<version 1 digest still readable>"
+                },
+                {
+                  "version": 2,
+                  "sql_sha256": "<recomputed hex digest>"
+                }
+              ],
+              "approvals": [
+                {
+                  "approval_id": "APR-204-01",
+                  "change_version": 1,
+                  "status": "superseded",
+                  "ended_at": "2026-07-20T14:20:00+00:00",
+                  "end_reason": "superseded by revised change text",
+                  "superseded_by_approval_id": null
+                }
+              ],
+              "release_decisions": [
+                {
+                  "decision_id": "DEC-204-01",
+                  "decision": "hold",
+                  "audit_ref": "AUD-204-01"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "forbidden_statement",
+              "message": "sql_text must not contain transaction control (COMMIT); MigrationDB owns the transaction",
+              "field": "sql_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_approval",
+      "goal": "Retire an active approval so any copy of the previously emitted handoff is no longer current, which is how the operator takes back authorization after a failed trial.",
+      "behavior": "Preconditions: the change exists and is not released; the named approval belongs to that change and is active. Effect: approval status -> withdrawn with ended_at from the clock and end_reason set to the operator's reason; change current_approval_id -> null, status -> approval_withdrawn, updated_at refreshed. No committed database work is undone and no decision or version is altered. Refusals leave state unchanged: change_not_found, approval_not_found (unknown id or wrong change), approval_not_active (already withdrawn or superseded), change_released, invalid_reason when the reason is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owning change, e.g. CR-204.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approval to retire, e.g. APR-204-01, from approve_change or approval history.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty business reason, stored as end_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval": {
+              "approval_id": "APR-204-01",
+              "change_id": "CR-204",
+              "change_version": 1,
+              "status": "withdrawn",
+              "issued_at": "2026-07-20T14:00:00+00:00",
+              "ended_at": "2026-07-20T14:15:00+00:00",
+              "end_reason": "short key coverage found by AUD-204-01",
+              "superseded_by_approval_id": null
+            },
+            "change_status": "approval_withdrawn",
+            "current_approval_id": null,
+            "handoff_available": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_not_active",
+              "message": "APR-204-01 is already withdrawn and cannot be withdrawn again",
+              "field": "approval_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

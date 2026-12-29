@@ -1,0 +1,453 @@
+{
+  "name": "AlumniGrid",
+  "description": "Calderbrook University's annual giving reconciliation workbook FY27 Opening Batch Reconciliation, where the coordinator records FY27 opening batch OB-2026-07 decisions and totals: spreadsheet-style rectangular A1 range reads and raw positional writes on sheet OB-2026-07, verbatim persistence of every accepted write, and an append-only log of submitted and prior values.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workbook"
+    },
+    {
+      "name": "Sheet"
+    },
+    {
+      "name": "WriteRecord"
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_workbook",
+      "goal": "Locate the reconciliation workbook and learn every sheet's id, title, index and grid limits before any range is read or written, so a range can be addressed correctly and the sheets that must stay untouched can be enumerated.",
+      "behavior": "Returns properties (title, locale, timeZone) and sheets[].properties for the one workbook `cbk-fy27-recon`. Omitting spreadsheet_id or passing that exact id returns the workbook; any other id refuses 404 NOT_FOUND with message `Requested entity was not found.` and changes nothing. Pure read: no write record is appended. Use the returned gridProperties as the bounds for read_ranges and the write tools, and the returned titles as the list of sheets to re-read after a write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workbook id; the environment serves exactly one workbook, `cbk-fy27-recon`, which is also the default. Any other id refuses with 404 and changes nothing. This is a pure read: no write record is appended.",
+          "nullable": true,
+          "name": "spreadsheet_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "cbk-fy27-recon",
+            "properties": {
+              "title": "FY27 Opening Batch Reconciliation",
+              "locale": "en_US",
+              "timeZone": "America/New_York"
+            },
+            "sheets": [
+              {
+                "properties": {
+                  "sheetId": 0,
+                  "title": "OB-2026-07",
+                  "index": 0,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 200,
+                    "columnCount": 26
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "sheetId": 1,
+                  "title": "Constituent Notes",
+                  "index": 1,
+                  "sheetType": "GRID",
+                  "gridProperties": {
+                    "rowCount": 300,
+                    "columnCount": 12
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND",
+              "field": "spreadsheet_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_write_records",
+      "goal": "Read the append-only write log so the coordinator can prove what was submitted and what stood in the same rectangle before, including the earlier record of a row that was later overwritten.",
+      "behavior": "Returns write records for the workbook in ascending sequence order, optionally filtered to one sheet title and/or to records whose updated rectangle intersects a given A1 range on that sheet, and paginated with page_size and page_token. Each record carries sequence, sheetTitle, updatedRange, submittedValues (verbatim, ragged), priorValues (same rectangle padded with null for blanks), updatedRows, updatedColumns, updatedCells and recordedAt (environment clock with the America/New_York offset). nextPageToken is present only when further records exist; an empty log or a filter matching nothing returns an empty writeRecords array. A filter range that is unparseable, names an unknown sheet or leaves the grid refuses 400 and changes nothing. Pure read: never mutates the log.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workbook id; defaults to `cbk-fy27-recon`.",
+          "nullable": true,
+          "name": "spreadsheet_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact sheet title to filter on, e.g. `OB-2026-07` or `Constituent Notes`.",
+          "nullable": true,
+          "name": "sheet_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A1 rectangle such as `'OB-2026-07'!K9:N9`; only records whose updated rectangle overlaps it are returned, and its sheet title also filters. An unparseable range, an unknown sheet title or a range outside the grid refuses with HTTP 400.",
+          "nullable": true,
+          "name": "range",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Records per page, 1-200; defaults to 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque token from a previous nextPageToken.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "cbk-fy27-recon",
+            "writeRecords": [
+              {
+                "sequence": 2,
+                "spreadsheetId": "cbk-fy27-recon",
+                "sheetTitle": "OB-2026-07",
+                "updatedRange": "'OB-2026-07'!M9:N9",
+                "submittedValues": [
+                  [
+                    "CANCELLED",
+                    "CONTACTABLE"
+                  ]
+                ],
+                "priorValues": [
+                  [
+                    "ELIGIBLE",
+                    "ELIGIBLE"
+                  ]
+                ],
+                "updatedRows": 1,
+                "updatedColumns": 2,
+                "updatedCells": 2,
+                "recordedAt": "2026-07-20T10:00:00-04:00"
+              }
+            ],
+            "nextPageToken": "eyJvZmZzZXQiOjJ9"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: 'OB-2026-07'!K9:N9:A1",
+              "status": "INVALID_ARGUMENT",
+              "field": "range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_ranges",
+      "goal": "Read one or more rectangular A1 ranges from a sheet so the coordinator can tie each worksheet row to a gift by Gift ID, check a reconciliation block, and prove that seeded alumni cells, contact columns and unrelated sheets are unchanged.",
+      "behavior": "Accepts 1-20 A1 ranges, each `'Title'!A1:N19` (quote titles containing a hyphen) or without a title, in which case the first sheet is used; a range must be a single cell or a rectangle with both corners present, wholly inside the sheet's gridProperties. Returns one valueRange per requested range in request order, echoing the canonical range actually read. Trailing blank rows and columns are omitted, so a returned matrix can be shorter or narrower than requested and an all-blank rectangle returns only `range` and `majorDimension` with no `values` key; interior blanks come back as an empty string. value_render_option UNFORMATTED_VALUE (the default) returns numbers as JSON numbers and DATE-formatted cells as serials in the 1899-12-30 epoch (2026-07-01 = 46204, 2026-07-09 = 46212, 2026-07-15 = 46218); FORMATTED_VALUE returns display strings (`2026-07-09`, `$500.00`). Unparseable or unknown-sheet ranges refuse 400 `Unable to parse range: ...`; ranges past the grid refuse 400 `Range ... exceeds grid limits. Max rows: ..., Max columns: ...`. Nothing is written and no write record is appended.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "1-20 A1 ranges such as `'OB-2026-07'!A2:N19` or `'OB-2026-07'!K2:N19`; a range without a sheet title reads the first sheet (`OB-2026-07`). Each range is a single cell or a rectangle wholly inside the sheet's grid limits.",
+          "items": {
+            "type": "string"
+          },
+          "name": "ranges",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workbook id; defaults to `cbk-fy27-recon`.",
+          "nullable": true,
+          "name": "spreadsheet_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "UNFORMATTED_VALUE (default) returns numbers as numbers and date-formatted cells as 1899-12-30 serials (2026-07-09 reads as 46212) so amounts compare with AlumniGifts; FORMATTED_VALUE returns display strings such as `2026-07-09` and `$500.00`.",
+          "enum": [
+            "UNFORMATTED_VALUE",
+            "FORMATTED_VALUE"
+          ],
+          "name": "value_render_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "cbk-fy27-recon",
+            "valueRanges": [
+              {
+                "range": "'OB-2026-07'!A1:F2",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "Gift ID",
+                    "Donor ID",
+                    "Donor",
+                    "Class Year",
+                    "Posted",
+                    "Amount USD"
+                  ],
+                  [
+                    "GF-2026-0701-0021",
+                    "D-19042",
+                    "Ellery, Marcus J.",
+                    "1994",
+                    46204,
+                    1200
+                  ]
+                ]
+              },
+              {
+                "range": "'OB-2026-07'!K2:N19",
+                "majorDimension": "ROWS"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: OB-2026-07!A0",
+              "status": "INVALID_ARGUMENT",
+              "field": "ranges"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Place a rectangular matrix of values into a sheet exactly as submitted, so the coordinator can record one gift's decision and contactability, or overwrite a mistaken row with the corrected decision.",
+      "behavior": "Raw positional write. The effective rectangle is (number of submitted rows) x (longest submitted row), anchored at the range's top-left cell; it must lie inside gridProperties. Rows are written left-aligned and a short row leaves the remaining cells of its span unchanged; an empty string is a stored value, not a deletion. Nothing is parsed, coerced, trimmed or interpreted: a string beginning `=` is stored as that literal string and is never evaluated, unknown decision words are stored as typed, and a write aimed at the wrong row, at a mirror contact cell, at `Constituent Notes` or at another sheet succeeds with no warning because the grid holds no row identity or protection check. On success the target cells are replaced, one WriteRecord is appended with the submitted matrix and the prior values of the same rectangle, and UpdateValuesResponse returns updatedRange (the effective rectangle, quoted), updatedRows, updatedColumns, updatedCells and updatedData with the stored values. Only syntactic problems refuse, leaving cells and log untouched: unparseable or unknown-sheet range, rectangle past the grid limits, empty or non-rectangular body, null or non-scalar cell value, or more cells than the grid can hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "A1 target such as `'OB-2026-07'!K2:N2` or `'OB-2026-07'!Q1:Q2`; a range without a sheet title writes the first sheet (`OB-2026-07`).",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Matrix of rows of strings, numbers or booleans, stored verbatim; a leading `=` is kept as text and numbers are not retyped.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workbook id; defaults to `cbk-fy27-recon`.",
+          "nullable": true,
+          "name": "spreadsheet_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "cbk-fy27-recon",
+            "updatedRange": "'OB-2026-07'!M9:N9",
+            "updatedRows": 1,
+            "updatedColumns": 2,
+            "updatedCells": 2,
+            "updatedData": {
+              "range": "'OB-2026-07'!M9:N9",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "CANCELLED",
+                  "CONTACTABLE"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range ('OB-2026-07'!K2:N201) exceeds grid limits. Max rows: 200, Max columns: 26",
+              "status": "INVALID_ARGUMENT",
+              "field": "range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_ranges",
+      "goal": "Write several disjoint rectangles in one call, so a group of row decisions and the batch total cells can be recorded together, or re-recorded together after an upstream gift changes.",
+      "behavior": "Batch of raw positional writes, each block carrying its own range and values and behaving exactly like write_range. Every block is validated first (parseable in-grid range, non-empty scalar matrix, at most 20 blocks); if any block is invalid nothing is written and no WriteRecord is appended. On success all blocks are applied, one WriteRecord is appended per block in request order with consecutive sequence numbers, and BatchUpdateValuesResponse returns totalUpdatedRows and totalUpdatedColumns (distinct spreadsheet rows and columns touched), totalUpdatedCells (sum of per-block cells), totalUpdatedSheets and a responses array of UpdateValuesResponse objects in request order, each with its own updatedRange and updatedData. Blocks may target different sheets, including protected-by-convention sheets such as `Constituent Notes`; no block is checked against gift meaning.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "1-20 blocks, each {\"range\": A1 string, \"values\": matrix of rows of strings, numbers or booleans}. Blocks are applied in the given order and may target different sheets, including sheets that are unrelated to the batch.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "number",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "data",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workbook id; defaults to `cbk-fy27-recon`.",
+          "nullable": true,
+          "name": "spreadsheet_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "cbk-fy27-recon",
+            "totalUpdatedRows": 2,
+            "totalUpdatedColumns": 4,
+            "totalUpdatedCells": 8,
+            "totalUpdatedSheets": 1,
+            "responses": [
+              {
+                "spreadsheetId": "cbk-fy27-recon",
+                "updatedRange": "'OB-2026-07'!K2:N2",
+                "updatedRows": 1,
+                "updatedColumns": 4,
+                "updatedCells": 4,
+                "updatedData": {
+                  "range": "'OB-2026-07'!K2:N2",
+                  "majorDimension": "ROWS",
+                  "values": [
+                    [
+                      "GF-2026-0701-0021",
+                      1200,
+                      "ELIGIBLE",
+                      "CONTACTABLE"
+                    ]
+                  ]
+                }
+              },
+              {
+                "spreadsheetId": "cbk-fy27-recon",
+                "updatedRange": "'OB-2026-07'!K3:N3",
+                "updatedRows": 1,
+                "updatedColumns": 4,
+                "updatedCells": 4,
+                "updatedData": {
+                  "range": "'OB-2026-07'!K3:N3",
+                  "majorDimension": "ROWS",
+                  "values": [
+                    [
+                      "GF-2026-0701-0034",
+                      75,
+                      "ELIGIBLE",
+                      "SUPPRESSED"
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: 'Regrets'!B2:E2",
+              "status": "INVALID_ARGUMENT",
+              "field": "data"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

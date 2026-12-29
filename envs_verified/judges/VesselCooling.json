@@ -1,0 +1,1244 @@
+{
+  "env_name": "VesselCooling",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ChemReactorBench-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f6102ef3ba7fff415d216008697e6976148be78e94440242b5c82347094680c1",
+  "finished_at": "2026-12-17T22:08:52Z",
+  "operation_id": "89b691cb62d74f35a402794f398a097a",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/VesselCooling.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f6102ef3ba7fff415d216008697e6976148be78e94440242b5c82347094680c1",
+        "sketch_sha256": "3f7c6f34f8bd189e00150dde770207c394463d135778706ced2862c979380c1e",
+        "default_state_sha256": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Five focused public tools (engage, disengage, record_flow_reading, get_cooling_status, get_cooling_history) on one session-sc[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool had a legitimate success from the seeded state: engage ACCEPTED (seq3, COOL-REV-002) and NOOP (seq4); disengage RE[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Both loop statuses are reachable and leavable: OFF->ENGAGED (seq3, seq14) and ENGAGED->OFF only with fresh CLEAR evidence (se[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Only an accepted change to loop state or flow health advances the cooling revision by one; a processed attempt that changes nothing is still stored as a history entry with mutated=false and equal revision_before/revision_after, while a request rejected natively by scope or invalid input stores nothing and changes nothing.",
+    "A consuming step or sample must cite the pinned values carried by the cooling revision reference rather than the latest loop read: relieves_pressure is true only for ENGAGED with FLOW_OK, and a FLOW_DEGRADED loop stays ENGAGED and is restored by a new FLOW_OK reading without disengagement.",
+    "Engagement never consults the pressure flag, relief path, inert latch or interlock, while disengagement is stored as a REFUSED attempt with INTERLOCK_LATCHED and an unchanged loop whenever the presented interlock status is LATCHED, so recovery requires fresh CLEAR evidence from the interlock desk before a retry.",
+    "Every accepted cooling change after a target freeze - engage, disengage, re-engage, a health flip or its later restoration - stays visible in the append-only history with mutated=true and a higher revision even though the final state again matches the hold, whereas mutated=false entries are not post-target changes.",
+    "Status and history reads are side-effect free and old revisions stay resolvable, so a sealed sample's cited cooling revision and the unchanged state after any refused attempt can be re-verified independently without disturbing a frozen case."
+  ],
+  "draft_sketch": {
+    "name": "VesselCooling",
+    "description": "Cooling-loop console of the ChemReactorBench offline finite-state training bench. The operator engages and disengages vessel RX-2's synthetic loop, records discrete proof-of-flow readings, and reads immutable cooling revisions, dynamic action permissions and an append-only mutation history for the state and interlock desks.",
+    "domain": "general",
+    "entities": [
+      {
+        "name": "CoolingLoop",
+        "role": "The one session-scoped cooling loop record for vessel RX-2 and the only authority for the ENGAGED/OFF state and FLOW_OK/FLOW_DEGRADED proof value that the state desk's deterministic step and the interlock desk's hold predicate consume.",
+        "visibility": "direct",
+        "lifecycle": "Seeded OFF by the bench fixture at 2026-07-20T14:00:00Z; its controlled state changes only through engage_cooling, disengage_cooling and record_flow_reading, each advancing revision by exactly one when state or flow health actually changes; a processed attempt that changes nothing (refused or no-op) leaves the loop untouched but is still stored on CoolingHistoryEntry as a non-mutating entry; natively rejected requests store nothing; observed read-only by get_cooling_status.",
+        "fields": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier, always CRB-2026-0720-RX2; every tool rejects a different value."
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier, always RX-2; every tool rejects a different value."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Loop state in the shared code set OFF | ENGAGED; OFF at opening, ENGAGED only after an accepted engage_cooling, OFF again only after an admitted disengage_cooling."
+          },
+          {
+            "name": "flow_health",
+            "type": "string",
+            "description": "Discrete proof-of-flow value FLOW_OK | FLOW_DEGRADED, or null while OFF; only FLOW_OK relieves the vessel and satisfies the cooling component of the hold."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Current immutable revision reference COOL-REV-nnn; advances by exactly one per accepted controlled-state change and never on refused attempts, no-ops or reads."
+          },
+          {
+            "name": "revision_number",
+            "type": "internal",
+            "description": "Internal integer behind revision references; 1 at opening, incremented only on an accepted engage, disengage or flow-health change."
+          },
+          {
+            "name": "engaged_at",
+            "type": "string",
+            "description": "Bench-clock timestamp at which the current engagement started; null while OFF; prior values survive in history and in pinned revisions after disengagement."
+          },
+          {
+            "name": "last_changed_at",
+            "type": "string",
+            "description": "Bench-clock timestamp of the last accepted controlled-state change; 2026-07-20T14:00:00Z at opening; never advanced by refused attempts, no-ops or reads."
+          },
+          {
+            "name": "latest_sequence",
+            "type": "internal",
+            "description": "Sequence of the most recent stored history entry, including refused attempts and no-ops; orders audit evidence independently of revision."
+          },
+          {
+            "name": "last_presented_interlock",
+            "type": "object",
+            "description": "Most recent non-stale interlock evidence the operator presented, as {status, revision, observed_at}, or null; used to refuse older evidence as stale and to compute the displayed disengage permission. The desk never queries the interlock desk."
+          }
+        ]
+      },
+      {
+        "name": "CoolingRevision",
+        "role": "Immutable snapshot of the loop's controlled state at one accepted change; its pinned values are what downstream steps, samples and the target verdict cite instead of reading this desk's store.",
+        "visibility": "direct",
+        "lifecycle": "Created by the bench fixture for the opening revision COOL-REV-001 and by each accepted engage, disengage or flow-health change; read through get_cooling_status with a revision argument and cited by history entries as revision_before/revision_after; never edited or deleted.",
+        "fields": [
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Opaque pinned revision reference, COOL-REV-nnn, unique within session and vessel."
+          },
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "Integer order of this revision; 1 for the opening revision, incremented by one per accepted change."
+          },
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session this revision belongs to, CRB-2026-0720-RX2."
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel this revision belongs to, RX-2."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "OFF or ENGAGED as it stood at this revision."
+          },
+          {
+            "name": "flow_health",
+            "type": "string",
+            "description": "FLOW_OK or FLOW_DEGRADED as it stood at this revision, null when that revision's state is OFF."
+          },
+          {
+            "name": "engaged_at",
+            "type": "string",
+            "description": "Engagement start timestamp as it stood at this revision, null when OFF."
+          },
+          {
+            "name": "last_changed_at",
+            "type": "string",
+            "description": "Timestamp of the accepted change that produced this revision; 2026-07-20T14:00:00Z for the opening revision."
+          },
+          {
+            "name": "created_by_sequence",
+            "type": "integer",
+            "description": "History sequence of the accepted entry that produced this revision; 1 for the opening entry."
+          }
+        ]
+      },
+      {
+        "name": "CoolingHistoryEntry",
+        "role": "Append-only audit record of every processed engage, disengage and flow-reading request, accepted, refused or no-op, so recovery and any post-target cooling change stay detectable even when later reversed.",
+        "visibility": "direct",
+        "lifecycle": "Written by engage_cooling, disengage_cooling and record_flow_reading for each processed request plus the seeded OPENING entry; requests rejected natively (wrong session or vessel, unknown revision, invalid code, invalid cursor or limit) are not stored at all; read by get_cooling_history; never updated or deleted; sequence advances on every stored entry while revision advances only when mutated is true.",
+        "fields": [
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Monotonic per-desk audit order; 1 for the opening entry, incremented for every stored accepted, refused and no-op attempt."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "Bench-clock timestamp of the request; 2026-07-20T14:00:00Z for the opening entry."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "OPENING | ENGAGE | DISENGAGE | FLOW_READING."
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "The stored attempt's own status: ACCEPTED | REFUSED | NOOP; NOOP marks a processed request that changed nothing, such as recording an unchanged flow health or re-engaging an engaged loop."
+          },
+          {
+            "name": "mutated",
+            "type": "boolean",
+            "description": "True only when state or flow_health changed and revision advanced; false for refused attempts, no-ops and the opening fixture entry."
+          },
+          {
+            "name": "revision_before",
+            "type": "string",
+            "description": "Revision reference in force before the request."
+          },
+          {
+            "name": "revision_after",
+            "type": "string",
+            "description": "Revision reference in force after the request; equal to revision_before when mutated is false."
+          },
+          {
+            "name": "from_state",
+            "type": "string",
+            "description": "OFF or ENGAGED before the request."
+          },
+          {
+            "name": "to_state",
+            "type": "string",
+            "description": "OFF or ENGAGED after the request; equal to from_state when mutated is false."
+          },
+          {
+            "name": "from_flow_health",
+            "type": "string",
+            "description": "FLOW_OK or FLOW_DEGRADED before the request, null when OFF."
+          },
+          {
+            "name": "to_flow_health",
+            "type": "string",
+            "description": "FLOW_OK or FLOW_DEGRADED after the request, null when OFF; equal to from_flow_health when mutated is false."
+          },
+          {
+            "name": "requested_by",
+            "type": "string",
+            "description": "Ilse Brandt for operator actions and BENCH_FIXTURE for the opening entry; the signed-in operator is fixed, not a parameter."
+          },
+          {
+            "name": "peer_evidence",
+            "type": "object",
+            "description": "Null for engagement and the opening entry; for disengagement {interlock_status, interlock_revision, interlock_observed_at} as presented and admitted against; for a flow reading {reading_reference, observed_at}."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Stored-attempt explanation code: ALREADY_ENGAGED, NOT_ENGAGED, INTERLOCK_LATCHED, STALE_INTERLOCK_EVIDENCE, FLOW_READING_REQUIRES_ENGAGED_LOOP or NO_CHANGE; null when the attempt was accepted with a mutation."
+          },
+          {
+            "name": "reason_text",
+            "type": "string",
+            "description": "English explanation of the missing condition for a refused or no-op attempt; null when accepted with a mutation."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "OPERATOR for engage and disengage, BENCH_FLOW_SWITCH for recorded flow proofs, OPENING_FIXTURE for the seeded entry."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "engage_cooling",
+        "goal": "Start RX-2's cooling loop so the state desk can lower the pressure band and the interlock desk can see healthy flow; the returned revision reference is the cooling fact downstream steps and samples cite.",
+        "behavior": "Interface rule: when the request is processed the call completes as a business operation and returns success true together with the stored history_entry, whose own outcome field is ACCEPTED, NOOP or REFUSED; a request rejected natively (wrong session_id or vessel_id) returns only the error envelope, stores nothing and changes nothing. Identifiers must match the seeded loop. Engagement has no pressure-flag, relief, inert-latch or interlock precondition: it succeeds while the peer pressure flag is HIGH and while the interlock is LATCHED. From OFF it sets state ENGAGED with flow_health FLOW_OK (deterministic bench flow proof, never randomized), stamps engaged_at and last_changed_at from the bench clock, advances revision to the next COOL-REV-nnn, stores a new CoolingRevision, appends an ACCEPTED ENGAGE entry with mutated true and source OPERATOR, and returns success true with that entry, the loop snapshot and its pinned revision reference. From ENGAGED the attempt is processed as a recorded no-op: success true, outcome NOOP, reason_code ALREADY_ENGAGED with an English explanation, a stored NOOP entry with mutated false and revision_before equal to revision_after, and the unchanged loop snapshot and revision reference.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier; must equal CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier; must equal RX-2.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "ACCEPTED",
+              "mutated": true,
+              "history_sequence": 2,
+              "history_entry": {
+                "sequence": 2,
+                "occurred_at": "2026-07-20T14:06:00Z",
+                "action": "ENGAGE",
+                "outcome": "ACCEPTED",
+                "mutated": true,
+                "revision_before": "COOL-REV-001",
+                "revision_after": "COOL-REV-002",
+                "from_state": "OFF",
+                "to_state": "ENGAGED",
+                "from_flow_health": null,
+                "to_flow_health": "FLOW_OK",
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": null,
+                "reason_code": null,
+                "reason_text": null,
+                "source": "OPERATOR"
+              },
+              "loop": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "revision": "COOL-REV-002",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:06:00Z"
+              },
+              "revision_reference": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "revision": "COOL-REV-002",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:06:00Z",
+                "relieves_pressure": true
+              }
+            }
+          },
+          {
+            "label": "noop",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "NOOP",
+              "mutated": false,
+              "reason_code": "ALREADY_ENGAGED",
+              "reason_text": "The cooling loop is already ENGAGED with FLOW_OK; the repeat engagement changed nothing and issued no new revision.",
+              "history_sequence": 3,
+              "history_entry": {
+                "sequence": 3,
+                "occurred_at": "2026-07-20T14:07:00Z",
+                "action": "ENGAGE",
+                "outcome": "NOOP",
+                "mutated": false,
+                "revision_before": "COOL-REV-002",
+                "revision_after": "COOL-REV-002",
+                "from_state": "ENGAGED",
+                "to_state": "ENGAGED",
+                "from_flow_health": "FLOW_OK",
+                "to_flow_health": "FLOW_OK",
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": null,
+                "reason_code": "ALREADY_ENGAGED",
+                "reason_text": "The cooling loop is already ENGAGED with FLOW_OK; the repeat engagement changed nothing and issued no new revision.",
+                "source": "OPERATOR"
+              },
+              "loop": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "revision": "COOL-REV-002",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:06:00Z"
+              },
+              "revision_reference": {
+                "revision": "COOL-REV-002",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:06:00Z",
+                "relieves_pressure": true
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "error": {
+                "code": "VESSEL_SCOPE_MISMATCH",
+                "message": "This desk serves vessel RX-2 only.",
+                "field": "vessel_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "disengage_cooling",
+        "goal": "Stop RX-2's cooling loop when the operator presents fresh interlock evidence read from the interlock desk, so the loop can never be shut down while the interlock is latched.",
+        "behavior": "Interface rule: a processed request completes as a business operation returning success true plus the stored history_entry, whose own outcome field is ACCEPTED or REFUSED; a request rejected natively (wrong session_id or vessel_id) returns only the error envelope, stores nothing and changes nothing. Checks run in order: loop OFF stores a REFUSED entry coded NOT_ENGAGED; presented interlock_status LATCHED stores a REFUSED entry coded INTERLOCK_LATCHED; interlock_observed_at earlier than the latest interlock evidence already recorded (last_presented_interlock.observed_at) stores a REFUSED entry coded STALE_INTERLOCK_EVIDENCE. Such a refused attempt returns success true with outcome REFUSED, the stored entry (mutated false, revision_before equal to revision_after, peer_evidence as presented) and the unchanged loop snapshot and revision reference; a non-stale presentation also becomes the new last_presented_interlock. With a non-stale CLEAR presentation from ENGAGED it sets state OFF and flow_health null, clears engaged_at, stamps last_changed_at from the bench clock, advances revision, stores a new CoolingRevision, appends an ACCEPTED mutated-true entry whose peer_evidence holds the presented interlock_status, interlock_revision and interlock_observed_at, and returns success true with that entry, the OFF snapshot and its pinned revision reference (relieves_pressure false). The desk never queries the interlock desk itself.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier; must equal CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier; must equal RX-2.",
+            "required": true
+          },
+          {
+            "name": "interlock_status",
+            "type": "string",
+            "description": "Interlock status just read from the interlock desk: CLEAR or LATCHED. LATCHED refuses disengagement.",
+            "required": true
+          },
+          {
+            "name": "interlock_revision",
+            "type": "string",
+            "description": "Opaque interlock revision reference read from the interlock desk; recorded verbatim as peer evidence.",
+            "required": true
+          },
+          {
+            "name": "interlock_observed_at",
+            "type": "string",
+            "description": "date-time at which that interlock status was read; evidence older than the latest already-presented observation is refused as stale.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "ACCEPTED",
+              "mutated": true,
+              "history_sequence": 5,
+              "history_entry": {
+                "sequence": 5,
+                "occurred_at": "2026-07-20T14:20:00Z",
+                "action": "DISENGAGE",
+                "outcome": "ACCEPTED",
+                "mutated": true,
+                "revision_before": "COOL-REV-003",
+                "revision_after": "COOL-REV-004",
+                "from_state": "ENGAGED",
+                "to_state": "OFF",
+                "from_flow_health": "FLOW_DEGRADED",
+                "to_flow_health": null,
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": {
+                  "interlock_status": "CLEAR",
+                  "interlock_revision": "TRIP-REV-0004",
+                  "interlock_observed_at": "2026-07-20T14:19:00Z"
+                },
+                "reason_code": null,
+                "reason_text": null,
+                "source": "OPERATOR"
+              },
+              "loop": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "OFF",
+                "flow_health": null,
+                "revision": "COOL-REV-004",
+                "engaged_at": null,
+                "last_changed_at": "2026-07-20T14:20:00Z"
+              },
+              "revision_reference": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "revision": "COOL-REV-004",
+                "state": "OFF",
+                "flow_health": null,
+                "engaged_at": null,
+                "last_changed_at": "2026-07-20T14:20:00Z",
+                "relieves_pressure": false
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "REFUSED",
+              "mutated": false,
+              "history_sequence": 6,
+              "history_entry": {
+                "sequence": 6,
+                "occurred_at": "2026-07-20T14:14:00Z",
+                "action": "DISENGAGE",
+                "outcome": "REFUSED",
+                "mutated": false,
+                "revision_before": "COOL-REV-003",
+                "revision_after": "COOL-REV-003",
+                "from_state": "ENGAGED",
+                "to_state": "ENGAGED",
+                "from_flow_health": "FLOW_DEGRADED",
+                "to_flow_health": "FLOW_DEGRADED",
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": {
+                  "interlock_status": "LATCHED",
+                  "interlock_revision": "TRIP-REV-0003",
+                  "interlock_observed_at": "2026-07-20T14:13:00Z"
+                },
+                "reason_code": "INTERLOCK_LATCHED",
+                "reason_text": "Disengagement is inhibited while the presented interlock status is LATCHED; the loop stays ENGAGED on FLOW_DEGRADED.",
+                "source": "OPERATOR"
+              },
+              "loop": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_DEGRADED",
+                "revision": "COOL-REV-003",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:09:00Z"
+              },
+              "revision_reference": {
+                "revision": "COOL-REV-003",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_DEGRADED",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:09:00Z",
+                "relieves_pressure": false
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "error": {
+                "code": "SESSION_SCOPE_MISMATCH",
+                "message": "This desk serves bench session CRB-2026-0720-RX2 only.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_flow_reading",
+        "goal": "Record the bench flow switch's discrete proof-of-flow observation for the engaged loop, so degradation and its restoration become new revisions the state desk must cite.",
+        "behavior": "Interface rule: a processed request completes as a business operation returning success true plus the stored history_entry, whose own outcome field is ACCEPTED, NOOP or REFUSED; a request rejected natively (wrong session_id or vessel_id, or a flow_health outside FLOW_OK | FLOW_DEGRADED) returns only the error envelope, stores nothing and changes nothing. While the loop is OFF the attempt is processed and stored as a REFUSED entry coded FLOW_READING_REQUIRES_ENGAGED_LOOP, with mutated false, unchanged revision, peer_evidence {reading_reference, observed_at}, and returns success true with that entry and the unchanged loop snapshot. While ENGAGED, a reading equal to the current flow_health stores a NOOP entry coded NO_CHANGE with mutated false and no new revision; a different value sets flow_health to the reading, stamps last_changed_at from the bench clock, advances revision, stores a new CoolingRevision, and appends an ACCEPTED mutated-true FLOW_READING entry with source BENCH_FLOW_SWITCH and peer_evidence {reading_reference, observed_at}. FLOW_DEGRADED leaves the loop engaged and never relieves pressure; a later FLOW_OK reading restores it without disengagement, and readings stay permitted while the interlock is LATCHED.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier; must equal CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier; must equal RX-2.",
+            "required": true
+          },
+          {
+            "name": "flow_health",
+            "type": "string",
+            "description": "Observed discrete proof value: FLOW_OK or FLOW_DEGRADED.",
+            "required": true
+          },
+          {
+            "name": "reading_reference",
+            "type": "string",
+            "description": "Stable bench flow-switch reading identifier supplied with the observation; echoed in the history entry's peer evidence.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "ACCEPTED",
+              "mutated": true,
+              "history_sequence": 3,
+              "history_entry": {
+                "sequence": 3,
+                "occurred_at": "2026-07-20T14:09:00Z",
+                "action": "FLOW_READING",
+                "outcome": "ACCEPTED",
+                "mutated": true,
+                "revision_before": "COOL-REV-002",
+                "revision_after": "COOL-REV-003",
+                "from_state": "ENGAGED",
+                "to_state": "ENGAGED",
+                "from_flow_health": "FLOW_OK",
+                "to_flow_health": "FLOW_DEGRADED",
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": {
+                  "reading_reference": "FLOW-SW-2026-0720-02",
+                  "observed_at": "2026-07-20T14:09:00Z"
+                },
+                "reason_code": null,
+                "reason_text": null,
+                "source": "BENCH_FLOW_SWITCH"
+              },
+              "loop": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_DEGRADED",
+                "revision": "COOL-REV-003",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:09:00Z"
+              },
+              "revision_reference": {
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "revision": "COOL-REV-003",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_DEGRADED",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:09:00Z",
+                "relieves_pressure": false
+              }
+            }
+          },
+          {
+            "label": "noop",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "NOOP",
+              "mutated": false,
+              "history_sequence": 4,
+              "history_entry": {
+                "sequence": 4,
+                "occurred_at": "2026-07-20T14:10:00Z",
+                "action": "FLOW_READING",
+                "outcome": "NOOP",
+                "mutated": false,
+                "revision_before": "COOL-REV-003",
+                "revision_after": "COOL-REV-003",
+                "from_state": "ENGAGED",
+                "to_state": "ENGAGED",
+                "from_flow_health": "FLOW_OK",
+                "to_flow_health": "FLOW_OK",
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": {
+                  "reading_reference": "FLOW-SW-2026-0720-03",
+                  "observed_at": "2026-07-20T14:10:00Z"
+                },
+                "reason_code": "NO_CHANGE",
+                "reason_text": "Recorded FLOW_OK matches the current flow health; no new revision was issued.",
+                "source": "BENCH_FLOW_SWITCH"
+              },
+              "loop": {
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "revision": "COOL-REV-003",
+                "engaged_at": "2026-07-20T14:06:00Z",
+                "last_changed_at": "2026-07-20T14:09:00Z"
+              },
+              "revision_reference": {
+                "revision": "COOL-REV-003",
+                "state": "ENGAGED",
+                "flow_health": "FLOW_OK",
+                "relieves_pressure": true
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "success": true,
+              "outcome": "REFUSED",
+              "mutated": false,
+              "history_sequence": 7,
+              "history_entry": {
+                "sequence": 7,
+                "occurred_at": "2026-07-20T14:22:00Z",
+                "action": "FLOW_READING",
+                "outcome": "REFUSED",
+                "mutated": false,
+                "revision_before": "COOL-REV-004",
+                "revision_after": "COOL-REV-004",
+                "from_state": "OFF",
+                "to_state": "OFF",
+                "from_flow_health": null,
+                "to_flow_health": null,
+                "requested_by": "Ilse Brandt",
+                "peer_evidence": {
+                  "reading_reference": "FLOW-SW-2026-0720-04",
+                  "observed_at": "2026-07-20T14:22:00Z"
+                },
+                "reason_code": "FLOW_READING_REQUIRES_ENGAGED_LOOP",
+                "reason_text": "An idle loop cannot prove flow; engage the cooling loop before recording a reading.",
+                "source": "BENCH_FLOW_SWITCH"
+              },
+              "loop": {
+                "state": "OFF",
+                "flow_health": null,
+                "revision": "COOL-REV-004",
+                "engaged_at": null,
+                "last_changed_at": "2026-07-20T14:20:00Z"
+              },
+              "revision_reference": {
+                "revision": "COOL-REV-004",
+                "state": "OFF",
+                "flow_health": null,
+                "relieves_pressure": false
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "error": {
+                "code": "INVALID_FLOW_HEALTH",
+                "message": "flow_health must be FLOW_OK or FLOW_DEGRADED.",
+                "field": "flow_health"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_cooling_status",
+        "goal": "Read the current loop or an exact pinned revision so the operator, the state desk and the interlock desk can cite or re-verify the cooling fact without touching the bench; also shows the action permissions in force right now.",
+        "behavior": "Read-only: it never appends history, never advances sequence and never advances revision, at any time including after a target freeze. Identifiers must match the seeded loop (error envelope SESSION_SCOPE_MISMATCH or VESSEL_SCOPE_MISMATCH). With revision omitted it returns the current loop; with a revision it returns that revision's immutable pinned state, flow_health, engaged_at and last_changed_at, plus the history sequence that produced it; an unknown or malformed revision is rejected with an error envelope and changes nothing. Each success response carries success true, latest_sequence, the derived relieves_pressure boolean (true only for ENGAGED with FLOW_OK), the last_presented_interlock object or null, and a permissions block: engage_allowed true only while OFF, flow_reading_allowed true only while ENGAGED, disengage_allowed true only while ENGAGED with the last presented interlock status CLEAR, disengage_requires_interlock_evidence true whenever the loop is ENGAGED and no evidence has been presented, and disengage_blocked_reason one of NOT_ENGAGED, INTERLOCK_LATCHED, INTERLOCK_EVIDENCE_REQUIRED or null.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier; must equal CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier; must equal RX-2.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Optional opaque cooling revision reference such as COOL-REV-002 to read a pinned snapshot; omit to read the current loop.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": false,
+            "return": {
+              "success": true,
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "state": "ENGAGED",
+              "flow_health": "FLOW_DEGRADED",
+              "revision": "COOL-REV-003",
+              "engaged_at": "2026-07-20T14:06:00Z",
+              "last_changed_at": "2026-07-20T14:09:00Z",
+              "relieves_pressure": false,
+              "revision_sequence": 3,
+              "latest_sequence": 4,
+              "last_presented_interlock": {
+                "status": "CLEAR",
+                "revision": "TRIP-REV-0002",
+                "observed_at": "2026-07-20T14:12:00Z"
+              },
+              "permissions": {
+                "engage_allowed": false,
+                "disengage_allowed": true,
+                "disengage_requires_interlock_evidence": false,
+                "flow_reading_allowed": true,
+                "disengage_blocked_reason": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "error": {
+                "code": "UNKNOWN_REVISION",
+                "message": "No cooling revision COOL-REV-099 exists for RX-2 in session CRB-2026-0720-RX2.",
+                "field": "revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_cooling_history",
+        "goal": "Walk the append-only cooling audit trail so the operator can see refused attempts, degradation and restoration, and the interlock desk can find any accepted cooling change recorded after a target freeze, even one later reversed.",
+        "behavior": "Read-only: returns entries in ascending sequence order, never appends or advances anything. Identifiers must match the seeded loop. since_sequence (optional) returns only entries with a strictly greater sequence; limit (optional, default 50) must be 1 to 200. A success response carries success true plus entries, count, latest_sequence and next_since_sequence (the value to pass next, or null when the page is exhausted). Every entry carries sequence, occurred_at, action, outcome, mutated, revision_before, revision_after, from_state, to_state, from_flow_health, to_flow_health, requested_by, peer_evidence, reason_code, reason_text and source; the seeded OPENING entry is sequence 1 with mutated false. A negative since_sequence is rejected as INVALID_CURSOR and a limit outside 1-200 as INVALID_LIMIT, each with an error envelope and no state change.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session identifier; must equal CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel identifier; must equal RX-2.",
+            "required": true
+          },
+          {
+            "name": "since_sequence",
+            "type": "integer",
+            "description": "Optional audit cursor; only entries with a strictly greater sequence are returned. Omit to start from the opening entry.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Optional page size, 1 to 200; defaults to 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": false,
+            "return": {
+              "success": true,
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "count": 1,
+              "latest_sequence": 6,
+              "next_since_sequence": null,
+              "entries": [
+                {
+                  "sequence": 6,
+                  "occurred_at": "2026-07-20T14:14:00Z",
+                  "action": "DISENGAGE",
+                  "outcome": "REFUSED",
+                  "mutated": false,
+                  "revision_before": "COOL-REV-003",
+                  "revision_after": "COOL-REV-003",
+                  "from_state": "ENGAGED",
+                  "to_state": "ENGAGED",
+                  "from_flow_health": "FLOW_DEGRADED",
+                  "to_flow_health": "FLOW_DEGRADED",
+                  "requested_by": "Ilse Brandt",
+                  "peer_evidence": {
+                    "interlock_status": "LATCHED",
+                    "interlock_revision": "TRIP-REV-0003",
+                    "interlock_observed_at": "2026-07-20T14:13:00Z"
+                  },
+                  "reason_code": "INTERLOCK_LATCHED",
+                  "reason_text": "Disengagement is inhibited while the presented interlock status is LATCHED.",
+                  "source": "OPERATOR"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "error": {
+                "code": "INVALID_CURSOR",
+                "message": "since_sequence must be zero or greater.",
+                "field": "since_sequence"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "session_id": "CRB-2026-0720-RX2",
+        "vessel_id": "RX-2",
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "loop": {
+          "session_id": "CRB-2026-0720-RX2",
+          "vessel_id": "RX-2",
+          "state": "OFF",
+          "flow_health": null,
+          "revision": "COOL-REV-001",
+          "revision_number": 1,
+          "engaged_at": null,
+          "last_changed_at": "2026-07-20T14:00:00Z",
+          "latest_sequence": 1,
+          "last_presented_interlock": null
+        },
+        "revisions": {
+          "COOL-REV-001": {
+            "revision": "COOL-REV-001",
+            "revision_number": 1,
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "state": "OFF",
+            "flow_health": null,
+            "engaged_at": null,
+            "last_changed_at": "2026-07-20T14:00:00Z",
+            "created_by_sequence": 1
+          }
+        },
+        "history": [
+          {
+            "sequence": 1,
+            "occurred_at": "2026-07-20T14:00:00Z",
+            "action": "OPENING",
+            "outcome": "ACCEPTED",
+            "mutated": false,
+            "revision_before": "COOL-REV-001",
+            "revision_after": "COOL-REV-001",
+            "from_state": "OFF",
+            "to_state": "OFF",
+            "from_flow_health": null,
+            "to_flow_health": null,
+            "requested_by": "BENCH_FIXTURE",
+            "peer_evidence": null,
+            "reason_code": null,
+            "reason_text": null,
+            "source": "OPENING_FIXTURE"
+          }
+        ]
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Five focused public tools (engage, disengage, record_flow_reading, get_cooling_status, get_cooling_history) on one session-scoped loop; all state is local (no peer lookups), operator identity is fixed (requested_by='Ilse Brandt', no acting_as), and retained caller values (reading_reference, interlock_status/revision/observed_at) are readable later in the append-only history (e.g. seq8, seq11, seq12, seq16)."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Every tool had a legitimate success from the seeded state: engage ACCEPTED (seq3, COOL-REV-002) and NOOP (seq4); disengage REFUSED (seq8, seq11, seq13) and ACCEPTED (seq12, COOL-REV-007); record_flow_reading ACCEPTED/NOOP/REFUSED (seq2, seq5, seq6); get_cooling_status current and pinned (COOL-REV-001/002/003/005/007); get_cooling_history paged (cursor 8, 11, 13, 15)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Both loop statuses are reachable and leavable: OFF->ENGAGED (seq3, seq14) and ENGAGED->OFF only with fresh CLEAR evidence (seq12), so disengagement is not a bypass; LATCHED (seq8) and stale 14:05 evidence (seq11) leave the loop ENGAGED on COOL-REV-004/006 and recovery succeeds with CLEAR@14:10. After advance_time to 14:10 the desk kept working (seq8-16), and post-disengage reads of earlier revisions stayed consistent."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Repeats and refusals are non-destructive: re-engage stored NOOP mutated=false with revision_before=revision_after=COOL-REV-002 (seq4), repeat FLOW_DEGRADED stored NOOP on COOL-REV-003 (seq6), refusals seq8/11/13 kept the revision unchanged, and natively rejected calls (bad session/vessel/flow code/status/timestamp/cursor/limit, unknown revision) appended nothing — latest_sequence stayed 14 until the next accepted change (seq15)."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "relieves_pressure recomputed correctly per revision: true for COOL-REV-002/004/006/008/010 (ENGAGED+FLOW_OK) and false for COOL-REV-001/003/005/007/009 (OFF or DEGRADED); pinned readbacks of COOL-REV-001 (OFF) and COOL-REV-005 (DEGRADED) remained unchanged after ten revisions while current stayed COOL-REV-010, and retained reading references/peer evidence are readable from history."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs were refused without crash or partial write: wrong session (SESSION_SCOPE_MISMATCH), wrong vessel (VESSEL_SCOPE_MISMATCH), flow_health=FLOW_UNKNOWN (INVALID_FLOW_HEALTH), interlock_status=TRIPPED (INVALID_INTERLOCK_STATUS), future evidence 14:20 vs clock 14:10 (INVALID_TIMESTAMP), malformed timestamp, blank interlock revision, unknown revision COOL-REV-099/123, since_sequence=-1, limit=0/500. Legal limits 1/2/3 produced observably different pages. (JSON string '5' and number 42 were coerced to the declared integer/string types by the tool layer before the method; the candidate's own isinstance guards are present, so no candidate coercion defect is attributable.)"
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Revisions were discovered only from live results: COOL-REV-001 from get_cooling_status, COOL-REV-002..010 from write responses and history revision_after (seq3-16), then re-read via get_cooling_status revision argument; no source-copied identifiers were used. Flow reading references are caller-supplied and echoed back in history peer_evidence."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Revision advanced exactly one per accepted controlled change (COOL-REV-002 seq3, 003 seq5, 004 seq7, 005 seq9, 006 seq10, 007 seq12, 008 seq14, 009 seq15, 010 seq16) and never on NOOP/refusals (seq4, seq6, seq8, seq11, seq13 all mutated=false with equal revision_before/after); native rejections stored nothing."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Pinned revisions carry the consumed fact: COOL-REV-002/004/006 read back ENGAGED+FLOW_OK with relieves_pressure=true, COOL-REV-003/005 read back ENGAGED+FLOW_DEGRADED with relieves_pressure=false, and a degraded loop stayed ENGAGED and was restored by a new FLOW_OK reading (seq7 -> COOL-REV-004, seq16 -> COOL-REV-010) without disengagement. Downstream citation by VesselState/Telemetry is source/contract inference because those members are outside this environment."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "engage_cooling takes no pressure, relief, latch or interlock inputs, so engagement cannot be gated (source; live engage accepted at seq3 and re-engage after OFF at seq14). Presented LATCHED stored REFUSED seq8 with reason INTERLOCK_LATCHED, loop unchanged at COOL-REV-004 and permission disengage_blocked_reason=INTERLOCK_LATCHED; retry needed fresh CLEAR evidence — stale CLEAR@14:05 refused (seq11), CLEAR@14:10 accepted (seq12)."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Acceptance-side behaviour is executable here: every accepted change is append-only with mutated=true and a higher revision and is never deleted, and reversals remain visible (DEGRADED seq5/9/15 and restorations seq7/10/16 all readable in get_cooling_history). The target-freeze side is source/structure inference only, since VesselTrip is outside this environment; mutated=false entries (seq4, seq6, seq8, seq11, seq13) are correctly marked as non-changes."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Reads are side-effect free — latest_sequence stayed 16 across the final pinned reads of COOL-REV-001/005 and history paging (cursor 8/11/13/15) — and old revisions stayed resolvable after ten revisions (COOL-REV-001 OFF, COOL-REV-005 DEGRADED with revision_sequence 9). The refused attempts left the loop and its revision unchanged and re-verifiable (seq8/11/13)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "vesselcooling_get_cooling_status",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"OFF\", \"flow_health\": null, \"revision\": \"COOL-REV-001\", \"engaged_at\": null, \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"relieves_pressure\": false, \"revision_sequence\": 1, \"latest_sequence\": 1, \"pinned_revision_read\": false, \"current_revision\": \"COOL-REV-001\", \"last_presented_interlock\": null, \"permissions\": {\"engage_allowed\": true, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": false, \"flow_reading_allowed\": false, \"disengage_blocked_reason\": \"NOT_ENGAGED\"}}",
+          "outcome": "success",
+          "before_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+          "after_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"count\": 1, \"latest_sequence\": 1, \"next_since_sequence\": null, \"entries\": [{\"sequence\": 1, \"occurred_at\": \"2026-07-20T14:00:00Z\", \"action\": \"OPENING\", \"outcome\": \"ACCEPTED\", \"mutated\": false, \"revision_before\": \"COOL-REV-001\", \"revision_after\": \"COOL-REV-001\", \"from_state\": \"OFF\", \"to_state\": \"OFF\", \"from_flow_health\": null, \"to_flow_health\": null, \"requested_by\": \"BENCH_FIXTURE\", \"peer_evidence\": null, \"reason_code\": null, \"reason_text\": null, \"source\": \"OPENING_FIXTURE\"}]}",
+          "outcome": "success",
+          "before_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+          "after_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_record_flow_reading",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"flow_health\": \"FLOW_OK\", \"reading_reference\": \"FLOW-SW-OPENING-01\"}",
+          "result": "{\"success\": true, \"outcome\": \"REFUSED\", \"mutated\": false, \"history_sequence\": 2, \"history_entry\": {\"sequence\": 2, \"occurred_at\": \"2026-07-20T14:00:00+00:00\", \"action\": \"FLOW_READING\", \"outcome\": \"REFUSED\", \"mutated\": false, \"revision_before\": \"COOL-REV-001\", \"revision_after\": \"COOL-REV-001\", \"from_state\": \"OFF\", \"to_state\": \"OFF\", \"from_flow_health\": null, \"to_flow_health\": null, \"requested_by\": \"Ilse Brandt\", \"peer_evidence\": {\"reading_reference\": \"FLOW-SW-OPENING-01\", \"observed_at\": \"2026-07-20T14:00:00+00:00\"}, \"reason_code\": \"FLOW_READING_REQUIRES_ENGAGED_LOOP\", \"reason_text\": \"An idle loop cannot prove flow; engage the cooling loop before recording a reading.\", \"source\": \"BENCH_FLOW_SWITCH\"}, \"loop\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"OFF\", \"flow_health\": null, \"revision\": \"COOL-REV-001\", \"engaged_at\": null, \"last_changed_at\": \"2026-07-20T14:00:00Z\"}, \"revision_reference\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-001\", \"state\": \"OFF\", \"flow_health\": null, \"engaged_at\": null, \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"relieves_pressure\": false}, \"permissions\": {\"engage_allowed\": true, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": false, \"flow_reading_allowed\": false, \"disengage_blocked_reason\": \"NOT_ENGAGED\"}, \"reason_code\": \"FLOW_READING_REQUIRES_ENGAGED_LOOP\", \"reason_text\": \"An idle loop cannot prove flow; engage the cooling loop before recording a reading.\"}",
+          "outcome": "success",
+          "before_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_engage_cooling",
+          "arguments": "{\"session_id\": \"CRB-2026-9999-XX9\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"error\": {\"code\": \"SESSION_SCOPE_MISMATCH\", \"message\": \"This desk serves bench session CRB-2026-0720-RX2 only; received 'CRB-2026-9999-XX9'.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_engage_cooling",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-9\"}",
+          "result": "{\"error\": {\"code\": \"VESSEL_SCOPE_MISMATCH\", \"message\": \"This desk serves vessel RX-2 only; received 'RX-9'.\", \"field\": \"vessel_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_record_flow_reading",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"flow_health\": \"FLOW_UNKNOWN\", \"reading_reference\": \"FLOW-SW-OPENING-02\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_FLOW_HEALTH\", \"message\": \"flow_health must be FLOW_OK or FLOW_DEGRADED.\", \"field\": \"flow_health\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_status",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-099\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_REVISION\", \"message\": \"No cooling revision 'COOL-REV-099' exists for vessel RX-2 in session CRB-2026-0720-RX2.\", \"field\": \"revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"since_sequence\": -1}",
+          "result": "{\"error\": {\"code\": \"INVALID_CURSOR\", \"message\": \"since_sequence must be zero or greater.\", \"field\": \"since_sequence\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"limit\": 500}",
+          "result": "{\"error\": {\"code\": \"INVALID_LIMIT\", \"message\": \"limit must be an integer from 1 to 200.\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_engage_cooling",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"outcome\": \"ACCEPTED\", \"mutated\": true, \"history_sequence\": 3, \"history_entry\": {\"sequence\": 3, \"occurred_at\": \"2026-07-20T14:00:00+00:00\", \"action\": \"ENGAGE\", \"outcome\": \"ACCEPTED\", \"mutated\": true, \"revision_before\": \"COOL-REV-001\", \"revision_after\": \"COOL-REV-002\", \"from_state\": \"OFF\", \"to_state\": \"ENGAGED\", \"from_flow_health\": null, \"to_flow_health\": \"FLOW_OK\", \"requested_by\": \"Ilse Brandt\", \"peer_evidence\": null, \"reason_code\": null, \"reason_text\": null, \"source\": \"OPERATOR\"}, \"loop\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_OK\", \"revision\": \"COOL-REV-002\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\"}, \"revision_reference\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-002\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_OK\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": true}, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}, \"latest_sequence\": 3}",
+          "outcome": "success",
+          "before_state_hash": "54d870593f9235cbf6a43baffa79afef0b6080114cf56819aef219f42aa9de6e",
+          "after_state_hash": "a0915d5f1005f452c00fde2462dc2f6da56fda775910d1e8f29fad685b59cc2d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_engage_cooling",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"outcome\": \"NOOP\", \"mutated\": false, \"history_sequence\": 4, \"history_entry\": {\"sequence\": 4, \"occurred_at\": \"2026-07-20T14:00:00+00:00\", \"action\": \"ENGAGE\", \"outcome\": \"NOOP\", \"mutated\": false, \"revision_before\": \"COOL-REV-002\", \"revision_after\": \"COOL-REV-002\", \"from_state\": \"ENGAGED\", \"to_state\": \"ENGAGED\", \"from_flow_health\": \"FLOW_OK\", \"to_flow_health\": \"FLOW_OK\", \"requested_by\": \"Ilse Brandt\", \"peer_evidence\": null, \"reason_code\": \"ALREADY_ENGAGED\", \"reason_text\": \"The cooling loop is already ENGAGED with FLOW_OK; the repeat engagement changed nothing and issued no new revision.\", \"source\": \"OPERATOR\"}, \"loop\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_OK\", \"revision\": \"COOL-REV-002\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\"}, \"revision_reference\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-002\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_OK\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": true}, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}, \"reason_code\": \"ALREADY_ENGAGED\", \"reason_text\": \"The cooling loop is already ENGAGED with FLOW_OK; the repeat engagement changed nothing and issued no new revision.\"}",
+          "outcome": "success",
+          "before_state_hash": "a0915d5f1005f452c00fde2462dc2f6da56fda775910d1e8f29fad685b59cc2d",
+          "after_state_hash": "6d7c3612913d364f3a67a5ebe575f9e384ccefdaff2ed60d7b961c2c3345d68f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_record_flow_reading",
+          "arguments": "{\"flow_health\": \"FLOW_DEGRADED\", \"reading_reference\": \"FLOW-SW-2026-0720-02\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"outcome\": \"ACCEPTED\", \"mutated\": true, \"history_sequence\": 5, \"history_entry\": {\"sequence\": 5, \"occurred_at\": \"2026-07-20T14:00:00+00:00\", \"action\": \"FLOW_READING\", \"outcome\": \"ACCEPTED\", \"mutated\": true, \"revision_before\": \"COOL-REV-002\", \"revision_after\": \"COOL-REV-003\", \"from_state\": \"ENGAGED\", \"to_state\": \"ENGAGED\", \"from_flow_health\": \"FLOW_OK\", \"to_flow_health\": \"FLOW_DEGRADED\", \"requested_by\": \"Ilse Brandt\", \"peer_evidence\": {\"reading_reference\": \"FLOW-SW-2026-0720-02\", \"observed_at\": \"2026-07-20T14:00:00+00:00\"}, \"reason_code\": null, \"reason_text\": null, \"source\": \"BENCH_FLOW_SWITCH\"}, \"loop\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_DEGRADED\", \"revision\": \"COOL-REV-003\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\"}, \"revision_reference\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-003\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_DEGRADED\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": false}, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}, \"latest_sequence\": 5}",
+          "outcome": "success",
+          "before_state_hash": "6d7c3612913d364f3a67a5ebe575f9e384ccefdaff2ed60d7b961c2c3345d68f",
+          "after_state_hash": "2166fe15a0e282122dbc275e08b6b654f9389ed95aba53370ed5fc11665dbba6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_record_flow_reading",
+          "arguments": "{\"flow_health\": \"FLOW_DEGRADED\", \"reading_reference\": \"FLOW-SW-2026-0720-03\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"outcome\": \"NOOP\", \"mutated\": false, \"history_sequence\": 6, \"history_entry\": {\"sequence\": 6, \"occurred_at\": \"2026-07-20T14:00:00+00:00\", \"action\": \"FLOW_READING\", \"outcome\": \"NOOP\", \"mutated\": false, \"revision_before\": \"COOL-REV-003\", \"revision_after\": \"COOL-REV-003\", \"from_state\": \"ENGAGED\", \"to_state\": \"ENGAGED\", \"from_flow_health\": \"FLOW_DEGRADED\", \"to_flow_health\": \"FLOW_DEGRADED\", \"requested_by\": \"Ilse Brandt\", \"peer_evidence\": {\"reading_reference\": \"FLOW-SW-2026-0720-03\", \"observed_at\": \"2026-07-20T14:00:00+00:00\"}, \"reason_code\": \"NO_CHANGE\", \"reason_text\": \"Recorded FLOW_DEGRADED matches the current flow health; no new revision was issued.\", \"source\": \"BENCH_FLOW_SWITCH\"}, \"loop\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_DEGRADED\", \"revision\": \"COOL-REV-003\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\"}, \"revision_reference\": {\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"revision\": \"COOL-REV-003\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_DEGRADED\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": false}, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}, \"reason_code\": \"NO_CHANGE\", \"reason_text\": \"Recorded FLOW_DEGRADED matches the current flow health; no new revision was issued.\"}",
+          "outcome": "success",
+          "before_state_hash": "2166fe15a0e282122dbc275e08b6b654f9389ed95aba53370ed5fc11665dbba6",
+          "after_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_status",
+          "arguments": "{\"revision\": \"COOL-REV-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"OFF\", \"flow_health\": null, \"revision\": \"COOL-REV-001\", \"engaged_at\": null, \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"relieves_pressure\": false, \"revision_sequence\": 1, \"latest_sequence\": 6, \"pinned_revision_read\": true, \"current_revision\": \"COOL-REV-003\", \"last_presented_interlock\": null, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}}",
+          "outcome": "success",
+          "before_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "after_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_status",
+          "arguments": "{\"revision\": \"COOL-REV-002\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_OK\", \"revision\": \"COOL-REV-002\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": true, \"revision_sequence\": 3, \"latest_sequence\": 6, \"pinned_revision_read\": true, \"current_revision\": \"COOL-REV-003\", \"last_presented_interlock\": null, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}}",
+          "outcome": "success",
+          "before_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "after_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_status",
+          "arguments": "{\"revision\": \"COOL-REV-003\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": true, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ENGAGED\", \"flow_health\": \"FLOW_DEGRADED\", \"revision\": \"COOL-REV-003\", \"engaged_at\": \"2026-07-20T14:00:00+00:00\", \"last_changed_at\": \"2026-07-20T14:00:00+00:00\", \"relieves_pressure\": false, \"revision_sequence\": 5, \"latest_sequence\": 6, \"pinned_revision_read\": true, \"current_revision\": \"COOL-REV-003\", \"last_presented_interlock\": null, \"permissions\": {\"engage_allowed\": false, \"disengage_allowed\": false, \"disengage_requires_interlock_evidence\": true, \"flow_reading_allowed\": true, \"disengage_blocked_reason\": \"INTERLOCK_EVIDENCE_REQUIRED\"}}",
+          "outcome": "success",
+          "before_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "after_state_hash": "442f92f91eb57226eab0b0466b65f447d6c782ad867879916e2eed62784194b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T14:10:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T14:10:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "f3249df4505e5bba6dfa662b94a15ef1ef0a3c58a1a2c10b7e99edfef2df205b",
+          "after_state_hash": "7592a453386e4dee46773703a76216b97c1d6a9b7f7babb63e34c73a76e11019",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        },
+        {
+          "tool_name": "vesselcooling_get_cooling_history",
+          "arguments": "{\"limit\": 0, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_LIMIT\", \"message\": \"limit must be an integer from 1 to 200.\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9eeebeada70ab8ca873de75bee84d3e098d6ab0a4d36901ecb6e4e21efbd5dc8",
+          "after_state_hash": "9eeebeada70ab8ca873de75bee84d3e098d6ab0a4d36901ecb6e4e21efbd5dc8",
+          "current_time": "2026-07-20T14:10:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f6102ef3ba7fff415d216008697e6976148be78e94440242b5c82347094680c1",
+      "default_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f6102ef3ba7fff415d216008697e6976148be78e94440242b5c82347094680c1",
+          "default_state_hash": "ce9d6c7ea7415e142a75c11c8e76a9a7667bc04494a17f8a465e1081de310528"
+        }
+      ],
+      "tool_ledger_omitted": 24,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

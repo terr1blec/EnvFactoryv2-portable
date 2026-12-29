@@ -103,6 +103,8 @@ async def test_resume_only_unfinished_gates(contract, query, tmp_path, monkeypat
     selected = restored.turns[0].best_task
     assert selected.grade_trustworthy is True, selected.grade_error
     assert selected.construction["audit_cases"] and evidence.qualification_problem(asdict(selected)) is None
+    assert selected.construction["qualification"]["final_audit_polarity"] == {"pass": 0, "fail": 1}
+    assert "distinct_positive_cases" in selected.construction["qualification"]
     assert "qualification_checkpoint" not in load_query_sample(tmp_path)
 
 
@@ -202,3 +204,46 @@ async def test_trust_flag_alone_never_qualifies(contract, query, monkeypatch, fa
     await query._grade_for_commit(ctx, task)
     assert task.grade_trustworthy is False and task.construction["qualification"]["status"] == "failed"
     assert ("No admitted independent Audit" if failed_gate == "audit" else "missing_grade_spec") in task.grade_error
+
+
+@pytest.mark.asyncio
+async def test_pending_grade_resume_preserves_min_final_audit_cases_budget(contract, query, monkeypatch):
+    from types import SimpleNamespace
+    from src.gen.query_gen import evidence as pending
+
+    ctx, task, fixture = contract
+    query.grade_gen.config.min_final_audit_cases = 2
+    seen_budgets = []
+
+    async def fake_generate_grader(scoped, _ctx, _task):
+        grade_ctx = SimpleNamespace(
+            grade_spec=None,
+            grade_fcn="def evaluate(t, i, f): return verdict({})",
+            trials=[{"id": "reference"}],
+            audit_trials=[{"id": "audit_1", "audit_grade_fcn_sha256": "old"}],
+            audit_rejections=[{"trial_id": "audit_2"}],
+            audit_budget=3,
+            adjudicated_trial_ids=set(),
+            confirmed_label_disputes=set(),
+        )
+        draft_budget_before = grade_ctx.audit_budget
+        await scoped.grade_gen._implement_grade(grade_ctx)
+        seen_budgets.append((draft_budget_before, grade_ctx.audit_budget))
+
+    monkeypatch.setattr(evidence, "generate_grader", fake_generate_grader)
+    monkeypatch.setattr("src.gen.query_gen.evidence.compile_grade_fcn", lambda *_a, **_kw: None)
+    monkeypatch.setattr("src.gen.query_gen.evidence.validate_grade_implementation", lambda *_a, **_kw: None)
+
+    draft = {
+        "source": "def evaluate(t, i, f): return verdict({})",
+        "repairs": 0,
+        "audit_budget": 3,
+        "trials": [{"id": "reference"}],
+        "audit_trials": [{"id": "audit_1", "audit_grade_fcn_sha256": "old"}],
+        "audit_rejections": [{"trial_id": "audit_2"}],
+        "adjudicated": [],
+        "confirmed": [],
+    }
+    await pending.generate_grader(query, ctx, task, draft, lambda _d: None)
+    # 2 prior audit slots used + min_final_audit_cases=2 => budget must be >= 4, not 3!
+    assert seen_budgets == [(3, 4)]

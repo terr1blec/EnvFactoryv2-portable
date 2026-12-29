@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import json
-import logging
 import re
 from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from agents import Agent
+from jsonschema import Draft202012Validator
 
 from src.gen.patch import same_json
 from src.gen.task_contract import (
@@ -25,7 +24,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.argument_schema import reference_schema_error
 from src.tools.tool_template import render_tools
 from src.tools.tool_parser import ResponsesToolParser
-from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
+from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.hashing import sha256_json
 from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
@@ -199,8 +198,9 @@ async def bound_history(session, parser, pending, budget: int) -> int:
     ends = [index + 1 for index, item in enumerate(items)
             if is_result(item) and (index + 1 == len(items) or not is_result(items[index + 1]))]
     latest = ends[-2] if len(ends) > 1 else 0
+    tail_start = ends[-1] if ends else 0
     newest_result = max((index for index, item in enumerate(items) if is_result(item)), default=-1)
-    protected = lambda index: index >= latest if native else index == newest_result
+    protected = lambda index: (latest <= index < tail_start if ends else False) if native else index == newest_result
     changed = set()
     # Template transports do not replay these reasoning items as part of their tool protocol.
     for index, item in enumerate(items):
@@ -224,6 +224,8 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 elif not native and _ELIDED_RESULT not in item["content"]:
                     item["content"] = parser.format_tool_responses([_ELIDED_RESULT] * item["content"].count(opening))
             elif not shrink_results and item.get("role") != "user" and item.get("type") != "reasoning":
+                if item.get("role") == "assistant" and isinstance(item.get("content"), str):
+                    item["content"] = truncate(item["content"], _KEPT_TEXT)
                 _shrink_texts(item)
             saved = before - _item_size(item)
             if saved > 0:
@@ -253,14 +255,40 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 note_size = new_note_size
     if evicted:
         items[evicted[0][0]] = note
+    # Post-exploration validation retries (after the latest tool batch) have no tool-round
+    # pairing to preserve; evict superseded retry turns oldest-first before failing closed,
+    # keeping index 0 (opening contract) and the latest tool batch intact.
+    if native and excess > 0:
+        # Never evict a reasoning item paired with a kept function_call in the tail.
+        last_fc = max(
+            (i for i in range(tail_start, len(items))
+             if items[i] is not None and items[i].get("type") == "function_call"),
+            default=-1,
+        )
+        paired_reasoning = {
+            i for i in range(tail_start, last_fc)
+            if items[i] is not None and items[i].get("type") == "reasoning"
+        } if last_fc >= 0 else set()
+        retry_start = max(tail_start, 1)
+        retry_end = len(items) if pending else max(retry_start, len(items) - 1)
+        for index in range(retry_start, retry_end):
+            if excess <= 0:
+                break
+            if index in paired_reasoning:
+                continue
+            item = items[index]
+            if (item is not None and item.get("role") not in ("system", "developer")
+                    and item.get("type") not in ("function_call", "function_call_output")):
+                excess -= _item_size(item)
+                items[index] = None
+                changed.add(index)
+    if excess > 0:
+        raise ContextOverflowError(
+            f"History is {budget + excess} characters (budget {budget}); cannot fit the prompt and latest tool round."
+        )
     if changed:
         await session.clear_session()
         await session.add_items([item for item in items if item is not None])
-    if excess > 0:
-        logging.getLogger(__name__).warning(
-            "History is %d characters (budget %d); keeping the prompt and latest tool round intact",
-            budget + excess, budget,
-        )
     return len(changed)
 
 
@@ -382,7 +410,7 @@ def _resolve_argument(value, results: dict, label: str):
                 return deepcopy(resolve_path(results[ref["call"]], ref["path"]))
             except (KeyError, ModelOutputValidationError) as exc:
                 raise ModelOutputValidationError(
-                    f"{label} cannot resolve {ref['call']}{ref['path']!r}: {exc}"
+                    f"$from resolution failed at {label}: cannot resolve {ref['call']}{ref['path']!r}: {exc}"
                 ) from exc
         return {
             key: _resolve_argument(item, results, f"{label}.{key}")
@@ -406,9 +434,15 @@ def unopenable_world(tool_manager: ToolManager, state: Dict[str, dict], envs) ->
 
 
 def is_readonly_variant(context: QueryGenContext) -> bool:
-    """True when this context runs a contrastive variant whose contract forbids all state mutations."""
+    """Explicit family modes take precedence over scheduled hard retrieval openings."""
     family = getattr(context, "family", None)
-    return isinstance(family, dict) and family.get("expected_action_mode") == "readonly_reply"
+    if family:
+        return family.get("expected_action_mode") == "readonly_reply"
+    if getattr(getattr(context, "config", None), "difficulty_tier", None) != "hard":
+        return False
+    scenario = getattr(context, "current_scenario", None)
+    return bool(scenario and not scenario.turns and scenario.pending_phases
+                and scenario.pending_phases[0].goal_kind == "retrieve_explain")
 
 
 def _is_write_tool_call(
@@ -424,9 +458,10 @@ def _is_write_tool_call(
         return False
 
     short = ""
+    lowered = name.lower()
     for env in sorted((env_names or ()), key=len, reverse=True):
-        prefix = f"{env}_"
-        if name.startswith(prefix):
+        prefix = f"{env.lower()}_"
+        if lowered.startswith(prefix):
             short = name[len(prefix):]
             break
     if not short:
@@ -537,10 +572,20 @@ def execute_calls(
     initial_open_snapshots: Dict[str, object] = {}
     env_snapshots: Dict[str, object] = {}
     recorded_step_mutations: List[str] = []
+    schemas = {tool["function"]["name"]: tool["function"].get("parameters")
+               for tool in getattr(context, "assistant_tools", ())}
 
     try:
         for step in calls:
             arguments = _resolve_argument(step["arguments"], results, step["id"])
+            schema = schemas.get(step["tool"])
+            if schema is not None:
+                violation = next(Draft202012Validator(schema).iter_errors(arguments), None)
+                if violation is not None:
+                    raise ModelOutputValidationError(
+                        f"{step['id']} ({step['tool']}) arguments violate exported tool schema "
+                        f"at {violation.json_path}: {violation.message}"
+                    )
             step_env = None
             if track_step_mutations:
                 try:
@@ -1355,6 +1400,26 @@ def require_reference_delivery(evidence: dict, trajectory: list) -> None:
         )
 
 
+def _reuse_parent_forward(context: QueryGenContext, task: Task) -> dict | None:
+    """Only a byte-identical plan/reply on the verified parent's exact execution can skip Forward."""
+    repair = task.construction.get("contract_repair") or {}
+    if "parent" not in repair:
+        return None
+    siblings = getattr(getattr(context, "current_turn", None), "tasks", ())
+    parent = next((item for item in siblings if item is not task and item.candidate_index == repair["parent"]), None)
+    if (parent is None or parent.validity_status != "valid" or parent.reference is None
+            or task.reference is None or parent.query != task.query
+            or any(parent.construction.get(key) != task.construction.get(key)
+                   for key in ("tool_calls", "reference_reply"))
+            or parent.reference.trajectory != task.reference.trajectory
+            or parent.reference.final_state != task.reference.final_state
+            or parent.reference.termination_reason != "assistant_final"
+            or task.reference.termination_reason != "assistant_final"):
+        return None
+    return {"status": "reused", "decision": True,
+            "evidence": f"Unchanged request, reply and executed plan from verified candidate {parent.candidate_index}."}
+
+
 async def judge_candidate(
     gen,
     context: QueryGenContext,
@@ -1395,28 +1460,18 @@ async def judge_candidate(
             _raise_unless_unverified(exc)
             return exc
 
-    if getattr(getattr(gen, "config", None), "enable_tiered_routing", False):
-        forward = await verdict(forward_job())
-        if isinstance(forward, dict) and not forward["decision"]:
-            review_result = {"status": "skipped", "accepted": False, "feedback": []}
-        else:
-            review_result = await verdict(review_job())
-    else:
-        jobs = [asyncio.create_task(verdict(job)) for job in (review_job(), forward_job())]
-        try:
-            review_result, forward = await asyncio.gather(*jobs)
-        except BaseException:
-            for job in jobs:
-                job.cancel()
-            await asyncio.gather(*jobs, return_exceptions=True)
-            raise
-    backward_error = None
-    backward_ran = (
+    review_result = await verdict(review_job())
+    review_viable = (
         isinstance(review_result, dict)
-        and (review_result["accepted"] or bool(review_result["feedback"])
-             and all("lever" in item for item in review_result["feedback"]))
-        and isinstance(forward, dict) and forward["decision"]
+        and review_result["accepted"] is True
     )
+    forward = {"status": "skipped", "decision": None, "evidence": "Review did not pass."}
+    if review_viable:
+        forward = _reuse_parent_forward(context, task)
+        if forward is None:
+            forward = await verdict(forward_job())
+    backward_error = None
+    backward_ran = review_viable and isinstance(forward, dict) and forward["decision"] is True
     if backward_ran:
         try:
             await judge_backward(
@@ -1474,7 +1529,7 @@ async def judge_candidate(
             "judge": "review", "owner": item["owner"],
             "check_id": item["check_id"],
             "evidence": item["problem"], "suggestion": item["suggestion"],
-            **({"lever": item["lever"]} if "lever" in item else {}),
+            **{key: item[key] for key in ("category", "quote") if key in item},
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
@@ -1514,13 +1569,13 @@ async def judge_candidate(
             "judge": "forward", "owner": "infrastructure", "check_id": "",
             "evidence": f"{type(forward_error).__name__}: {forward_error}",
         })
-    elif not forward["decision"]:
+    elif forward["decision"] is False:
         findings.append({
             "judge": "forward", "owner": "propose", "check_id": "tool_calls",
             "evidence": forward["evidence"],
         })
-    if not all("lever" in item for item in findings):
-        noop = None # A rejected candidate needs no labels; only an accepted or leaks-only one reaches GradeGen
+    if findings:
+        noop = None # A rejected candidate needs no no-op labels.
     else:
         try:
             noop = await judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
@@ -1547,7 +1602,6 @@ async def judge_candidate(
                     "label alone does not establish which input is wrong."
                 ),
             })
-        from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
         evidence_map = task.construction.get("evidence") or {}
         current_turn = getattr(context, "current_turn", None)
         exec_meta = (task.construction or {}).get("execution") or {}
@@ -1566,24 +1620,7 @@ async def judge_candidate(
             )
         )
 
-        def _is_readonly_delivery_subgoal(check_id: str) -> bool:
-            if not readonly_reference:
-                return False
-            binding = (evidence_map.get(check_id) or {}).get("binding") or {}
-            facts = binding.get("answer_facts") or []
-            if not facts:
-                return False
-            delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
-            all_assertions = [
-                *(binding.get("assertions") or ()),
-                *(a for branch in (binding.get("any_of") or ()) for a in branch),
-            ]
-            non_unchanged = [a for a in all_assertions if isinstance(a, dict) and a.get("op") != "unchanged"]
-            if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
-                return False
-            contract = contract_from_bindings({check_id: binding})
-            return bool(contract) and not evaluate_delivery(contract, "")["passed"]
-
+        from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
         if readonly_violation:
             findings.append({
                 "judge": "noop", "owner": "design", "check_id": "task",
@@ -1592,7 +1629,8 @@ async def judge_candidate(
 
         idle = sorted(
             check.id for check in task.spec.checks
-            if check.kind == "subgoal" and noop[check.id] and not _is_readonly_delivery_subgoal(check.id)
+            if check.kind == "subgoal" and noop[check.id]
+            and not (readonly_reference and is_readonly_delivery_subgoal(evidence_map, check.id))
         )
         if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
             # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign
@@ -1619,16 +1657,20 @@ async def judge_candidate(
         "accepted": not findings,
         "content_status": "defect" if owners - {"infrastructure"} else "unknown" if findings else "passed",
         "verification_status": "unverified" if "infrastructure" in owners else "complete" if not findings else "partial",
-        # A leaked lever makes the task easier but not wrong: run.py accepts it once repairs run out
-        "leaks_only": bool(findings) and all("lever" in item for item in findings),
         "route": route,
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,
     }
-    for error in (review_error, backward_error, forward_error, noop):
+    verification_errors = (review_error, backward_error, forward_error, noop)
+    for error in verification_errors:
         if failure_kind := provider_failure_kind(error):
             result["failure_kind"] = failure_kind
             break
+    else:
+        if any(isinstance(error, ModelOutputError) for error in verification_errors):
+            # Exhausted output/reasoning budgets are not provider/network outages.
+            # Keep the candidate unverified; only its diagnostic category changes.
+            result["failure_kind"] = "output"
     task.construction["review"] = result
     return result
 

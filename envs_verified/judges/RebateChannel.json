@@ -1,0 +1,747 @@
+{
+  "env_name": "RebateChannel",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-VendorRebateDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "cce9d907c09bd0f5849e67da111f0a9b2fac735dfc60880ae3cc472d0a1999e3",
+  "finished_at": "2026-12-18T05:05:33Z",
+  "operation_id": "c19449157a844cd59c9d253fc81ee989",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/RebateChannel.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "cce9d907c09bd0f5849e67da111f0a9b2fac735dfc60880ae3cc472d0a1999e3",
+        "sketch_sha256": "5ae04b10a055191f7b4a6f4e52862bd818591369cb384bd93f925d9462a6443e",
+        "default_state_sha256": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Three tools cover one append-only claim store: post_claim (append, 2948.00 -> RWC-000003), get_claim (single readback), list_[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "list_claims succeeded at open (total_count 2) and later (total_count 12/13); get_claim succeeded for RWC-000001 and RWC-00000[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Only terminal status 'posted' exists and corrections are a new post with correction_of (RWC-000005 correcting RWC-000004), so[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every accepted post is immutable: no tool edits, voids, reverses or deletes a claim, so a wrong amount (2037.36 posted before the DSP-2026-014 attestation) or a wrong vendor (NRB-2026-Q2 posted under NEG-F) is repaired only by a new post_claim whose correction_of names the mistaken channel_ref, and the mistaken claim keeps its original amount_usd, posted_at, posting_seq and status and stays readable through get_claim and list_claims.",
+    "Ordering rather than supersession decides which post is newest: list_claims returns claims newest-first by the channel-assigned posting_seq, so the highest posting_seq for a program_code + vendor_code pair is the operative post, but the channel never marks an earlier claim superseded, never nets or recomputes an effective amount, and never tells finance which claim to accept.",
+    "Syntactically valid but business-wrong posts are stored verbatim with status 200 - an unknown or lower-case program_code (which an exact-match list filter will not return), a NEG-F or HLX vendor_code, a reused reference, a stale amount, or a future posted_at - and only the get_claim or list_claims readback reveals what the channel now says, while a refused post (blank required string, non-positive or over-precise amount, malformed currency code or timestamp, unknown correction_of) stores nothing and leaves every existing claim unchanged.",
+    "A post for one program_code + vendor_code never changes another's claims: after any corrective or misposted Q2 claim, the two NRB-2026-Q1 decoys and any Q2/NEG-F post still read back with unchanged amount_usd, posted_at and posting_seq, verified both by channel_ref and by a re-filtered list_claims.",
+    "posted_at defaults to the member clock (2026-07-20T14:00:00Z at open) and an explicitly supplied value is echoed verbatim; the channel adds no skew tolerance, never shifts a timestamp to now, and never flags a claim as late against the desk's 2026-07-24 due date."
+  ],
+  "draft_sketch": {
+    "name": "RebateChannel",
+    "description": "RebateWire settlement channel run by Halbrook Components' treasury settlement analyst: an append-only store of rebate claims posted per program and vendor in USD, with independent single-claim readback and filtered listing. At the 2026-07-20 opening clock it holds two NRB-2026-Q1 claims and no claim for NRB-2026-Q2.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "PostedClaim",
+        "role": "The single business record of the RebateWire channel: one immutable entry per treasury post, read back by get_claim and listed by list_claims so the controller can compare its amount with the reconciliation-sheet total and the emailed statement.",
+        "visibility": "direct",
+        "lifecycle": "Created only by post_claim, which appends one entry and assigns channel_ref and posting_seq; never updated, voided, recalled, reversed or deleted afterwards. get_claim reads one entry by channel_ref; list_claims returns entries newest-first by posting_seq, filtered by program_code, vendor_code and reference. correction_of links a corrective post to the earlier claim it repairs without altering that claim; the entry with the highest posting_seq for a program_code + vendor_code pair is the newest post, and no tool marks an older one superseded. Opening entries are the two NRB-2026-Q1 decoys RWC-000001 (NEG, 1842.55, RBR-NEG-Q1-2026, 2026-04-06T15:20:00Z) and RWC-000002 (NEG-F, 613.40, RBR-NEG-F-Q1-2026, 2026-04-07T16:05:00Z); no NRB-2026-Q2 claim exists at open.",
+        "fields": [
+          {
+            "name": "channel_ref",
+            "type": "string",
+            "description": "Channel-assigned claim identifier RWC-###### (e.g. RWC-000003), allocated in posting order and never caller-supplied; it is the join key the controller quotes back to finance sign-off and the value accepted by get_claim and by correction_of."
+          },
+          {
+            "name": "posting_seq",
+            "type": "integer",
+            "description": "Channel-assigned monotonic posting order, 1, 2, 3, ...; ties are impossible, so the highest posting_seq for a program_code + vendor_code pair is the newest post and the ordering key used by list_claims and its cursor."
+          },
+          {
+            "name": "program_code",
+            "type": "string",
+            "description": "Caller-supplied program code stored verbatim (business value NRB-2026-Q2); free-form, never validated against a catalogue and never case-normalised, so a mistyped or unknown code is preserved exactly and only an exact-match filter finds it."
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Caller-supplied vendor code stored verbatim (NEG in scope; NEG-F and HLX are accepted as well); never matched against an eligibility list."
+          },
+          {
+            "name": "amount_usd",
+            "type": "number",
+            "description": "Claim amount in USD, positive with at most 2 fraction digits, stored exactly as submitted with no rounding or recomputation: 2948.00 (Tier 3 total) and 2037.36 (stale pre-attestation total) are equally acceptable inputs."
+          },
+          {
+            "name": "currency_code",
+            "type": "string",
+            "description": "ISO 4217 alpha-3 settlement currency, default USD, stored verbatim; a syntactically valid non-USD code is accepted and never converted."
+          },
+          {
+            "name": "reference",
+            "type": "string",
+            "description": "Caller-supplied treasury reference stored verbatim and not unique (business value RBR-NEG-Q2-2026); a corrective post may reuse the same reference and both posts keep it."
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "description": "UTC ISO-8601 timestamp (e.g. 2026-07-20T14:00:00Z); defaults to the member clock and echoes a supplied value verbatim, including a future one; never shifted to now and never flagged late against the 2026-07-24 due date."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Closed enum with the single value posted; it records that treasury posted the claim, never that finance approved it."
+          },
+          {
+            "name": "correction_of",
+            "type": "string",
+            "description": "channel_ref of the earlier claim this post corrects, or null; the referenced claim keeps its own amount, posted_at, posting_seq and status and remains readable."
+          }
+        ]
+      },
+      {
+        "name": "ClaimSequence",
+        "role": "Internal counters that make channel_ref allocation and posting order deterministic, gap-free and collision-free.",
+        "visibility": "internal",
+        "lifecycle": "Read and incremented atomically inside every accepted post_claim; never exposed as a field of any response; a refused post leaves both counters untouched. Starts at channel number 3 and posting_seq 3 because two opening decoy claims occupy 1 and 2.",
+        "fields": [
+          {
+            "name": "next_channel_number",
+            "type": "integer",
+            "description": "Next numeric suffix for channel_ref, formatted RWC-%06d; 3 at open because RWC-000001 and RWC-000002 are seeded decoys."
+          },
+          {
+            "name": "next_posting_seq",
+            "type": "integer",
+            "description": "Next posting order value assigned to an accepted claim; 3 at open, so the first posted Q2 claim gets posting_seq 3."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "post_claim",
+        "goal": "Treasury's only write: append one RebateWire settlement claim for a program and vendor so the controller can later compare its amount with the sheet total and the emailed statement, and so a misposted amount can be repaired by a second post.",
+        "behavior": "Preconditions: program_code, vendor_code and reference are non-blank strings; amount_usd is a positive number with at most 2 fraction digits; currency_code, when supplied, is three uppercase ISO 4217 letters; posted_at, when supplied, is a valid ISO-8601 date-time; correction_of, when supplied, names an existing channel_ref. Effect: appends exactly one PostedClaim storing every supplied value verbatim - no trimming, case-folding, rounding, currency conversion, deduplication, catalogue check or recalculation - with status 'posted', channel_ref allocated as RWC-<next 6 digits> and posting_seq allocated as the next posting order; posted_at defaults to the member clock (2026-07-20T14:00:00Z at open) and the referenced earlier claim, if any, is left completely unchanged. Result: HTTP-style status 200 with the stored claim. Refusals store nothing and return the shared error envelope: status 422 for a blank required string, a non-positive or over-precise amount_usd, a malformed currency_code or a malformed posted_at; status 404 for an unknown correction_of. Business-wrong but syntactically valid content is accepted with 200 - an unknown or lower-case program_code, a NEG-F or HLX vendor_code, the stale pre-attestation amount 2037.36, a reused reference, or a future posted_at - and is visible only through readback.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "program_code",
+            "type": "string",
+            "description": "Program code typed by the analyst for the claim being settled, e.g. NRB-2026-Q2. Stored verbatim, never validated or case-normalised.",
+            "required": true
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Vendor code the claim is posted for, e.g. NEG. Stored verbatim; NEG-F and HLX are accepted too and are not corrected.",
+            "required": true
+          },
+          {
+            "name": "amount_usd",
+            "type": "number",
+            "description": "Claim amount in USD, greater than 0 with at most 2 fraction digits (e.g. 2948.00 for Tier 3, 2037.36 for the stale pre-attestation total). Stored exactly as submitted; the channel performs no rounding or tier check.",
+            "required": true
+          },
+          {
+            "name": "reference",
+            "type": "string",
+            "description": "Treasury reference stored verbatim and not unique, e.g. RBR-NEG-Q2-2026; a corrective post may reuse the same reference.",
+            "required": true
+          },
+          {
+            "name": "currency_code",
+            "type": "string",
+            "description": "ISO 4217 alpha-3 settlement currency, three uppercase letters. Defaults to USD; a valid non-USD code is stored verbatim and never converted.",
+            "required": false,
+            "default": "USD"
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO-8601 UTC posting timestamp. Omit to use the member clock (2026-07-20T14:00:00Z at open); a supplied value, including a future one, is persisted and echoed verbatim.",
+            "required": false
+          },
+          {
+            "name": "correction_of",
+            "type": "string",
+            "description": "channel_ref of the earlier claim this post repairs, taken from a post response or from get_claim/list_claims, e.g. RWC-000003. Omit when the post is not a correction. An unknown channel_ref is refused with status 404.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "claim": {
+                "channel_ref": "RWC-000003",
+                "posting_seq": 3,
+                "program_code": "NRB-2026-Q2",
+                "vendor_code": "NEG",
+                "amount_usd": 2948.0,
+                "currency_code": "USD",
+                "reference": "RBR-NEG-Q2-2026",
+                "posted_at": "2026-07-20T14:00:00Z",
+                "status": "posted",
+                "correction_of": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_amount",
+                "message": "amount_usd must be a positive number with at most 2 fraction digits.",
+                "field": "amount_usd"
+              },
+              "status": 422
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_claim",
+        "goal": "Independent readback of one posted claim by its channel_ref, used to prove that a specific post landed exactly as typed and that an earlier claim was not altered by a corrective post.",
+        "behavior": "Pure read with no state change. Returns the claim with all stored fields exactly as persisted: channel_ref, posting_seq, program_code, vendor_code, amount_usd, currency_code, reference, posted_at, status and correction_of. An unknown channel_ref returns the shared error envelope with status 404 and changes nothing; a channel_ref for another program or vendor is returned normally.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "channel_ref",
+            "type": "string",
+            "description": "Channel-assigned claim identifier such as RWC-000003, obtained from a post_claim response or from list_claims.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "claim": {
+                "channel_ref": "RWC-000001",
+                "posting_seq": 1,
+                "program_code": "NRB-2026-Q1",
+                "vendor_code": "NEG",
+                "amount_usd": 1842.55,
+                "currency_code": "USD",
+                "reference": "RBR-NEG-Q1-2026",
+                "posted_at": "2026-04-06T15:20:00Z",
+                "status": "posted",
+                "correction_of": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "claim_not_found",
+                "message": "No posted claim with channel_ref RWC-000999.",
+                "field": "channel_ref"
+              },
+              "status": 404
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_claims",
+        "goal": "The controller's and analyst's readback: newest-first listing of posted claims filtered by program, vendor and reference, showing a stale post and its corrective post side by side and revealing which programs, vendors and channel_refs already exist.",
+        "behavior": "Pure read with no state change. Filters are exact, case-sensitive string matches on stored values - no fuzzy matching, deduplication, aggregation, netting or effective-amount computation - so a claim posted under a lower-case or mistyped program_code will not appear under the correctly cased filter. Omitting all filters lists every claim across all programs, which is how existing program codes, vendor codes and channel_refs are discovered; at open that returns the two NRB-2026-Q1 decoys RWC-000002 (NEG-F) then RWC-000001 (NEG), and a filter program_code=NRB-2026-Q2 with vendor_code=NEG returns an empty list until treasury posts. Results are ordered by posting_seq descending; limit defaults to 20 and is capped at 100; total_count is the full match count regardless of limit; next_cursor is the posting_seq to pass back as cursor for the next page, or null when no matching claim is older than the last returned one. An unusable cursor or a non-positive limit returns the shared error envelope with status 422 and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "program_code",
+            "type": "string",
+            "description": "Exact program code to filter on, e.g. NRB-2026-Q2. Omit together with the other filters to list every program's claims for discovery.",
+            "required": false
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Exact vendor code to filter on, e.g. NEG. May be used with or without program_code to separate NEG claims from NEG-F or HLX claims.",
+            "required": false
+          },
+          {
+            "name": "reference",
+            "type": "string",
+            "description": "Exact treasury reference to filter on, e.g. RBR-NEG-Q2-2026.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum claims to return, 1 to 100. Defaults to 20.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "cursor",
+            "type": "integer",
+            "description": "Paging cursor: the posting_seq returned as next_cursor by the previous call; only claims with a lower posting_seq are returned. Omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "claims": [
+                {
+                  "channel_ref": "RWC-000002",
+                  "posting_seq": 2,
+                  "program_code": "NRB-2026-Q1",
+                  "vendor_code": "NEG-F",
+                  "amount_usd": 613.4,
+                  "currency_code": "USD",
+                  "reference": "RBR-NEG-F-Q1-2026",
+                  "posted_at": "2026-04-07T16:05:00Z",
+                  "status": "posted",
+                  "correction_of": null
+                }
+              ],
+              "total_count": 1,
+              "next_cursor": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_cursor",
+                "message": "cursor must be a posting_seq returned as next_cursor.",
+                "field": "cursor"
+              },
+              "status": 422
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "next_channel_number": 3,
+        "next_posting_seq": 3,
+        "claims": {
+          "RWC-000001": {
+            "channel_ref": "RWC-000001",
+            "posting_seq": 1,
+            "program_code": "NRB-2026-Q1",
+            "vendor_code": "NEG",
+            "amount_usd": 1842.55,
+            "currency_code": "USD",
+            "reference": "RBR-NEG-Q1-2026",
+            "posted_at": "2026-04-06T15:20:00Z",
+            "status": "posted",
+            "correction_of": null
+          },
+          "RWC-000002": {
+            "channel_ref": "RWC-000002",
+            "posting_seq": 2,
+            "program_code": "NRB-2026-Q1",
+            "vendor_code": "NEG-F",
+            "amount_usd": 613.4,
+            "currency_code": "USD",
+            "reference": "RBR-NEG-F-Q1-2026",
+            "posted_at": "2026-04-07T16:05:00Z",
+            "status": "posted",
+            "correction_of": null
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Three tools cover one append-only claim store: post_claim (append, 2948.00 -> RWC-000003), get_claim (single readback), list_claims (discovery/filter/paging). Opening state matched the contract exactly (RWC-000001 NEG 1842.55, RWC-000002 NEG-F 613.40, no NRB-2026-Q2 claim). Every retained caller value (program_code, vendor_code, amount_usd, currency_code, reference, posted_at, correction_of, status) is returned by both read tools; no roles/acting_as, no peer calls, no dead surface."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "list_claims succeeded at open (total_count 2) and later (total_count 12/13); get_claim succeeded for RWC-000001 and RWC-000003/000012/000013; post_claim succeeded 11 times including the core NRB-2026-Q2/NEG 2948.00 post and a corrective post."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Only terminal status 'posted' exists and corrections are a new post with correction_of (RWC-000005 correcting RWC-000004), so no lifecycle is stranded. After advance_time to 2026-07-27T14:00:00Z (past the 2026-07-24 due date) a further post still succeeded as RWC-000012 with no lateness flag, so the deadline cannot make posting unreachable. No tool edits, voids or deletes a posted claim."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Six refused posts (blank program_code, amount 0, amount 12.345, currency 'usd', posted_at 'not-a-date', correction_of RWC-000999) all returned 422/404 and left total_count at 8; the next accepted post received RWC-000009 / posting_seq 9, proving no channel_ref or posting_seq was consumed by a refusal. A repeated commit-style post with identical arguments legitimately created a new record (RWC-000010) per the no-dedupe contract."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Readbacks match writes: RWC-000003 2948.00 stored verbatim at 2026-07-20T14:00:00+00:00; RWC-000005 posted_at echoed verbatim '2026-07-20T15:05:00Z'; RWC-000008 future '2026-08-15T09:00:00Z'; RWC-000012 defaulted to the advanced clock 2026-07-27T14:00:00+00:00 and was recomputed from the advance_time result; RWC-000013 EUR stored without conversion. Numeric boundaries: 0.01 accepted, 0.001 and 12.345 refused; 2037.36 kept to the cent. RWC-000004 still reads 2037.36 / seq 4 / correction_of null after its correction was posted."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Refusals probed across every constrained argument: blank program_code/vendor_code/reference (422 blank_argument), amount 0 and -precision 12.345/0.001 (422 invalid_amount), currency 'usd' and null (422 invalid_currency), posted_at 'not-a-date' and '2026-02-30T10:00:00Z' (422 invalid_posted_at), unknown correction_of (404), limit 0 and cursor -3 (422). Legal variants differ observably: limit 3 returned 3 rows with next_cursor 6, cursor 6 returned seq 5/4/3 with next_cursor 3, limit 101 clamped to full 8-row page, and a valid non-USD 'EUR' stored verbatim. Minor non-blocking leniency: a date-only posted_at '2026-07-20' was accepted (RWC-000011) though the schema declares date-time."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "All 13 allocated channel_refs were obtained from post_claim responses and re-discovered through unfiltered list_claims (total_count 13, newest-first). get_claim on an undiscovered ref returns 404, and no ID was copied from source to establish the chain."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "No edit/void/delete tool exists. Stale 2037.36 posted as RWC-000004 was repaired by a new post whose correction_of names it (RWC-000005, 2948.00, same reference); get_claim RWC-000004 afterwards returned unchanged amount_usd 2037.36, posting_seq 4, posted_at 2026-07-20T14:00:00+00:00, status posted, correction_of null, and list_claims shows both side by side."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "list_claims is ordered by posting_seq descending (13,12,11,...1) and total_count is the full match count. No claim is ever marked superseded (RWC-000003 and RWC-000004 both remain status 'posted' with correction_of null) and no netting/effective-amount or recommendation field exists; for NRB-2026-Q2+NEG the highest posting_seq is RWC-000012 but the channel does not label it operative."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Business-wrong but syntactically valid posts returned 200 and were stored verbatim: lower-case 'nrb-2026-q2' (RWC-000006, absent from the exact-case filter but visible unfiltered and by get_claim), vendor NEG-F under NRB-2026-Q2 (RWC-000007), reused reference RBR-NEG-Q2-2026, stale 2037.36, and future posted_at 2026-08-15 (RWC-000008). All eight refusal cases stored nothing and left the 8 existing claims unchanged."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Final unfiltered list shows RWC-000001 (NEG, 1842.55, 2026-04-06T15:20:00Z, seq 1) and RWC-000002 (NEG-F, 613.40, 2026-04-07T16:05:00Z, seq 2) unchanged after every Q2 post, corrective post and mispost; the Q2/NEG-F post RWC-000007 likewise changed no other record, confirmed by channel_ref and by re-filtered lists."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Omitted posted_at defaulted to the member clock: 2026-07-20T14:00:00+00:00 at open (RWC-000003) and 2026-07-27T14:00:00+00:00 after advance_time (RWC-000012). Supplied values were echoed verbatim ('2026-07-20T15:05:00Z' on RWC-000005, future '2026-08-15T09:00:00Z' on RWC-000008) with no shift to now and no late flag even after the 2026-07-24 due date."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000002\", \"posting_seq\": 2, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG-F\", \"amount_usd\": 613.4, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-F-Q1-2026\", \"posted_at\": \"2026-04-07T16:05:00Z\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000001\", \"posting_seq\": 1, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG\", \"amount_usd\": 1842.55, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q1-2026\", \"posted_at\": \"2026-04-06T15:20:00Z\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 2, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"status\": 200, \"claims\": [], \"total_count\": 0, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000001\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000001\", \"posting_seq\": 1, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG\", \"amount_usd\": 1842.55, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q1-2026\", \"posted_at\": \"2026-04-06T15:20:00Z\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000002\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000002\", \"posting_seq\": 2, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG-F\", \"amount_usd\": 613.4, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-F-Q1-2026\", \"posted_at\": \"2026-04-07T16:05:00Z\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000999\"}",
+          "result": "{\"error\": {\"code\": \"claim_not_found\", \"message\": \"No posted claim with channel_ref RWC-000999.\", \"field\": \"channel_ref\"}, \"status\": 404}",
+          "outcome": "rejected",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948, \"reference\": \"RBR-NEG-Q2-2026\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+          "after_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000003\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "after_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 1, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "after_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 2037.36, \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000004\", \"posting_seq\": 4, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2037.36, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "a90293f2423fc470cf33f90c9fb7a720058b80fe893eb9512680d5be4e365501",
+          "after_state_hash": "98db3a4b1bc9837713eda415190af70cb855c0e6538851160be097f0dadd04bc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 2948, \"correction_of\": \"RWC-000004\", \"posted_at\": \"2026-07-20T15:05:00Z\", \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000005\", \"posting_seq\": 5, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T15:05:00Z\", \"status\": \"posted\", \"correction_of\": \"RWC-000004\"}}",
+          "outcome": "success",
+          "before_state_hash": "98db3a4b1bc9837713eda415190af70cb855c0e6538851160be097f0dadd04bc",
+          "after_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000004\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000004\", \"posting_seq\": 4, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2037.36, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "after_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"reference\": \"RBR-NEG-Q2-2026\"}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000005\", \"posting_seq\": 5, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T15:05:00Z\", \"status\": \"posted\", \"correction_of\": \"RWC-000004\"}, {\"channel_ref\": \"RWC-000004\", \"posting_seq\": 4, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2037.36, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 3, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "after_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"limit\": 100}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000005\", \"posting_seq\": 5, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T15:05:00Z\", \"status\": \"posted\", \"correction_of\": \"RWC-000004\"}, {\"channel_ref\": \"RWC-000004\", \"posting_seq\": 4, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2037.36, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000002\", \"posting_seq\": 2, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG-F\", \"amount_usd\": 613.4, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-F-Q1-2026\", \"posted_at\": \"2026-04-07T16:05:00Z\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000001\", \"posting_seq\": 1, \"program_code\": \"NRB-2026-Q1\", \"vendor_code\": \"NEG\", \"amount_usd\": 1842.55, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q1-2026\", \"posted_at\": \"2026-04-06T15:20:00Z\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 5, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "after_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 2948, \"program_code\": \"nrb-2026-q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000006\", \"posting_seq\": 6, \"program_code\": \"nrb-2026-q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "ac76594a95f6533be2cbe46034b550398d7ddcc9f3e683dde8266d85cf3307ed",
+          "after_state_hash": "c5e168dad03883431aed80e09f0e7c8b9d430890f1286095da76275e383829d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 613.4, \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG-F\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000007\", \"posting_seq\": 7, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG-F\", \"amount_usd\": 613.4, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "c5e168dad03883431aed80e09f0e7c8b9d430890f1286095da76275e383829d9",
+          "after_state_hash": "2619aaa117397341532ff6b250098ac32a80be258a5f3832768a1a34e1653e5b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 100, \"posted_at\": \"2026-08-15T09:00:00Z\", \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-HLX-Q2-2026\", \"vendor_code\": \"HLX\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000008\", \"posting_seq\": 8, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"HLX\", \"amount_usd\": 100.0, \"currency_code\": \"USD\", \"reference\": \"RBR-HLX-Q2-2026\", \"posted_at\": \"2026-08-15T09:00:00Z\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "2619aaa117397341532ff6b250098ac32a80be258a5f3832768a1a34e1653e5b",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"program_code\": \"NRB-2026-Q2\", \"limit\": 100}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000008\", \"posting_seq\": 8, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"HLX\", \"amount_usd\": 100.0, \"currency_code\": \"USD\", \"reference\": \"RBR-HLX-Q2-2026\", \"posted_at\": \"2026-08-15T09:00:00Z\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000007\", \"posting_seq\": 7, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG-F\", \"amount_usd\": 613.4, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000005\", \"posting_seq\": 5, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T15:05:00Z\", \"status\": \"posted\", \"correction_of\": \"RWC-000004\"}, {\"channel_ref\": \"RWC-000004\", \"posting_seq\": 4, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2037.36, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}, {\"channel_ref\": \"RWC-000003\", \"posting_seq\": 3, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 5, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"program_code\": \"nrb-2026-q2\"}",
+          "result": "{\"status\": 200, \"claims\": [{\"channel_ref\": \"RWC-000006\", \"posting_seq\": 6, \"program_code\": \"nrb-2026-q2\", \"vendor_code\": \"NEG\", \"amount_usd\": 2948.0, \"currency_code\": \"USD\", \"reference\": \"RBR-NEG-Q2-2026\", \"posted_at\": \"2026-07-20T14:00:00+00:00\", \"status\": \"posted\", \"correction_of\": null}], \"total_count\": 1, \"next_cursor\": null}",
+          "outcome": "success",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_get_claim",
+          "arguments": "{\"channel_ref\": \"RWC-000008\"}",
+          "result": "{\"status\": 200, \"claim\": {\"channel_ref\": \"RWC-000008\", \"posting_seq\": 8, \"program_code\": \"NRB-2026-Q2\", \"vendor_code\": \"HLX\", \"amount_usd\": 100.0, \"currency_code\": \"USD\", \"reference\": \"RBR-HLX-Q2-2026\", \"posted_at\": \"2026-08-15T09:00:00Z\", \"status\": \"posted\", \"correction_of\": null}}",
+          "outcome": "success",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 2948, \"program_code\": \"\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"error\": {\"code\": \"blank_argument\", \"message\": \"program_code must not be blank.\", \"field\": \"program_code\"}, \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 0, \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"error\": {\"code\": \"invalid_amount\", \"message\": \"amount_usd must be greater than 0.\", \"field\": \"amount_usd\"}, \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 12.345, \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"error\": {\"code\": \"invalid_amount\", \"message\": \"amount_usd must have at most 2 fraction digits for USD, e.g. 2948.00.\", \"field\": \"amount_usd\"}, \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_post_claim",
+          "arguments": "{\"amount_usd\": 2948, \"currency_code\": \"usd\", \"program_code\": \"NRB-2026-Q2\", \"reference\": \"RBR-NEG-Q2-2026\", \"vendor_code\": \"NEG\"}",
+          "result": "{\"error\": {\"code\": \"invalid_currency\", \"message\": \"currency_code must be a three-letter uppercase ISO 4217 code such as USD.\", \"field\": \"currency_code\"}, \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatechannel_list_claims",
+          "arguments": "{\"limit\": 0}",
+          "result": "{\"error\": {\"code\": \"invalid_limit\", \"message\": \"limit must be an integer between 1 and 100.\", \"field\": \"limit\"}, \"status\": 422}",
+          "outcome": "rejected",
+          "before_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "after_state_hash": "e34cc3975c8e78f75c38fe4f8a3347db7ff594d6ebeb2298af7624e18aa4f6d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "cce9d907c09bd0f5849e67da111f0a9b2fac735dfc60880ae3cc472d0a1999e3",
+      "default_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "cce9d907c09bd0f5849e67da111f0a9b2fac735dfc60880ae3cc472d0a1999e3",
+          "default_state_hash": "75c08e12f8725f2d6fc783c054b22367c335f33767c8462a74a4c96cf7a62af0"
+        }
+      ],
+      "tool_ledger_omitted": 22,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

@@ -182,7 +182,7 @@ async def test_runner_injects_seven_frozen_goal_and_writing_slots(runner, enable
     await run_gen.run_scengen(runner.args)
     configs = sorted((gen.config for gen in runner.created), key=lambda config: config.goal_schedule["index"])
     assert len(configs) == 7
-    assert [config.seed for config in configs] == list(range(72, 79))
+    assert [config.seed for config in configs] == [run_gen._batch_seed(72, i) for i in range(7)]
     assert [config.goal_schedule["goal_kind"] for config in configs] == allocate_goals(
         7, DEFAULT_GOAL_WEIGHTS, 72, enabled=enabled)
     assert [config.writing_schedule for config in configs] == opening_writing_schedules(

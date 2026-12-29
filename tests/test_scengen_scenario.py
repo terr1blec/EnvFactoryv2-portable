@@ -390,7 +390,7 @@ def test_later_phase_may_not_lean_on_earlier_user_work(tmp_path):
             generator._validate_ladder(ladder(claim), start_time="2026-08-22T09:00:00")
 
 
-def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):
+def test_load_phases_derives_ids_and_carries_earlier_envs_forward(tmp_path):
     generator = object.__new__(ScenGen)
     generator.config = ScenGenConfig(log_folder=tmp_path / "scenario")
     generator.tool_manager = SimpleNamespace(servers=["A", "B"])
@@ -411,15 +411,13 @@ def test_load_phases_derives_ids_and_requires_monotonic_envs(tmp_path):
     with pytest.raises(AssertionError, match="exactly at, event, situation, and envs"):
         generator._load_phases(chain, [{"at": "2026-08-22T09:00:00", "event": "A arrives.", "envs": ["A"]}])
 
-    invalid = [
+    changed_focus = [
         {"at": "2026-08-22T09:00:00", "event": "A arrives.", "situation": "Nothing is processed yet.", "envs": ["A", "B"]},
-        {"at": "2026-08-23T09:00:00", "event": "B vanishes.", "situation": "Nothing is processed yet.", "envs": ["B"]},
+        {"at": "2026-08-23T09:00:00", "event": "B responds.", "situation": "Nothing is processed yet.", "envs": ["B"]},
     ]
-    with pytest.raises(AssertionError, match="monotonically"):
-        generator._validate_ladder(
-            generator._load_phases(chain, invalid),
-            start_time=invalid[0]["at"],
-        )
+    phases = generator._load_phases(chain, changed_focus)
+    generator._validate_ladder(phases, start_time=changed_focus[0]["at"])
+    assert phases[1].envs == ["A", "B"]
 
 
 @pytest.mark.parametrize("raw", [
@@ -465,10 +463,10 @@ def test_opening_plan_requires_two_envs_when_scope_and_cap_allow(tmp_path, scope
         assert phases[0].envs == opening
 
 
-@pytest.mark.parametrize("added, accepted", [([], True), (["C"], True), (["C", "D"], False)])
-def test_later_plan_can_reuse_envs_or_add_one_but_not_two(tmp_path, added, accepted):
+@pytest.mark.parametrize("added, cap", [([], 2), (["C"], 3), (["C", "D"], 4), (["C", "D"], 3)])
+def test_later_plan_can_add_environments_within_lifecycle_cap(tmp_path, added, cap):
     generator = object.__new__(ScenGen)
-    generator.config = ScenGenConfig(log_folder=tmp_path / "scenario")
+    generator.config = ScenGenConfig(log_folder=tmp_path / "scenario", max_lifecycle_envs=cap)
     generator.tool_manager = SimpleNamespace(servers=["A", "B", "C", "D"])
     chain = QueryGenContext(config=QueryGenConfig(save_folder=tmp_path / "query"),
                             id="chain", planning_envs=["A", "B", "C", "D"])
@@ -478,8 +476,8 @@ def test_later_plan_can_reuse_envs_or_add_one_but_not_two(tmp_path, added, accep
         {"at": "2026-08-23T09:00:00Z", "event": "A correction arrives.",
          "situation": "The new correction needs different handling.", "envs": ["A", "B", *added]},
     ])
-    if not accepted:
-        with pytest.raises(AssertionError, match="at most one new environment"):
+    if len(added) + 2 > cap:
+        with pytest.raises(AssertionError, match=f"at most {cap}"):
             generator._validate_ladder(phases, start_time=phases[0].event.scheduled_at)
     else:
         generator._validate_ladder(phases, start_time=phases[0].event.scheduled_at)

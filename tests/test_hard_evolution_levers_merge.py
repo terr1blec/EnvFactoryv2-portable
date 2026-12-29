@@ -272,7 +272,7 @@ async def test_real_evolution_prompt_routing_and_covered_context(tier, readonly,
     assert (DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM in prompt) == (tier == "hard")
     assert (DESIGN_READONLY_MODE_ADDENDUM in prompt) == readonly
     assert DESIGN_HARD_MODE_ADDENDUM not in prompt
-    assert "3-4 distinct difficulty levers" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
+    assert "Prefer three distinct difficulty levers" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
     assert "at least two world levers\nand one request lever" in DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM
     assert LITERAL in prompt and "FUTURE INPUT" not in prompt
     assert "# Phase Entry Event\nIncoming settlement request" in prompt
@@ -312,8 +312,8 @@ async def test_accepted_hard_readonly_child_still_obeys_real_zero_write_gate(mod
         assert "write-capable tool calls" in diagnostic
 
 
-@pytest.mark.parametrize("tier,default", [("standard", 2), ("hard", 0)])
-def test_evolution_defaults_and_explicit_nonnegative_overrides_remain_unchanged(tier, default):
+@pytest.mark.parametrize("tier,default", [("standard", 2), ("hard", 1)])
+def test_evolution_defaults_and_explicit_nonnegative_overrides(tier, default):
     assert QueryGenConfig(difficulty_tier=tier).max_task_evolve == default
     for override in (0, 1, 3):
         assert QueryGenConfig(difficulty_tier=tier, max_task_evolve=override).max_task_evolve == override

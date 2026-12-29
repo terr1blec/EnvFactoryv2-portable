@@ -37,6 +37,14 @@ def test_exact_deterministic_marginal_quotas(count):
     assert allocate_writing(count, DEFAULT_WRITING_WEIGHTS, 72, enabled=False) == [None] * count
 
 
+def test_two_batch_workers_can_schedule_every_style():
+    profiles = [profile for seed in range(100) for profile in allocate_writing(2, DEFAULT_WRITING_WEIGHTS, seed)]
+    for axis, weights in DEFAULT_WRITING_WEIGHTS.items():
+        assert {profile[axis] for profile in profiles} == set(weights)
+    weights = {**DEFAULT_WRITING_WEIGHTS, "form": {"casual": 0, "ticket": 0, "bullets": 0, "forwarded": 100}}
+    assert [p["form"] for p in allocate_writing(2, weights, 7)] == ["forwarded", "forwarded"]
+
+
 def test_axes_goals_and_global_rng_are_independent():
     state = random.getstate()
     goals = allocate_goals(100, DEFAULT_GOAL_WEIGHTS, 19)
@@ -184,7 +192,7 @@ async def test_propose_entry_copies_repair_phase_and_resets_callback_without_cha
     repair = Task(covered=["old"])
     for task in (repair, Task(covered=["next"])):
         with pytest.raises(StopBeforeModel):
-            await module.propose.__wrapped__(gen, context, task, sub_id="propose")
+            await module.propose(gen, context, task, sub_id="propose")
     assert repair.construction["writing_style"] == style
     assert repair.construction["writing_style"] is not style
     assert render_writing_rules(style) in captured[0][0]

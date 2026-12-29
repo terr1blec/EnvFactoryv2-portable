@@ -18,8 +18,9 @@ import zlib
 from slime.utils.types import Sample
 
 from src.rewards.penalty import calculate_penalty_components
-from src.rewards.tool_reward_fcn import compute_tool_reward_fcn, get_grade_states
+from src.rewards.tool_reward_fcn import compute_tool_reward_fcn, get_grade_states, has_complete_rollout_state
 from src.eval.backend import grade_eval_sample
+from src.tools.discovery import PROTOCOL
 from src.utils.data_root import data_root
 from src.utils.parser import to_JSON
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, feedback_budget
@@ -60,11 +61,9 @@ def _ground_truth(sample: Sample) -> Any:
 
 
 def _extra_info(sample: Sample) -> dict:
-    """verl-style ``extra_info``: the dataset row's extra_info plus rollout_state."""
+    """verl-style ``extra_info``: the dataset row metadata, including host rollout_state."""
     metadata = sample.metadata if isinstance(sample.metadata, dict) else {}
-    extra_info = dict(metadata)
-    extra_info.setdefault("rollout_state", {})
-    return extra_info
+    return dict(metadata)
 
 
 def _is_eval_sample(sample: Sample) -> bool:
@@ -251,10 +250,13 @@ async def _reward(args, sample, pending, **kwargs):
         sample.remove_sample = True
         sample.metadata["reward_error"] = "Missing host-recorded executed_trajectory; refusing transcript-based grading."
         return dict(_ZERO_REWARD)
-    if not extra_info.get("rollout_state"):
-        logger.warning(f"⚠️ Sample {sample.index}: no rollout_state; grading trace only.")
+    if extra_info.get("grade_fcn") and not has_complete_rollout_state(extra_info):
+        sample.remove_sample = True
+        sample.metadata["reward_error"] = "Missing host-recorded rollout_state; refusing stateful grading."
+        return dict(_ZERO_REWARD)
 
-    step_mode, step_weight = step_settings(args)
+    direct = extra_info.get("tool_protocol", "direct") != PROTOCOL
+    step_mode, step_weight = step_settings(args) if direct else ("off", 0.0)
     reward_kwargs = {
         "tool_format": _cfg(args, "tool_format", DEFAULT_TOOL_FORMAT),
         "trace_weight": float(_cfg(args, "reward_trace_weight", DEFAULT_TRACE_WEIGHT)),
@@ -294,7 +296,7 @@ async def _reward(args, sample, pending, **kwargs):
         return {**_ZERO_REWARD, "grader_error": result.get("grader_error", 0.0)}
 
     gae_mode, _, gae_model, _, workers = calibrated_gae_settings(args)
-    if gae_mode != "off" and gae_model != "rgcc" and extra_info.get("grade_fcn"):
+    if direct and gae_mode != "off" and gae_model != "rgcc" and extra_info.get("grade_fcn"):
         await _attach_prefix(sample, trace, extra_info, args, workers)
     if step_mode != "off" and extra_info.get("grade_fcn"):
         # Keep a private snapshot of the terminal grade, before scalar penalties
@@ -351,7 +353,7 @@ async def _reward(args, sample, pending, **kwargs):
         'collateral_passed': bool(result.get('collateral_passed', True)),
         'penalized_task_reward': result['score'], 'group_reward': None, 'advantage': None,
     }
-    if gae_mode != "off" and gae_model == "rgcc" and extra_info.get("grade_fcn"):
+    if direct and gae_mode != "off" and gae_model == "rgcc" and extra_info.get("grade_fcn"):
         _stash_rgcc_payload(sample, trace, extra_info, result, args)
     return result
 

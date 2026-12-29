@@ -1,0 +1,795 @@
+{
+  "name": "GrantFinanceMail",
+  "description": "Northbridge Research Institute's Office of Sponsored Programs finance correspondence store. Coordinator Rina Patel searches and reads inbound claim threads, checks that a claim reference appears in the message body, stages hold notices, and sends reconciliation or correction messages whose exact recipients, subject, body and server timestamps are then read back; the mailbox stores whatever is sent without business validation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "The single OSP finance correspondence account that owns every message, thread, draft and label in this member; its identity supplies the From line of anything Rina Patel creates.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed at opening and never switched, created or edited; no login, session or account-selection tool exists. Every send and draft composes From from its display_name and email_address, and internalDate values are rendered in its time_zone. Opening state (all internalDate at or before 2026-07-20T14:00:00Z): the eligible packet from Jordan Ellis <jordan.ellis@northbridge.example>, subject 'June 2026 lab expenses — EXP-2026-06-014', labels [INBOX, UNREAD], body naming EXP-2026-06-014, AF-2026-0417, expenses dated June 1 through June 30, 2026 and claim total USD 2,773.00 with no line detail; a look-alike subject decoy from J. Ellis <ellis.j@northbridge.example>, subject 'EXP-2026-06-014 — supporting documents', body 'Hello, I've uploaded the supporting documents for the June packet. Please confirm receipt. — J. Ellis'; a same-name sender decoy from Jordan Ellis <jordan.ellis.contractor@northbridge.example>, subject 'Expense packet', body naming claim EXP-2026-05-021 for May 1-31, 2026, USD 1,908.44; a prior-cycle note from Priya Raman <priya.raman@northbridge.example>, subject 'May 2026 reconciliation closed'; and one prior SENT copy from Rina Patel to Jordan Ellis, subject 'May 2026 reconciliation closed — EXP-2026-05-021', labels [SENT]. No SENT notice and no draft for EXP-2026-06-014 exist at opening.",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Always the literal 'me'; the fixed addressing key every Gmail-style call uses."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "grantfinance@northbridge.example — the From address stamped on every message this member creates."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Rina Patel — the From display name stamped on every message this member creates."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; the zone in which server internalDate values are presented as business dates."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "Immutable mailed record — the only evidence of what was actually received or actually sent, including exact recipients, subject, body and server timestamp.",
+      "visibility": "direct",
+      "lifecycle": "Seeded inbound and prior-cycle messages exist from opening; new messages are created only by send_message or by send_draft consuming a draft, both with labelIds [SENT]. Never edited, deleted, trashed or unsent by any tool and never loses UNREAD on read. Observed through list_messages (ids only), get_message (payload, headers, decoded body, internalDate) and get_thread. A wrong-recipient or incomplete notice is corrected by a new message, not by changing this one.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque immutable message identifier, e.g. 18f2c9a4b7d10e55; the key get_message accepts."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Identifier of the conversation this message belongs to; supplied thread_id on send joins that thread, otherwise a new thread id is minted."
+        },
+        {
+          "name": "label_ids",
+          "type": "array",
+          "description": "System label ids only: INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, SPAM, TRASH. Seeded inbound messages carry INBOX (packet also UNREAD); sent messages carry SENT; draft messages carry DRAFT."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Server-truncated preview text; explicitly not proof of body content."
+        },
+        {
+          "name": "history_id",
+          "type": "string",
+          "description": "Opaque monotonically increasing mailbox counter, returned but not used by any workflow."
+        },
+        {
+          "name": "internal_date",
+          "type": "string",
+          "description": "Server-assigned epoch milliseconds as a string (opening instant = 1784556000000), set at receive for seeds and at send from the environment clock; the only authoritative send/receive time."
+        },
+        {
+          "name": "size_estimate",
+          "type": "integer",
+          "description": "Approximate message size in bytes."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "MessagePart tree returned for format=full and format=metadata: partId, mimeType text/plain, filename '', headers [{name, value}] for From, To, Cc, Bcc, Subject, Date and Message-ID, and body {size, data} where data is base64url of the UTF-8 text."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "Base64url RFC 2822 source of the whole message, returned only when format=raw is requested."
+        }
+      ]
+    },
+    {
+      "name": "MessagePart",
+      "role": "The internal header and body structure of a message; it is where the operator reads To/Cc/Subject and decodes the body text that establishes the claim reference.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its owning message and never changed afterwards; returned only inside a Message payload for format=full or format=metadata. A single leaf text/plain part is modelled: no attachments, no HTML-only bodies and no multipart trees.",
+      "fields": [
+        {
+          "name": "part_id",
+          "type": "string",
+          "description": "'' for the single root text part."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Always text/plain."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Always '' — inline text only, no attachments."
+        },
+        {
+          "name": "headers",
+          "type": "array",
+          "description": "Ordered [{name, value}] pairs; To, Cc (Bcc only on the sender's own copy), From, Subject, Date and Message-ID are the ones read back."
+        },
+        {
+          "name": "body",
+          "type": "object",
+          "description": "{size: integer byte count, data: base64url of the text}; body.data is the only place the claim reference is proven."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Gmail's own conversation grouping of messages, used to read a claim packet together with any later replies; membership carries no claim-identity meaning.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per opening message and extended when a send supplies an existing thread_id; returned by get_thread and referenced by Message.thread_id. Never merged or split by any tool. A thread may hold the packet plus later corrections, so the operator judges each message body separately.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque thread identifier, e.g. 18f2c9a4b7d10e55; the key get_thread accepts."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Server-truncated preview of the thread's latest message."
+        },
+        {
+          "name": "history_id",
+          "type": "string",
+          "description": "Opaque mailbox counter for the thread; returned, not used."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "Ordered oldest-first array of full Message resources belonging to the thread."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "A stored, undelivered staged message — the unsent hold notice that legitimately exists without any notice to a counterparty.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft with labelIds [DRAFT], absent from SENT and delivered to nobody. Either left alone forever or consumed by send_draft, which creates the SENT message and removes the draft; no update, delete or resend path exists, and a repeat send_draft returns 404. Its message body is readable with get_message using message.id.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque draft identifier, e.g. r-7712093845; the key send_draft accepts."
+        },
+        {
+          "name": "message",
+          "type": "object",
+          "description": "{id, threadId, labelIds:['DRAFT']} — the staged message; its full content is fetched with get_message(message.id)."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Thread the draft message belongs to; supplied thread_id when it named an existing thread, otherwise a new thread."
+        }
+      ]
+    },
+    {
+      "name": "Label",
+      "role": "Read-only system label catalogue that supplies the label ids used to filter search and to prove a message is SENT or still only a DRAFT.",
+      "visibility": "direct",
+      "lifecycle": "Fixed system set returned by list_labels; ids equal names and cannot be created, applied or removed by any tool. Messages gain INBOX/SENT/DRAFT/UNREAD only through seeding and sending.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "One of INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, SPAM, TRASH."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name; identical to id for every system label."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always 'system'; user labels are out of scope."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Stage an unsent message — typically the hold notice for a claim whose email body lacks EXP-2026-06-014 — so the coordinator can inspect it with get_message without any counterparty receiving it.",
+      "behavior": "Precondition: at least one syntactically valid address across to, cc and bcc, each entry being addr-spec name@domain or display form 'Display Name <name@domain>'; otherwise the call returns 400 INVALID_ARGUMENT naming the offending field and stores nothing. Stores the subject and body exactly as submitted (empty strings allowed, no trimming, no autocorrection) as an undelivered message labelled DRAFT, with From 'Rina Patel <grantfinance@northbridge.example>', the supplied To/Cc/Bcc in order, a Date header taken from the environment clock, a new message id, and threadId = supplied thread_id when it names an existing thread (unknown thread_id returns 404 NOT_FOUND with nothing stored) otherwise a new thread. The draft is absent from SENT and reaches no correspondent; it carries no approved total unless the operator typed one. Returns HTTP 200 with the Draft; no reference, recipient or content validation is performed. Read back with get_message(draft.message.id) and send only with send_draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Primary recipients, each addr-spec name@domain or 'Display Name <name@domain>'.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Carbon-copy recipients in the same forms, stored in the Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Blind-copy recipients, retained only on this sender's copy.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact subject text; empty string permitted.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact plain-text body; empty string permitted.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread to file the draft into; omit to start a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-7712093845",
+            "message": {
+              "id": "18f2d3c17a904b62",
+              "threadId": "18f2d3c17a904b62",
+              "labelIds": [
+                "DRAFT"
+              ]
+            },
+            "thread_id": "18f2d3c17a904b62"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid value",
+              "errors": [
+                {
+                  "message": "Invalid value",
+                  "domain": "global",
+                  "reason": "invalid"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Read one message in full so the operator can decode the body, compare To/Cc/Subject headers and read the server internalDate — the proof used before invoice work, before any posting, and after any send.",
+      "behavior": "Pure read; it never clears UNREAD, never changes labels and never rewrites stored content, so a reopened sent copy is byte-identical evidence. format=full (default) returns the payload part tree with headers and base64url body.data; format=metadata returns headers only, filtered to metadata_headers when that list is supplied; format=minimal returns ids, labelIds, snippet and internalDate; format=raw additionally returns the base64url RFC 2822 string. Message ids belonging to a draft are readable and come back with labelIds ['DRAFT']. internalDate is a string of epoch milliseconds (opening instant 1784556000000 = 10:00 EDT), and snippet is a truncated preview, not body proof. An unknown message_id returns 404 NOT_FOUND; an unsupported format returns 400 INVALID_ARGUMENT; nothing is stored in either case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from list_messages, a send/create_draft response, or Draft.message.id for a staged draft.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'full' (default, headers plus base64url body), 'metadata' (headers only), 'minimal' (ids, labels, snippet, internalDate) or 'raw' (full plus the base64url RFC 2822 source).",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw",
+            null
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format is 'metadata', e.g. ['From', 'To', 'Subject']; ignored for other formats.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2c9a4b7d10e55",
+            "threadId": "18f2c9a4b7d10e55",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "June 2026 lab expense packet for award AF-2026-0417...",
+            "historyId": "402118",
+            "internalDate": "1784319125000",
+            "sizeEstimate": 742,
+            "payload": {
+              "partId": "",
+              "mimeType": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Jordan Ellis <jordan.ellis@northbridge.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "OSP Finance <grantfinance@northbridge.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "June 2026 lab expenses — EXP-2026-06-014"
+                },
+                {
+                  "name": "Date",
+                  "value": "Fri, 17 Jul 2026 16:12:05 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF1x9Q@northbridge.example>"
+                }
+              ],
+              "body": {
+                "size": 289,
+                "data": "SGkgUmluYSwKCkF0dGFjaGVkIGlzIHRoZSBKdW5lIDIwMjYgZXhwZW5zZSBwYWNrZXQgZm9yIERyLiBNYXlhIENoZW4ncyBhd2FyZCBBRi0yMDI2LTA0MTcsIGNsYWltIEVYUC0yMDI2LTA2LTAxNC4gRXhwZW5zZXMgYXJlIGRhdGVkIEp1bmUgMSB0aHJvdWdoIEp1bmUgMzAsIDIwMjYsIGFuZCB0aGUgY2xhaW0gdG90YWwgaXMgVVNEIDIsNzczLjAwLg=="
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read a whole conversation so the coordinator can see whether the required reference appears in the packet message or only in a later reply, and can confirm a sent notice joined or started the thread she intended.",
+      "behavior": "Pure read; does not change labels, UNREAD or message content. Returns the Thread with its messages ordered oldest first, each a full Message resource honouring the same format rules as get_message (full default, metadata with header filtering, minimal, raw). An unknown thread_id returns 404 NOT_FOUND and stores nothing; an unsupported format returns 400 INVALID_ARGUMENT. Thread membership is Gmail's grouping only and must not be treated as proof of which claim a message concerns.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id from a message's threadId or from a send response.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'full' (default), 'metadata', 'minimal' or 'raw', applied to every message in the thread.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw",
+            null
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2c9a4b7d10e55",
+            "snippet": "June 2026 lab expense packet for award AF-2026-0417...",
+            "historyId": "402118",
+            "messages": [
+              {
+                "id": "18f2c9a4b7d10e55",
+                "threadId": "18f2c9a4b7d10e55",
+                "labelIds": [
+                  "INBOX",
+                  "UNREAD"
+                ],
+                "snippet": "June 2026 lab expense packet for award AF-2026-0417...",
+                "historyId": "402118",
+                "internalDate": "1784319125000",
+                "sizeEstimate": 742,
+                "payload": {
+                  "partId": "",
+                  "mimeType": "text/plain",
+                  "filename": "",
+                  "headers": [
+                    {
+                      "name": "From",
+                      "value": "Jordan Ellis <jordan.ellis@northbridge.example>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "June 2026 lab expenses — EXP-2026-06-014"
+                    }
+                  ],
+                  "body": {
+                    "size": 289,
+                    "data": "SGkgUmluYSwK..."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "Requested entity was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_labels",
+      "goal": "Discover the read-only system label ids that list_messages filters on, so the coordinator can enumerate SENT notices or DRAFT hold messages without guessing label strings.",
+      "behavior": "Pure read. Returns every system label with id equal to its name and type 'system': INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, SPAM, TRASH. No user labels exist and no tool creates, applies or removes a label; the call never mutates the mailbox and takes no parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "labels": [
+              {
+                "id": "INBOX",
+                "name": "INBOX",
+                "type": "system"
+              },
+              {
+                "id": "SENT",
+                "name": "SENT",
+                "type": "system"
+              },
+              {
+                "id": "DRAFT",
+                "name": "DRAFT",
+                "type": "system"
+              },
+              {
+                "id": "UNREAD",
+                "name": "UNREAD",
+                "type": "system"
+              },
+              {
+                "id": "STARRED",
+                "name": "STARRED",
+                "type": "system"
+              },
+              {
+                "id": "IMPORTANT",
+                "name": "IMPORTANT",
+                "type": "system"
+              },
+              {
+                "id": "SPAM",
+                "name": "SPAM",
+                "type": "system"
+              },
+              {
+                "id": "TRASH",
+                "name": "TRASH",
+                "type": "system"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Locate candidate messages by Gmail-style query or label — to find Jordan Ellis's claim packet thread and to enumerate SENT or DRAFT copies for readback — returning ids only, never bodies.",
+      "behavior": "Pure read; never marks UNREAD or mutates anything. q is matched case-insensitively as token/substring across From, To, Cc, Subject and decoded body text, with the operators subject:, from:, to: and a quoted phrase supported and combined by implicit AND; a hit is a locator only and never proves the claim reference. label_ids requires every listed system label id (INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, SPAM, TRASH); include_spam_trash=false (default) omits SPAM and TRASH. Results are ordered newest internalDate first, at most max_results (default 100, maximum 500); nextPageToken appears only when more matches exist and is passed back as page_token; an unrecognized page_token or max_results outside 1-500 returns 400 INVALID_ARGUMENT. Response messages[] carries only {id, threadId} plus resultSizeEstimate, so get_message must follow to see headers or body.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Gmail-style query matched case-insensitively as a token/substring over sender, recipients, subject and decoded body, with subject:, from:, to: and quoted phrases combined by implicit AND.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "System label ids that must all be present, e.g. ['SENT'] for sent copies or ['DRAFT'] for unsent drafts; omit for no label filter.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "label_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-500; defaults to 100.",
+          "nullable": true,
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextPageToken from a previous list_messages call.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, SPAM and TRASH messages are included; default false.",
+          "nullable": true,
+          "name": "include_spam_trash",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "18f2c9a4b7d10e55",
+                "threadId": "18f2c9a4b7d10e55"
+              },
+              {
+                "id": "18f2c9a4b7d10f01",
+                "threadId": "18f2c9a4b7d10f01"
+              }
+            ],
+            "nextPageToken": "0987654321",
+            "resultSizeEstimate": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid value",
+              "errors": [
+                {
+                  "message": "Invalid value",
+                  "domain": "global",
+                  "reason": "invalid"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Turn a previously staged draft into a real sent message once the coordinator has decided to notify the correspondent, preserving the draft's exact recipients, subject and body.",
+      "behavior": "Precondition: draft_id names an existing unsent draft; otherwise 404 NOT_FOUND and nothing changes. Effect: creates exactly one SENT message copying the draft's To/Cc/Bcc, subject and body verbatim, with internalDate assigned from the environment clock in epoch milliseconds and threadId carried over from the draft, then removes the draft — so a second send_draft with the same id returns 404 and cannot create a duplicate. No recipient, reference or content validation is performed. Returns HTTP 200 with the thin Message {id, threadId, labelIds:['SENT']} and no payload, so recipients, subject, body and internalDate must be proven with a following get_message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id returned by create_draft, e.g. 'r-1'.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2d3c17a904b62",
+            "threadId": "18f2d3c17a904b62",
+            "labelIds": [
+              "SENT"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "Requested entity was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Send the internal reconciliation notice — or a correction notice after a wrong-recipient send — storing the exact recipients, subject, body and server send time for independent readback.",
+      "behavior": "Precondition: at least one syntactically valid address across to, cc and bcc (addr-spec or 'Display Name <name@domain>'); otherwise 400 INVALID_ARGUMENT naming the offending field with nothing stored. Creates one immutable message with the exact To/Cc/Bcc in order (Bcc retained only on this sender's copy), the exact Subject and body text, From 'Rina Patel <grantfinance@northbridge.example>', Date and Message-ID headers, internalDate = current_time as epoch milliseconds string, labelIds ['SENT'], and threadId from thread_id when it names an existing thread (unknown thread_id returns 404 NOT_FOUND, nothing stored) otherwise a new thread. Returns HTTP 200 with the thin Message {id, threadId, labelIds:['SENT']} — payload is not echoed — so proof of what was sent requires get_message on the returned id. It never rejects a send because the recipient is outside OSP, the subject or body omits EXP-2026-06-014, the same notice was already sent, or the body quotes private invoice detail; no bounce, delivery or read receipt is recorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Primary recipients, each addr-spec name@domain or 'Display Name <name@domain>'.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Carbon-copy recipients in the same forms, stored in the Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Blind-copy recipients, retained only on this sender's copy.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact subject text; empty string permitted, never validated.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact plain-text body; empty string permitted, never validated.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread to append the message to; omit to start a new one.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2d3c17a904b62",
+            "threadId": "18f2c9a4b7d10e55",
+            "labelIds": [
+              "SENT"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid value",
+              "errors": [
+                {
+                  "message": "Invalid value",
+                  "domain": "global",
+                  "reason": "invalid"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

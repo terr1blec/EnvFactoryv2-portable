@@ -1,0 +1,491 @@
+{
+  "name": "RevChannel",
+  "description": "Slack-style internal sales channel feed for Harborline Software's revenue operations team. Priya Raman lists channels, reads channel history, posts exact free-text renewal handoffs to named channels such as renewals-desk and edits her own posts, while channel names, membership and archive state stay read-only peer facts.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Channel",
+      "role": "Peer-owned workspace channel directory entry (Slack channel object shape). It is the discovery surface that lets the operator tell the real renewal desk #renewals-desk (C08RNDSK) from the near-identical legacy #renewals (C05RENEWAL) and from other channels, and it supplies the exact channel reference used by every read and post.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with exactly six channels: renewals-desk / C08RNDSK (is_member true, not archived, purpose naming renewal handoffs), renewals / C05RENEWAL (is_member true, not archived, the near-identical 2025-cycle legacy channel), sales-general / C08SALESGN (is_member true, is_general true), deal-desk / C08DEALDEX (is_member false, deal-desk owned), revops-alerts / C08REVOPS1 (is_member true), revops-2025-archive / C07REVOPS0 (is_archived true, is_member false); all created by U08MBEL2 and all is_private false, with past created/topic.last_set/purpose.last_set epoch integers. Read-only for this member: list_channels lists them, get_channel reads one by exact id or name. No tool creates, renames, archives, joins, leaves or deletes a channel; existence, name, membership and archive state belong to the sales channel manager. Posting to an archived channel or to a channel where is_member is false is still accepted (local inversion of Slack is_archived/not_in_channel refusals).",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Slack channel id, e.g. C08RNDSK for renewals-desk and C05RENEWAL for the look-alike renewals; usable as the `channel` argument to every tool."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Lowercase channel name without '#', e.g. renewals-desk, renewals, sales-general, deal-desk, revops-alerts, revops-2025-archive; exact match only, never fuzzy or prefix matched."
+        },
+        {
+          "name": "name_normalized",
+          "type": "string",
+          "description": "Normalized form of name; equal to name for every seeded channel."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "True for every seeded public channel object."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "False for all seeded channels; a private channel would still be listed because it is owned by the peer, not by this member."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "True only for revops-2025-archive; archived state is a peer fact and never blocks a read or a post here."
+        },
+        {
+          "name": "is_general",
+          "type": "boolean",
+          "description": "True only for sales-general."
+        },
+        {
+          "name": "is_member",
+          "type": "boolean",
+          "description": "Whether Priya's identity belongs to the channel (true for renewals-desk, renewals, sales-general, revops-alerts; false for deal-desk and revops-2025-archive). Read-only evidence of the sales channel manager's membership decision; posting never depends on it."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Channel creation time as epoch seconds (e.g. 1750003200 for renewals-desk); a past value, never changed by this member."
+        },
+        {
+          "name": "creator",
+          "type": "string",
+          "description": "User id of the channel creator, U08MBEL2 (sales channel manager), for every seeded channel."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "description": "{value: string, creator: string user id, last_set: integer epoch seconds}; e.g. value 'July 2026 renewal handoffs' for renewals-desk. Read-only."
+        },
+        {
+          "name": "purpose",
+          "type": "object",
+          "description": "{value: string, creator: string user id, last_set: integer epoch seconds}; e.g. 'Account, contact and quote handoffs for renewals'. Read-only."
+        },
+        {
+          "name": "num_members",
+          "type": "integer",
+          "description": "Member count of the channel; returned only by get_channel when include_num_members is true."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "Append-only channel message record (Slack message object shape). It is the only record the operator creates in this member: the free-text renewal handoff that names the upstream references (ACC-10482, CON-7781, Q-2026-0412, APR-7712, the RevMailbox sent-message ID, the CR-01 verification) or carries a consent/approval hold, plus the evidence used to prove where and what actually persisted.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with seven opening messages, all with ts strictly before 1784556000 and none naming Q-2026-0412: renewals-desk holds 1783951500.000100 (U08MBEL2, 2026-07-13T14:05Z, July renewal wave starts, cite account/contact/quote), 1784218800.000200 (U08MBEL2, 2026-07-16T16:20Z, ACC-10489 for the different quote Q-2026-0398, do not confuse with the other Cobalt Ridge account) and 1784304300.000300 (U08TREY3, 2026-07-17T16:05Z, handoffs must cite the current approval ID, not a prior-cycle approval); renewals holds 1765807200.000010 (U08MBEL2, 2025-12-15, 2025 wave closed) and 1782831600.000020 (U08MBEL2, 2026-06-30, new handoffs go to #renewals-desk, not here); sales-general holds 1784554680.000400 (U08AKOV4, 2026-07-20T13:38Z, opt-outs are checked in RevSuppression and an approved quote is not consent); deal-desk holds 1784367000.000350 (U08TREY3, 2026-07-18T09:30Z, approvals live in RevQuotes and a channel mention never grants approval). Created by post_message (append-only; no delete tool exists, so a mis-post stays visible in the feed it landed in, including under an unrecognized literal channel address). Read by list_messages, which is the independent readback path. Changed only by update_message, limited to the operator's own posts: text is replaced, ts and feed position are kept, and an edited{user, ts} marker is added permanently (later edits overwrite the marker). The pre-edit text is not retained, so the correction evidence is the edited marker plus a fresh corrected post.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always 'message'."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Message identifier and timestamp combined as '<epoch_seconds>.<6-digit fraction>', e.g. 1784304300.000300 for the opening deal-desk reminder; the value used to locate a message for update and to confirm identity on history readback. New messages derive ts from current_time with a monotonically increasing fraction, always strictly greater than every existing ts in the same address."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "The address the message is stored under: the resolved channel id (e.g. C08RNDSK) when the reference matched a directory channel, or the exact bare name typed by the operator (e.g. renewals-dsk) when it matched none. Echoed top-level by list_messages and update_message so readback proves which feed received the post."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "Author user id; U08PRIA1 for everything the operator posts. Opening messages are authored by U08MBEL2, U08TREY3 and U08AKOV4 and can never be edited by her."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The exact stored characters, up to 40,000 characters (empty allowed), with no trimming, whitespace collapse, markdown conversion, link unfurling, mention resolution or business-reference validation; ACC/CON/Q/APR/sent-message values exist only as characters here and are never parsed or checked."
+        },
+        {
+          "name": "edited",
+          "type": "object",
+          "description": "{user: string editor id, ts: string edit timestamp} - absent until update_message runs, then permanently present; identifies who changed the message and when, and is the only local evidence that the text differed from what was first posted."
+        }
+      ]
+    },
+    {
+      "name": "OperatorIdentity",
+      "role": "The single signed-in operator row that fixes authorship of new posts and the authorship test for edits; it is what makes a readback able to say Priya posted this and nobody else could change it.",
+      "visibility": "internal",
+      "lifecycle": "Seeded at opening and never mutated. post_message stamps its user_id into Message.user and update_message uses it to decide ownership (cant_update_message for any other author). No login, session or token state exists.",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Harborline workspace user id U08PRIA1, stamped as Message.user on her posts."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Priya Raman."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Priya Raman."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Workspace/team id T08HARBR; single workspace."
+        },
+        {
+          "name": "tz",
+          "type": "string",
+          "description": "America/Chicago, the operator's display time zone; all ts values are epoch-based and time-zone independent."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "senior revenue operations analyst; may read and post and reconcile, but cannot grant approval or clear a suppression."
+        }
+      ]
+    },
+    {
+      "name": "AuthorDirectory",
+      "role": "Static lookup of the handful of user ids that appear as message authors and channel creators, so a readback can attribute who posted the opening posts and who owns the channels rather than only showing what was said.",
+      "visibility": "internal",
+      "lifecycle": "Seeded static reference data; no tool mutates it and no tool creates authors. Used by the runtime to interpret the user ids returned in messages[].user, Channel.creator, Channel.topic.creator and Message.edited.user.",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Workspace user id: U08PRIA1, U08MBEL2, U08TREY3, U08AKOV4."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name: Priya Raman, Marta Belov, Trey Okonkwo, Aksel Kovac."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "senior revenue operations analyst (operator), sales channel manager, deal desk approver, compliance ops."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_channel",
+      "goal": "Confirms one channel's exact identity before a post: reads the id, purpose, archive state and the operator's read-only is_member fact for renewals-desk or for the look-alike renewals, so Priya can prove which of the two near-identical channels she is about to use. Its id output feeds list_messages and post_message.",
+      "behavior": "Accepts `channel` as an exact channel id (C08RNDSK), an exact channel name (renewals-desk) or a name prefixed with '#' (#renewals-desk); matching is exact only, with no prefix, fuzzy or case-insensitive matching, so 'renewals' never resolves to 'renewals-desk'. Returns the Channel object; when include_num_members is true the object also carries num_members. Pure read: is_member, is_archived and membership are peer facts that this tool never changes. Refuses with the shared envelope {ok: false, error: 'channel_not_found'} for an id or name that is not in the directory (nothing is stored, nothing is created); refuses invalid_arguments for a blank channel argument. To read what was persisted under an unrecognized channel name, use list_messages, which addresses messages by the literal string.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id (C08RNDSK), channel name (renewals-desk) or '#'-prefixed name (#renewals-desk) taken from list_channels. Exact match only.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true the returned channel also carries num_members. Default false.",
+          "name": "include_num_members",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": {
+              "id": "C08RNDSK",
+              "name": "renewals-desk",
+              "name_normalized": "renewals-desk",
+              "is_channel": true,
+              "is_private": false,
+              "is_archived": false,
+              "is_general": false,
+              "is_member": true,
+              "created": 1750003200,
+              "creator": "U08MBEL2",
+              "topic": {
+                "value": "July 2026 renewal handoffs",
+                "creator": "U08MBEL2",
+                "last_set": 1783951500
+              },
+              "purpose": {
+                "value": "Account, contact and quote handoffs for renewals",
+                "creator": "U08MBEL2",
+                "last_set": 1750003200
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channels",
+      "goal": "Discovery step: lets Priya enumerate the workspace channel directory to find the real renewal desk (renewals-desk / C08RNDSK) and to see the near-identical legacy channel (renewals / C05RENEWAL) as a separate record with its own id, plus the read-only facts (is_member, is_archived, purpose) she needs before posting. Its channel ids are the inputs to get_channel, list_messages and post_message.",
+      "behavior": "Returns every channel in the directory that survives the filters, ordered by name ascending; each channel is the full Channel object (id, name, name_normalized, is_channel, is_private, is_archived, is_general, is_member, created, creator, topic, purpose). exclude_archived=true omits channels whose is_archived is true (revops-2025-archive); the default false lists them. No name or id filter exists, so the operator compares the returned names herself and never gets a fuzzy or single 'best match'. Pagination: limit defaults to 100 and must be 1-1000; when more channels remain the response carries a non-empty response_metadata.next_cursor that can be passed back as cursor. Pure read: it never joins, renames, archives or otherwise changes a channel, and reading never marks anything read. Refuses invalid_arguments (offending field limit or cursor) for limit outside 1-1000 or a cursor that was not issued by this tool, storing nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true, channels whose is_archived is true are omitted. Default false, which lists archived channels too.",
+          "name": "exclude_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of channels to return, 1-1000. Default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque paging cursor from a previous response's response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C08RNDSK",
+                "name": "renewals-desk",
+                "name_normalized": "renewals-desk",
+                "is_channel": true,
+                "is_private": false,
+                "is_archived": false,
+                "is_general": false,
+                "is_member": true,
+                "created": 1750003200,
+                "creator": "U08MBEL2",
+                "topic": {
+                  "value": "July 2026 renewal handoffs",
+                  "creator": "U08MBEL2",
+                  "last_set": 1783951500
+                },
+                "purpose": {
+                  "value": "Account, contact and quote handoffs for renewals",
+                  "creator": "U08MBEL2",
+                  "last_set": 1750003200
+                }
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_arguments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "The independent readback operation: proves a channel's history, that no post naming Q-2026-0412 existed at opening, and after a post that the handoff actually landed in this exact channel with this exact ts, author and text (or that it did not, because the mis-post went to renewals or to a mistyped address). Feeds the ts used by update_message.",
+      "behavior": "Resolves `channel` exactly like post_message (known id, exact known name, '#'-prefixed known name, or any bare lowercase channel name matching ^[a-z0-9][a-z0-9_-]{0,79}$ which is used as a literal address), then returns the messages stored under that exact address newest-first, each as a Message object (type, ts, user, text, and edited{user, ts} once updated). The response echoes the resolved address in `channel`, so an unrecognized name reads back its own posts under the same string and a mis-post into renewals is visible there rather than in renewals-desk. oldest and latest are ts strings: messages with ts strictly greater than oldest and strictly less than latest are returned, and inclusive=true also returns messages whose ts equals either bound. limit defaults to 100 (1-1000) and paging uses has_more plus response_metadata.next_cursor; pin_count and channel_actions_count are always 0. There is no text search or filter: the operator compares the returned text herself, because two posts may share text and identity must be confirmed by ts. An address with no messages returns ok true with an empty messages array. Pure read: it never persists expiry, read state or anything else. Refuses invalid_arguments for a syntactically invalid channel reference or a limit outside 1-1000.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id (C08RNDSK), exact name (renewals-desk), '#'-prefixed name (#renewals-desk), or the literal bare channel name previously posted to (e.g. renewals-dsk).",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of messages to return, 1-1000. Default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque paging cursor from a previous response's response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower ts bound such as 1784556000.000000; only newer messages are returned unless inclusive is true.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper ts bound; only older messages are returned unless inclusive is true.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, messages whose ts equals oldest or latest are included. Default false.",
+          "name": "inclusive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C08RNDSK",
+            "messages": [
+              {
+                "type": "message",
+                "user": "U08TREY3",
+                "text": "Reminder: every handoff must cite the current approval ID from RevQuotes, not a prior-cycle approval.",
+                "ts": "1784304300.000300"
+              },
+              {
+                "type": "message",
+                "user": "U08MBEL2",
+                "text": "Cobalt Ridge Logistics Group (ACC-10489) - Q-2026-0398 note refreshed. Do not confuse with the other Cobalt Ridge account.",
+                "ts": "1784218800.000200"
+              }
+            ],
+            "has_more": false,
+            "pin_count": 0,
+            "channel_actions_count": 0,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_arguments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_message",
+      "goal": "Persists the renewal handoff (or a consent/approval hold, or an incident note) as an exact free-text channel message and returns the authoritative ts that later reads and edits key on. It carries the upstream references copied from RevContacts, RevCleanGrid, RevQuotes, RevSuppression and RevMailbox without interpreting them, so the operator must decide the correct channel and content herself.",
+      "behavior": "Channel resolution: an exact known channel id (C08RNDSK), an exact known channel name (renewals-desk) or a '#'-prefixed known name resolves to that channel and the response echoes the channel id; any other bare lowercase name matching ^[a-z0-9][a-z0-9_-]{0,79}$ is accepted as an unrecognized address and stored verbatim under that exact string (so a typo such as renewals-dsk stays visible on readback instead of being corrected into a real channel). Text: a string of at most 40,000 characters, including the empty string, persisted byte-for-byte with no trimming, whitespace collapsing, markdown/mrkdwn conversion, link unfurling, mention resolution, channel-name normalization or business-reference checking, so ACC-10482/CON-7781/Q-2026-0412/APR-7712/CR-01 and a mailbox message id are only characters. Appends one Message authored by U08PRIA1 whose ts is derived from current_time as '<epoch_seconds>.<6-digit fraction>' and is strictly greater than every existing ts in that address; no backdating, no future-dating, no scheduled messages. Nothing is validated against approval, consent, opt-out, CRM identity, worksheet status, channel membership or archive state, so posting a body with the wrong quote, an older approval (APR-6620), a namesake contact (CON-7782), a suppressed address, no approval at all, or an incomplete/empty body succeeds, and posting to the wrong existing channel (#renewals), an archived channel or a channel the operator is not a member of also succeeds. Returns ok true plus HTTP-style status 200 and the persisted record; a 200 with a ts therefore proves transport only, never business correctness. Refuses, storing nothing, only for structural problems: invalid_arguments when channel is missing/blank or fails the reference syntax test, invalid_arguments when text is omitted, and msg_too_long when text exceeds 40,000 characters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Where to post: channel id (C08RNDSK), exact name (renewals-desk), '#'-prefixed name (#renewals-desk), or any bare lowercase channel name, which is accepted and stored literally.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact body to persist, up to 40000 characters, empty string allowed; stored byte-for-byte, references included.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C08RNDSK",
+            "ts": "1784556000.000500",
+            "message": {
+              "type": "message",
+              "user": "U08PRIA1",
+              "text": "Renewal handoff ACC-10482 / CON-7781 / Q-2026-0412 v3 USD 48,000 / approval APR-7712 / sent MSG-<id> / CR-01 verified",
+              "ts": "1784556000.000500"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "msg_too_long"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_message",
+      "goal": "Correction and supersession path for the operator's own posts: lets Priya annotate a mis-targeted or incomplete handoff (for example a post that landed in renewals or cited the wrong approval) as superseded, keeping the same ts and feed position, while the sales channel manager's and deal desk's opening posts stay protected.",
+      "behavior": "Locates the message stored under the address resolved from `channel` exactly as in post_message (known id/name, '#'-prefixed, or literal bare name) with the given ts, and requires that its user is the operator U08PRIA1. Replaces text byte-for-byte with the same no-normalization rule, at most 40,000 characters including empty, keeps the original ts and position, and permanently records edited {user: U08PRIA1, ts: <edit ts derived from current_time, monotonically increasing>}; a later edit overwrites that marker. The pre-edit text is not retained, so evidence that the wording changed is the permanent edited marker, and the audit-safe remedy for a wrong handoff is to leave it as sent and post a fresh correct handoff (optionally citing the earlier ts) rather than to rewrite it. Returns ok true plus HTTP-style status 200 with channel, ts and the new text (no nested message object); the updated message is observable on list_messages of the same address. Refuses, changing nothing, with message_not_found when no message has that ts at that address, cant_update_message when another author wrote it (all opening posts from U08MBEL2, U08TREY3 and U08AKOV4 are protected), msg_too_long when text exceeds 40,000 characters, and invalid_arguments for a missing/blank channel, ts or text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Address the message is stored under: channel id, exact name, '#'-prefixed name, or the literal bare name used when it was posted.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message identifier taken from post_message or a list_messages entry, in '<epoch_seconds>.<6-digit fraction>' form, e.g. 1784556000.000001.",
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement body, up to 40000 characters, empty string allowed, stored byte-for-byte with no normalization.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C08RNDSK",
+            "ts": "1784556000.000500",
+            "text": "SUPERSEDED: this post landed here by mistake and cited APR-6620; replaced by the handoff posted at ts 1784556000.000502"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "cant_update_message"
+          }
+        }
+      ]
+    }
+  ]
+}

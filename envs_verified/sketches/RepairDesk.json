@@ -1,0 +1,1128 @@
+{
+  "name": "RepairDesk",
+  "description": "RepairDesk is the meter-shop maintenance planner's work-order system at Larkin Municipal Utilities, Larkin, Iowa: it records calibration certificate versions received from the lab bench, opens exactly one repair order per failed meter certificate, records repair disposition and completion evidence, and closes the order only against a superseding PASS certificate naming the same meter and order.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedCertificateVersion",
+      "role": "Locally mirrored, immutable calibration certificate version claimed by the CalibrationBench bench — the only evidence that authorises opening a repair order (FAIL standing) or closing one (superseding PASS standing).",
+      "visibility": "direct",
+      "lifecycle": "Created only by receive_certificate, which validates the claim and refuses a different payload under an existing identity; immutable apart from the locally derived currency_status and superseded_by_version, which flip to SUPERSEDED when a higher version of the same certificate_ref is received. Read through get_certificate and list_certificates; consumed by open_repair_order (requires FAIL + CURRENT) and close_repair_order (requires PASS + CURRENT + same meter/account/case + repair_order_ref lineage). Withdrawal is a bench act with no local representation: supersession by a higher received version is the only staleness signal RepairDesk can observe, and a superseded version can neither open nor close an order.",
+      "fields": [
+        {
+          "name": "certificate_ref",
+          "type": "string",
+          "description": "Opaque certificate family reference exactly as the bench issued it; RepairDesk never parses or renumbers it. Identity of a version is (certificate_ref, version)."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Certificate version number, 1 or greater, as issued by the bench; higher versions supersede lower ones in the same family and must be strictly newer than an order's originating version to close it."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "Bench-assigned overall calibration standing, PASS or FAIL; mirrored as a claim and never re-graded locally."
+        },
+        {
+          "name": "meter_serial",
+          "type": "string",
+          "description": "Serial of the meter under test carried on the claim (opening case M-44871); used for subject matching at closure and for scoped reads."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Service account carried on the claim (opening case SVC-20418); must match the order's account at closure."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Dispute case reference carried on the claim (opening case BD-2026-0719); with meter_serial it bounds the one-non-void-order rule and provides the derived ro_ref suffix."
+        },
+        {
+          "name": "accuracy_class",
+          "type": "string",
+          "description": "Accuracy class of the tested meter; only CL-0.5 is in service."
+        },
+        {
+          "name": "tolerance_percent",
+          "type": "number",
+          "description": "Signed tolerance in percent of reference energy, derived from accuracy_class (CL-0.5 -> 0.5, i.e. +/-0.5%); not caller-settable, used to check claim consistency and copied onto repair orders."
+        },
+        {
+          "name": "failed_test_points",
+          "type": "array",
+          "description": "Test points outside tolerance, each {test_point_code: TP-5 | TP-50 | TP-100, error_percent: signed percent of reference energy}. Empty for PASS; non-empty for FAIL with at least one magnitude above tolerance."
+        },
+        {
+          "name": "repair_order_ref",
+          "type": "string",
+          "description": "Repair order reference the bench names as lineage for this version (for example RO-2026-0719-01 on a superseding PASS); null on a FAIL version and on a PASS that closes no order."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant the bench issued this version, ISO 8601 date-time rendered in America/Chicago; never later than current_time, and never later than the closure instant of an order closed against it."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local intake instant, equal to current_time when the claim was recorded."
+        },
+        {
+          "name": "currency_status",
+          "type": "string",
+          "description": "Locally derived CURRENT or SUPERSEDED, from the highest received version in the certificate_ref family; SUPERSEDED versions cannot open or close an order."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that superseded this one, or null while it is the highest received version."
+        }
+      ]
+    },
+    {
+      "name": "RepairOrder",
+      "role": "The maintenance planner's repair record: exactly one non-void order per failed meter certificate, keyed to the certificate version that justified it and closable only against a superseding PASS version naming the same meter and this order.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by open_repair_order from one CURRENT FAIL certificate version with a derived ro_ref; OPEN -> COMPLETION_RECORDED by record_repair_completion; COMPLETION_RECORDED -> CLOSED by close_repair_order; OPEN -> VOID by void_repair_order. CLOSED and VOID are terminal; the originating certificate snapshot, completion evidence and closing certificate pair remain readable through get_repair_order and list_repair_orders. When a repair is authorised against the wrong certificate, the planner voids the open order and opens a new one against the intended certificate version. The signed-in maintenance planner is the sole actor, so no actor field is stored.",
+      "fields": [
+        {
+          "name": "ro_ref",
+          "type": "string",
+          "description": "Repair order reference derived at creation as RO-{case date suffix}-{NN}, where the suffix is case_ref without a leading alphabetic prefix (BD-2026-0719 -> 2026-0719) and NN is a two-digit sequence per case that keeps counting across voided orders; the opening case is RO-2026-0719-01."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN (repair authorised, work not yet recorded), COMPLETION_RECORDED (work and evidence recorded, awaiting verification), CLOSED (closed against a superseding PASS certificate), or VOID (mistaken opening retired; terminal)."
+        },
+        {
+          "name": "meter_serial",
+          "type": "string",
+          "description": "Meter serial copied from the originating certificate version; immutable and matched against the closing certificate."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Service account copied from the originating certificate version; immutable and matched against the closing certificate."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Dispute case reference copied from the originating certificate version; immutable, matched against the closing certificate and used for the ro_ref suffix."
+        },
+        {
+          "name": "accuracy_class",
+          "type": "string",
+          "description": "Accuracy class copied from the originating certificate version (CL-0.5)."
+        },
+        {
+          "name": "tolerance_percent",
+          "type": "number",
+          "description": "Tolerance in percent copied from the originating certificate version (0.5), shown so the planner can see which limit the meter failed."
+        },
+        {
+          "name": "originating_certificate",
+          "type": "object",
+          "description": "Immutable snapshot {certificate_ref, version, standing, failed_test_points} of the FAIL version that justified the order; later supersession never rewrites it."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Instant the order was created, equal to current_time at creation; the lower bound for completed_at."
+        },
+        {
+          "name": "disposition_code",
+          "type": "string",
+          "description": "Repair disposition recorded at completion: ADJUSTED, REPAIRED or NO_DEFECT_FOUND; null while OPEN."
+        },
+        {
+          "name": "work_performed",
+          "type": "string",
+          "description": "What the planner actually did to the meter, recorded at completion and read back on the order."
+        },
+        {
+          "name": "completion_evidence",
+          "type": "string",
+          "description": "Completion evidence recorded at completion (seal or part reference); mandatory for ADJUSTED and REPAIRED, optional for NO_DEFECT_FOUND, null while OPEN."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant work was completed, caller-supplied in America/Chicago lab hours; set once at completion and never rewritten."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Instant the order was closed against the superseding PASS certificate; null until closure."
+        },
+        {
+          "name": "closing_certificate",
+          "type": "object",
+          "description": "Evidence of closure {certificate_ref, version, standing, issued_at} accepted by close_repair_order; null until closure, never rewritten afterwards."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Why an open order was retired (wrong certificate reference, wrong subject, duplicate); retained with the voided record for audit."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the order was voided, equal to current_time at voiding; null unless status is VOID."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Append-only events [{at, event_type (OPENED | COMPLETION_RECORDED | CLOSED | VOIDED), from_status, to_status, certificate_ref, certificate_version, note}] recording when each transition happened and on which certificate evidence."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "close_repair_order",
+      "goal": "Close a completed repair order against the superseding PASS certificate version issued after the re-test, so completion evidence and closure evidence both stay tied to the same meter and order lineage.",
+      "behavior": "All preconditions are checked together before any change. The order must exist (ORDER_NOT_FOUND) and be COMPLETION_RECORDED (ORDER_NOT_COMPLETION_RECORDED, including closure attempted straight from OPEN). The named certificate version must be received (CERTIFICATE_NOT_RECEIVED), standing PASS (CERTIFICATE_STANDING_NOT_PASS), strictly newer than the order's originating version (CLOSING_VERSION_NOT_NEWER) and CURRENT in its family (CERTIFICATE_SUPERSEDED, which is how a superseded or withdrawn version is refused). The certificate's meter_serial, account and case_ref must equal the order's (CLOSING_CERTIFICATE_SUBJECT_MISMATCH) and its repair_order_ref must equal this ro_ref (CLOSING_CERTIFICATE_LINEAGE_MISMATCH). Its issued_at must not be later than closed_at (CLOSING_CERTIFICATE_ISSUED_AFTER_CLOSURE), and closed_at must be at or after completed_at, not later than current_time and inside lab hours 07:30-16:00 America/Chicago Monday-Friday inclusive (EVENT_TIME_BEFORE_PREDECESSOR, EVENT_TIME_IN_FUTURE, EVENT_TIME_OUTSIDE_LAB_HOURS). On success sets status CLOSED, closed_at and closing_certificate {certificate_ref, version, standing, issued_at}, and appends a CLOSED history event; the originating certificate snapshot is untouched. Any refusal leaves the order COMPLETION_RECORDED and unchanged. Returns {repair_order}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order reference to close, for example RO-2026-0719-01.",
+          "name": "ro_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference of the received superseding PASS certificate family.",
+          "name": "certificate_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of that PASS certificate; must be newer than the originating version and current in its family.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the closure is recorded, ISO 8601 date-time in America/Chicago.",
+          "format": "date-time",
+          "name": "closed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order": {
+              "ro_ref": "RO-2026-0719-01",
+              "status": "CLOSED",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "originating_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  },
+                  {
+                    "test_point_code": "TP-100",
+                    "error_percent": -1.14
+                  }
+                ]
+              },
+              "opened_at": "2026-07-20T09:00:00-05:00",
+              "disposition_code": "ADJUSTED",
+              "work_performed": "Recalibrated the current and potential circuits and reseated the CT burden wiring",
+              "completion_evidence": "Seal 55-1182; as-left calibration sheet attached to the shop copy",
+              "completed_at": "2026-07-20T11:20:00-05:00",
+              "closed_at": "2026-07-20T13:45:00-05:00",
+              "closing_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 2,
+                "standing": "PASS",
+                "issued_at": "2026-07-20T13:30:00-05:00"
+              },
+              "void_reason": null,
+              "voided_at": null,
+              "history": [
+                {
+                  "at": "2026-07-20T09:00:00-05:00",
+                  "event_type": "OPENED",
+                  "from_status": null,
+                  "to_status": "OPEN",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 1,
+                  "note": "Opened from FAIL certificate version 1"
+                },
+                {
+                  "at": "2026-07-20T11:20:00-05:00",
+                  "event_type": "COMPLETION_RECORDED",
+                  "from_status": "OPEN",
+                  "to_status": "COMPLETION_RECORDED",
+                  "certificate_ref": null,
+                  "certificate_version": null,
+                  "note": "ADJUSTED; awaiting verification re-test"
+                },
+                {
+                  "at": "2026-07-20T13:45:00-05:00",
+                  "event_type": "CLOSED",
+                  "from_status": "COMPLETION_RECORDED",
+                  "to_status": "CLOSED",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 2,
+                  "note": "Closed against superseding PASS version 2"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLOSING_CERTIFICATE_LINEAGE_MISMATCH",
+              "message": "Certificate CAL-2026-0719-A version 2 names repair order RO-2026-0719-02, not RO-2026-0719-01.",
+              "field": "certificate_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_certificate",
+      "goal": "Read one received certificate version by its reference and version, so the planner can confirm the standing, the tolerance and the failed test points before opening an order and verify supersession before closing one.",
+      "behavior": "Looks up (certificate_ref, version) in the local mirror and returns the full record including derived currency_status and superseded_by_version. Pure read: no state change, no expiry persisted. Refusals: CERTIFICATE_NOT_RECEIVED when no version with that reference and number has been recorded, INVALID_ARGUMENT when version < 1.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Certificate family reference returned by receive_certificate or list_certificates.",
+          "name": "certificate_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Certificate version number, 1 or greater, within that family.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate": {
+              "certificate_ref": "CAL-2026-0719-A",
+              "version": 1,
+              "standing": "FAIL",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "failed_test_points": [
+                {
+                  "test_point_code": "TP-50",
+                  "error_percent": 0.82
+                },
+                {
+                  "test_point_code": "TP-100",
+                  "error_percent": -1.14
+                }
+              ],
+              "repair_order_ref": null,
+              "issued_at": "2026-07-20T08:40:00-05:00",
+              "received_at": "2026-07-20T09:00:00-05:00",
+              "currency_status": "SUPERSEDED",
+              "superseded_by_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CERTIFICATE_NOT_RECEIVED",
+              "message": "No version 3 of certificate CAL-2026-0719-A has been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_repair_order",
+      "goal": "Read one repair order by reference so the planner, and the calibration technician reading the repair standing, can see its status, disposition, completion evidence, originating and closing certificate versions, and transition history.",
+      "behavior": "Returns the full order record including the originating_certificate snapshot, completion fields, closing_certificate and history. Pure read that changes nothing. Refuses with ORDER_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order reference returned by open_repair_order or found through list_repair_orders, for example RO-2026-0719-01.",
+          "name": "ro_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order": {
+              "ro_ref": "RO-2026-0719-01",
+              "status": "COMPLETION_RECORDED",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "originating_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  },
+                  {
+                    "test_point_code": "TP-100",
+                    "error_percent": -1.14
+                  }
+                ]
+              },
+              "opened_at": "2026-07-20T09:00:00-05:00",
+              "disposition_code": "ADJUSTED",
+              "work_performed": "Recalibrated the current and potential circuits and reseated the CT burden wiring",
+              "completion_evidence": "Seal 55-1182; as-left calibration sheet attached to the shop copy",
+              "completed_at": "2026-07-20T11:20:00-05:00",
+              "closed_at": null,
+              "closing_certificate": null,
+              "void_reason": null,
+              "voided_at": null,
+              "history": [
+                {
+                  "at": "2026-07-20T09:00:00-05:00",
+                  "event_type": "OPENED",
+                  "from_status": null,
+                  "to_status": "OPEN",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 1,
+                  "note": "Opened from FAIL certificate version 1"
+                },
+                {
+                  "at": "2026-07-20T11:20:00-05:00",
+                  "event_type": "COMPLETION_RECORDED",
+                  "from_status": "OPEN",
+                  "to_status": "COMPLETION_RECORDED",
+                  "certificate_ref": null,
+                  "certificate_version": null,
+                  "note": "ADJUSTED; awaiting verification re-test"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ORDER_NOT_FOUND",
+              "message": "No repair order RO-2026-0719-09 exists in RepairDesk.",
+              "field": "ro_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certificates",
+      "goal": "Discover which certificate versions have been received for a meter, a dispute case or a certificate family, so the planner can find the reference to act on and see which version is current.",
+      "behavior": "Scoped read: at least one of meter_serial, case_ref or certificate_ref must be supplied; an unscoped request is refused with FILTER_REQUIRED. Returns every matching version (all families, all versions) ordered by certificate_ref then version ascending, with count. include_superseded=false restricts the result to CURRENT versions only. Pure read that never persists expiry or changes currency_status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Meter serial to scope the search, for example M-44871.",
+          "nullable": true,
+          "name": "meter_serial",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dispute case reference to scope the search, for example BD-2026-0719.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Certificate family reference; returns all versions of that family.",
+          "nullable": true,
+          "name": "certificate_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When false, omit versions whose currency_status is SUPERSEDED. Defaults to true.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "certificates": [
+              {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "meter_serial": "M-44871",
+                "account": "SVC-20418",
+                "case_ref": "BD-2026-0719",
+                "tolerance_percent": 0.5,
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  },
+                  {
+                    "test_point_code": "TP-100",
+                    "error_percent": -1.14
+                  }
+                ],
+                "repair_order_ref": null,
+                "issued_at": "2026-07-20T08:40:00-05:00",
+                "received_at": "2026-07-20T09:00:00-05:00",
+                "currency_status": "SUPERSEDED",
+                "superseded_by_version": 2
+              },
+              {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 2,
+                "standing": "PASS",
+                "meter_serial": "M-44871",
+                "account": "SVC-20418",
+                "case_ref": "BD-2026-0719",
+                "tolerance_percent": 0.5,
+                "failed_test_points": [],
+                "repair_order_ref": "RO-2026-0719-01",
+                "issued_at": "2026-07-20T10:05:00-05:00",
+                "received_at": "2026-07-20T10:06:00-05:00",
+                "currency_status": "CURRENT",
+                "superseded_by_version": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FILTER_REQUIRED",
+              "message": "Supply at least one of meter_serial, case_ref or certificate_ref; unscoped certificate listing is not supported.",
+              "field": "meter_serial"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_repair_orders",
+      "goal": "Work the planner's queue and trace a case: list repair orders scoped by status, meter serial, dispute case, certificate reference or opening window, so the operator can find the order that a received certificate refers to.",
+      "behavior": "Scoped read: at least one of status, meter_serial, case_ref, certificate_ref, opened_from or opened_to must be supplied; otherwise refused with FILTER_REQUIRED. All supplied filters are applied together (certificate_ref matches either the originating or the closing certificate reference; opened_from/opened_to bound opened_at inclusively). Results are ordered by opened_at descending, then ro_ref, and paged with limit (1-200, default 50) and offset (default 0); count is the number of matches before paging. Every row carries the same fields as get_repair_order. Pure read with no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Order status filter; OPEN, COMPLETION_RECORDED, CLOSED or VOID.",
+          "enum": [
+            "OPEN",
+            "COMPLETION_RECORDED",
+            "CLOSED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Meter serial filter, for example M-44871.",
+          "nullable": true,
+          "name": "meter_serial",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dispute case reference filter, for example BD-2026-0719.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Certificate family reference, matching the originating or closing certificate.",
+          "nullable": true,
+          "name": "certificate_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on opened_at, ISO 8601 date-time in America/Chicago.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "opened_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on opened_at, ISO 8601 date-time in America/Chicago.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "opened_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "limit": 50,
+            "offset": 0,
+            "repair_orders": [
+              {
+                "ro_ref": "RO-2026-0719-01",
+                "status": "COMPLETION_RECORDED",
+                "meter_serial": "M-44871",
+                "account": "SVC-20418",
+                "case_ref": "BD-2026-0719",
+                "accuracy_class": "CL-0.5",
+                "tolerance_percent": 0.5,
+                "originating_certificate": {
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "version": 1,
+                  "standing": "FAIL",
+                  "failed_test_points": [
+                    {
+                      "test_point_code": "TP-50",
+                      "error_percent": 0.82
+                    },
+                    {
+                      "test_point_code": "TP-100",
+                      "error_percent": -1.14
+                    }
+                  ]
+                },
+                "opened_at": "2026-07-20T09:00:00-05:00",
+                "disposition_code": "ADJUSTED",
+                "work_performed": "Recalibrated the current and potential circuits and reseated the CT burden wiring",
+                "completion_evidence": "Seal 55-1182; as-left calibration sheet attached to the shop copy",
+                "completed_at": "2026-07-20T11:20:00-05:00",
+                "closed_at": null,
+                "closing_certificate": null,
+                "void_reason": null,
+                "voided_at": null,
+                "history": [
+                  {
+                    "at": "2026-07-20T09:00:00-05:00",
+                    "event_type": "OPENED",
+                    "from_status": null,
+                    "to_status": "OPEN",
+                    "certificate_ref": "CAL-2026-0719-A",
+                    "certificate_version": 1,
+                    "note": "Opened from FAIL certificate version 1"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FILTER_REQUIRED",
+              "message": "Supply at least one of status, meter_serial, case_ref, certificate_ref, opened_from or opened_to; unscoped order listing is not supported.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_repair_order",
+      "goal": "Open the single repair order authorised by a received FAIL certificate version, keyed to that certificate version so a later superseding certificate cannot rewrite the maintenance history.",
+      "behavior": "Looks up (certificate_ref, certificate_version) in the received mirror. Refuses CERTIFICATE_NOT_RECEIVED when absent; CERTIFICATE_STANDING_NOT_FAIL when the standing is PASS (no repair is justified); CERTIFICATE_SUPERSEDED when the version is not the highest received version of its family; DUPLICATE_REPAIR_ORDER when a non-void order (OPEN, COMPLETION_RECORDED or CLOSED) already exists for the same meter_serial and case_ref, naming that ro_ref and its status. Otherwise creates one order in status OPEN with ro_ref derived as RO-{case date suffix}-{NN}, opened_at = current_time, meter_serial/account/case_ref/accuracy_class/tolerance_percent and the originating_certificate snapshot copied from the claim (the caller cannot override them), null completion and closure fields, and an OPENED history event. Voided orders leave the slot free, so a fresh order takes the next sequence. Returns {repair_order}. Every refusal is atomic and reserves nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the received FAIL certificate family, from receive_certificate, get_certificate or list_certificates.",
+          "name": "certificate_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of that family justifying the repair; must be received, standing FAIL and CURRENT.",
+          "name": "certificate_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order": {
+              "ro_ref": "RO-2026-0719-01",
+              "status": "OPEN",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "originating_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  },
+                  {
+                    "test_point_code": "TP-100",
+                    "error_percent": -1.14
+                  }
+                ]
+              },
+              "opened_at": "2026-07-20T09:00:00-05:00",
+              "disposition_code": null,
+              "work_performed": null,
+              "completion_evidence": null,
+              "completed_at": null,
+              "closed_at": null,
+              "closing_certificate": null,
+              "void_reason": null,
+              "voided_at": null,
+              "history": [
+                {
+                  "at": "2026-07-20T09:00:00-05:00",
+                  "event_type": "OPENED",
+                  "from_status": null,
+                  "to_status": "OPEN",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 1,
+                  "note": "Opened from FAIL certificate version 1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CERTIFICATE_STANDING_NOT_FAIL",
+              "message": "Certificate CAL-2026-0719-A version 1 stands PASS; no repair order is justified.",
+              "field": "certificate_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_certificate",
+      "goal": "Record a calibration certificate version issued by the lab bench as received evidence, so the planner can act on a FAIL standing and later verify a repair with a superseding PASS standing. The certificate reference and version come from the certificate the planner obtained from CalibrationBench.",
+      "behavior": "Validates the claim: version >= 1; standing in {PASS, FAIL}; accuracy_class CL-0.5 (tolerance_percent is derived as 0.5 and is not an input); issued_at must be a valid date-time not later than current_time; a FAIL claim must name at least one failed test point with |error_percent| > 0.5, a PASS claim must name none. Identity (certificate_ref, version) is unique: re-posting an identical payload returns the existing record with created=false and changes nothing; a different payload under an existing identity is refused with CERTIFICATE_CONFLICT and leaves state unchanged. On creation stores the immutable mirror with received_at = current_time, currency_status CURRENT, and persistently marks every lower version of the same certificate_ref SUPERSEDED with superseded_by_version set to the new version. Returns {created, certificate}. Refusals: CERTIFICATE_CONFLICT, CLAIM_INCONSISTENT, CERTIFICATE_ISSUED_IN_FUTURE, INVALID_ARGUMENT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque certificate family reference exactly as the bench issued it.",
+          "name": "certificate_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Certificate version number, 1 or greater; higher versions supersede lower ones.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bench standing, PASS or FAIL.",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Meter serial named by the bench, for example M-44871.",
+          "name": "meter_serial",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service account named by the bench, for example SVC-20418.",
+          "name": "account",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dispute case reference named by the bench, for example BD-2026-0719.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accuracy class of the tested meter; only CL-0.5 is in service.",
+          "enum": [
+            "CL-0.5"
+          ],
+          "name": "accuracy_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the bench issued this version, ISO 8601 date-time, not later than the current time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "List of {test_point_code: TP-5|TP-50|TP-100, error_percent: number} objects outside tolerance; non-empty for FAIL, omitted or empty for PASS.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "failed_test_points",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Repair order reference this version names as lineage, or null.",
+          "nullable": true,
+          "name": "repair_order_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "certificate": {
+              "certificate_ref": "CAL-2026-0719-A",
+              "version": 1,
+              "standing": "FAIL",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "failed_test_points": [
+                {
+                  "test_point_code": "TP-50",
+                  "error_percent": 0.82
+                },
+                {
+                  "test_point_code": "TP-100",
+                  "error_percent": -1.14
+                }
+              ],
+              "repair_order_ref": null,
+              "issued_at": "2026-07-20T08:40:00-05:00",
+              "received_at": "2026-07-20T09:00:00-05:00",
+              "currency_status": "CURRENT",
+              "superseded_by_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_INCONSISTENT",
+              "message": "A FAIL certificate must name at least one failed test point whose error magnitude exceeds the CL-0.5 tolerance of 0.5%.",
+              "field": "failed_test_points"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_repair_completion",
+      "goal": "Record that the repair work on an open order is finished, with the disposition and the evidence the calibration technician will rely on before re-testing the meter.",
+      "behavior": "Requires the order to exist (ORDER_NOT_FOUND) and to be OPEN (ORDER_NOT_OPEN for COMPLETION_RECORDED, CLOSED or VOID). disposition_code must be one of ADJUSTED, REPAIRED, NO_DEFECT_FOUND (DISPOSITION_INVALID otherwise); work_performed must be non-blank; completion_evidence must be non-blank for ADJUSTED and REPAIRED (EVIDENCE_REQUIRED) and is optional for NO_DEFECT_FOUND. completed_at must parse as a date-time, be at or after opened_at (EVENT_TIME_BEFORE_PREDECESSOR), not later than current_time (EVENT_TIME_IN_FUTURE) and fall inside lab hours 07:30-16:00 America/Chicago Monday-Friday inclusive at both ends (EVENT_TIME_OUTSIDE_LAB_HOURS); values are never snapped. On success sets disposition_code, work_performed, completion_evidence, completed_at, moves status OPEN -> COMPLETION_RECORDED and appends a COMPLETION_RECORDED history event. RepairDesk records the standing of the work only; it never asserts that the meter passes. Returns {repair_order}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order reference returned by open_repair_order, for example RO-2026-0719-01.",
+          "name": "ro_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repair disposition; ADJUSTED, REPAIRED or NO_DEFECT_FOUND.",
+          "enum": [
+            "ADJUSTED",
+            "REPAIRED",
+            "NO_DEFECT_FOUND"
+          ],
+          "name": "disposition_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was actually done to the meter; required and non-blank.",
+          "name": "work_performed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the work was completed, ISO 8601 date-time in America/Chicago.",
+          "format": "date-time",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Seal number or replaced part reference; mandatory for ADJUSTED and REPAIRED, optional for NO_DEFECT_FOUND.",
+          "nullable": true,
+          "name": "completion_evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order": {
+              "ro_ref": "RO-2026-0719-01",
+              "status": "COMPLETION_RECORDED",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "originating_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  },
+                  {
+                    "test_point_code": "TP-100",
+                    "error_percent": -1.14
+                  }
+                ]
+              },
+              "opened_at": "2026-07-20T09:00:00-05:00",
+              "disposition_code": "ADJUSTED",
+              "work_performed": "Recalibrated the current and potential circuits and reseated the CT burden wiring",
+              "completion_evidence": "Seal 55-1182; as-left calibration sheet attached to the shop copy",
+              "completed_at": "2026-07-20T11:20:00-05:00",
+              "closed_at": null,
+              "closing_certificate": null,
+              "void_reason": null,
+              "voided_at": null,
+              "history": [
+                {
+                  "at": "2026-07-20T09:00:00-05:00",
+                  "event_type": "OPENED",
+                  "from_status": null,
+                  "to_status": "OPEN",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 1,
+                  "note": "Opened from FAIL certificate version 1"
+                },
+                {
+                  "at": "2026-07-20T11:20:00-05:00",
+                  "event_type": "COMPLETION_RECORDED",
+                  "from_status": "OPEN",
+                  "to_status": "COMPLETION_RECORDED",
+                  "certificate_ref": null,
+                  "certificate_version": null,
+                  "note": "ADJUSTED; awaiting verification re-test"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVENT_TIME_OUTSIDE_LAB_HOURS",
+              "message": "completed_at 2026-07-20T17:05:00-05:00 falls outside lab hours 07:30-16:00 America/Chicago.",
+              "field": "completed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_repair_order",
+      "goal": "Retire a repair order opened against the wrong certificate version or the wrong meter subject, keeping the record and its audit trail while freeing the meter/case slot so the planner can open the order against the intended FAIL certificate.",
+      "behavior": "Allowed only while the order is OPEN: a COMPLETION_RECORDED, CLOSED or VOID order is refused with VOID_NOT_ALLOWED, and an unknown reference with ORDER_NOT_FOUND, because signed completion and closure evidence is never edited away. void_reason must be non-blank. On success sets status VOID, void_reason and voided_at = current_time, appends a VOIDED history event, keeps every other field including the originating_certificate snapshot readable, and releases the one-non-void-order slot for that meter_serial and case_ref; the voided ro_ref is not reused and the next order takes the next sequence. Returns {repair_order}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order reference to retire, for example RO-2026-0719-01.",
+          "name": "ro_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the order is retired, for example a mistaken certificate reference; required and non-blank.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order": {
+              "ro_ref": "RO-2026-0719-01",
+              "status": "VOID",
+              "meter_serial": "M-44871",
+              "account": "SVC-20418",
+              "case_ref": "BD-2026-0719",
+              "accuracy_class": "CL-0.5",
+              "tolerance_percent": 0.5,
+              "originating_certificate": {
+                "certificate_ref": "CAL-2026-0719-A",
+                "version": 1,
+                "standing": "FAIL",
+                "failed_test_points": [
+                  {
+                    "test_point_code": "TP-50",
+                    "error_percent": 0.82
+                  }
+                ]
+              },
+              "opened_at": "2026-07-20T09:00:00-05:00",
+              "disposition_code": null,
+              "work_performed": null,
+              "completion_evidence": null,
+              "completed_at": null,
+              "closed_at": null,
+              "closing_certificate": null,
+              "void_reason": "Opened against the wrong certificate version; reopening against version 3",
+              "voided_at": "2026-07-20T10:00:00-05:00",
+              "history": [
+                {
+                  "at": "2026-07-20T09:00:00-05:00",
+                  "event_type": "OPENED",
+                  "from_status": null,
+                  "to_status": "OPEN",
+                  "certificate_ref": "CAL-2026-0719-A",
+                  "certificate_version": 1,
+                  "note": "Opened from FAIL certificate version 1"
+                },
+                {
+                  "at": "2026-07-20T10:00:00-05:00",
+                  "event_type": "VOIDED",
+                  "from_status": "OPEN",
+                  "to_status": "VOID",
+                  "certificate_ref": null,
+                  "certificate_version": null,
+                  "note": "Opened against the wrong certificate version; reopening against version 3"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VOID_NOT_ALLOWED",
+              "message": "RO-2026-0719-01 is COMPLETION_RECORDED; completion and closure evidence cannot be voided.",
+              "field": "ro_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

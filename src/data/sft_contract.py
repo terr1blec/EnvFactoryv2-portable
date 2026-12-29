@@ -6,7 +6,8 @@ from collections import Counter
 from src.tools.argument_schema import validate_tool_args_against_schema
 from src.utils.hashing import sha256_json
 from src.utils.qwen_tool_serialization import loads_strict
-from src.utils.tool_result import is_error_tool_response, is_malformed_tool_response
+from src.data.sft_messages import failed_tool_result as is_error_tool_response
+from src.utils.tool_result import is_malformed_tool_response
 
 
 def _disable(message):

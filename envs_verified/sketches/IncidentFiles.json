@@ -1,0 +1,1296 @@
+{
+  "name": "IncidentFiles",
+  "description": "IncidentFiles is the immutable byte store of the LogSliceOps incident workspace: log platform engineers page, grep and field-filter one checkout-api log and two bucket CSV revisions in bounded pages, run real group aggregates, export exact excerpt and aggregate packets, and re-check revision, coverage and offset-walk integrity read-only.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "LogFile",
+      "role": "Fixpoint catalogue record for one immutable revision of a stored file (log or bucket CSV), so every read, grep, slice, aggregate and integrity check can name exact bytes and report currency.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening clock (2026-07-20T14:00:00Z) from the fixture catalogue; bytes never change and no tool creates, edits or deletes a revision. list_files observes all records; read_log_page, grep_log, slice_csv, aggregate_csv, export_packet and check_integrity all name a file_name+revision and echo is_current/superseded_by. Harness reseeding is the only way bytes or revisions change.",
+      "fields": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Exact object name: checkout-api-2026-07-20.log, checkout-api-buckets-2026-07-20.csv (current r3) or checkout-api-buckets-2026-07-20.r2.csv (superseded r2). The two CSVs are distinct objects, not revisions of one name."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "log or csv; selects which read, grep, slice and aggregate tools may address the file."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Immutable revision label rN: log r7, current CSV r3, stale CSV r2."
+        },
+        {
+          "name": "record_count",
+          "type": "integer",
+          "description": "Log: 1,248 lines. Current CSV r3: 1,440 data rows excluding header. Stale CSV r2: 1,321 data rows."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "Size in bytes of the stored revision, reported by list_files and check_integrity."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Lowercase hex digest of the exact stored bytes; the immutable-identity fact every packet carries."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for log r7 and CSV r3; false for CSV r2, which remains physically readable but must never be presented as current."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Null when current; r3 on the r2 CSV record so an operator sees the replacement revision before spending work on stale bytes."
+        },
+        {
+          "name": "page_cap",
+          "type": "integer",
+          "description": "Maximum records per bounded response: 100 lines for the log, 200 rows for a CSV."
+        },
+        {
+          "name": "grep_match_cap",
+          "type": "integer",
+          "description": "Maximum matched lines per grep page: 50 for the log; null for csv files."
+        }
+      ]
+    },
+    {
+      "name": "LogLine",
+      "role": "Derived read-only parsed view of one stored log line; the unit of paged reads, grep matches and excerpt packets.",
+      "visibility": "direct",
+      "lifecycle": "Derived from log r7 bytes at call time by read_log_page, grep_log and export_packet; never stored or edited by a tool. Line numbers are 1-based, continuous 1..1,248, ascending by timestamp and never reordered.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based position in the file; anchored facts are 214 (decoy search-api warning), 887 (config reload), 903 (decisive pool exhaustion), 904-910 (follow-on card-payment errors)."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "Full original line text, byte-identical to the stored file."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Parsed ISO-8601 UTC timestamp with Z at second precision, e.g. 2026-07-20T12:26:41Z; all lines lie in 11:00:00Z-12:59:59Z and ascend with line_number."
+        },
+        {
+          "name": "level",
+          "type": "string",
+          "description": "INFO, WARN or ERROR."
+        },
+        {
+          "name": "svc",
+          "type": "string",
+          "description": "Emitting service as logged, e.g. checkout-api, search-api; filter field svc."
+        },
+        {
+          "name": "pod",
+          "type": "string",
+          "description": "checkout-api-6f9c, checkout-api-7b2d or checkout-api-8d41; null on lines whose svc is not checkout-api, e.g. line 214."
+        },
+        {
+          "name": "route",
+          "type": "string",
+          "description": "Route as logged: card-payment, wallet-payment, three-ds-callback or checkout-session on checkout-api lines; site-search on the decoy line 214."
+        },
+        {
+          "name": "msg",
+          "type": "string",
+          "description": "Quoted message body, e.g. \"config reload\", \"payment-db pool exhausted\", \"retry budget exhausted\"."
+        },
+        {
+          "name": "extras",
+          "type": "object",
+          "description": "Trailing key=value pairs kept exactly as printed as strings, e.g. {key: db.pool.max_conns, old: \"60\", new: \"12\"} or {waiters: \"317\", max_conns: \"12\"}."
+        }
+      ]
+    },
+    {
+      "name": "BucketRow",
+      "role": "Derived read-only view of one CSV data row: one route x pod x minute observation of requests and errors; the unit of slices, aggregates and aggregate packets.",
+      "visibility": "direct",
+      "lifecycle": "Derived from the addressed CSV revision at call time by slice_csv, aggregate_csv and export_packet; slices preserve stored order (bucket_start_utc, then route, then pod) and never de-duplicate, so the r2 duplicate at 11:45Z is returned as a row.",
+      "fields": [
+        {
+          "name": "row_number",
+          "type": "integer",
+          "description": "1-based data-row position in the stored file, excluding the header line."
+        },
+        {
+          "name": "bucket_start_utc",
+          "type": "string",
+          "description": "ISO minute YYYY-MM-DDTHH:MM:00Z; r3 spans 11:00 to 12:59."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Always checkout-api in these files."
+        },
+        {
+          "name": "route",
+          "type": "string",
+          "description": "card-payment, wallet-payment, three-ds-callback or checkout-session."
+        },
+        {
+          "name": "pod",
+          "type": "string",
+          "description": "checkout-api-6f9c, checkout-api-7b2d or checkout-api-8d41."
+        },
+        {
+          "name": "requests",
+          "type": "integer",
+          "description": "Requests in that minute for the series; the aggregation denominator source."
+        },
+        {
+          "name": "errors_5xx",
+          "type": "integer",
+          "description": "5xx responses in that minute; the aggregation numerator source."
+        },
+        {
+          "name": "errors_4xx",
+          "type": "integer",
+          "description": "4xx responses in that minute; secondary sum only."
+        },
+        {
+          "name": "p95_latency_ms",
+          "type": "integer",
+          "description": "p95 latency in milliseconds; secondary sum only, never a ratio input."
+        }
+      ]
+    },
+    {
+      "name": "ExcerptPacket",
+      "role": "Immutable member-owned artifact carrying an exact contiguous log line range with revision and digest; the downstream event-evidence handoff for the incident report.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_packet re-reading the bytes for a fixed line_start/line_end of at most 100 lines; read back by get_packet, which re-adds a fresh is_current check, and listed by list_packets. Never edited; a superseded-revision packet stays readable with is_current=false and the correction is to export again from the current revision.",
+      "fields": [
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Stable id derived from file_name, revision, line range and bytes digest, e.g. PKT-EXC-887-910-3c9f; rebuilding the same request returns the identical stored packet."
+        },
+        {
+          "name": "packet_kind",
+          "type": "string",
+          "description": "excerpt."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Source object name, e.g. checkout-api-2026-07-20.log."
+        },
+        {
+          "name": "file_revision",
+          "type": "string",
+          "description": "Revision the bytes were read at, e.g. r7; get_packet adds current is_current/superseded_by for it."
+        },
+        {
+          "name": "query_revision",
+          "type": "string",
+          "description": "Caller-supplied echo of the search-plan revision, e.g. Q-2:3; null when not supplied. Never interpreted as evidence."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "First line number of the delivered range, e.g. 887."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Inclusive last line number, e.g. 910; line_end-line_start+1 equals lines_returned."
+        },
+        {
+          "name": "lines_returned",
+          "type": "integer",
+          "description": "Number of lines delivered, e.g. 24."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "Always false: a range wider than the 100-line cap is refused, never shortened."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered LogLine objects of the range, including the causal reload at 887 and the decisive error at 903."
+        },
+        {
+          "name": "bytes_sha256",
+          "type": "string",
+          "description": "SHA-256 of the exact delivered range bytes, proving the excerpt matches the stored revision."
+        },
+        {
+          "name": "built_at",
+          "type": "string",
+          "description": "ISO-8601 Z timestamp of the build, taken from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "AggregatePacket",
+      "role": "Immutable member-owned artifact carrying a full filtered-window group aggregation with coverage facts and integer numerator/denominator per group; the downstream metrics-input handoff.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_packet, which re-reads the addressed CSV revision and refuses packet_mismatch when a caller's verification claim contradicts the scan; read back by get_packet with a fresh currency re-check and listed by list_packets. The r2 packet remains readable and permanently flagged is_current=false; the correction is to export again from r3.",
+      "fields": [
+        {
+          "name": "packet_id",
+          "type": "string",
+          "description": "Stable id derived from file, revision, group_by, filters, window and scan digest, e.g. PKT-AGG-r3-card-12-20."
+        },
+        {
+          "name": "packet_kind",
+          "type": "string",
+          "description": "aggregate."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Source CSV object, e.g. checkout-api-buckets-2026-07-20.csv."
+        },
+        {
+          "name": "file_revision",
+          "type": "string",
+          "description": "Revision scanned, e.g. r3."
+        },
+        {
+          "name": "query_id",
+          "type": "string",
+          "description": "Caller label echoed verbatim (e.g. Q-2:3); carries no metric meaning and is never interpreted."
+        },
+        {
+          "name": "group_by",
+          "type": "string",
+          "description": "route or pod."
+        },
+        {
+          "name": "filters",
+          "type": "object",
+          "description": "Echo of the exact-match field filters applied, e.g. {route: card-payment}."
+        },
+        {
+          "name": "from_utc",
+          "type": "string",
+          "description": "Inclusive window start as supplied, whole-minute aligned, e.g. 2026-07-20T12:20:00Z."
+        },
+        {
+          "name": "to_utc",
+          "type": "string",
+          "description": "Inclusive window end as supplied, whole-minute aligned, e.g. 2026-07-20T12:39:59Z."
+        },
+        {
+          "name": "coverage",
+          "type": "object",
+          "description": "bucket_from, bucket_to, minutes_in_window, series_count (12), expected_rows (minutes x series_count), rows_scanned, total_rows_in_file, window_clipped."
+        },
+        {
+          "name": "groups",
+          "type": "array",
+          "description": "One entry per observed group key, ascending: key, rows, numerator (sum errors_5xx), denominator (sum requests), sum_errors_4xx, sum_p95_latency_ms; integers only, no ratio, no rounding, no unit."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "Always false: an aggregation is a full scan of the filtered window."
+        },
+        {
+          "name": "bytes_sha256",
+          "type": "string",
+          "description": "Digest of the scanned CSV revision bytes, carried unchanged on read-back."
+        },
+        {
+          "name": "built_at",
+          "type": "string",
+          "description": "ISO-8601 Z build timestamp from the environment clock."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "aggregate_csv",
+      "goal": "Perform a real full-scan group aggregation over a stored CSV revision and window, returning integer numerator and denominator per group with coverage facts, so downstream metrics can be re-derived rather than assumed.",
+      "behavior": "Read-only. Scans every stored row of the addressed revision whose bucket_start_utc lies in the window and whose fields match field_filters, groups by group_by (route or pod, refused unknown_group_by) and returns one group per observed key in ascending key order: key, rows, numerator = sum of errors_5xx, denominator = sum of requests, sum_errors_4xx and sum_p95_latency_ms. Integers only: no ratio, no rounding, no unit, no completeness claim. from_utc and to_utc are required: from_utc must have second 00 and to_utc second 59 of an actual minute, otherwise window_not_minute_aligned (never rounded to the grid). A window wholly outside the file's bucket range returns empty_window; a partly overlapping window aggregates only the overlap and sets coverage.window_clipped=true. Duplicate rows are counted as stored, so the r2 11:45Z duplicate inflates that window's sums. The coverage block reports bucket_from, bucket_to, minutes_in_window (overlap length), series_count (distinct route x pod pairs in the file: 12), expected_rows (minutes_in_window x series_count), rows_scanned (matching rows summed, duplicates included), total_rows_in_file and window_clipped, so the stale r2 revision shows rows_scanned 120 against expected_rows 240 for 12:20:00Z-12:39:59Z. truncated is always false and every sum is derived from the bytes at call time. Echoes file_revision and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CSV object name from list_files.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window start at :00, e.g. 2026-07-20T12:20:00Z.",
+          "name": "from_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window end at :59, e.g. 2026-07-20T12:39:59Z.",
+          "name": "to_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "route or pod.",
+          "enum": [
+            "route",
+            "pod"
+          ],
+          "name": "group_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision label r3 or r2; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Exact-match filters over service, route, pod.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "field_filters",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_name": "checkout-api-buckets-2026-07-20.csv",
+            "file_revision": "r3",
+            "is_current": true,
+            "group_by": "route",
+            "field_filters": {
+              "route": "card-payment"
+            },
+            "from_utc": "2026-07-20T12:20:00Z",
+            "to_utc": "2026-07-20T12:39:59Z",
+            "truncated": false,
+            "coverage": {
+              "bucket_from": "2026-07-20T12:20:00Z",
+              "bucket_to": "2026-07-20T12:39:00Z",
+              "minutes_in_window": 20,
+              "series_count": 12,
+              "expected_rows": 240,
+              "rows_scanned": 60,
+              "total_rows_in_file": 1440,
+              "window_clipped": false
+            },
+            "groups": [
+              {
+                "key": "card-payment",
+                "rows": 60,
+                "numerator": 8580,
+                "denominator": 46800,
+                "sum_errors_4xx": 486,
+                "sum_p95_latency_ms": 187420
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "window_not_minute_aligned",
+              "message": "from_utc 2026-07-20T12:20:30Z is not a whole-minute grid bound; metric windows must start at :00 and end at :59",
+              "field": "from_utc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_integrity",
+      "goal": "Re-check one stored revision read-only — counts, digest, currency, header, series and minute coverage, duplicate keys, malformed lines and an optional offset walk — so an operator can independently confirm completeness before and after any downstream use.",
+      "behavior": "Read-only and argument-complete: the answer depends only on file_name, revision and the optional window, never on packets, tickets, queries or report status, so repeating it before and after publication returns identical values. revision defaults to the file's current revision; a label that does not belong to the object is refused unknown_revision. Common fields: kind, is_current, superseded_by, record_count (1,248 lines for the log, 1,440 rows for r3, 1,321 for r2), byte_size, sha256 and checked_at from the environment clock. For a log it also reports header_ok (all lines parsed), first_ts, last_ts, timestamp_monotonic, malformed_line_count and level_counts for INFO/WARN/ERROR. For a CSV it reports header_ok and header_columns, distinct_series (12 on both CSVs), distinct_minutes (120 on r3, 110 on r2), min_bucket, max_bucket, duplicate_key_count with up to five duplicate_key_examples, and missing_minutes {total, examples: up to five ISO minute starts} plus missing_rows (missing_minutes.total x distinct_series) computed against the full 11:00:00Z-12:59:59Z minute grid; on r2 this shows total 10, examples starting 2026-07-20T12:20:00Z, missing_rows 120 and one duplicate key at 11:45Z for checkout-session/checkout-api-6f9c. Optional from_utc/to_utc narrow gap and duplicate detection to that bucket window; no data rows are ever returned by this tool. verify_offset_walk (default false) walks the revision in page-sized steps and reports pages_walked, records_covered, first_position, last_position and gaps (empty when continuous).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stored object name from list_files.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision label; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CSV only: narrow gap and duplicate detection, e.g. ...T12:20:00Z.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CSV only: inclusive upper bucket bound, e.g. ...T12:39:59Z.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true also walk every page; default false.",
+          "name": "verify_offset_walk",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_name": "checkout-api-buckets-2026-07-20.r2.csv",
+            "revision": "r2",
+            "kind": "csv",
+            "is_current": false,
+            "superseded_by": "r3",
+            "record_count": 1321,
+            "byte_size": 108756,
+            "sha256": "7d0e…",
+            "checked_at": "2026-07-20T14:31:10Z",
+            "header_ok": true,
+            "header_columns": [
+              "bucket_start_utc",
+              "service",
+              "route",
+              "pod",
+              "requests",
+              "errors_5xx",
+              "errors_4xx",
+              "p95_latency_ms"
+            ],
+            "distinct_series": 12,
+            "distinct_minutes": 110,
+            "min_bucket": "2026-07-20T11:00:00Z",
+            "max_bucket": "2026-07-20T12:59:00Z",
+            "duplicate_key_count": 1,
+            "duplicate_key_examples": [
+              {
+                "bucket_start_utc": "2026-07-20T11:45:00Z",
+                "route": "checkout-session",
+                "pod": "checkout-api-6f9c"
+              }
+            ],
+            "missing_minutes": {
+              "total": 10,
+              "examples": [
+                "2026-07-20T12:20:00Z",
+                "2026-07-20T12:21:00Z",
+                "2026-07-20T12:22:00Z",
+                "2026-07-20T12:23:00Z",
+                "2026-07-20T12:24:00Z"
+              ]
+            },
+            "missing_rows": 120,
+            "offset_walk": {
+              "pages_walked": 7,
+              "records_covered": 1321,
+              "first_position": 1,
+              "last_position": 1321,
+              "gaps": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_revision",
+              "message": "Revision r3 does not belong to checkout-api-2026-07-20.log; call list_files for the available revisions",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_packet",
+      "goal": "Build the immutable handoff packet downstream members consume — an exact log excerpt or a filtered-window aggregate — by re-reading the stored revision and refusing any caller claim the bytes contradict.",
+      "behavior": "Writes one immutable packet and returns it. packet_kind selects the branch. excerpt: requires a log file plus line_start and line_end; the inclusive range may not exceed the 100-line page cap (page_cap_exceeded) nor pass the last line (range_out_of_bounds); the delivered lines, lines_returned, truncated=false, bytes_sha256 of the range and file_revision are re-read at build time, e.g. 887-910 delivering 24 lines including 887 and 903. aggregate: requires a csv file plus whole-minute-aligned from_utc/to_utc and group_by (route or pod); it re-scans and returns coverage plus groups with integer numerator/denominator, query_id echoed verbatim, truncated=false, and refuses empty_window / window_not_minute_aligned as aggregate_csv does. Verification-only claims, never overrides: claimed_lines_returned must equal the bytes' line count; claimed_groups is an array of {key, numerator, denominator, rows} that must cover exactly the observed group keys with equal values. A contradiction is refused packet_mismatch and nothing is stored; stored values always come from the scan. A superseded revision still builds a packet, flagged is_current=false, so a consumer can reject it. packet_id is stable per file_name, revision and request, so rebuilding the same request returns the identical stored packet; packets are never edited and the only correction is to export again against the current revision. built_at comes from the environment clock.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "excerpt or aggregate.",
+          "enum": [
+            "excerpt",
+            "aggregate"
+          ],
+          "name": "packet_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Log object for excerpt, CSV object for aggregate.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision to read; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Excerpt only: first line number, e.g. 887.",
+          "nullable": true,
+          "name": "line_start",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Excerpt only: inclusive last line number, e.g. 910.",
+          "nullable": true,
+          "name": "line_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Aggregate only: window start at :00, e.g. ...T12:20:00Z.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Aggregate only: window end at :59, e.g. ...T12:39:59Z.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Aggregate only: route or pod; any other value is refused.",
+          "enum": [
+            "route",
+            "pod",
+            null
+          ],
+          "nullable": true,
+          "name": "group_by",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Aggregate only: exact-match service/route/pod filters.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "field_filters",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Aggregate only: caller label echoed verbatim, no metric meaning.",
+          "nullable": true,
+          "name": "query_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Excerpt only: caller plan revision echoed back.",
+          "nullable": true,
+          "name": "query_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Excerpt only: verification claim about the range.",
+          "nullable": true,
+          "name": "claimed_lines_returned",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Aggregate only: [{key, numerator, denominator, rows}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "claimed_groups",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_id": "PKT-EXC-887-910-3c9f",
+            "packet_kind": "excerpt",
+            "file_name": "checkout-api-2026-07-20.log",
+            "file_revision": "r7",
+            "is_current": true,
+            "query_revision": "Q-2:3",
+            "line_start": 887,
+            "line_end": 910,
+            "lines_returned": 24,
+            "truncated": false,
+            "bytes_sha256": "1b7d…",
+            "built_at": "2026-07-20T14:12:33Z",
+            "lines": [
+              {
+                "line_number": 887,
+                "ts": "2026-07-20T12:26:02Z",
+                "level": "INFO",
+                "svc": "checkout-api",
+                "pod": "checkout-api-7b2d",
+                "route": null,
+                "msg": "config reload",
+                "extras": {
+                  "key": "db.pool.max_conns",
+                  "old": "60",
+                  "new": "12"
+                },
+                "raw": "2026-07-20T12:26:02Z level=INFO svc=checkout-api pod=checkout-api-7b2d msg=\"config reload\" key=db.pool.max_conns old=60 new=12"
+              },
+              {
+                "line_number": 903,
+                "ts": "2026-07-20T12:26:41Z",
+                "level": "ERROR",
+                "svc": "checkout-api",
+                "pod": "checkout-api-7b2d",
+                "route": "card-payment",
+                "msg": "payment-db pool exhausted",
+                "extras": {
+                  "waiters": "317",
+                  "max_conns": "12"
+                },
+                "raw": "2026-07-20T12:26:41Z level=ERROR svc=checkout-api pod=checkout-api-7b2d route=card-payment msg=\"payment-db pool exhausted\" waiters=317 max_conns=12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "packet_mismatch",
+              "message": "claimed numerator 8600 for group card-payment contradicts the scanned sum 8580; nothing was stored",
+              "field": "claimed_groups"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_packet",
+      "goal": "Read a stored packet back byte-identically with a fresh currency check, so an operator or downstream member can prove the evidence used is unchanged and whether its revision is still current.",
+      "behavior": "Read-only. Returns the stored ExcerptPacket or AggregatePacket exactly as built — packet_kind, file_name, file_revision, query_revision or query_id, line range and lines, or coverage and groups, bytes_sha256, built_at and packet_id — plus a fresh catalogue check adding is_current and superseded_by for the packet's file_revision. The packet body is never rewritten, so a superseded packet stays readable and permanently reports is_current=false; the correction is a new export against the current revision. An unknown packet_id is refused unknown_packet. Repeated read-back of the same id returns identical fields, independent of any other member's status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier from export_packet or list_packets.",
+          "name": "packet_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_id": "PKT-AGG-r3-card-12-20",
+            "packet_kind": "aggregate",
+            "file_name": "checkout-api-buckets-2026-07-20.csv",
+            "file_revision": "r3",
+            "is_current": true,
+            "superseded_by": null,
+            "query_id": "Q-2:3",
+            "group_by": "route",
+            "field_filters": {
+              "route": "card-payment"
+            },
+            "from_utc": "2026-07-20T12:20:00Z",
+            "to_utc": "2026-07-20T12:39:59Z",
+            "truncated": false,
+            "bytes_sha256": "5e14…",
+            "built_at": "2026-07-20T14:15:02Z",
+            "coverage": {
+              "bucket_from": "2026-07-20T12:20:00Z",
+              "bucket_to": "2026-07-20T12:39:00Z",
+              "minutes_in_window": 20,
+              "series_count": 12,
+              "expected_rows": 240,
+              "rows_scanned": 60,
+              "total_rows_in_file": 1440,
+              "window_clipped": false
+            },
+            "groups": [
+              {
+                "key": "card-payment",
+                "rows": 60,
+                "numerator": 8580,
+                "denominator": 46800,
+                "sum_errors_4xx": 486,
+                "sum_p95_latency_ms": 187420
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_packet",
+              "message": "No packet with id PKT-EXC-1-2 exists in this member",
+              "field": "packet_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grep_log",
+      "goal": "Run one bounded literal or regex search over the log's filtered window so an investigator can page through matches with explicit offsets and truncation facts instead of assuming absence from one short page.",
+      "behavior": "Read-only. Exactly one of literal (case-sensitive substring over the raw line) or regex (Python-style pattern, refused invalid_pattern when it does not compile) is required; both or neither is refused invalid_query. field_filters keys must be among svc, level, route, pod (other keys refused unknown_match_field); filter values are compared as exact strings and never corrected or enum-validated, so a mistyped value such as route=card_payment or route=site-search returns an empty page rather than an error. from_utc/to_utc are inclusive second-precision bounds on the parsed ts; omitting one leaves that side open; from_utc later than to_utc is refused invalid_window. offset is a 0-based position in the filtered window, not a line number; each call scans at most 500 filtered lines from offset and stops early when page_size matches (default 50, max 50; 0 or above 50 refused page_cap_exceeded) are collected. Matches return ascending by line_number with line_number, ts, level, svc, pod, route, msg, extras and raw. The response states matches_returned, next_offset to resume at, lines_scanned, window_line_count and truncated, true iff unscanned lines remain in the window. A run closes only when truncated=false and matches_returned=0; an empty page with truncated=false is a real result about the literal and filter values used, not proof about the system. No total-match count is returned before the walk closes. Every page echoes query_revision when supplied plus file_revision and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Log object name from list_files.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact case-sensitive substring over the raw line.",
+          "nullable": true,
+          "name": "literal",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Python-style pattern alternative to literal.",
+          "nullable": true,
+          "name": "regex",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Exact-match filters over svc, level, route, pod.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "field_filters",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower ts bound, ISO-8601 Z; omit for open.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper ts bound, ISO-8601 Z; omit for open.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Matches per page 1..50, default 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "0-based offset into the filtered window, normally next_offset.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision label; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Caller plan revision echoed back; never interpreted.",
+          "nullable": true,
+          "name": "query_revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_name": "checkout-api-2026-07-20.log",
+            "file_revision": "r7",
+            "is_current": true,
+            "query_revision": "Q-2:3",
+            "literal": "pool exhausted",
+            "field_filters": {
+              "svc": "checkout-api"
+            },
+            "from_utc": "2026-07-20T11:00:00Z",
+            "to_utc": "2026-07-20T13:00:00Z",
+            "window_line_count": 1187,
+            "lines_scanned": 500,
+            "offset": 0,
+            "matches_returned": 12,
+            "next_offset": 500,
+            "truncated": true,
+            "matches": [
+              {
+                "line_number": 903,
+                "ts": "2026-07-20T12:26:41Z",
+                "level": "ERROR",
+                "svc": "checkout-api",
+                "pod": "checkout-api-7b2d",
+                "route": "card-payment",
+                "msg": "payment-db pool exhausted",
+                "extras": {
+                  "waiters": "317",
+                  "max_conns": "12"
+                },
+                "raw": "2026-07-20T12:26:41Z level=ERROR svc=checkout-api pod=checkout-api-7b2d route=card-payment msg=\"payment-db pool exhausted\" waiters=317 max_conns=12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_match_field",
+              "message": "Unknown field filter 'host'; filterable fields are svc, level, route, pod",
+              "field": "field_filters"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_files",
+      "goal": "Discover every stored file revision owned by this member so an operator knows which log and bucket CSV revisions exist, which is current, and which caps apply before reading, grepping, slicing or aggregating.",
+      "behavior": "Read-only. Returns all three catalogue records in a fixed order: the log at r7, the current bucket CSV at r3 and the superseded CSV at r2. Each record carries file_name, kind, revision, record_count, byte_size, sha256, is_current, superseded_by, page_cap and grep_match_cap, so the operator can see that r2 is superseded_by r3 before spending an aggregate on it. Takes no parameters and never changes state; the response is identical before and after any other operation.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "files": [
+              {
+                "file_name": "checkout-api-2026-07-20.log",
+                "kind": "log",
+                "revision": "r7",
+                "record_count": 1248,
+                "byte_size": 214300,
+                "sha256": "9f2c…",
+                "is_current": true,
+                "superseded_by": null,
+                "page_cap": 100,
+                "grep_match_cap": 50
+              },
+              {
+                "file_name": "checkout-api-buckets-2026-07-20.csv",
+                "kind": "csv",
+                "revision": "r3",
+                "record_count": 1440,
+                "byte_size": 118442,
+                "sha256": "4ab1…",
+                "is_current": true,
+                "superseded_by": null,
+                "page_cap": 200,
+                "grep_match_cap": null
+              },
+              {
+                "file_name": "checkout-api-buckets-2026-07-20.r2.csv",
+                "kind": "csv",
+                "revision": "r2",
+                "record_count": 1321,
+                "byte_size": 108756,
+                "sha256": "7d0e…",
+                "is_current": false,
+                "superseded_by": "r3",
+                "page_cap": 200,
+                "grep_match_cap": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "list_unavailable",
+              "message": "File catalogue could not be read",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_packets",
+      "goal": "List every packet this member has built so a downstream consumer can discover packet ids, their kind, source revision and currency instead of guessing an identifier.",
+      "behavior": "Read-only. Returns all stored packets newest first as summaries: packet_id, packet_kind, file_name, file_revision, is_current, superseded_by, built_at and either line_start/line_end/lines_returned for excerpts or group_by/from_utc/to_utc/rows_scanned/expected_rows for aggregates, plus the echoed query_revision or query_id. At the opening clock the list is empty because no operator read has happened yet. Takes no parameters and never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packets": [
+              {
+                "packet_id": "PKT-AGG-r3-card-12-20",
+                "packet_kind": "aggregate",
+                "file_name": "checkout-api-buckets-2026-07-20.csv",
+                "file_revision": "r3",
+                "is_current": true,
+                "superseded_by": null,
+                "built_at": "2026-07-20T14:15:02Z",
+                "group_by": "route",
+                "from_utc": "2026-07-20T12:20:00Z",
+                "to_utc": "2026-07-20T12:39:59Z",
+                "rows_scanned": 60,
+                "expected_rows": 240,
+                "query_id": "Q-2:3"
+              },
+              {
+                "packet_id": "PKT-EXC-887-910-3c9f",
+                "packet_kind": "excerpt",
+                "file_name": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "is_current": true,
+                "superseded_by": null,
+                "built_at": "2026-07-20T14:12:33Z",
+                "line_start": 887,
+                "line_end": 910,
+                "lines_returned": 24,
+                "query_revision": "Q-2:3"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "list_unavailable",
+              "message": "Packet store could not be read",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_log_page",
+      "goal": "Return one bounded, ordered page of parsed log lines by 1-based line number so an operator can walk to an exact line, read the causal reload and decisive error, and see whether more lines remain.",
+      "behavior": "Read-only. Addresses a log-kind revision only (default the current revision of the named file; a revision that does not belong to that object is refused unknown_revision). Lines are returned ascending by line_number and never reordered. When end_line is given the inclusive range is delivered whole: its width may not exceed the 100-line page cap and end_line may not exceed 1,248, else page_cap_exceeded / range_out_of_bounds. Without end_line at most max_lines lines are delivered from start_line forward. truncated is true only when the requested range extended past the delivered lines and unread lines remain; next_line_number is the line to pass as the next start_line. start_line past the last line returns an empty page with lines_returned=0 and truncated=false. Every page echoes file_revision and is_current. page_cap=100 lines.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Log object name from list_files.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based first line number, 1..record_count or beyond.",
+          "name": "start_line",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision label; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page length 1..100, default 100.",
+          "name": "max_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional inclusive last line for an exact excerpt range.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_name": "checkout-api-2026-07-20.log",
+            "file_revision": "r7",
+            "is_current": true,
+            "line_start": 887,
+            "line_end": 986,
+            "lines_returned": 100,
+            "next_line_number": 987,
+            "truncated": true,
+            "lines": [
+              {
+                "line_number": 887,
+                "ts": "2026-07-20T12:26:02Z",
+                "level": "INFO",
+                "svc": "checkout-api",
+                "pod": "checkout-api-7b2d",
+                "route": null,
+                "msg": "config reload",
+                "extras": {
+                  "key": "db.pool.max_conns",
+                  "old": "60",
+                  "new": "12"
+                },
+                "raw": "2026-07-20T12:26:02Z level=INFO svc=checkout-api pod=checkout-api-7b2d msg=\"config reload\" key=db.pool.max_conns old=60 new=12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "page_cap_exceeded",
+              "message": "max_lines 250 exceeds the 100-line page cap; paginate instead",
+              "field": "max_lines"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "slice_csv",
+      "goal": "Return one bounded page of real bucket rows from a stored CSV revision under field filters and a minute window, with coverage counts, so an analyst can inspect exact evidence rows instead of a synthesized data set.",
+      "behavior": "Read-only. Addresses a csv-kind revision only (default the file's current revision; a log revision or unknown label is refused unknown_revision). field_filters keys must be service, route or pod (others refused unknown_filter_field); values are matched exactly and never corrected, so a mistyped route yields zero rows rather than an error. from_utc/to_utc are inclusive bounds on bucket_start_utc and an inverted window is refused invalid_window. Rows return in stored file order (bucket_start_utc ascending, then route, then pod in catalogue order) and are never de-duplicated, so the r2 duplicate at 11:45Z is returned as a row. offset is a 0-based index into the filtered set; limit defaults to 200 and may not exceed the 200-row page cap (refused page_cap_exceeded, never clamped). The response reports rows_returned, next_offset, truncated (true iff more filtered rows remain after this page), total_rows_in_file (1,440 for r3, 1,321 for r2), rows_in_filter, distinct_series_in_filter and window_clipped (true when the requested window only partly overlaps the 11:00:00Z-12:59:59Z bucket range). An empty result is a normal page with rows_returned=0 and truncated=false. Echoes file_revision and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CSV object name from list_files.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision label r3 or r2; omit for the file's current revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Exact-match filters over service, route, pod.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "field_filters",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bucket bound, ISO-8601 Z; omit for open.",
+          "nullable": true,
+          "name": "from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bucket bound, e.g. 2026-07-20T12:39:59Z.",
+          "nullable": true,
+          "name": "to_utc",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "0-based row index in the filtered set, normally next_offset.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page 1..200, default 200; larger values are refused.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_name": "checkout-api-buckets-2026-07-20.csv",
+            "file_revision": "r3",
+            "is_current": true,
+            "field_filters": {
+              "route": "card-payment"
+            },
+            "from_utc": "2026-07-20T12:20:00Z",
+            "to_utc": "2026-07-20T12:39:59Z",
+            "rows_returned": 60,
+            "offset": 0,
+            "next_offset": 60,
+            "truncated": true,
+            "total_rows_in_file": 1440,
+            "rows_in_filter": 60,
+            "distinct_series_in_filter": 3,
+            "window_clipped": false,
+            "rows": [
+              {
+                "row_number": 121,
+                "bucket_start_utc": "2026-07-20T12:20:00Z",
+                "service": "checkout-api",
+                "route": "card-payment",
+                "pod": "checkout-api-6f9c",
+                "requests": 372,
+                "errors_5xx": 61,
+                "errors_4xx": 8,
+                "p95_latency_ms": 4120
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "page_cap_exceeded",
+              "message": "limit 500 exceeds the 200-row CSV page cap; page with offset and next_offset instead",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

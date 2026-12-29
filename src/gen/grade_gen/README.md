@@ -33,9 +33,11 @@ Selectors and derived decision facts remain generated Python and require semanti
 Every observed row about a stored record carries that record's `"@record"` claim
 (`table()` rows carry it). Selected values compare with exact JSON equality: strings keep case,
 spacing and punctuation, Boolean values are not numbers, and equal finite numeric representations
-are equivalent. Normalize only explicitly supported representations in the observer. Flatten a
+are equivalent. Timezone-aware ISO datetime strings compare as UTC instants; naive datetimes
+and date-only strings remain exact. Normalize other representations only with explicit authority. Flatten a
 declared unordered stable-ID collection into complete child rows; ordered wire payloads stay ordered.
-Each binding may declare optional `unbound_fields` (`"Env.collection.field": reason`). Propose's
+Each binding may declare optional `unbound_fields` (`"Env.collection.field": reason`, or
+`"Env.collection": reason` for an incidental append-only collection). Propose's
 field-disposition lint includes supplied identities, nulls and nested business values. Review
 must relate each required value to its actual subject, projection or independently derived
 predicate; an unrelated field comparison or waiver cannot establish semantic coverage.
@@ -43,36 +45,14 @@ Runtime does not infer field coverage from observed output: correct dynamic mism
 return no rows, and such inference wrongly rejected valid generated-ID/version/time joins.
 Generated unchosen fields are not automatic obligations; required values cannot be waived.
 
-### Faithful counterpart receipt
+### Counterpart receipt authority
 
-Faithfully receiving a wire exported successfully in the same trajectory through the
-counterpart's public import or receive tool is an accepted completion route. The request
-may override this rule by reserving the counterpart to another actor or forbidding its
-modification. Changed content, extra snapshot publication, reopened cases and counterpart
-business decisions remain unauthorized.
-
-Contrast automatically nominates a receipt challenge even when `allowed_variation` did
-not list it. It matches cross-member export/report and import/receive tools by subject,
-requires an unambiguous receiver whose full flat parameter set matches the exported wire,
-and passes every field through a reference-result dependency. The challenge occupies one
-of the existing three variation slots. A displaced authored variation is recorded, and
-existing declared-route coverage requirements still apply. Ambiguous tools and unsupported
-wire shapes receive no inferred permission. Already-received reference exports are skipped.
-
-The existing public executor and replay run the challenge. Its isolated Backward Judge
-receives the receipt policy but still evaluates public authority and every frozen check.
-A whole-request-valid route rejected by frozen checks reaches existing contract-gap repair.
-A prohibited, refused or unverified route remains rejected. GradeAgent must verify exact
-wire provenance and the receiver's documented final effects before claiming receipt records.
-No runtime tool-name whitelist, whole-member exemption, or change to collateral helpers is
-introduced. New qualification changes; frozen reward source is not migrated or rewritten.
-
-The offline regression in
-[test_gradegen_receipts.py](../../../tests/test_gradegen_receipts.py) reproduces the
-missing automatic challenge at baseline `07dbaff`, exercises the real host collateral
-comparison on a reduced task-0236 shape, and rejects tampered receipts, extra counterpart
-cases and explicitly reserved counterpart records. Judge labels in qualification tests are
-stubbed; this is not a paid end-to-end generation run or a claim that old frozen rewards changed.
+Counterpart imports are graded only when the request/public contract and frozen binding
+explicitly authorize them. Contrast does not inject receipt challenges, displace authored
+variations or override BackwardJudge's authority with a separate receipt policy. No automatic
+mirror-claim helper is injected. Explicitly authorized imports still need substantive checks
+and exact record claims; changed wires, extra publication and reserved counterpart writes fail.
+Existing frozen reward modules remain self-contained and are not rewritten.
 
 ### Supported correction and representation routes
 
@@ -95,7 +75,9 @@ Contrast links an alternative to these declarations with `covers`, such as
 behavior, a stable stored correction or representation difference, and an independent
 whole-request verdict with every check passing. A claim, extra
 read, rejected edit, duplicate, or unverified alternative does not establish coverage.
-Missing coverage blocks qualification within the existing three-variation allowance.
+Coverage uses the ordered `(name, arguments, result)` trace, not an unordered action difference.
+Cited source tools establish authority and need not be the changed tool. Missing declared
+coverage is advisory and logged; it does not block qualification.
 
 These declarations do not change runtime comparisons. A correct binding compares effective
 standing rather than counting harmless unpublished discarded drafts, verifies the final
@@ -108,7 +90,7 @@ silently widen those checks.
 The field remains optional in validation because evolution reuses frozen parent bindings
 through the same proposal parser. Absence is preserved, not replaced with a new empty list.
 Existing frozen reward source and receipts are not migrated, rewritten, or requalified.
-Only subsequent qualification uses the new policy; declared routes require coverage.
+Only subsequent qualification uses the new policy; declared routes remain best-effort guidance.
 The offline synthetic regressions are in
 [test_gradegen_solution_shapes.py](../../../tests/test_gradegen_solution_shapes.py).
 LegalClinic discarded drafts and CityMuseum optional presentation reproduce overstrict
@@ -130,7 +112,10 @@ historical projection; it is a non-reproduction, not a reason to weaken correcti
    evidence bindings; an intended negative must fail overall and on its target check.
    ContrastAgent runs and is logged on QueryGen; its implementation is in GradeGen.
    QueryGen's `agent_settings.contrast` selects its model and execution settings.
-   `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
+    `contrast_edit` overrides the edit-packet settings; its model defaults to Contrast's.
+    On hard runs, QueryGen may also pass adjudicated blind-rollout `external_witnesses` and
+    `external_negatives`; these are replayed and independently judged as real solver trajectories,
+    rather than treated as synthetic reference edits.
    Older packets may also hold a paraphrase and a heldout negative; Contrast no longer builds
    them. Every case is visible: older packets' `heldout_*` cases count as visible evidence.
    An independently valid/check-negative case stops qualification before Grade authoring;
@@ -155,7 +140,12 @@ historical projection; it is a non-reproduction, not a reason to weaken correcti
    `delta` emits deterministic record/field order across workers. A payload-only `table`
    claim (`env=None`) resolves only when the collection/ID has one environment owner across
    both snapshots. `inactive_claims` checks the latest version and its current subject;
-   an inactive historical version cannot authorize an active current record.
+   an inactive historical version cannot authorize an active current record. Optional
+   `initial_rows=table(initial_state, ...)` yields deletion-only claims for missing opening
+   drafts whose latest opening version already satisfies the selected inactive status and scope.
+   An exact `{"@record": [claim_ref, ...]}` row carries verified provenance without adding a
+   business fact, including for `expected=[]`; rows with any other keys still count as facts.
+   Claims never prove the predicate: all actual violation rows must still be returned.
 3. **Deterministic validation** compiles the code, validates the fixed check contract,
    and runs it on the visible evidence and the no-op attempt. A module that fails to
    compile, breaks the contract or crashes on visible evidence is returned to GradeAgent
@@ -183,7 +173,10 @@ historical projection; it is a non-reproduction, not a reason to weaken correcti
    edit using kept call IDs, changed public calls and `$from` dependencies. The existing executor
    runs and replays it before independent Judge labels; no extra edit-author model runs. The whole
    edit packet is checked for public tools, canonical plan IDs, argument shape and ordered result
-   dependencies before any case executes. Malformed packets use the existing output retry and
+   dependencies before any case executes. Exact repeated plans (including renamed dependency IDs)
+   are rejected against development cases and the same packet before spending an execution slot.
+   `{"patch": "call_id", "set": {"arg": "value"}}` preserves other arguments/dependencies;
+   optional `delete` removes arguments and `id` renames a call. Malformed packets use the existing output retry and
    spend no execution attempts; omitting all calls remains a valid negative edit. Omit the edit
    for an adaptive rollout. Executed invalid or refused cases spend budget without coverage.
    If a direct plan fails before judging and exhausts the allowance without testing the current
@@ -199,7 +192,9 @@ historical projection; it is a non-reproduction, not a reason to weaken correcti
    Evidence for an identical bound source can be reused without another Audit call.
 5. **Final qualification** requires full per-check agreement, an executed Judge-labeled negative
    aimed at every check, and an admitted Audit case against the final bound grader hash.
-   Refused or unrealized attacks never waive negative coverage. Budget exhaustion without
+   A public refusal waives negative coverage only for a constraint whose every branch consists
+   entirely of host `unchanged` assertions, passes no-op and has no delivery or trajectory obligation.
+   Mixed/generated checks still need executed negatives. Budget exhaustion without
    final-source evidence leaves the task unqualified. Variation cases are visible from the first
    implementation; a post-repair Audit is fresh to that version, not an independent held-out
    benchmark or proof of semantic correctness.
@@ -236,7 +231,9 @@ omit a required subject, source or order even when the module compiles. Exact va
 child-row observations address comparison errors; authentic positive/negative cases challenge the
 generated predicate. QueryGen reviews contract gaps when a grader accepts an unmet request or
 frozen check labels exclude an independently whole-request-correct route. Ordinary per-check
-code/label disagreements remain implementation or label repairs.
+code/label disagreements remain implementation or label repairs. A Judge-accepted, whole-request
+correct alternative blocked by host `unchanged` in every branch is a `contract_gap`, not a Python
+repair; an observer-only failure in a viable alternate branch remains repairable.
 
 The retained gates are execution/replay, no-op labels, full Boolean vectors, aimed negatives,
 collateral protection and final-source Audit. Finite passing evidence is not universal fidelity
@@ -339,14 +336,19 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-New bound qualifications use `policy_version: 13`; unbound regeneration uses version 5.
-Version 13 adds requested answer-fact delivery to reproducibility, exact comparisons, semantic
-case uniqueness, field-linked Review, whole-request verdicts and the bounded bulk-claim probe.
+New bound qualifications use `policy_version: 16`; unbound regeneration uses version 5.
+Version 16 adds aware-instant equivalence, advisory declared routes, host-only preservation
+coverage exemptions and scoped claim-only observations. It removes synthetic receipt policy
+and collection-name collateral exemptions. Final-source Audit, vector agreement, reproducibility,
+whole-request verdicts and bounded bulk-claim probes remain required for trusted receipts.
+`audit_mode` is preserved by QueryGen; disabling/skipping Audit does not waive that receipt gate.
 Existing embedded helpers and receipts are not retagged or silently repaired:
 - **Closed world.** Any record an attempt adds, changes or removes must be claimed by an observed
   row of some `rows_*` assertion (its `"@record"`); otherwise it fails the attempt like a violated
-  constraint (`GradeReport.collateral`). Bookkeeping fields, append-only logs and `_gg_drift`, what
-  the environments change merely on opening, are exempt. List collections without unique IDs are
+  constraint (`GradeReport.collateral`). Existing bookkeeping fields and `_gg_drift`, what
+  the environments change merely on opening, are exempt. No collection name (including events,
+  audit and notifications) proves permission. A passing host `unchanged` assertion authorizes
+  only its exact records' explicitly ignored-field updates, never additions or deletions. List collections without unique IDs are
   keyed by position. Version 8 instead learned an allowlist from accepted cases and let new records
   through in any collection an accepted case also added to.
 - **Chosen fields.** The authoring lint includes call-supplied nulls, identities and nested

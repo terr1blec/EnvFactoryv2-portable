@@ -699,9 +699,11 @@ class EnvEvolution:
         if not hasattr(self, "review_agent"):
             from agents import Agent
             from .prompts import EDIT_REVIEW_PROMPT
+            from .profiles import render_profile_prompt
             self.review_agent = Agent(name="ReviewAgent",
                 model=self._load_model(self.config.model_alias("review"), replay_reasoning=False),
-                model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT)
+                model_settings=self.agent_model_settings("review"),
+                instructions=render_profile_prompt(EDIT_REVIEW_PROMPT, self.config, "maintenance"))
         return await self._review_stage(context, review, sub_id=sub_id)
 
     @retry("review_agent", fresh_session=True)

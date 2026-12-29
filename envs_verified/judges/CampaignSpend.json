@@ -1,0 +1,1328 @@
+{
+  "env_name": "CampaignSpend",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-CampaignLedger-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "793b547c53dfa84fe913b498333ff2b717d21d3948c96598b5e84b35c40c4a75",
+  "finished_at": "2026-12-17T20:24:12Z",
+  "operation_id": "765cb07d4ec94d0392007ba483fde958",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/CampaignSpend.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "793b547c53dfa84fe913b498333ff2b717d21d3948c96598b5e84b35c40c4a75",
+        "sketch_sha256": "53ed393fffd73b6847d167099c70f26e2f2e16ada054de652bcccd3ed996c7b8",
+        "default_state_sha256": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six tools with distinct non-overlapping roles (vocabulary read, client-scoped list, cross-client name search, key get, append[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools returned legitimate successes: get_ledger_reference; list_ad_groups (unfiltered, plus status=TEST/VOIDED/PAUSED[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle: statuses are seed-fixed mirrors of the external platform lifecycle (contract: no tool promotes or demotes), so not[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Spend inputs are exactly the WL-01 / CMP-SR26 ad groups with status FINAL and a 2026-06-01..2026-06-30 reporting period; TEST, VOIDED, PAUSED and the identically named HP-02 FINAL row stay readable through list_ad_groups, search_ad_groups and get_ad_group but never enter a channel total, and the ledger exposes them by default rather than pre-filtering.",
+    "spend_state is derived from the effective SpendEntry on every read: PRESENT for any value above 0.00, ZERO for exactly \"0.00\" (which still counts in a group total), and ABSENT for a null spend_usd, which is never coerced to zero and is resolved only by appending an entry through record_spend_entry.",
+    "Spend is append-only: each record_spend_entry supersedes the previously effective entry, leaves that entry readable via list_spend_entries with its supersedes_entry_id chain, bumps version and last_updated_at, and never alters the ad group's status, channel_code, client_code, campaign_code or display_name.",
+    "A correction posted over an existing PRESENT or ZERO value requires a reason_code from the closed set while a first posting on an ABSENT row does not, and a syntactically valid June posting aimed at a wrong-but-existing key, a wrong June date on the right key, or a TEST/VOIDED/PAUSED row is stored as typed (HTTP-style 200) and is recoverable only by a further superseding entry plus readback of that key's history and of the untouched rows.",
+    "Figures already typed into the CampaignGrid summary block or sent through CampaignMail are not recomputed by a later ledger posting; after the absent TIKT spend is posted for AG-2606-106 the analyst must re-read the group, recompute the channel row and send the TIKT return, while the earlier HOLD_MISSING_SPEND row version and hold note remain readable as superseded history."
+  ],
+  "draft_sketch": {
+    "name": "CampaignSpend",
+    "description": "CampaignSpend is Fieldnote Media's ad-group spend ledger for the June 2026 Wren & Loom close. The media operations analyst scopes ad groups by client, campaign and reporting window, sees FINAL rows beside test, voided, paused and another client's identically named decoy, and posts or corrects dated USD spend through append-only, reason-coded history that keeps 0.00 distinct from an absent value.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "AdGroup",
+        "role": "One ad-group reporting row in the June 2026 Wren & Loom close: supplies the stable join key, registered channel code, lifecycle status and effective USD spend, keeping a real 0.00 apart from a value the platform never reported so the analyst can carry safe spend inputs into the attribution workbook.",
+        "visibility": "direct",
+        "lifecycle": "Produced only by the seeded platform sync for the open 2026-06-01..2026-06-30 reporting period (FINAL, TEST, VOIDED, PAUSED and one other-client decoy row). Read through list_ad_groups, search_ad_groups and get_ad_group. Its spend changes only through record_spend_entry, which appends a SpendEntry, supersedes the previously effective entry, and bumps version, spend_entry_count and last_updated_at; no tool edits or deletes the row, and posting never changes status, channel_code, client_code, campaign_code or display_name. Downstream totals are owned by CampaignGrid, never computed here.",
+        "fields": [
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "Stable agency key in the form AG-2606-1xx, e.g. AG-2606-101; the only safe join key for the attribution workbook and for spend postings; never reused for two rows and never matched by display name."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Platform ad-group / ad-set name as reported (Meta and TikTok names carry no uniqueness; Google enforces uniqueness only within a campaign), so the identical name can appear under another client code."
+          },
+          {
+            "name": "client_code",
+            "type": "string",
+            "description": "Client scope code; WL-01 is Wren & Loom, the seeded decoy row carries HP-02 (Harbor & Pine). Never changed by a posting."
+          },
+          {
+            "name": "client_name",
+            "type": "string",
+            "description": "Human-readable client name paired with client_code ('Wren & Loom', 'Harbor & Pine')."
+          },
+          {
+            "name": "campaign_code",
+            "type": "string",
+            "description": "Campaign scope code; CMP-SR26 for Summer Refresh 2026, CMP-HP26 for the decoy campaign. Never changed by a posting."
+          },
+          {
+            "name": "campaign_name",
+            "type": "string",
+            "description": "Human-readable campaign name paired with campaign_code ('Summer Refresh 2026', 'Harbor Summer 2026')."
+          },
+          {
+            "name": "channel_code",
+            "type": "string",
+            "description": "Registered channel from the CampaignLimits catalogue: META (paid social), GOOG (paid search) or TIKT (short video). This is the grouping dimension downstream; never caller-supplied and never changed by a posting."
+          },
+          {
+            "name": "platform_ref",
+            "type": "string",
+            "description": "Normalized source identifier per channel: GOOG 'customers/{customer_id}/adGroups/{ad_group_id}', META numeric adset_id string, TIKT numeric adgroup_id string."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Lifecycle status, one of FINAL, TEST, VOIDED, PAUSED, fixed at seed from the platform lifecycle mapping; only FINAL rows may count toward a channel total, and no tool promotes or demotes the row."
+          },
+          {
+            "name": "spend_usd",
+            "type": "string",
+            "description": "Effective June 2026 spend in USD as a two-decimal string ('1843.25', '0.00'); null means the platform never reported a value (spend_state ABSENT) and is never coerced to 0.00."
+          },
+          {
+            "name": "spend_state",
+            "type": "string",
+            "description": "Derived from the effective SpendEntry: PRESENT when spend_usd is above 0.00, ZERO when it is exactly '0.00', ABSENT when there is no effective entry and spend_usd is null."
+          },
+          {
+            "name": "effective_entry_id",
+            "type": "string",
+            "description": "entry_id of the SpendEntry that currently supplies spend_usd, or null while the row is ABSENT; the id a later correction supersedes."
+          },
+          {
+            "name": "spend_entry_count",
+            "type": "integer",
+            "description": "Number of SpendEntry rows appended for this key, seeded platform entries included; increments by one per posted entry."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Record version, 0 for a seeded ABSENT row and incremented on every appended entry, so the analyst can tell a re-read value from a stale one."
+          },
+          {
+            "name": "last_updated_at",
+            "type": "string",
+            "description": "UTC timestamp of the seed sync, then of the most recent posted entry; compared against the workbook figures to spot stale downstream totals."
+          },
+          {
+            "name": "reporting_period_start",
+            "type": "string",
+            "description": "First business date of the reporting window this row belongs to (2026-06-01); used by the list_ad_groups range filter and as the lower bound for a posted effective_date."
+          },
+          {
+            "name": "reporting_period_end",
+            "type": "string",
+            "description": "Last business date of the reporting window (2026-06-30); the inclusive upper bound for a posted effective_date."
+          }
+        ]
+      },
+      {
+        "name": "SpendEntry",
+        "role": "Append-only history of posted spend for an ad group; it is what makes an absent TikTok value resolvable and every correction auditable without ever rewriting an original figure.",
+        "visibility": "direct",
+        "lifecycle": "Created by the seed sync (source PLATFORM_SYNC) and by record_spend_entry (source OPERATOR_CORRECTION). Never updated or deleted. The newest entry for a key is the effective one, so an original figure is retired by supersession rather than edited. Read through list_spend_entries and inside get_ad_group.",
+        "fields": [
+          {
+            "name": "entry_id",
+            "type": "string",
+            "description": "Ledger-assigned identifier in the form SE-2606-000N, increasing across the whole ledger; returned by a posting and usable as supersedes_entry_id."
+          },
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "The AdGroup this entry belongs to; entries are grouped and read back per key."
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "Reporting business date the spend belongs to, inside the open June 2026 period 2026-06-01..2026-06-30 (America/New_York business date); a valid but wrong June date is accepted and later superseded."
+          },
+          {
+            "name": "spend_usd",
+            "type": "string",
+            "description": "Posted amount as a non-negative two-decimal USD string, stored exactly as submitted with no rounding or snapping; never null once an entry exists."
+          },
+          {
+            "name": "value_state",
+            "type": "string",
+            "description": "PRESENT when spend_usd is above 0.00, ZERO when it is exactly '0.00'; an entry can never be ABSENT, because posting is what resolves absence."
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "PLATFORM_SYNC for seeded platform entries, OPERATOR_CORRECTION for every entry posted through record_spend_entry."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Closed correction reason: PLATFORM_SYNC_GAP, PLATFORM_RESTATEMENT, INVOICE_RECONCILIATION, DATA_ENTRY_ERROR or DUPLICATE_REMOVAL. Required when the posting supersedes an existing effective spend (a correction), optional when the row was ABSENT, and preserved verbatim for readback."
+          },
+          {
+            "name": "supersedes_entry_id",
+            "type": "string",
+            "description": "entry_id of the previously effective entry this one replaces, or null for a first posting; keeps the correction chain readable in posting order."
+          },
+          {
+            "name": "posted_at",
+            "type": "string",
+            "description": "UTC timestamp when the entry was recorded (seed sync time, or the environment clock at posting); never earlier than the entry it supersedes."
+          },
+          {
+            "name": "posted_by",
+            "type": "string",
+            "description": "Operator label for the entry ('platform_sync' for seeded entries, 'ivy.okafor' for posted ones); read-only provenance."
+          }
+        ]
+      },
+      {
+        "name": "AdGroupEvent",
+        "role": "Small seeded history that explains why a row sits in TEST, VOIDED or PAUSED and why the eligible TikTok spend is genuinely absent (a platform sync gap) rather than an unreported decision, so the analyst can justify the hold and later the release.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded only with the opening world and read embedded in the get_ad_group response; no tool creates or modifies events, and they are never deleted.",
+        "fields": [
+          {
+            "name": "event_id",
+            "type": "string",
+            "description": "Identifier in the form EV-2606-00N, unique across the ledger."
+          },
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "The AdGroup whose lifecycle or sync the event describes."
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "STATUS_CHANGE when the platform lifecycle moved (e.g. FINAL to PAUSED or FINAL to VOIDED), SYNC_GAP when a platform report returned no spend metric for the reporting window."
+          },
+          {
+            "name": "from_status",
+            "type": "string",
+            "description": "Prior status for a STATUS_CHANGE event, null for SYNC_GAP events."
+          },
+          {
+            "name": "to_status",
+            "type": "string",
+            "description": "Resulting status for a STATUS_CHANGE event, null for SYNC_GAP events."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "UTC timestamp of the platform event or sync run; always before the opening instant of 2026-07-20T14:00:00Z."
+          },
+          {
+            "name": "detail",
+            "type": "string",
+            "description": "Plain-English explanation the analyst reads before deciding whether to hold or post, e.g. the TikTok report returned no spend metric for 2026-06-01..2026-06-30."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_ad_groups",
+        "goal": "First step of the close: pull every ad group in the WL-01 / CMP-SR26 June window with its status and spend state so the analyst can drop TEST, VOIDED and PAUSED rows against the CampaignLimits policy herself instead of being handed a pre-cleaned total.",
+        "behavior": "Returns every ad group whose client_code and campaign_code match and whose reporting period intersects the inclusive [start_date, end_date] range. With no status or channel_code filter it returns FINAL, TEST, VOIDED and PAUSED rows together, because eligibility is the analyst's decision and the ledger never pre-filters. Each row is a summary (no entry history) and no spend total is ever computed here. An unknown client or campaign returns an empty list with count 0, never an error. Refuses only when start_date is after end_date (INVALID_DATE_RANGE) or a date is malformed (INVALID_DATE), leaving state unchanged.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "client_code",
+            "type": "string",
+            "description": "Client scope code to list, e.g. 'WL-01' for Wren & Loom; matched exactly. Rows under other client codes are excluded, which is why an identically named row can only be found with search_ad_groups.",
+            "required": true
+          },
+          {
+            "name": "campaign_code",
+            "type": "string",
+            "description": "Campaign scope code to list, e.g. 'CMP-SR26' for Summer Refresh 2026; matched exactly.",
+            "required": true
+          },
+          {
+            "name": "start_date",
+            "type": "string",
+            "description": "First reporting date of the requested window, format YYYY-MM-DD, business date in America/New_York; for this close '2026-06-01'.",
+            "required": true
+          },
+          {
+            "name": "end_date",
+            "type": "string",
+            "description": "Last reporting date of the requested window, format YYYY-MM-DD, inclusive; for this close '2026-06-30'.",
+            "required": true
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Opt-in lifecycle filter; omit to see all four states. Valid values: FINAL, TEST, VOIDED, PAUSED.",
+            "required": false
+          },
+          {
+            "name": "channel_code",
+            "type": "string",
+            "description": "Opt-in channel filter; omit to see all channels. Valid values: META, GOOG, TIKT.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ad_groups": [
+                {
+                  "ad_group_key": "AG-2606-101",
+                  "display_name": "SR26_Social_Prospecting_Broad",
+                  "client_code": "WL-01",
+                  "client_name": "Wren & Loom",
+                  "campaign_code": "CMP-SR26",
+                  "campaign_name": "Summer Refresh 2026",
+                  "channel_code": "META",
+                  "platform_ref": "23851234567890123",
+                  "status": "FINAL",
+                  "spend_usd": "1843.25",
+                  "spend_state": "PRESENT",
+                  "effective_entry_id": "SE-2606-0001",
+                  "spend_entry_count": 1,
+                  "version": 1,
+                  "reporting_period_start": "2026-06-01",
+                  "reporting_period_end": "2026-06-30",
+                  "last_updated_at": "2026-07-20T09:12:00Z"
+                }
+              ],
+              "count": 1,
+              "scope": {
+                "client_code": "WL-01",
+                "campaign_code": "CMP-SR26",
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-30"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_DATE_RANGE",
+                "message": "start_date must be on or before end_date.",
+                "field": "start_date"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_ad_groups",
+        "goal": "Name-based discovery across every client, needed because display names repeat across clients and campaigns: it is how the analyst proves that the row carrying the same name as AG-2606-101 belongs to another client and that only ad_group_key may be carried into the attribution workbook.",
+        "behavior": "Case-insensitive substring match on display_name over all ad groups in the ledger, optionally narrowed by client_code, campaign_code or channel_code. Never returns spend totals and never filters by status or eligibility, so the analyst sees the decoy FINAL row beside the in-scope row. A fragment matching nothing returns an empty list with count 0 (HTTP-style 200), not an error; an empty fragment is refused with INVALID_ARGUMENT.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "name_fragment",
+            "type": "string",
+            "description": "Case-insensitive substring of the platform display name, e.g. 'SR26_Social_Prospecting'. Matched against display_name only, never against ad_group_key.",
+            "required": true
+          },
+          {
+            "name": "client_code",
+            "type": "string",
+            "description": "Optional narrowing to one client code, e.g. 'HP-02'; omit to search every client, which is how an identically named other-client row is found.",
+            "required": false
+          },
+          {
+            "name": "campaign_code",
+            "type": "string",
+            "description": "Optional narrowing to one campaign code, e.g. 'CMP-SR26'.",
+            "required": false
+          },
+          {
+            "name": "channel_code",
+            "type": "string",
+            "description": "Optional narrowing to one registered channel. Valid values: META, GOOG, TIKT.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "matches": [
+                {
+                  "ad_group_key": "AG-2606-101",
+                  "display_name": "SR26_Social_Prospecting_Broad",
+                  "client_code": "WL-01",
+                  "client_name": "Wren & Loom",
+                  "campaign_code": "CMP-SR26",
+                  "channel_code": "META",
+                  "status": "FINAL",
+                  "spend_usd": "1843.25",
+                  "spend_state": "PRESENT"
+                },
+                {
+                  "ad_group_key": "AG-2606-210",
+                  "display_name": "SR26_Social_Prospecting_Broad",
+                  "client_code": "HP-02",
+                  "client_name": "Harbor & Pine",
+                  "campaign_code": "CMP-HP26",
+                  "channel_code": "META",
+                  "status": "FINAL",
+                  "spend_usd": "908.75",
+                  "spend_state": "PRESENT"
+                }
+              ],
+              "count": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "name_fragment must contain at least one character.",
+                "field": "name_fragment"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_ad_group",
+        "goal": "Single-key verification before and after a posting: returns the full ledger record with the currently effective entry and the seeded lifecycle and sync events, so the analyst can confirm that AG-2606-106 is really ABSENT rather than 0.00 and that a corrected row is still FINAL on the same channel.",
+        "behavior": "Looks up one ad group by ad_group_key across all clients and statuses. Returns the complete record, the effective SpendEntry object (or null while ABSENT) and the AdGroupEvent list newest-first; the posting history itself is read with list_spend_entries. An unknown key is refused with AD_GROUP_NOT_FOUND and no state change.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "Stable agency key obtained from list_ad_groups, search_ad_groups or a prior posting response, e.g. 'AG-2606-106'.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ad_group": {
+                "ad_group_key": "AG-2606-106",
+                "display_name": "SR26_ShortVideo_Spark_Launch",
+                "client_code": "WL-01",
+                "client_name": "Wren & Loom",
+                "campaign_code": "CMP-SR26",
+                "campaign_name": "Summer Refresh 2026",
+                "channel_code": "TIKT",
+                "platform_ref": "1790000000000000001",
+                "status": "FINAL",
+                "spend_usd": null,
+                "spend_state": "ABSENT",
+                "effective_entry_id": null,
+                "spend_entry_count": 0,
+                "version": 0,
+                "reporting_period_start": "2026-06-01",
+                "reporting_period_end": "2026-06-30",
+                "last_updated_at": "2026-07-20T09:05:00Z"
+              },
+              "effective_entry": null,
+              "events": [
+                {
+                  "event_id": "EV-2606-001",
+                  "event_type": "SYNC_GAP",
+                  "from_status": null,
+                  "to_status": null,
+                  "occurred_at": "2026-07-20T09:05:00Z",
+                  "detail": "TikTok report returned no spend metric for 2026-06-01..2026-06-30; spend is absent rather than 0.00."
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "AD_GROUP_NOT_FOUND",
+                "message": "No ad group exists with the supplied ad_group_key.",
+                "field": "ad_group_key"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_spend_entries",
+        "goal": "Independent history readback: proves that a posted value landed on the intended ad group, with the intended amount, reason and date, and that an earlier figure was superseded rather than edited — the check the analyst uses instead of trusting the posting response.",
+        "behavior": "Returns every SpendEntry for one ad_group_key, newest first by posted_at then entry_id, optionally limited to entries whose effective_date falls inside the inclusive [start_date, end_date] range. Entries are never mutated, so re-reading after a correction shows both the superseded and the superseding entry with the supersedes chain intact. An unknown key is refused with AD_GROUP_NOT_FOUND; a malformed date refuses with INVALID_DATE; an empty history (an ABSENT row) returns count 0 rather than an error.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "Stable agency key whose posting history is being verified, e.g. 'AG-2606-106'.",
+            "required": true
+          },
+          {
+            "name": "start_date",
+            "type": "string",
+            "description": "Optional inclusive lower bound on effective_date, format YYYY-MM-DD; omit for the whole history.",
+            "required": false
+          },
+          {
+            "name": "end_date",
+            "type": "string",
+            "description": "Optional inclusive upper bound on effective_date, format YYYY-MM-DD; omit for the whole history.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ad_group_key": "AG-2606-106",
+              "entries": [
+                {
+                  "entry_id": "SE-2606-0010",
+                  "ad_group_key": "AG-2606-106",
+                  "effective_date": "2026-06-30",
+                  "spend_usd": "966.40",
+                  "value_state": "PRESENT",
+                  "source": "OPERATOR_CORRECTION",
+                  "reason_code": "PLATFORM_SYNC_GAP",
+                  "supersedes_entry_id": null,
+                  "posted_at": "2026-07-20T14:05:00Z",
+                  "posted_by": "ivy.okafor"
+                }
+              ],
+              "count": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "AD_GROUP_NOT_FOUND",
+                "message": "No ad group exists with the supplied ad_group_key.",
+                "field": "ad_group_key"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_spend_entry",
+        "goal": "The ledger's only write: append a June spend value or a reason-coded correction to one ad group, which is how the missing TikTok spend is later supplied so CampaignGrid's held channel row can become publishable and a TikTok return can be sent.",
+        "behavior": "Preconditions: ad_group_key must exist in the ledger (any client and any status — a wrong-but-existing key such as the HP-02 decoy or a TEST row is accepted, because the mistake must surface on readback rather than on the write). spend_usd must be a non-negative decimal string with exactly two decimals and is stored verbatim, never rounded or corrected; '12.5', '12.345' and negatives are refused. effective_date must lie inside the ad group's reporting period 2026-06-01..2026-06-30, but a valid yet wrong June date is accepted. reason_code is required when the row already has effective spend (spend_state PRESENT or ZERO) and optional when it is ABSENT; when supplied it must be PLATFORM_SYNC_GAP, PLATFORM_RESTATEMENT, INVOICE_RECONCILIATION, DATA_ENTRY_ERROR or DUPLICATE_REMOVAL. expected_current_spend, when supplied, must equal the current effective spend string exactly, or null to assert the row is ABSENT; a mismatch is refused with CONFLICT_CURRENT_SPEND and nothing is written. Effect: appends one SpendEntry (source OPERATOR_CORRECTION, supersedes_entry_id = the prior effective entry id or null, posted_at = environment clock, posted_by = 'ivy.okafor'), makes it effective, and updates the ad group's spend_usd, spend_state (ZERO only for exactly '0.00'), effective_entry_id, spend_entry_count + 1, version + 1 and last_updated_at. Status, channel_code, client_code, campaign_code, display_name, platform_ref and every other ad group are untouched, and no channel total is computed. Returns HTTP-style http_status 200 with the new entry, the previous effective state and the updated ad-group summary; business correctness must still be checked with get_ad_group and list_spend_entries.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ad_group_key",
+            "type": "string",
+            "description": "Stable agency key to post against, obtained from list_ad_groups, search_ad_groups or get_ad_group, e.g. 'AG-2606-106'.",
+            "required": true
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "Reporting business date the spend belongs to, format YYYY-MM-DD, America/New_York; must fall within 2026-06-01..2026-06-30 for this ledger.",
+            "required": true
+          },
+          {
+            "name": "spend_usd",
+            "type": "string",
+            "description": "USD amount as a non-negative decimal string with exactly two decimals, e.g. '966.40' or '0.00'; stored exactly as submitted with no rounding or autocorrection.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Correction reason, required when the ad group already has effective spend and optional for a first posting on an ABSENT row. Valid values: PLATFORM_SYNC_GAP, PLATFORM_RESTATEMENT, INVOICE_RECONCILIATION, DATA_ENTRY_ERROR, DUPLICATE_REMOVAL.",
+            "required": false
+          },
+          {
+            "name": "expected_current_spend",
+            "type": "string",
+            "description": "Optional optimistic guard: a two-decimal string that must equal the ad group's current effective spend, or an explicit null to require that the row is currently ABSENT. Omit to post without the guard. A mismatch refuses the call with CONFLICT_CURRENT_SPEND.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "http_status": 200,
+              "entry": {
+                "entry_id": "SE-2606-0010",
+                "ad_group_key": "AG-2606-106",
+                "effective_date": "2026-06-30",
+                "spend_usd": "966.40",
+                "value_state": "PRESENT",
+                "source": "OPERATOR_CORRECTION",
+                "reason_code": "PLATFORM_SYNC_GAP",
+                "supersedes_entry_id": null,
+                "posted_at": "2026-07-20T14:05:00Z",
+                "posted_by": "ivy.okafor"
+              },
+              "previous": {
+                "spend_usd": null,
+                "spend_state": "ABSENT",
+                "effective_entry_id": null
+              },
+              "ad_group": {
+                "ad_group_key": "AG-2606-106",
+                "client_code": "WL-01",
+                "campaign_code": "CMP-SR26",
+                "channel_code": "TIKT",
+                "status": "FINAL",
+                "spend_usd": "966.40",
+                "spend_state": "PRESENT",
+                "effective_entry_id": "SE-2606-0010",
+                "spend_entry_count": 1,
+                "version": 1,
+                "last_updated_at": "2026-07-20T14:05:00Z"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_AMOUNT",
+                "message": "spend_usd must be a non-negative decimal string with exactly two decimals, e.g. '966.40'.",
+                "field": "spend_usd"
+              },
+              "success": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_ledger_reference",
+        "goal": "Reference read so the analyst never guesses the closed vocabularies: the four ad-group statuses, the registered channel codes, the three spend states with their meaning, the five correction reasons and the open June reporting period the ledger validates against.",
+        "behavior": "Pure read with no parameters; returns the closed sets and scope constants exactly as the ledger enforces them, plus the currency and the money format accepted by record_spend_entry. It never returns ad-group data and cannot change state.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "ad_group_status": [
+                "FINAL",
+                "TEST",
+                "VOIDED",
+                "PAUSED"
+              ],
+              "channel_code": [
+                "META",
+                "GOOG",
+                "TIKT"
+              ],
+              "spend_state": [
+                {
+                  "code": "PRESENT",
+                  "description": "Effective spend above 0.00; counts in a channel total."
+                },
+                {
+                  "code": "ZERO",
+                  "description": "Effective spend exactly 0.00; a real value that still counts in a channel total."
+                },
+                {
+                  "code": "ABSENT",
+                  "description": "No effective spend entry; spend_usd is null and is never treated as 0.00."
+                }
+              ],
+              "reason_code": [
+                {
+                  "code": "PLATFORM_SYNC_GAP",
+                  "description": "The platform report omitted the spend metric; the row is being completed."
+                },
+                {
+                  "code": "PLATFORM_RESTATEMENT",
+                  "description": "The platform later restated the reported spend."
+                },
+                {
+                  "code": "INVOICE_RECONCILIATION",
+                  "description": "The value is aligned to the invoiced amount."
+                },
+                {
+                  "code": "DATA_ENTRY_ERROR",
+                  "description": "A previously posted value was typed incorrectly."
+                },
+                {
+                  "code": "DUPLICATE_REMOVAL",
+                  "description": "Spend counted twice is removed by posting the corrected figure."
+                }
+              ],
+              "reporting_period_start": "2026-06-01",
+              "reporting_period_end": "2026-06-30",
+              "currency": "USD",
+              "money_format": "non-negative decimal string with exactly two decimals"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "entry_seq": 10,
+        "ad_groups": {
+          "AG-2606-101": {
+            "ad_group_key": "AG-2606-101",
+            "display_name": "SR26_Social_Prospecting_Broad",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "META",
+            "platform_ref": "23851234567890123",
+            "status": "FINAL",
+            "spend_usd": "1843.25",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0001",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:02:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-102": {
+            "ad_group_key": "AG-2606-102",
+            "display_name": "SR26_Social_Retargeting_Warm",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "META",
+            "platform_ref": "23851234567890456",
+            "status": "FINAL",
+            "spend_usd": "612.40",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0002",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:03:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-103": {
+            "ad_group_key": "AG-2606-103",
+            "display_name": "SR26_Social_Story_Launch",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "META",
+            "platform_ref": "23851234567890789",
+            "status": "FINAL",
+            "spend_usd": "0.00",
+            "spend_state": "ZERO",
+            "effective_entry_id": "SE-2606-0003",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:04:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-104": {
+            "ad_group_key": "AG-2606-104",
+            "display_name": "SR26_Search_Brand_Exact",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "GOOG",
+            "platform_ref": "customers/4815162345/adGroups/9876543210",
+            "status": "FINAL",
+            "spend_usd": "2310.75",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0004",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:05:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-105": {
+            "ad_group_key": "AG-2606-105",
+            "display_name": "SR26_Search_NonBrand_Phrase",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "GOOG",
+            "platform_ref": "customers/4815162345/adGroups/9876543211",
+            "status": "FINAL",
+            "spend_usd": "988.20",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0005",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:06:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-106": {
+            "ad_group_key": "AG-2606-106",
+            "display_name": "SR26_ShortVideo_Spark_Launch",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "TIKT",
+            "platform_ref": "1790000000000000001",
+            "status": "FINAL",
+            "spend_usd": null,
+            "spend_state": "ABSENT",
+            "effective_entry_id": null,
+            "spend_entry_count": 0,
+            "version": 0,
+            "last_updated_at": "2026-07-20T13:07:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-107": {
+            "ad_group_key": "AG-2606-107",
+            "display_name": "SR26_ShortVideo_Creator_Whitelist",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "TIKT",
+            "platform_ref": "1790000000000000002",
+            "status": "FINAL",
+            "spend_usd": "1520.00",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0006",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:07:30Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-108": {
+            "ad_group_key": "AG-2606-108",
+            "display_name": "SR26_Social_Testing_Carousel",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "META",
+            "platform_ref": "23851234567890111",
+            "status": "TEST",
+            "spend_usd": "318.60",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0007",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:08:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-109": {
+            "ad_group_key": "AG-2606-109",
+            "display_name": "SR26_Search_Clearance_Exact",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "GOOG",
+            "platform_ref": "customers/4815162345/adGroups/9876543212",
+            "status": "VOIDED",
+            "spend_usd": "0.00",
+            "spend_state": "ZERO",
+            "effective_entry_id": "SE-2606-0008",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:09:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-110": {
+            "ad_group_key": "AG-2606-110",
+            "display_name": "SR26_ShortVideo_Holiday_Teaser",
+            "client_code": "WL-01",
+            "client_name": "Wren & Loom",
+            "campaign_code": "CMP-SR26",
+            "campaign_name": "Summer Refresh 2026",
+            "channel_code": "TIKT",
+            "platform_ref": "1790000000000000003",
+            "status": "PAUSED",
+            "spend_usd": "402.15",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0009",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:10:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          },
+          "AG-2606-210": {
+            "ad_group_key": "AG-2606-210",
+            "display_name": "SR26_Social_Prospecting_Broad",
+            "client_code": "HP-02",
+            "client_name": "Harbor & Pine",
+            "campaign_code": "CMP-HP26",
+            "campaign_name": "Harbor Summer 2026",
+            "channel_code": "META",
+            "platform_ref": "23851234567899012",
+            "status": "FINAL",
+            "spend_usd": "908.75",
+            "spend_state": "PRESENT",
+            "effective_entry_id": "SE-2606-0010",
+            "spend_entry_count": 1,
+            "version": 1,
+            "last_updated_at": "2026-07-20T13:11:00Z",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30"
+          }
+        },
+        "spend_entries": {
+          "SE-2606-0001": {
+            "entry_id": "SE-2606-0001",
+            "ad_group_key": "AG-2606-101",
+            "effective_date": "2026-06-30",
+            "spend_usd": "1843.25",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:02:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0002": {
+            "entry_id": "SE-2606-0002",
+            "ad_group_key": "AG-2606-102",
+            "effective_date": "2026-06-30",
+            "spend_usd": "612.40",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:03:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0003": {
+            "entry_id": "SE-2606-0003",
+            "ad_group_key": "AG-2606-103",
+            "effective_date": "2026-06-30",
+            "spend_usd": "0.00",
+            "value_state": "ZERO",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:04:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0004": {
+            "entry_id": "SE-2606-0004",
+            "ad_group_key": "AG-2606-104",
+            "effective_date": "2026-06-30",
+            "spend_usd": "2310.75",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:05:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0005": {
+            "entry_id": "SE-2606-0005",
+            "ad_group_key": "AG-2606-105",
+            "effective_date": "2026-06-30",
+            "spend_usd": "988.20",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:06:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0006": {
+            "entry_id": "SE-2606-0006",
+            "ad_group_key": "AG-2606-107",
+            "effective_date": "2026-06-30",
+            "spend_usd": "1520.00",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:07:30Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0007": {
+            "entry_id": "SE-2606-0007",
+            "ad_group_key": "AG-2606-108",
+            "effective_date": "2026-06-30",
+            "spend_usd": "318.60",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:08:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0008": {
+            "entry_id": "SE-2606-0008",
+            "ad_group_key": "AG-2606-109",
+            "effective_date": "2026-06-30",
+            "spend_usd": "0.00",
+            "value_state": "ZERO",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:09:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0009": {
+            "entry_id": "SE-2606-0009",
+            "ad_group_key": "AG-2606-110",
+            "effective_date": "2026-06-30",
+            "spend_usd": "402.15",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:10:00Z",
+            "posted_by": "platform_sync"
+          },
+          "SE-2606-0010": {
+            "entry_id": "SE-2606-0010",
+            "ad_group_key": "AG-2606-210",
+            "effective_date": "2026-06-30",
+            "spend_usd": "908.75",
+            "value_state": "PRESENT",
+            "source": "PLATFORM_SYNC",
+            "reason_code": null,
+            "supersedes_entry_id": null,
+            "posted_at": "2026-07-20T13:11:00Z",
+            "posted_by": "platform_sync"
+          }
+        },
+        "ad_group_events": {
+          "EV-2606-001": {
+            "event_id": "EV-2606-001",
+            "ad_group_key": "AG-2606-108",
+            "event_type": "STATUS_CHANGE",
+            "from_status": "FINAL",
+            "to_status": "TEST",
+            "occurred_at": "2026-06-03T15:20:00Z",
+            "detail": "Ad group reclassified from FINAL to TEST on 2026-06-03: media ops carousel-format experiment, never part of the client return."
+          },
+          "EV-2606-002": {
+            "event_id": "EV-2606-002",
+            "ad_group_key": "AG-2606-109",
+            "event_type": "STATUS_CHANGE",
+            "from_status": "PAUSED",
+            "to_status": "VOIDED",
+            "occurred_at": "2026-06-24T18:40:00Z",
+            "detail": "Google Ads ad group removed on 2026-06-24 as a duplicate clearance search group; not billable and out of scope."
+          },
+          "EV-2606-003": {
+            "event_id": "EV-2606-003",
+            "ad_group_key": "AG-2606-110",
+            "event_type": "STATUS_CHANGE",
+            "from_status": "FINAL",
+            "to_status": "PAUSED",
+            "occurred_at": "2026-06-18T20:15:00Z",
+            "detail": "TikTok ad group disabled on 2026-06-18 after creative fatigue; excluded from the June return."
+          },
+          "EV-2606-004": {
+            "event_id": "EV-2606-004",
+            "ad_group_key": "AG-2606-106",
+            "event_type": "SYNC_GAP",
+            "from_status": null,
+            "to_status": null,
+            "occurred_at": "2026-07-20T13:07:00Z",
+            "detail": "TikTok report returned no spend metric for 2026-06-01..2026-06-30; spend is absent rather than 0.00 and must be posted before the channel ratio can be published."
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "campaignspend_get_ledger_reference",
+          "arguments": "{}",
+          "result": "{\"ad_group_status\": [\"FINAL\", \"TEST\", \"VOIDED\", \"PAUSED\"], \"channel_code\": [\"META\", \"GOOG\", \"TIKT\"], \"spend_state\": [{\"code\": \"PRESENT\", \"description\": \"Effective spend above 0.00; counts in a channel total.\"}, {\"code\": \"ZERO\", \"description\": \"Effective spend exactly 0.00; a real value that still counts in a channel total.\"}, {\"code\": \"ABSENT\", \"description\": \"No effective spend entry; spend_usd is null and is never treated as 0.00.\"}], \"reason_code\": [{\"code\": \"PLATFORM_SYNC_GAP\", \"description\": \"The platform report omitted the spend metric; the row is being completed.\"}, {\"code\": \"PLATFORM_RESTATEMENT\", \"description\": \"The platform later restated the reported spend.\"}, {\"code\": \"INVOICE_RECONCILIATION\", \"description\": \"The value is aligned to the invoiced amount.\"}, {\"code\": \"DATA_ENTRY_ERROR\", \"description\": \"A previously posted value was typed incorrectly.\"}, {\"code\": \"DUPLICATE_REMOVAL\", \"description\": \"Spend counted twice is removed by posting the corrected figure.\"}], \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"currency\": \"USD\", \"money_format\": \"non-negative decimal string with exactly two decimals\"}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_ad_groups",
+          "arguments": "{\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\"}",
+          "result": "{\"ad_groups\": [{\"ad_group_key\": \"AG-2606-101\", \"display_name\": \"SR26_Social_Prospecting_Broad\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890123\", \"status\": \"FINAL\", \"spend_usd\": \"1843.25\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0001\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:02:00Z\"}, {\"ad_group_key\": \"AG-2606-102\", \"display_name\": \"SR26_Social_Retargeting_Warm\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890456\", \"status\": \"FINAL\", \"spend_usd\": \"612.40\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0002\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:03:00Z\"}, {\"ad_group_key\": \"AG-2606-103\", \"display_name\": \"SR26_Social_Story_Launch\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890789\", \"status\": \"FINAL\", \"spend_usd\": \"0.00\", \"spend_state\": \"ZERO\", \"effective_entry_id\": \"SE-2606-0003\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:04:00Z\"}, {\"ad_group_key\": \"AG-2606-104\", \"display_name\": \"SR26_Search_Brand_Exact\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"GOOG\", \"platform_ref\": \"customers/4815162345/adGroups/9876543210\", \"status\": \"FINAL\", \"spend_usd\": \"2310.75\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0004\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:05:00Z\"}, {\"ad_group_key\": \"AG-2606-105\", \"display_name\": \"SR26_Search_NonBrand_Phrase\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"GOOG\", \"platform_ref\": \"customers/4815162345/adGroups/9876543211\", \"status\": \"FINAL\", \"spend_usd\": \"988.20\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0005\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:06:00Z\"}, {\"ad_group_key\": \"AG-2606-106\", \"display_name\": \"SR26_ShortVideo_Spark_Launch\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000001\", \"status\": \"FINAL\", \"spend_usd\": null, \"spend_state\": \"ABSENT\", \"effective_entry_id\": null, \"spend_entry_count\": 0, \"version\": 0, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:07:00Z\"}, {\"ad_group_key\": \"AG-2606-107\", \"display_name\": \"SR26_ShortVideo_Creator_Whitelist\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000002\", \"status\": \"FINAL\", \"spend_usd\": \"1520.00\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0006\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:07:30Z\"}, {\"ad_group_key\": \"AG-2606-108\", \"display_name\": \"SR26_Social_Testing_Carousel\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890111\", \"status\": \"TEST\", \"spend_usd\": \"318.60\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0007\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:08:00Z\"}, {\"ad_group_key\": \"AG-2606-109\", \"display_name\": \"SR26_Search_Clearance_Exact\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"GOOG\", \"platform_ref\": \"customers/4815162345/adGroups/9876543212\", \"status\": \"VOIDED\", \"spend_usd\": \"0.00\", \"spend_state\": \"ZERO\", \"effective_entry_id\": \"SE-2606-0008\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:09:00Z\"}, {\"ad_group_key\": \"AG-2606-110\", \"display_name\": \"SR26_ShortVideo_Holiday_Teaser\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000003\", \"status\": \"PAUSED\", \"spend_usd\": \"402.15\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0009\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:10:00Z\"}], \"count\": 10, \"scope\": {\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\"}}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_get_ad_group",
+          "arguments": "{\"ad_group_key\": \"AG-2606-106\"}",
+          "result": "{\"ad_group\": {\"ad_group_key\": \"AG-2606-106\", \"display_name\": \"SR26_ShortVideo_Spark_Launch\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000001\", \"status\": \"FINAL\", \"spend_usd\": null, \"spend_state\": \"ABSENT\", \"effective_entry_id\": null, \"spend_entry_count\": 0, \"version\": 0, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:07:00Z\"}, \"effective_entry\": null, \"events\": [{\"event_id\": \"EV-2606-004\", \"ad_group_key\": \"AG-2606-106\", \"event_type\": \"SYNC_GAP\", \"from_status\": null, \"to_status\": null, \"occurred_at\": \"2026-07-20T13:07:00Z\", \"detail\": \"TikTok report returned no spend metric for 2026-06-01..2026-06-30; spend is absent rather than 0.00 and must be posted before the channel ratio can be published.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_get_ad_group",
+          "arguments": "{\"ad_group_key\": \"AG-2606-108\"}",
+          "result": "{\"ad_group\": {\"ad_group_key\": \"AG-2606-108\", \"display_name\": \"SR26_Social_Testing_Carousel\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890111\", \"status\": \"TEST\", \"spend_usd\": \"318.60\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0007\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:08:00Z\"}, \"effective_entry\": {\"entry_id\": \"SE-2606-0007\", \"ad_group_key\": \"AG-2606-108\", \"effective_date\": \"2026-06-30\", \"spend_usd\": \"318.60\", \"value_state\": \"PRESENT\", \"source\": \"PLATFORM_SYNC\", \"reason_code\": null, \"supersedes_entry_id\": null, \"posted_at\": \"2026-07-20T13:08:00Z\", \"posted_by\": \"platform_sync\"}, \"events\": [{\"event_id\": \"EV-2606-001\", \"ad_group_key\": \"AG-2606-108\", \"event_type\": \"STATUS_CHANGE\", \"from_status\": \"FINAL\", \"to_status\": \"TEST\", \"occurred_at\": \"2026-06-03T15:20:00Z\", \"detail\": \"Ad group reclassified from FINAL to TEST on 2026-06-03: media ops carousel-format experiment, never part of the client return.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_get_ad_group",
+          "arguments": "{\"ad_group_key\": \"AG-2606-109\"}",
+          "result": "{\"ad_group\": {\"ad_group_key\": \"AG-2606-109\", \"display_name\": \"SR26_Search_Clearance_Exact\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"GOOG\", \"platform_ref\": \"customers/4815162345/adGroups/9876543212\", \"status\": \"VOIDED\", \"spend_usd\": \"0.00\", \"spend_state\": \"ZERO\", \"effective_entry_id\": \"SE-2606-0008\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:09:00Z\"}, \"effective_entry\": {\"entry_id\": \"SE-2606-0008\", \"ad_group_key\": \"AG-2606-109\", \"effective_date\": \"2026-06-30\", \"spend_usd\": \"0.00\", \"value_state\": \"ZERO\", \"source\": \"PLATFORM_SYNC\", \"reason_code\": null, \"supersedes_entry_id\": null, \"posted_at\": \"2026-07-20T13:09:00Z\", \"posted_by\": \"platform_sync\"}, \"events\": [{\"event_id\": \"EV-2606-002\", \"ad_group_key\": \"AG-2606-109\", \"event_type\": \"STATUS_CHANGE\", \"from_status\": \"PAUSED\", \"to_status\": \"VOIDED\", \"occurred_at\": \"2026-06-24T18:40:00Z\", \"detail\": \"Google Ads ad group removed on 2026-06-24 as a duplicate clearance search group; not billable and out of scope.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_get_ad_group",
+          "arguments": "{\"ad_group_key\": \"AG-2606-110\"}",
+          "result": "{\"ad_group\": {\"ad_group_key\": \"AG-2606-110\", \"display_name\": \"SR26_ShortVideo_Holiday_Teaser\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000003\", \"status\": \"PAUSED\", \"spend_usd\": \"402.15\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0009\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:10:00Z\"}, \"effective_entry\": {\"entry_id\": \"SE-2606-0009\", \"ad_group_key\": \"AG-2606-110\", \"effective_date\": \"2026-06-30\", \"spend_usd\": \"402.15\", \"value_state\": \"PRESENT\", \"source\": \"PLATFORM_SYNC\", \"reason_code\": null, \"supersedes_entry_id\": null, \"posted_at\": \"2026-07-20T13:10:00Z\", \"posted_by\": \"platform_sync\"}, \"events\": [{\"event_id\": \"EV-2606-003\", \"ad_group_key\": \"AG-2606-110\", \"event_type\": \"STATUS_CHANGE\", \"from_status\": \"FINAL\", \"to_status\": \"PAUSED\", \"occurred_at\": \"2026-06-18T20:15:00Z\", \"detail\": \"TikTok ad group disabled on 2026-06-18 after creative fatigue; excluded from the June return.\"}]}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_search_ad_groups",
+          "arguments": "{\"name_fragment\": \"SR26_Social_Prospecting\"}",
+          "result": "{\"matches\": [{\"ad_group_key\": \"AG-2606-101\", \"display_name\": \"SR26_Social_Prospecting_Broad\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"channel_code\": \"META\", \"status\": \"FINAL\", \"spend_usd\": \"1843.25\", \"spend_state\": \"PRESENT\"}, {\"ad_group_key\": \"AG-2606-210\", \"display_name\": \"SR26_Social_Prospecting_Broad\", \"client_code\": \"HP-02\", \"client_name\": \"Harbor & Pine\", \"campaign_code\": \"CMP-HP26\", \"channel_code\": \"META\", \"status\": \"FINAL\", \"spend_usd\": \"908.75\", \"spend_state\": \"PRESENT\"}], \"count\": 2}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_spend_entries",
+          "arguments": "{\"ad_group_key\": \"AG-2606-106\"}",
+          "result": "{\"ad_group_key\": \"AG-2606-106\", \"entries\": [], \"count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_ad_groups",
+          "arguments": "{\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\", \"status\": \"TEST\"}",
+          "result": "{\"ad_groups\": [{\"ad_group_key\": \"AG-2606-108\", \"display_name\": \"SR26_Social_Testing_Carousel\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"META\", \"platform_ref\": \"23851234567890111\", \"status\": \"TEST\", \"spend_usd\": \"318.60\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0007\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:08:00Z\"}], \"count\": 1, \"scope\": {\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\"}}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_ad_groups",
+          "arguments": "{\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\", \"status\": \"VOIDED\"}",
+          "result": "{\"ad_groups\": [{\"ad_group_key\": \"AG-2606-109\", \"display_name\": \"SR26_Search_Clearance_Exact\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"GOOG\", \"platform_ref\": \"customers/4815162345/adGroups/9876543212\", \"status\": \"VOIDED\", \"spend_usd\": \"0.00\", \"spend_state\": \"ZERO\", \"effective_entry_id\": \"SE-2606-0008\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:09:00Z\"}], \"count\": 1, \"scope\": {\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\"}}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_ad_groups",
+          "arguments": "{\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\", \"status\": \"PAUSED\"}",
+          "result": "{\"ad_groups\": [{\"ad_group_key\": \"AG-2606-110\", \"display_name\": \"SR26_ShortVideo_Holiday_Teaser\", \"client_code\": \"WL-01\", \"client_name\": \"Wren & Loom\", \"campaign_code\": \"CMP-SR26\", \"campaign_name\": \"Summer Refresh 2026\", \"channel_code\": \"TIKT\", \"platform_ref\": \"1790000000000000003\", \"status\": \"PAUSED\", \"spend_usd\": \"402.15\", \"spend_state\": \"PRESENT\", \"effective_entry_id\": \"SE-2606-0009\", \"spend_entry_count\": 1, \"version\": 1, \"reporting_period_start\": \"2026-06-01\", \"reporting_period_end\": \"2026-06-30\", \"last_updated_at\": \"2026-07-20T13:10:00Z\"}], \"count\": 1, \"scope\": {\"client_code\": \"WL-01\", \"campaign_code\": \"CMP-SR26\", \"start_date\": \"2026-06-01\", \"end_date\": \"2026-06-30\"}}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignspend_list_spend_entries",
+          "arguments": "{\"ad_group_key\": \"AG-2606-106\"}",
+          "result": "{\"ad_group_key\": \"AG-2606-106\", \"entries\": [], \"count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "after_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "793b547c53dfa84fe913b498333ff2b717d21d3948c96598b5e84b35c40c4a75",
+      "default_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "793b547c53dfa84fe913b498333ff2b717d21d3948c96598b5e84b35c40c4a75",
+          "default_state_hash": "7ec09079c46705a32e44d5a62c9bcaf4a91b8c7f1ae196eeb1f41a23e29ee370"
+        }
+      ],
+      "tool_ledger_omitted": 39,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

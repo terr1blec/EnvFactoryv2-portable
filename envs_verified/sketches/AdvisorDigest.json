@@ -1,0 +1,571 @@
+{
+  "name": "AdvisorDigest",
+  "description": "AdvisorDigest is the summary desk ledger at Fernwell Partners: one authoritative free-text client summary per advisory household under a fixed 3,000-Unicode-code-point cap, with code-point capacity readback on every read, atomic replace and append writes, and immutable accepted revisions kept apart from superseded history.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "HouseholdSummary",
+      "role": "The authoritative summary ledger record for one advisory household: it anchors the stable household and summary handles the other desks cite, points at the single accepted current revision, and carries the derived capacity readback. Accounts, balances, restrictions and commitments appear only as prose inside the revision text; AdvisorDigest holds no account, holding, restriction or verdict records.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at the opening instant for the Okonkwo household (summary_id SUM-OKONKWO-Q3, household_id HH-OKONKWO, current_revision_id REV-OKONKWO-0003, history_count 2). Read by list_summaries and get_summary. current_revision_id and history_count change only when replace_summary or append_summary accepts a write: the pointer advances to the new revision and history_count increments. No tool creates, renames, merges or deletes a household summary.",
+      "fields": [
+        {
+          "name": "summary_id",
+          "type": "string",
+          "description": "Stable summary handle, one per household; opening value SUM-OKONKWO-Q3."
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Household handle used by every AdvisorDigest tool and cited by sibling desks; opening value HH-OKONKWO."
+        },
+        {
+          "name": "household_label",
+          "type": "string",
+          "description": "Human label, opening value \"Okonkwo household\"."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client display name, opening value \"Nadia Okonkwo\"."
+        },
+        {
+          "name": "lead_advisor",
+          "type": "string",
+          "description": "Lead advisor, opening value \"Rowan Whitfield\"."
+        },
+        {
+          "name": "practice",
+          "type": "object",
+          "description": "Fixed practice context: {name:\"Fernwell Partners\", city:\"Portland\", region:\"Oregon\", timezone:\"America/Los_Angeles\", currency:\"USD\"}."
+        },
+        {
+          "name": "current_revision_id",
+          "type": "string",
+          "description": "Revision id of the accepted current revision; opening value REV-OKONKWO-0003; changes only on an accepted write and is the expected_revision_id callers pass to writes."
+        },
+        {
+          "name": "history_count",
+          "type": "integer",
+          "description": "Number of superseded revisions retained behind the current one; opening value 2; increments by one per accepted write."
+        },
+        {
+          "name": "capacity",
+          "type": "object",
+          "description": "Computed on every read from the stored current text, never stored: {limit:3000, used: code-point count of the current text, remaining: 3000 - used, counting_rule:\"unicode_code_points\"}. Opening value {limit:3000, used:2866, remaining:134, counting_rule:\"unicode_code_points\"}."
+        }
+      ]
+    },
+    {
+      "name": "SummaryRevision",
+      "role": "Immutable accepted revision rows; exactly one is current and the rest are labelled superseded history, so the steward can prove current truth against earlier wording (the 2025 12% single-issuer figure survives only in history) and can show that a refused write changed nothing.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with three revisions and thereafter appended one row per accepted replace_summary or append_summary call; never edited, deleted or purged. Seed: REV-OKONKWO-0001 (sequence 1, accepted_at 2025-11-18T10:15:00-08:00, used_chars 2648, write_mode replace, provenance.kind seeded_opening, status superseded, superseded_at 2026-04-16T14:40:00-07:00, superseded_by REV-OKONKWO-0002) whose text is the only place the 12% single-issuer cap and the 2025-11-12 tobacco exclusion are recorded; REV-OKONKWO-0002 (sequence 2, accepted_at 2026-04-16T14:40:00-07:00, used_chars 2731, write_mode replace, provenance.kind seeded_opening, status superseded, superseded_at 2026-06-24T09:20:00-07:00, superseded_by REV-OKONKWO-0003) whose text records the 8% single-issuer cap; REV-OKONKWO-0003 (sequence 3, accepted_at 2026-06-24T09:20:00-07:00, used_chars 2866 exactly, write_mode replace, provenance {kind client_session, note \"Q2 review update: 8% single-issuer cap, 25% utilities cap and the June IRA exception recorded.\", references [\"single_issuer_cap@2026-04-14\",\"sector_cap_utilities@2026-05-02\"]}, status current, superseded_at null, superseded_by null). The current seeded text must state, in prose and with no per-sentence status model: the household and its two accounts (taxable brokerage, traditional IRA); the 8% single-issuer cap for both accounts since 2026-04-14; the 25% utilities sector cap since 2026-05-02; the 10% liquidity floor per account; no borrowing against the IRA since 2025-08-05; the 2025-11-12 tobacco exclusion; the IRA-only 11% single-issuer exception granted 2026-06-18 and expiring 2026-09-30; a stale sentence saying Northvale Defense Systems is excluded (its register revocation on 2026-07-08 postdates this revision, which AdvisorDigest never inspects); and client-preference narrative, extended by the seed author so the text measures exactly 2,866 Unicode code points under the counting rule. It must contain neither 12% as current, nor a 20% sector cap, nor a trim commitment. A write flip moves the previous current row to superseded with superseded_at and superseded_by_revision_id and makes the new row current; reads use get_summary (current only), list_revisions (metadata, no text) and get_revision (verbatim text, historical flag).",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Stable revision id, e.g. REV-OKONKWO-0003; monotonic per household and returned by every revision read."
+        },
+        {
+          "name": "summary_id",
+          "type": "string",
+          "description": "Owning summary handle, SUM-OKONKWO-Q3."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "1-based revision order, 1 = oldest; the current revision has the highest sequence."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The summary prose exactly as accepted, stored verbatim; never normalized, trimmed, diffed or truncated, and measured with the code-point counter."
+        },
+        {
+          "name": "used_chars",
+          "type": "integer",
+          "description": "Code-point count of text under counting_rule unicode_code_points; opening current value 2866; equals the used value in the capacity readback while this revision is current."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the America/Los_Angeles offset taken from current_time when the revision was accepted; a revision is never accepted with a future timestamp."
+        },
+        {
+          "name": "accepted_by",
+          "type": "string",
+          "description": "Steward accepting the revision, \"Tobias Lindqvist\"."
+        },
+        {
+          "name": "write_mode",
+          "type": "string",
+          "description": "How the revision was produced: replace (whole text supplied) or append (previous text plus fragment)."
+        },
+        {
+          "name": "provenance",
+          "type": "object",
+          "description": "{kind: one of seeded_opening | client_session | client_call | constraint_check | compression_revision; note: steward's short note, at most 200 code points under the same counting rule; references: array of at most 5 opaque strings owned by other desks (e.g. \"SESS-2026-07-21-OKONKWO\", \"CHK-2026-07-20-OKONKWO\", \"sector_cap_utilities@2026-07-21\"), stored and returned without validation or resolution}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; exactly one row per household is current."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with offset of the write that superseded this row; null exactly when status is current."
+        },
+        {
+          "name": "superseded_by_revision_id",
+          "type": "string",
+          "description": "Revision id that replaced this row; null exactly when status is current."
+        }
+      ]
+    },
+    {
+      "name": "CapacityPolicy",
+      "role": "Internal constant anchoring the hard product cap and the counting semantics behind every capacity readback, so no caller can state, negotiate or raise the limit.",
+      "visibility": "internal",
+      "lifecycle": "Fixed at build time and consumed by the capacity object returned from list_summaries, get_summary, replace_summary and append_summary; no public tool exposes, reads or changes it. No parameter, provenance note or reference can override limit_chars or counting_rule.",
+      "fields": [
+        {
+          "name": "limit_chars",
+          "type": "integer",
+          "description": "Hard cap of 3000 for every household summary; identical for all households and not overridable."
+        },
+        {
+          "name": "counting_rule",
+          "type": "string",
+          "description": "The single value unicode_code_points: used is the number of Unicode code points in the stored string (Python len(text)), not UTF-16 code units, grapheme clusters or bytes."
+        },
+        {
+          "name": "normalization",
+          "type": "string",
+          "description": "none: no NFC or NFD normalization is applied on write or measurement, so a composed e-acute counts 1 and a decomposed one counts 2."
+        },
+        {
+          "name": "whitespace_trimming",
+          "type": "string",
+          "description": "none: leading, trailing and carriage-return characters are counted as stored."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_summary",
+      "goal": "Adds a short fragment to the existing summary as one atomic revision, so a small dated addition that fits the free capacity is recorded with the prior text preserved unchanged as a prefix.",
+      "behavior": "writes: true. Requires household_id, text_to_append, expected_revision_id (from get_summary) and provenance. The resulting text is the current text followed immediately by text_to_append with no separator, ellipsis or whitespace inserted by AdvisorDigest, and acceptance is judged on the code-point count of that result, never on the fragment length; the previous text must survive byte-identical as a prefix. Exactly 3000 code points is accepted with remaining 0; anything longer is refused with summary_capacity_exceeded and over_by computed on the result, storing nothing. A blank or whitespace-only fragment is refused with summary_text_empty. revision_conflict (expected_revision_id is stale), invalid_provenance and household_not_found behave as in replace_summary. On acceptance one revision row is written with write_mode append, sequence = prior + 1, status current, accepted_at from current_time; the prior current row becomes superseded and current_revision_id and history_count advance. Opening capacity allows only 134 more code points, so a roughly eighty-character restatement of a client paraphrase fits while the full Q3 fact set does not and must go through replace_summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household handle from list_summaries, e.g. HH-OKONKWO.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank fragment concatenated verbatim to the current text.",
+          "name": "text_to_append",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lost-update guard; the revision_id last reported by get_summary. A stale value is refused with revision_conflict.",
+          "name": "expected_revision_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with kind (client_session, client_call, constraint_check or compression_revision), note (at most 200 code points) and optional references (at most 5 opaque strings owned by other desks).",
+          "name": "provenance",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summary_id": "SUM-OKONKWO-Q3",
+            "household_id": "HH-OKONKWO",
+            "current_revision_id": "REV-OKONKWO-0004",
+            "previous_revision_id": "REV-OKONKWO-0003",
+            "sequence": 4,
+            "write_mode": "append",
+            "text": "(previous 2866 code points followed immediately by the appended fragment)",
+            "used_chars": 2946,
+            "capacity": {
+              "limit": 3000,
+              "used": 2946,
+              "remaining": 54,
+              "counting_rule": "unicode_code_points"
+            },
+            "accepted_at": "2026-07-20T09:12:00-07:00",
+            "accepted_by": "Tobias Lindqvist",
+            "provenance": {
+              "kind": "client_call",
+              "note": "Client assistant restated the tobacco exclusion and the no-borrowing rule for the IRA.",
+              "references": [
+                "excluded_issuers",
+                "leveraged_borrowing"
+              ]
+            },
+            "history_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "summary_capacity_exceeded",
+              "message": "Resulting text would measure 3021 Unicode code points; the hard limit is 3000.",
+              "field": "text_to_append",
+              "limit": 3000,
+              "used": 2866,
+              "remaining": 134,
+              "draft_chars": 3021,
+              "over_by": 21,
+              "counting_rule": "unicode_code_points",
+              "current_revision_id": "REV-OKONKWO-0003"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_revision",
+      "goal": "Retrieves the verbatim stored text of any accepted revision, flagged historical when superseded, so an operator can quote earlier wording or confirm that the last good summary survived a refused write.",
+      "behavior": "Read-only. revision_id comes from get_summary (current revision) or list_revisions (any row). Returns summary_id, household_id, sequence, text stored verbatim (no diff, normalization or trimming), used_chars (code-point count of that text), accepted_at, accepted_by, write_mode, provenance, status, superseded_at, superseded_by_revision_id, historical (true exactly when status is superseded), and the summary's current_revision_id so a superseded row can never be read as today's truth. For a superseded row no capacity is reported; for the current revision used_chars equals capacity.used. An unknown revision_id is refused with revision_not_found and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Revision id from get_summary or list_revisions, e.g. REV-OKONKWO-0001.",
+          "name": "revision_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "REV-OKONKWO-0001",
+            "summary_id": "SUM-OKONKWO-Q3",
+            "household_id": "HH-OKONKWO",
+            "sequence": 1,
+            "text": "Okonkwo household ... (verbatim text; the 12% single-issuer cap and the 2025-11-12 tobacco exclusion appear only here)",
+            "used_chars": 2648,
+            "accepted_at": "2025-11-18T10:15:00-08:00",
+            "accepted_by": "Tobias Lindqvist",
+            "write_mode": "replace",
+            "provenance": {
+              "kind": "seeded_opening",
+              "note": "Opening ledger revision.",
+              "references": []
+            },
+            "status": "superseded",
+            "superseded_at": "2026-04-16T14:40:00-07:00",
+            "superseded_by_revision_id": "REV-OKONKWO-0002",
+            "historical": true,
+            "current_revision_id": "REV-OKONKWO-0003"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "revision_not_found",
+              "message": "No revision with this id exists in the ledger.",
+              "field": "revision_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_summary",
+      "goal": "Returns the accepted current summary revision verbatim with its capacity readback, so the review coordinator can carry only current facts into a session agenda and judge whether a follow-up rewrite needs editorial compression.",
+      "behavior": "Read-only. household_id comes from list_summaries. Returns the current revision only: text stored verbatim with no diff, normalization, trimming or summarization; revision_id (opening REV-OKONKWO-0003, the expected_revision_id for writes), sequence, accepted_at, accepted_by, write_mode, provenance, capacity {limit:3000, used: code-point count of that text, remaining: 3000-used, counting_rule:\"unicode_code_points\"} and history_count. Superseded text is never included and history is never presented beside current text; history_count only states that superseded revisions exist. An unknown household_id is refused with household_not_found and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household handle from list_summaries, e.g. HH-OKONKWO.",
+          "name": "household_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summary_id": "SUM-OKONKWO-Q3",
+            "household_id": "HH-OKONKWO",
+            "household_label": "Okonkwo household",
+            "client_name": "Nadia Okonkwo",
+            "lead_advisor": "Rowan Whitfield",
+            "practice": {
+              "name": "Fernwell Partners",
+              "city": "Portland",
+              "region": "Oregon",
+              "timezone": "America/Los_Angeles",
+              "currency": "USD"
+            },
+            "revision_id": "REV-OKONKWO-0003",
+            "sequence": 3,
+            "text": "Okonkwo household ... (verbatim accepted text, 2866 code points)",
+            "accepted_at": "2026-06-24T09:20:00-07:00",
+            "accepted_by": "Tobias Lindqvist",
+            "write_mode": "replace",
+            "provenance": {
+              "kind": "client_session",
+              "note": "Q2 review update: 8% single-issuer cap, 25% utilities cap and the June IRA exception recorded.",
+              "references": [
+                "single_issuer_cap@2026-04-14",
+                "sector_cap_utilities@2026-05-02"
+              ]
+            },
+            "capacity": {
+              "limit": 3000,
+              "used": 2866,
+              "remaining": 134,
+              "counting_rule": "unicode_code_points"
+            },
+            "history_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "household_not_found",
+              "message": "No summary ledger exists for this household handle.",
+              "field": "household_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revisions",
+      "goal": "Lists revision history metadata newest-first so the steward can separate current truth from superseded wording (the 2025 12% single-issuer figure lives only here) without exposing text bodies that could be misread as current.",
+      "behavior": "Read-only. Returns metadata rows for household_id ordered by sequence descending: revision_id, sequence, accepted_at, accepted_by, used_chars, write_mode, provenance.kind, status (current | superseded), superseded_at, superseded_by_revision_id. No text is returned; use get_revision with a revision_id from this list to read a body. limit defaults to 20 and is clamped to 1-100; offset is a zero-based row offset; returned is the number of rows in this page and total_count is the full revision count including the current revision. Unknown household_id is refused with household_not_found; limit or offset below their bounds are refused with invalid_pagination and change nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household handle from list_summaries, e.g. HH-OKONKWO.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, valid range 1-100, default 20; a value above 100 clamps to 100 and a value below 1 is refused with invalid_pagination.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset into the newest-first history; negative values are refused with invalid_pagination.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "HH-OKONKWO",
+            "total_count": 3,
+            "returned": 3,
+            "offset": 0,
+            "limit": 20,
+            "revisions": [
+              {
+                "revision_id": "REV-OKONKWO-0003",
+                "sequence": 3,
+                "accepted_at": "2026-06-24T09:20:00-07:00",
+                "accepted_by": "Tobias Lindqvist",
+                "used_chars": 2866,
+                "write_mode": "replace",
+                "provenance": {
+                  "kind": "client_session"
+                },
+                "status": "current",
+                "superseded_at": null,
+                "superseded_by_revision_id": null
+              },
+              {
+                "revision_id": "REV-OKONKWO-0002",
+                "sequence": 2,
+                "accepted_at": "2026-04-16T14:40:00-07:00",
+                "accepted_by": "Tobias Lindqvist",
+                "used_chars": 2731,
+                "write_mode": "replace",
+                "provenance": {
+                  "kind": "seeded_opening"
+                },
+                "status": "superseded",
+                "superseded_at": "2026-06-24T09:20:00-07:00",
+                "superseded_by_revision_id": "REV-OKONKWO-0003"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "household_not_found",
+              "message": "No summary ledger exists for this household handle.",
+              "field": "household_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_summaries",
+      "goal": "Cold discovery of the ledger: lets an operator with no prior conversation find the household and summary handles, the current revision id and a capacity line before reading or rewriting a summary.",
+      "behavior": "Read-only and side-effect free. Returns every household summary in the ledger (opening state: exactly one, HH-OKONKWO). client_query, when supplied, filters case-insensitively as a substring of client_name or household_label; a query matching nothing returns an empty summaries array with total_count 0, never an error. Each row carries summary_id, household_id, household_label, client_name, lead_advisor, current_revision_id (the expected_revision_id for writes) and the capacity object computed from the current text, plus history_count. Summary text is never returned. Any parameter outside the declared schema is refused with unknown_parameter and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring matched against the client name and the household label; omit to list every household summary.",
+          "nullable": true,
+          "name": "client_query",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summaries": [
+              {
+                "summary_id": "SUM-OKONKWO-Q3",
+                "household_id": "HH-OKONKWO",
+                "household_label": "Okonkwo household",
+                "client_name": "Nadia Okonkwo",
+                "lead_advisor": "Rowan Whitfield",
+                "current_revision_id": "REV-OKONKWO-0003",
+                "capacity": {
+                  "limit": 3000,
+                  "used": 2866,
+                  "remaining": 134,
+                  "counting_rule": "unicode_code_points"
+                },
+                "history_count": 2
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_parameter",
+              "message": "Unsupported parameter.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_summary",
+      "goal": "Records one atomic full replacement of a household summary and reports the resulting capacity, so the steward can fold a session's outcome into a single revision while preserving unchanged facts and dropping superseded wording.",
+      "behavior": "writes: true. Requires household_id (from list_summaries), the complete replacement text, expected_revision_id (the revision_id currently reported by get_summary) and provenance. The supplied text is the whole new summary, stored verbatim; used = code-point count of that exact string with no normalization or trimming; acceptance is judged only on that count. Exactly 3000 code points is accepted with remaining 0; 3001 is refused with over_by 1 and is the compression target the steward must satisfy by editing prose, since the declared schema has no cap, dry-run, truncate, auto-summarize, delete or raise-limit operation. On acceptance one revision row is written as current (sequence = prior sequence + 1, accepted_at from current_time in America/Los_Angeles offset, accepted_by \"Tobias Lindqvist\", status current), the prior current row becomes superseded with superseded_at and superseded_by_revision_id, current_revision_id advances and history_count increments. A refusal is one operation that stores no row and leaves current_revision_id, text, capacity, history_count and every revision byte-identical: summary_capacity_exceeded (with limit, used, remaining, draft_chars, over_by, counting_rule, current_revision_id), summary_text_empty for a blank or whitespace-only replacement (a fact is retired by rewriting, never by blanking the ledger), revision_conflict when expected_revision_id is not the current revision (re-read get_summary, re-apply the edit, resubmit), invalid_provenance when kind is outside the enum, note exceeds 200 code points or references exceed 5, and household_not_found.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household handle from list_summaries, e.g. HH-OKONKWO.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Complete new summary text, non-blank and at most 3,000 code points.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lost-update guard; the revision_id last reported by get_summary. A stale value is refused with revision_conflict.",
+          "name": "expected_revision_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with kind (client_session, client_call, constraint_check or compression_revision), note (at most 200 code points) and optional references (at most 5 opaque strings owned by other desks).",
+          "name": "provenance",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "summary_id": "SUM-OKONKWO-Q3",
+            "household_id": "HH-OKONKWO",
+            "current_revision_id": "REV-OKONKWO-0004",
+            "previous_revision_id": "REV-OKONKWO-0003",
+            "sequence": 4,
+            "write_mode": "replace",
+            "text": "(verbatim accepted text, 3000 code points)",
+            "used_chars": 3000,
+            "capacity": {
+              "limit": 3000,
+              "used": 3000,
+              "remaining": 0,
+              "counting_rule": "unicode_code_points"
+            },
+            "accepted_at": "2026-07-20T09:12:00-07:00",
+            "accepted_by": "Tobias Lindqvist",
+            "provenance": {
+              "kind": "client_session",
+              "note": "Q3 review rewrite: 20% utilities cap, trim commitment, exception expiry, Northvale no longer excluded.",
+              "references": [
+                "SESS-2026-07-21-OKONKWO",
+                "CHK-2026-07-20-OKONKWO"
+              ]
+            },
+            "history_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "summary_capacity_exceeded",
+              "message": "Draft measures 3001 Unicode code points; the hard limit is 3000.",
+              "field": "text",
+              "limit": 3000,
+              "used": 2866,
+              "remaining": 134,
+              "draft_chars": 3001,
+              "over_by": 1,
+              "counting_rule": "unicode_code_points",
+              "current_revision_id": "REV-OKONKWO-0003"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

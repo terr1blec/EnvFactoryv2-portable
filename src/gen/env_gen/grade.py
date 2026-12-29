@@ -18,6 +18,7 @@ from src.gen.env_gen.library import atomic_bytes, json_bytes, pending_receipt, s
 from src.gen.env_gen.validation import _definitions, witness_spec
 from src.gen.env_gen.consumers import _locks
 from src.gen.env_gen.evidence import research_excerpt
+from src.gen.env_gen.profiles import profile_metadata, render_profile_prompt
 from src.utils.hashing import sha256_json
 from src.utils.provenance import utc_now
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
@@ -61,9 +62,10 @@ class RepairBlocked(ValueError):
     """A deliberate, validated planning refusal rather than an output/provider failure."""
 
 
-def contract_hash(sketch, guidelines, research="", *, interface=""):
+def contract_hash(sketch, guidelines, research="", *, interface="", generation_contract=""):
     return sha256_json({"sketch": sketch, "guidelines": list(guidelines), "research": research,
-                        **({"shared_interface": interface} if interface else {})}, strict=True)
+                        **({"shared_interface": interface} if interface else {}),
+                        **({"generation_contract": generation_contract} if generation_contract else {})}, strict=True)
 
 
 def grade_interface(specs, member=None):
@@ -188,7 +190,8 @@ def latest_grades(config, names, *, for_repair=False, ecosystems=None):
             if not isinstance(sketch, dict) or not isinstance(prior, dict):
                 continue
             expected_contract = contract_hash(sketch, prior.get("guidelines") or sketch.get("guidelines") or [],
-                                             _research(config, name), interface=grade_interface(ecosystems, name))
+                                             _research(config, name), interface=grade_interface(ecosystems, name),
+                                             generation_contract=render_profile_prompt("", config, "maintenance"))
             source_hash = registry[name]["code_sha256"]
         except (OSError, ValueError, TypeError, KeyError):
             continue
@@ -233,16 +236,22 @@ def _capture(generator, name, *, shared=None, for_repair=False):
         return entry, files, files[paths[0]], sketch, prior.get("guidelines") or sketch.get("guidelines") or []
 
 
-async def grade_source(generator, name, source, sketch, guidelines=(), *, research=None, interface=""):
-    """Source-bound static diagnosis; never publishes admission or execution readiness."""
+async def grade_source(generator, name, source, sketch, guidelines=(), *, research=None, interface="", profile_config=None):
+    """Source-bound diagnosis; EcoGen may supply its member-generation profile config."""
     artifact = operation_folder(generator.config, "environments", name, uuid4().hex) / "grade.json"
     research = _research(generator.config, name) if research is None else research
-    report = {"environment": name, "grade_version": GRADE_VERSION, "source_hash": sha256_bytes(source),
-              "contract_hash": contract_hash(sketch, guidelines, research, interface=interface),
+    profile_config = generator.config if profile_config is None else profile_config
+    generation_contract = render_profile_prompt("", profile_config, "maintenance")
+    report = {**profile_metadata(profile_config),
+              "environment": name, "grade_version": GRADE_VERSION, "source_hash": sha256_bytes(source),
+              "contract_hash": contract_hash(sketch, guidelines, research, interface=interface,
+                                             generation_contract=generation_contract),
               "artifact": str(artifact), "started_at": utc_now(), "status": "incomplete",
               "rubrics": [], "findings": [], "assessment": "llm_source_judgment"}
     try:
         report.update(await judge(generator, "environment", {**({"shared_interface": interface} if interface else {}),
+            **profile_metadata(profile_config),
+            **({"generation_contract": generation_contract} if generation_contract else {}),
             "name": name, "members": [name],
             "source": source.decode("utf-8"), "sketch": sketch, "guidelines": list(guidelines),
             "research": research_excerpt(research, [t["name"] for t in sketch.get("tools", [])],
@@ -280,7 +289,8 @@ async def repair(generator, name, *, dry_run=False):
     # The evolver compares resolved artifact paths (e.g. /home symlinked to /data00/home).
     folder = operation_folder(generator.config, "environments", name, uuid4().hex).resolve()
     folder.mkdir(parents=True)
-    report = {"environment": name, "artifact": str(folder / "repair.json"), "status": "incomplete",
+    report = {**profile_metadata(generator.config),
+              "environment": name, "artifact": str(folder / "repair.json"), "status": "incomplete",
               "outcome": "incomplete", "published": False, "started_at": utc_now()}
     try:
         research = files[(generator.config.research_folder / f"{name}.md").resolve()]
@@ -290,7 +300,8 @@ async def repair(generator, name, *, dry_run=False):
                        "publications": prior_publications(files[generator._evolution_path(name).resolve()])}
         environment["shared_contracts"] = shared
         interface = grade_interface(shared)
-        digest, expected = sha256_bytes(source), contract_hash(sketch, guidelines, research, interface=interface)
+        digest, expected = sha256_bytes(source), contract_hash(sketch, guidelines, research, interface=interface,
+            generation_contract=render_profile_prompt("", generator.config, "maintenance"))
         diagnosis = latest_grades(generator.config, [name], for_repair=True, ecosystems=shared).get(name)
         if not reusable_grade(diagnosis, digest, expected, for_repair=True):
             diagnosis = await grade_source(generator, name, source, sketch, guidelines, research=research, interface=interface)
@@ -314,7 +325,8 @@ async def repair(generator, name, *, dry_run=False):
                                 evolve_review=True, max_evolve_actions=1)
         worker.critique_agent = Agent(name="EnvironmentRepairPlanAgent", model=generator.critique_model,
                                      model_settings=generator.agent_model_settings("critique"),
-                                     instructions=REPAIR_PROMPT.replace("ExactMember", name))
+                                     instructions=render_profile_prompt(
+                                         REPAIR_PROMPT.replace("ExactMember", name), worker.config, "maintenance"))
         context = SimpleNamespace(id=folder.name)
         planning = {key: environment[key] for key in ("research", "guidelines", "publications", "shared_contracts")}
         decision = await _plan(worker, context, folder, name, source, sketch, diagnosis,

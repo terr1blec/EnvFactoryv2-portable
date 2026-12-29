@@ -6,6 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from src.data.sft_messages import (
+    THINK_CLOSE, THINK_OPEN, current_thinking_issue, ensure_current_thinking, reasoning_and_content,
+)
 
 
 @pytest.fixture(scope="module")
@@ -369,6 +372,84 @@ def test_only_masked_reasoning_cannot_satisfy_strict_admission(exporter):
     assert audit["supervised_tool_calls"] == 1
 
 
+@pytest.mark.parametrize("where, issue", [("reasoning", None), ("final", "corrupt_current_text"),
+                                           ("arguments", "corrupt_current_text")])
+def test_replacement_character_is_masked_or_rejects_the_attempt(exporter, where, issue):
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    if where == "reasoning":
+        value["trajectory"][1]["reasoning_content"] = "Read the \ufffd value."
+    elif where == "final":
+        value["trajectory"][-1]["content"] = "Completed with \ufffd."
+    else:
+        value["trajectory"][1]["tools"] = [call(arguments={"value": 3, "items": ["a\ufffdb"]})]
+    problem, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert problem == issue
+    garbled = ["garbled:\ufffd"]
+    assert audit["masked_text_messages"] == {
+        "reasoning": [{"trajectory_step": 1, "field": "reasoning", "issues": garbled}],
+        "final": [{"trajectory_step": 3, "field": "content", "issues": garbled}],
+        "arguments": [],
+    }[where]
+
+
+def test_stray_foreign_text_masks_only_the_affected_message(exporter, monkeypatch):
+    mixed = batch([call(1)], [response({"value": 1})])
+    mixed[0]["reasoning_content"] = "Check the st\u9a6c\u62c9eness of the record."
+    value = attempt(mixed, batch([call(3)], [response({"value": 3})]))
+    before = deepcopy(value)
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue is None and audit["supervised_tool_calls"] == 2
+    assert audit["masked_text_messages"] == [
+        {"trajectory_step": 1, "field": "reasoning", "issues": ["foreign:\u9a6c\u62c9"]}]
+    messages = convert(exporter, monkeypatch, value)["messages"]
+    assert [m["loss"] for m in messages if m["role"] == "assistant"] == [False, True, True, True]
+    assert [m["loss"] for m in messages if m["role"] == "tool_call"] == [True, True]
+    assert value == before
+
+
+def test_foreign_text_in_final_reply_or_only_reasoning_rejects_the_attempt(exporter):
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    value["trajectory"][-1]["content"] = "Done, \u5b8c\u6210."
+    issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "foreign_language_current_text"
+    value = attempt(batch([call(3)], [response({"value": 3})]))
+    value["trajectory"][1].pop("reasoning_content")
+    value["trajectory"][-1].pop("reasoning_content")
+    value["trajectory"][1]["content"] = "<think>\u9700\u8981\u67e5\u8be2</think>"
+    issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "no_valid_current_supervised_reasoning"
+
+
+def test_quoted_foreign_text_and_symbols_are_not_defects(exporter):
+    assert exporter.text_defects("Use \u0394 and \u03b2-lactam; M\u00fcller caf\u00e9") == []
+    assert exporter.text_defects("Wait 30 \u00b5s for 5 \u00b5g") == []
+    assert exporter.text_defects("\u03ba\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1") == ["greek:\u03ba\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1"]
+    assert exporter.text_defects("Q\u0421-0003") == ["foreign:\u0421"]
+    assert exporter.text_defects("</\uff5cDSML\uff5c parameter>") == ["look_alike:\uff5c", "look_alike:\uff5c"]
+    assert exporter.text_defects("\u00c3\u00a9 and \u00e2\u20ac\u2122") == ["mojibake:\u00c3\u00a9", "mojibake:\u00e2\u20ac\u2122"]
+    assert exporter.text_defects("\u53f0\u7063\u516c\u53f8", "\u53f0\u7063\u516c\u53f8") == []
+    quoted = batch([call(3)], [response({"value": "\u53f0\u7063\u516c\u53f8"})])
+    quoted[0]["reasoning_content"] = "The desk is \u53f0\u7063\u516c\u53f8."
+    # Reasoning can only quote responses that precede it, never the one its own call returns.
+    issue, audit = exporter._validate_reasoning_action_attempt(attempt(quoted), TOOLS)
+    assert issue is None and audit["masked_text_messages"] == [
+        {"trajectory_step": 1, "field": "reasoning", "issues": ["foreign:\u53f0\u7063\u516c\u53f8"]}]
+    echo = batch([call(3)], [response({"value": 3})])
+    echo[0]["reasoning_content"] = "The desk is \u53f0\u7063\u516c\u53f8."
+    issue, audit = exporter._validate_reasoning_action_attempt(attempt(quoted, echo), TOOLS)
+    assert issue is None and [m["trajectory_step"] for m in audit["masked_text_messages"]] == [1]
+
+
+def test_replacement_character_in_masked_or_environment_text_is_only_context(exporter):
+    failed = batch([call("bad")], [response({"error": "invalid type"})])
+    failed[0]["reasoning_content"] = "Read the \ufffd value."
+    history = {"role": "assistant", "content": "Earlier \ufffd reply.", "reasoning_content": "Earlier plan",
+               "loss": False}
+    value = attempt([history], failed, batch([call(3)], [response({"value": "a\ufffdb"})]))
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue is None and audit["supervised_tool_calls"] == 1
+
+
 def test_user_and_observation_boundaries_do_not_mask_unrelated_reasoning(exporter):
     for boundary in [{"role": "user", "content": "NEXT_TASK"},
                      {"role": "tool", "content": "", "tools": [response()]}]:
@@ -513,3 +594,105 @@ def test_validator_does_not_unmask_historical_reasoning(exporter):
         "metadata": {"sft_validation": {"current_message_start": 2}}}
     with pytest.raises(ValueError, match="history"):
         exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_current_no_reasoning_turns_get_empty_thinking_wrappers(exporter, monkeypatch):
+    value = attempt(
+        batch([call(1)], [response()]),
+        [{"role": "assistant", "content": "Preamble", "reasoning_content": "", "tools": [call(2)]},
+         {"role": "tool", "content": "", "tools": [response({"value": 2})]}],
+    )
+    value["trajectory"][-1].pop("reasoning_content")
+    row = convert(exporter, monkeypatch, value)
+    messages = row["messages"]
+    start = row["metadata"]["sft_validation"]["current_message_start"]
+    assert current_thinking_issue(messages, start) is None
+    empty = [m for m in messages if m["role"] == "assistant"
+             and m["content"].startswith(THINK_OPEN)
+             and reasoning_and_content(m) == ("", "")]
+    assert len(empty) == 2
+    assert all(m["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n" and m["loss"] is True
+               for m in empty)
+    preamble = next(i for i, m in enumerate(messages) if m["content"] == "Preamble")
+    assert messages[preamble - 1]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    assert messages[-1]["content"] == "Completed."
+    assert messages[-2]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_empty_wrapper_loss_follows_masked_turn_supervision(exporter, monkeypatch):
+    value = attempt(
+        [{"role": "assistant", "content": "", "reasoning_content": "", "tools": [call("bad")]},
+         {"role": "tool", "content": "", "tools": [response({"success": False})]}],
+        [{"role": "assistant", "content": "Preamble", "reasoning_content": "", "tools": [call(2)]},
+         {"role": "tool", "content": "", "tools": [response({"success": False})]}],
+        batch([call(3)], [response({"value": 3})]),
+    )
+    row = convert(exporter, monkeypatch, value)
+    messages = row["messages"]
+    empty = [m for m in messages if m["role"] == "assistant"
+             and m["content"].startswith(THINK_OPEN)
+             and reasoning_and_content(m) == ("", "")]
+    assert [m["loss"] for m in empty] == [False, True]
+    preamble = next(i for i, m in enumerate(messages) if m["content"] == "Preamble")
+    assert messages[preamble - 1] is empty[1]
+    assert messages[preamble + 1]["role"] == "tool_call" and messages[preamble + 1]["loss"] is False
+    exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_validate_swift_row_requires_closed_current_thinking_wrapper(exporter):
+    messages = [
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", "loss": False},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": True},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\n\n{THINK_CLOSE}\n", "loss": True},
+        {"role": "assistant", "content": "Done.", "loss": True},
+    ]
+    row = {"tools": json.dumps(TOOLS), "messages": messages,
+           "metadata": {"sft_validation": {"current_message_start": 1}}}
+    exporter.validate_swift_row(row)
+    damaged = deepcopy(row)
+    del damaged["messages"][5]
+    with pytest.raises(ValueError, match="(?:missing a thinking wrapper|unclosed)"):
+        exporter.validate_swift_row(damaged)
+    damaged = deepcopy(row)
+    damaged["messages"][2]["content"] = f"{THINK_OPEN}\nunclosed"
+    with pytest.raises(ValueError, match="(?:missing a thinking wrapper|unclosed)"):
+        exporter.validate_swift_row(damaged)
+
+
+def test_validate_swift_row_rejects_unclosed_thinking_in_later_current_block(exporter):
+    messages = [
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Request"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\nunclosed", "loss": False},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": False},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": f"{THINK_OPEN}\nvalid\n{THINK_CLOSE}\n", "loss": True},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {"value": 1}}),
+         "loss": True},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": "Done.", "loss": True},
+    ]
+    row = {"tools": json.dumps(TOOLS), "messages": messages,
+           "metadata": {"sft_validation": {"current_message_start": 1}}}
+    with pytest.raises(ValueError, match="unclosed"):
+        exporter.validate_swift_row(row, sft_schema="reasoning-action")
+
+
+def test_ensure_current_thinking_is_idempotent_and_leaves_history_untouched():
+    history = {"role": "assistant", "content": "History", "loss": False}
+    current = {"role": "assistant", "content": "No wrapper", "loss": True}
+    wrapped, positions = ensure_current_thinking([history, current], 1)
+    assert wrapped[0] == history
+    assert positions[0] == 0
+    assert wrapped[1]["content"] == f"{THINK_OPEN}\n\n{THINK_CLOSE}\n"
+    assert wrapped[2] == current
+    assert current_thinking_issue(wrapped, 1) is None
+    again, again_positions = ensure_current_thinking(wrapped, 1)
+    assert again == wrapped
+    assert again_positions == {index: index for index in range(len(wrapped))}

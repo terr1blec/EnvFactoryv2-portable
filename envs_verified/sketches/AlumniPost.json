@@ -1,0 +1,892 @@
+{
+  "name": "AlumniPost",
+  "description": "AlumniPost is the outreach mailbox of Calderbrook University's Office of Alumni & Donor Relations. The alumni relations outreach coordinator composes, stages, sends and independently reads back acknowledgement emails to addresses typed by hand, through Gmail API v1-shaped message, draft and thread resources that perform no donor, eligibility or suppression check of their own.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "The single office account that owns every stored message, draft and thread and fixes the From identity of everything it sends; it holds no donor records, address book or suppression list.",
+      "visibility": "internal",
+      "lifecycle": "Fixed at opening and never created, edited or deleted through a tool. Its from_header is written onto every SENT message created by send_message and send_draft and is read back in the message payload headers.",
+      "fields": [
+        {
+          "name": "address",
+          "type": "string",
+          "description": "alumni@calderbrook.edu — the account every message is sent from; the API's userId path parameter is fixed to this signed-in user and is not exposed."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Calderbrook University Office of Alumni & Donor Relations — the display name paired with the address in the From header."
+        },
+        {
+          "name": "from_header",
+          "type": "string",
+          "description": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu> — the verbatim value stored in the From header of every sent message; not caller-settable (sendAs aliases are out of scope)."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York (EDT, UTC-4 in July) — the offset used when rendering the Date header and when operators read internalDate."
+        },
+        {
+          "name": "history_counter",
+          "type": "integer",
+          "description": "Monotonically increasing sequence behind historyId; advanced by one on every stored message or draft content, starting from the seeded value 482915."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "An immutable stored email: a sent acknowledgement or other outgoing note, a seeded inbound or outbound piece of ordinary correspondence, or the staged message inside a draft.",
+      "visibility": "direct",
+      "lifecycle": "Created by send_message or send_draft as SENT, and by create_draft/update_draft as a DRAFT held inside a Draft. Seeded at opening with ordinary correspondence only: SENT 'Homecoming brunch — October 2026' (id 18f3a01c7d24b910, to classvolunteer@example.com, 2026-06-15) with an INBOX reply (id 18f3c55e2a09d417) in the same thread, INBOX 'Update my mailing address' (id 18f40d9b61c3e2a7, 2026-07-14), and SENT 'Thank you — Library Fund volunteer evening' (id 18f2b7c02e5a81f3, 2026-06-24, cites no gift ID). No seeded message mentions ACK-2026-07-OB, any OB-2026-07 gift ID, or any donor address for that batch. A SENT message is never modified, relabelled, deleted or un-sent; only a DRAFT message is replaced, by update_draft. Read through get_message and get_thread; enumerated through list_messages.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned 16-character lowercase hex identifier, unique and stable for the life of the message; the key for get_message, get_thread and every later readback."
+        },
+        {
+          "name": "threadId",
+          "type": "string",
+          "description": "Thread holding the message; equals id for any newly composed message, and equals the first message's id for seeded threads."
+        },
+        {
+          "name": "labelIds",
+          "type": "array",
+          "description": "Array of strings drawn from SENT (every accepted send), DRAFT (staged inside a Draft), INBOX and UNREAD (seeded inbound mail); stored with the message and never rewritten by a read."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Server-generated preview of the stored body, first ~120 characters of decoded text."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Numeric string from the mailbox history_counter at the time the message was stored."
+        },
+        {
+          "name": "internalDate",
+          "type": "string",
+          "description": "Milliseconds since the Unix epoch in UTC, assigned by the mailbox at the instant the message was stored; 2026-07-20T14:00:00Z is \"1784556000000\". Server-authoritative; never supplied by the operator."
+        },
+        {
+          "name": "sizeEstimate",
+          "type": "integer",
+          "description": "Approximate size in bytes of the stored RFC 2822 message."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "{mimeType: 'text/plain', headers: [{name, value}] for From, To, Cc when present, Bcc when present, Subject, Date, Message-ID (and In-Reply-To/References on seeded replies), body: {size, data (base64url of the UTF-8 body), text (the same body decoded, added by this simulator so a reader can verify content without decoding)}}. Headers and body hold exactly what was submitted or seeded, with no correction."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "base64url RFC 2822 source of the message; returned only when a read is requested with format raw."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "A prepared but unsent message the coordinator can revise before sending; staging that keeps an acknowledgement out of the sent record until it is really sent.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft, wholly replaced by update_draft, and consumed by send_draft, which stores a new SENT message and removes the draft. Seeded at opening with one unrelated save-the-date reminder (id r-7291846355021187331, to events@example.com, 2026-07-16) that is not an acknowledgement. Listed by list_drafts and read by get_draft; never returned by list_messages and never counted as sent.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Server-assigned draft identifier of the form 'r-' followed by decimal digits; stable across update_draft and used by get_draft, update_draft and send_draft."
+        },
+        {
+          "name": "messageId",
+          "type": "string",
+          "description": "Identifier of the inner Message carrying labelIds ['DRAFT']; replaced with a new id on every update_draft, and never the id of the SENT message produced by send_draft."
+        },
+        {
+          "name": "threadId",
+          "type": "string",
+          "description": "Thread of the inner draft message, equal to its messageId; a draft has no separate thread behaviour until it is sent."
+        },
+        {
+          "name": "internalDate",
+          "type": "string",
+          "description": "Epoch-millisecond string of when the draft content was created or last replaced."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Same payload shape as Message: the typed To/Cc/Bcc, Subject and UTF-8 text/plain body, stored verbatim so a draft can be verified before it goes out."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Server-side grouping of messages, used to show whether a stored acknowledgement stands alone or sits with earlier correspondence to the same address.",
+      "visibility": "indirect",
+      "lifecycle": "Created when the first message of a thread is stored. Seeded threads: 18f3a01c7d24b910 (homecoming brunch, two messages), 18f40d9b61c3e2a7 (mailing-address question) and 18f2b7c02e5a81f3 (library volunteer thank-you). Every composed message starts a new thread whose id equals its message id, so an acknowledgement is never joined to a donor's earlier correspondence. Read only through get_thread; no tool creates or edits a thread directly.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Thread identifier; the message id of its first message. Supplied to get_thread."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Preview drawn from the most recent message in the thread."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Numeric string of the mailbox history at the time the thread's latest message was stored."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "Array of full Message resources in server order (oldest first); rendered according to the requested format."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Stage a composed message without sending it, so an acknowledgement can be checked before delivery; the result stays out of the sent record and is read with get_draft or listed by list_drafts until send_draft consumes it.",
+      "behavior": "Applies the same syntax-only gate as send_message: 400 invalidArgument, nothing stored, only when no To/Cc/Bcc recipient is supplied or an address is not a valid addr-spec. Everything else is stored verbatim with no eligibility, identity or suppression check, including blank subject, blank body, wrong-but-valid recipient, and text that duplicates an existing draft. Effects: assigns the draft id ('r-' plus decimal digits), a new inner message id (16 lowercase hex), threadId equal to that message id, the next historyId, internalDate = current_time in epoch milliseconds, sizeEstimate, From header of the office account, Date, Message-ID, the submitted To/Cc/Bcc/Subject and a UTF-8 text/plain body equal to body; inner labelIds is ['DRAFT']. Nothing is transmitted and no SENT message exists afterwards. Returns the draft identifier envelope; content is read with get_draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "To addresses as typed; may be empty only when cc or bcc supplies a recipient.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc addresses as typed; omitted means no Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Bcc addresses as typed; omitted means no Bcc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Subject text stored character for character; blank is legal.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body stored character for character; blank is legal.",
+          "name": "body",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-7291846355021187332",
+            "message": {
+              "id": "18f4c1f0aa21c9b7",
+              "threadId": "18f4c1f0aa21c9b7",
+              "labelIds": [
+                "DRAFT"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid To header",
+              "errors": [
+                {
+                  "message": "Invalid To header",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_draft",
+      "goal": "Read one draft's stored recipients, subject, body and timestamp before it is sent or revised, so an acknowledgement is checked while it is still correctable.",
+      "behavior": "Returns the draft envelope {id, message} with the inner message rendered in the requested format and never marks or changes it. format 'full' (default) returns the inner id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (From/To/Cc/Bcc/Subject/Date/Message-ID headers plus body{size, data, text}). 'metadata' returns identifying fields plus the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID. 'minimal' returns id, threadId and labelIds only. 'raw' adds raw, the base64url RFC 2822 source. An unknown draft id returns 404 notFound and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft or list_drafts, of the form 'r-' plus digits.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'full' (default) returns the inner message with headers and body {size, data, text}; 'metadata' keeps only the requested headers; 'minimal' returns the inner id, threadId and labelIds; 'raw' adds the base64url RFC 2822 source.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format is 'metadata'; defaults to From, To, Cc, Bcc, Subject, Date and Message-ID. Ignored for other formats.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-7291846355021187332",
+            "message": {
+              "id": "18f4c1f0aa21c9b7",
+              "threadId": "18f4c1f0aa21c9b7",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "internalDate": "1784556600000",
+              "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                  {
+                    "name": "To",
+                    "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                  }
+                ],
+                "body": {
+                  "size": 412,
+                  "data": "RGVhciBNcy4gQWNoZWJl",
+                  "text": "Dear Ms. Achebe"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Independently read one stored message by id, without consulting what was submitted, so the coordinator can confirm the exact recipients, subject, body and server timestamp of an acknowledgement after sending it.",
+      "behavior": "Returns the message with the requested format and never alters labels, so repeated reads are side-effect-free. format 'full' (default) returns id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (mimeType, headers, body{size, data, text}). 'metadata' returns the identifying fields plus snippet and internalDate and only the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID when that list is omitted. 'minimal' returns id, threadId and labelIds only. 'raw' adds raw, the base64url RFC 2822 source. A message that does not exist returns 404 notFound and nothing is created.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from send_message, send_draft, list_messages, get_thread or get_draft.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'full' (default) returns identifiers, snippet, historyId, internalDate, sizeEstimate and payload with headers and body{size, data, text}; 'metadata' returns identifiers, snippet, internalDate and only the requested headers; 'minimal' returns id, threadId and labelIds; 'raw' adds the base64url RFC 2822 source.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format is 'metadata'; defaults to From, To, Cc, Bcc, Subject, Date and Message-ID. Ignored for other formats.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f4c2a91b7d3e55",
+            "threadId": "18f4c2a91b7d3e55",
+            "labelIds": [
+              "SENT"
+            ],
+            "snippet": "Dear Ms. Achebe, thank you for your gift of $500.00",
+            "historyId": "482916",
+            "internalDate": "1784557200000",
+            "sizeEstimate": 2314,
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>"
+                },
+                {
+                  "name": "To",
+                  "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 10:20:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f4c2a91b7d3e55@mail.calderbrook.edu>"
+                }
+              ],
+              "body": {
+                "size": 612,
+                "data": "RGVhciBNcy4gQWNoZWJlLCB0aGFuayB5b3UgZm9yIHlvdXIgZ2lmdCBvZiAkNTAwLjAw",
+                "text": "Dear Ms. Achebe, thank you for your gift of $500.00"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read one thread with all of its messages, so the coordinator can show that a sent acknowledgement stands in its own thread rather than being grouped with an earlier note to the same address, or inspect seeded correspondence.",
+      "behavior": "Returns {id, snippet, historyId, messages}, with messages in server order (oldest first) and each rendered per format. format 'full' (default) returns each message's id, threadId, labelIds, snippet, historyId, internalDate, sizeEstimate and payload (headers plus body{size, data, text}); 'metadata' returns identifying fields plus snippet and the headers named in metadata_headers, defaulting to From, To, Cc, Bcc, Subject, Date and Message-ID; 'minimal' returns each message's id, threadId and labelIds; 'raw' additionally gives each message's base64url RFC 2822 source. Only stored messages are returned — a message still sitting in a draft is invisible here. An unknown thread id returns 404 notFound and no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id, which is the threadId returned by send_message, send_draft, get_message or list_messages, and the first message id of a seeded thread.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'full' (default) renders each message with headers and body {size, data, text}; 'metadata' keeps only the requested headers; 'minimal' returns each id, threadId and labelIds; 'raw' adds each message's base64url RFC 2822 source.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal",
+            "raw"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format is 'metadata'; defaults to From, To, Cc, Bcc, Subject, Date and Message-ID. Ignored for other formats.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f4c2a91b7d3e55",
+            "snippet": "Dear Ms. Achebe, thank you for your gift of $500.00",
+            "historyId": "482916",
+            "messages": [
+              {
+                "id": "18f4c2a91b7d3e55",
+                "threadId": "18f4c2a91b7d3e55",
+                "labelIds": [
+                  "SENT"
+                ],
+                "internalDate": "1784557200000",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "To",
+                      "value": "Rosalind T. Achebe <r.achebe@example.com>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "Thank you for your gift GF-2026-0709-0114 (ACK-2026-07-OB)"
+                    }
+                  ],
+                  "body": {
+                    "size": 612,
+                    "data": "RGVhciBNcy4gQWNoZWJl",
+                    "text": "Dear Ms. Achebe"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Enumerate the drafts still held by the mailbox, so the coordinator can prove which acknowledgements were prepared but not sent and pick the draft id for get_draft, update_draft or send_draft.",
+      "behavior": "Returns drafts newest first by their inner internalDate, each with the draft id and its inner message identifier fields; drafts are ordered and paged independently of list_messages and never appear there. q applies to the stored draft content as space-separated AND terms: subject:<text>, to:<text>, from:<text>, or bare text matched against subject and body, case-insensitive substring; omitted q returns every draft. maxResults defaults to 100; values above 500 are clamped to 500. An unparsable pageToken returns 400 invalidArgument. resultSizeEstimate is the number of matching drafts. A draft that has been sent is gone from this listing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Space-separated AND terms applied to staged content: subject:text, to:text, from:text, label:DRAFT, newer_than:Nd, and bare text matched against subject and body. Omitted or empty returns every draft.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-500, default 100; larger values are clamped to 500.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The nextPageToken of the previous page of the same query; omit for page one.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "id": "r-7291846355021187331",
+                "message": {
+                  "id": "18f3e77a55c0b1d9",
+                  "threadId": "18f3e77a55c0b1d9",
+                  "labelIds": [
+                    "DRAFT"
+                  ]
+                }
+              }
+            ],
+            "resultSizeEstimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid page token",
+              "errors": [
+                {
+                  "message": "Invalid page token",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Find stored messages so the coordinator can prove the acknowledgement set — one message per contactable donor under label:SENT subject:ACK-2026-07-OB, nothing to a suppressed donor, and each result then read individually with get_message.",
+      "behavior": "Returns identifiers only, newest first by internalDate then id, each with its threadId; proving recipient, subject or body needs one get_message per id. q is a space-separated list of AND terms: label:<SENT|DRAFT|INBOX|UNREAD>, subject:<text>, to:<text>, from:<text>, newer_than:<N>d (internalDate within N days before current_time), or bare text matched against subject and snippet; matching is case-insensitive substring and 'OR' is not an operator (it is treated as a bare term). Omitted q matches every stored message. maxResults defaults to 100; values above 500 are clamped to 500. pageToken is the opaque nextPageToken of a previous response; an unparsable token returns 400 invalidArgument. resultSizeEstimate is the number of matching messages. Drafts appear only through list_drafts, never here as messages.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Space-separated AND terms, for example 'label:SENT subject:ACK-2026-07-OB' or 'to:r.achebe@example.com'. Supported terms: label:SENT|DRAFT|INBOX|UNREAD, subject:text, to:text, from:text (case-insensitive substrings), newer_than:Nd counted back from the mailbox clock, and bare text matched against subject, snippet and body. 'OR' is not an operator; it is treated as a bare term. Omitted or empty matches every stored message.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-500, default 100; larger values are clamped to 500.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The nextPageToken of the previous page of the same query; omit for page one.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "18f4c2a91b7d3e55",
+                "threadId": "18f4c2a91b7d3e55"
+              },
+              {
+                "id": "18f4c2b07c8a11de",
+                "threadId": "18f4c2b07c8a11de"
+              }
+            ],
+            "nextPageToken": "Cg0IABIIGAAQABgBIAE",
+            "resultSizeEstimate": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid page token",
+              "errors": [
+                {
+                  "message": "Invalid page token",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Deliver a previously staged acknowledgement, turning the draft into a SENT message with its own server timestamp while removing the draft from the drafts list.",
+      "behavior": "Requires an existing draft id; the stored draft content (already syntax-checked when it was created or last revised) is transmitted without any further business validation, so a wrong-but-valid recipient or a suppressed donor still goes out. Effects: stores a new SENT message with a newly assigned 16-character hex id (never equal to the draft's inner message id), a new threadId equal to that id, the next historyId, internalDate = current_time in epoch milliseconds, the draft's exact headers and body, and labelIds ['SENT']; the draft is then removed from draft storage so it no longer appears in list_drafts or get_draft. Returns the sent message identifier envelope, and the content is read back with get_message using the returned id. An unknown draft id returns 404 notFound and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft or list_drafts, of the form 'r-' plus digits.",
+          "name": "id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f4c2c31e07d942",
+            "threadId": "18f4c2c31e07d942",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784557800000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Compose and send one email from the office mailbox to freely typed recipients — the step that actually delivers each FY27 opening-batch acknowledgement (citing gift IDs and ACK-2026-07-OB as free text) or any ordinary note. Its result is verified independently with get_message or list_messages.",
+      "behavior": "Syntax-only gate: refuses with 400 invalidArgument, changing nothing, only when no To/Cc/Bcc recipient is supplied or an address is not a valid addr-spec (exactly one '@', non-empty local part, domain containing a dot). Everything else is accepted and stored verbatim: an address belonging to a suppressed or unrelated donor, a blank subject, a blank body, no gift ID, or content identical to a message already sent. Effects: assigns a 16-character lowercase hex id and a threadId equal to it (a brand-new thread), the next historyId, internalDate = the mailbox clock (current_time) in UTC epoch milliseconds as a string, and sizeEstimate; stores header From 'Calderbrook University Office of Alumni & Donor Relations <alumni@calderbrook.edu>', Date in RFC 5322 with the America/New_York offset (e.g. 'Mon, 20 Jul 2026 10:20:00 -0400'), a Message-ID, the submitted To/Cc/Bcc values comma-joined in submitted order and exactly as typed (given names included), the Subject verbatim, and a UTF-8 text/plain body equal to body with no trimming, autocorrection or templating; payload.body.data is its base64url encoding and payload.body.text the decoded string; labelIds is ['SENT']. No dedupe and no suppression check exist. Returns the identifier envelope only; the stored content must be read back with get_message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "To addresses as typed, for example [\"Rosalind T. Achebe <r.achebe@example.com>\"]. May be empty only when cc or bcc supplies a recipient.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc addresses as typed; omitted means no Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Bcc addresses as typed and kept in the readback Bcc header; omitted means none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Subject text stored character for character; blank is legal.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body stored character for character; blank is legal.",
+          "name": "body",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f4c2a91b7d3e55",
+            "threadId": "18f4c2a91b7d3e55",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784557200000"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid To header",
+              "errors": [
+                {
+                  "message": "Invalid To header",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Correct a mis-worded or mis-typed unsent draft in place, so a wrong subject, body or recipient is fixed before anything is delivered and no known-wrong draft has to be sent first.",
+      "behavior": "Requires an existing draft id and full replacement content: the draft's To, Cc, Bcc, Subject and body are replaced entirely by the supplied values (fields omitted become empty), the draft id is kept, and a new inner message id, threadId and internalDate = current_time are assigned; the replaced content is discarded and is not readable anywhere afterwards. The same syntax-only gate applies: 400 invalidArgument with no change when no recipient is supplied or an address is not a valid addr-spec; no business check of donor, contact flag, gift ID or duplication is made. An unknown draft id returns 404 notFound. Returns the draft identifier envelope; read the result with get_draft before sending.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft or list_drafts, of the form 'r-' plus digits.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement To addresses as typed; may be empty only when cc or bcc supplies one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Cc addresses as typed; omitted means no Cc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Bcc addresses as typed; omitted means no Bcc header.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement subject stored character for character; blank is legal.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement plain-text body stored character for character; blank is legal.",
+          "name": "body",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-7291846355021187332",
+            "message": {
+              "id": "18f4c58d0b31aa42",
+              "threadId": "18f4c58d0b31aa42",
+              "labelIds": [
+                "DRAFT"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

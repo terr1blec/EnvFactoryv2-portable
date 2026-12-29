@@ -6,19 +6,42 @@ from dataclasses import asdict
 from src.gen.grade_gen import evidence
 from src.gen.grade_gen.bindings import bound_evidence
 from src.gen.grade_gen.grade import compile_grade_fcn, validate_grade_implementation
-from src.gen.grade_gen.state import BOUND_POLICY_VERSION, QUALIFICATION_POLICY_VERSION
+from src.gen.grade_gen.state import BOUND_POLICY_VERSION, QUALIFICATION_POLICY_VERSION, validate_contrast_unique
 from src.gen.query_gen.query import load_turn
 from src.tools.tool_schema import SCHEMA_EXPORTER_VERSION
 from src.utils.hashing import sha256_json, sha256_text
 from src.utils.telemetry import error_category
 
 
+def reviewed_task(turn, task):
+    """Binding-only repairs inherit the original blind rollout without duplicating its state."""
+    while repair := task.construction.get("contract_repair"):
+        task = next(t for t in turn.tasks
+                    if t.candidate_index == repair["parent"] and t.candidate_index < task.candidate_index)
+    return task
+
+
 def qualified_receipt(task):
     candidate = asdict(task)
     construction = candidate["construction"]
     source_hash = sha256_text(candidate["grade_fcn"])
-    if not any(case.get("audit_grade_fcn_sha256") == source_hash for case in construction.get("audit_cases", [])):
+    final = [case for case in construction.get("audit_cases", []) if case.get("audit_grade_fcn_sha256") == source_hash]
+    if not final:
         raise ValueError("No admitted independent Audit case tested the final grader")
+    # An advisory coverage signal, not a demand to fabricate an alternate legal solution.
+    reference = candidate["reference"]
+    positives = []
+    for case in [*construction.get("cases", []), *final]:
+        if case.get("judge_decision") is not True or case.get("request_satisfied") is not True or case.get("error"):
+            continue
+        # GradeGen narrows trials to evidence environments, while the saved reference
+        # includes the entire lifecycle. Missing inactive environments are not a variation.
+        compared = {env: reference["final_state"][env] for env in case["final_state"] if env in reference["final_state"]}
+        try:
+            validate_contrast_unique(case, [{**reference, "final_state": compared}])
+        except ValueError:
+            continue
+        positives.append(case["id"])
     candidate.update(grade_trustworthy=True, grade_status="successful")
     receipt = construction["qualification"] = {
         "status": "qualified",
@@ -29,6 +52,9 @@ def qualified_receipt(task):
         "evidence_sha256": evidence.qualification_evidence_digest(candidate),
         "grade_spec_sha256": sha256_json(candidate["grade_spec"]),
         "grade_fcn_sha256": source_hash,
+        "final_audit_polarity": {"pass": sum(c.get("judge_decision") is True for c in final),
+                                 "fail": sum(c.get("judge_decision") is False for c in final)},
+        "distinct_positive_cases": positives,
     }
     if problem := evidence.qualification_problem(candidate):
         raise ValueError(f"Invalid qualification receipt: {problem}")
@@ -82,15 +108,12 @@ def restore(gen, context, metadata, turn):
         raise ValueError("not a pending accepted contract")
     judges = task.construction["judges"]
     if (judges["forward"]["decision"] is not True or judges["backward"]["decision"] is not True
-            or not (judges["review"]["accepted"] is True or task.construction.get("lever_leaks"))):
+            or judges["review"]["accepted"] is not True):
         raise ValueError("pending contract lacks accepted judge evidence")
     # A binding-only repair inherits the preceding judged request and reference.
     # Its original blind report lives on the ancestor, not on the repair attempt.
     if gen.config.blind_collision_samples:
-        reviewed = task
-        while repair := reviewed.construction.get("contract_repair"):
-            reviewed = next(t for t in loaded.tasks
-                            if t.candidate_index == repair["parent"] and t.candidate_index < reviewed.candidate_index)
+        reviewed = reviewed_task(loaded, task)
         report = reviewed.construction["blind_collision"]
         if (report["num_samples"] != gen.config.blind_collision_samples
                 or report["observability_warning"] is not False or report["ambiguities"]):
@@ -124,7 +147,6 @@ async def generate_grader(gen, context, task, draft, save_draft):
     scoped = copy(gen)
     grader = scoped.grade_gen = copy(gen.grade_gen)
     grader.config = copy(grader.config)
-    grader.config.audit_mode = "always"
     implement = grader._implement_grade
     audit = grader._audit_grade
     repairs = draft["repairs"] if draft else 0
@@ -141,6 +163,7 @@ async def generate_grader(gen, context, task, draft, save_draft):
 
     async def implement_or_restore(grade_context, **kwargs):
         nonlocal repairs
+        minimum = getattr(grader.config, "min_final_audit_cases", 1)
         if kwargs.get("feedback") is not None:
             # The previous code failed. Keep every counterexample, including if
             # the implementation repair itself is interrupted.
@@ -148,7 +171,7 @@ async def generate_grader(gen, context, task, draft, save_draft):
             code = await implement(grade_context, **kwargs)
             repairs += 1
             grade_context.audit_budget = max(grade_context.audit_budget,
-                len(grade_context.audit_trials) + len(grade_context.audit_rejections) + 1)
+                len(grade_context.audit_trials) + len(grade_context.audit_rejections) + minimum)
         elif draft is not None:
             source = draft["source"]
             compiled = compile_grade_fcn(source, execution_timeout=10.0)
@@ -162,6 +185,8 @@ async def generate_grader(gen, context, task, draft, save_draft):
             for case in grade_context.audit_trials:
                 if "audit_grade_fcn_sha256" in case:
                     case["prior_audit_grade_fcn_sha256"] = case.pop("audit_grade_fcn_sha256")
+            grade_context.audit_budget = max(grade_context.audit_budget,
+                len(grade_context.audit_trials) + len(grade_context.audit_rejections) + minimum)
             return source
         else:
             code = await implement(grade_context, **kwargs)

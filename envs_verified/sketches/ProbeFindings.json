@@ -1,0 +1,827 @@
+{
+  "name": "ProbeFindings",
+  "description": "ProbeFindings is the fictional City of Larkspur Office of Internal Audit's findings register. The audit manager opens a case from a released confidential tip, records selected and excluded evidence with exact upstream references, attests a fresh restricted-ledger verification, and publishes a final or corrected finding without mirroring the ledger or revealing the source.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Finding"
+    },
+    {
+      "name": "EvidenceCitation"
+    },
+    {
+      "name": "FinalCheck"
+    },
+    {
+      "name": "FindingRevision"
+    }
+  ],
+  "tools": [
+    {
+      "name": "cite_evidence",
+      "goal": "Append one selected or excluded evidence citation with its exact upstream reference, observed state and reason code so the eventual selection and exclusions are independently inspectable.",
+      "behavior": "Preconditions: finding exists and is DRAFT. role is SELECTED or EXCLUDED. citation_type and observed_state must be valid for the type. No other ACTIVE citation on the finding may share the same citation_type and ref; retire a mistaken citation first. At most one ACTIVE selected citation of type MEETING_MINUTES, FILE_VERSION, STAFF_ASSIGNMENT or VOUCHER_CERTIFICATION may exist; a second selected basis citation is refused until the existing one is retired. SELECTED MEETING_MINUTES requires APPROVED and ref equal to the finding's meeting_reference. SELECTED FILE_VERSION requires CURRENT; EXCLUDED FILE_VERSION requires SUPERSEDED and reason SUPERSEDED_PACKET. STAFF_ASSIGNMENT requires observed_staff_id; SELECTED also requires ISSUED and observed_staff_id equal to subject_staff_id, while EXCLUDED requires observed_staff_id different from subject_staff_id and reason WRONG_NAMESAKE or ASSIGNMENT_NOT_EFFECTIVE. VOUCHER_CERTIFICATION requires observed_staff_id, observed_amount_usd as the duplicated amount, observed_reviewed_total_usd as the reviewed total, reviewed >= duplicated >= 0; SELECTED requires FINAL and staff equal to subject, EXCLUDED requires staff different from subject and reason DIFFERENT_TRIP_WINDOW or OUTSIDE_EXPENSE_WINDOW. VOUCHER_POSTING requires certification_reference matching an ACTIVE selected VOUCHER_CERTIFICATION citation on this finding and observed_amount_usd >= 0; SELECTED allows POSTED or REVERSED, and REVERSED requires reason POSTING_REVERSED. EXCLUDED citations require a reason code. Amounts are USD, non-negative and at most 2 decimal places; amounts must be omitted for MEETING_MINUTES, FILE_VERSION and STAFF_ASSIGNMENT, and certification_reference must be omitted except for VOUCHER_POSTING. On success append an ACTIVE citation with created_at=current_time and set evidence_updated_at and updated_at to current_time. Refuse invalid enums, state/type mismatches, duplicate active citations, amount precision errors, staff mismatches, missing reasons or a posting certification link that is not active and selected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact draft finding identifier.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SELECTED or EXCLUDED; an exclusion needs a reason code and must not describe the subject as its own exclusion.",
+          "name": "role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MEETING_MINUTES, FILE_VERSION, STAFF_ASSIGNMENT, VOUCHER_CERTIFICATION or VOUCHER_POSTING.",
+          "name": "citation_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact upstream reference: meeting reference, file version reference, staff confirmation reference, voucher certification reference or posting reference.",
+          "name": "ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED for minutes; CURRENT or SUPERSEDED for files; ISSUED or VOIDED for staff assignments; FINAL or SUPERSEDED for certifications; POSTED, REVERSED or SUPERSEDED for postings.",
+          "name": "observed_state",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "2-decimal USD amount, required for postings and certifications (the duplicated amount), omitted for other types.",
+          "nullable": true,
+          "name": "observed_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "2-decimal reviewed USD total, required for certifications and omitted otherwise.",
+          "nullable": true,
+          "name": "observed_reviewed_total_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact staff ID asserted by a staff assignment or certification citation; required for those types and omitted otherwise.",
+          "nullable": true,
+          "name": "observed_staff_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For a voucher posting only, the exact active selected certification reference that covers the posting.",
+          "nullable": true,
+          "name": "certification_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DUPLICATE_POSTING, POSTING_REVERSED, SUPERSEDED_PACKET, WRONG_NAMESAKE, DIFFERENT_TRIP_WINDOW, OUTSIDE_EXPENSE_WINDOW or ASSIGNMENT_NOT_EFFECTIVE; required for exclusions and for a selected reversed posting.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bounded rationale, at most 500 characters; no source identity.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "CIT-2026-0001",
+            "finding_ref": "FND-2026-0001",
+            "role": "EXCLUDED",
+            "citation_type": "FILE_VERSION",
+            "ref": "VERSION-EXAMPLE",
+            "observed_state": "SUPERSEDED",
+            "observed_amount_usd": null,
+            "observed_reviewed_total_usd": null,
+            "observed_staff_id": null,
+            "certification_reference": null,
+            "reason_code": "SUPERSEDED_PACKET",
+            "note": null,
+            "citation_state": "ACTIVE",
+            "retired_reason_code": null,
+            "created_at": "2026-07-20T14:20:00+00:00",
+            "retired_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_CITATION",
+              "message": "An active citation for this type and reference already exists; retire it before citing again.",
+              "field": "ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_finding",
+      "goal": "Publish the DRAFT finding as FINAL revision 1 with a disposition, recoverable amount, complete evidence sets and an active fresh check; get_finding then makes the decision inspectable.",
+      "behavior": "Preconditions: finding exists and is DRAFT; meeting_reference, subject_staff_id, subject_confirmation_id, attachment_version_ref, attachment_observed_state, condition_summary and criteria_summary are set. ACTIVE selected citations must include exactly one matching MEETING_MINUTES APPROVED, exactly one FILE_VERSION CURRENT, exactly one STAFF_ASSIGNMENT ISSUED for the subject, exactly one VOUCHER_CERTIFICATION FINAL for the subject, and at least one VOUCHER_POSTING linked to it. ACTIVE excluded citations must include a FILE_VERSION SUPERSEDED with reason SUPERSEDED_PACKET, a STAFF_ASSIGNMENT with observed_staff_id different from the subject and reason WRONG_NAMESAKE or ASSIGNMENT_NOT_EFFECTIVE, and a VOUCHER_CERTIFICATION with observed_staff_id different from the subject and reason DIFFERENT_TRIP_WINDOW or OUTSIDE_EXPENSE_WINDOW. An ACTIVE FinalCheck must exist, not be INCONSISTENT, match the active certification and posting set and totals, and have checked_at no earlier than evidence_updated_at. If current_time is after review_deadline, late_basis_reason is required and stored; if current_time is at or before the deadline, supplying late_basis_reason is refused as not applicable. Disposition mapping: SUBSTANTIATED requires check_outcome CONFIRMED_DUPLICATE, duplicated_amount_usd > 0 and recoverable_amount_usd equal to duplicated_amount_usd; PROCEDURAL requires DUPLICATE_REVERSED, at least one ACTIVE selected posting observed REVERSED with reason POSTING_REVERSED, and recoverable 0.00; UNSUBSTANTIATED requires NO_DUPLICATE, duplicated 0.00 and recoverable 0.00. Set reviewed_total_usd and duplicated_amount_usd from the active certification citation. On success set status FINAL, disposition, amounts, finalized_at=current_time, updated_at=current_time, create FindingRevision revision 1 with the full citation and active-check snapshot, and return counts. Refuse any missing prerequisite, stale check, inconsistent check, wrong amount mapping or deadline violation without naming the missing upstream reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact draft finding identifier.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBSTANTIATED, UNSUBSTANTIATED or PROCEDURAL, consistent with the check outcome and the duplicated amount.",
+          "name": "disposition",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative 2-decimal USD amount; equal to the duplicated amount for SUBSTANTIATED and 0.00 for PROCEDURAL and UNSUBSTANTIATED.",
+          "name": "recoverable_amount_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Bounded reason, required only when current_time is already after the review deadline; supplying it earlier is refused.",
+          "nullable": true,
+          "name": "late_basis_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_ref": "FND-2026-0001",
+            "status": "FINAL",
+            "revision": 1,
+            "disposition": "SUBSTANTIATED",
+            "reviewed_total_usd": 200.0,
+            "duplicated_amount_usd": 100.0,
+            "recoverable_amount_usd": 100.0,
+            "final_check_id": "CHK-2026-0001",
+            "finalized_at": "2026-07-20T15:00:00+00:00",
+            "selected_citation_count": 5,
+            "excluded_citation_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FINAL_CHECK_STALE",
+              "message": "The active final check predates the latest evidence change; record a fresh check before finalizing.",
+              "field": "finding_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_finding",
+      "goal": "Read exactly one finding by exact finding_ref or exact case_ref, including its selected and excluded evidence, active check, retired history and published revision history.",
+      "behavior": "Exactly one of finding_ref and case_ref must be supplied; both or neither is refused. Lookup is exact and case-sensitive; there is no list, filter, wildcard, blank lookup, broad search, date range or bulk export. Return the finding object, selected_evidence as ACTIVE citations with role SELECTED, excluded_evidence as ACTIVE citations with role EXCLUDED, retired_evidence as RETIRED citations, final_check as the ACTIVE check or null, final_check_history as every check including the ACTIVE check and any REPLACED checks, and revision_history as every FindingRevision snapshot. Every citation includes citation_id, role, citation_type, ref, observed_state, observed_amount_usd, observed_reviewed_total_usd, observed_staff_id, certification_reference, reason_code, note, citation_state, retired_reason_code, created_at and retired_at. No response contains a findings list, posting arrays beyond the exact cited posting references and states, a ledger copy, allegation text or source identity. Reads never persist changes; an unknown exact key is refused without suggesting another key.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact local finding identifier; supply only when case_ref is omitted.",
+          "nullable": true,
+          "name": "finding_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact released case identifier; supply only when finding_ref is omitted.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding": {
+              "finding_ref": "FND-2026-0001",
+              "case_ref": "CASE-EXAMPLE",
+              "release_ref": "RELEASE-EXAMPLE",
+              "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+              "provenance_note": "Source: confidential informant; identity withheld by intake — see confidential-source tag",
+              "status": "DRAFT",
+              "revision": 1,
+              "supersedes_finding_revision": null,
+              "meeting_reference": "MEETING-EXAMPLE",
+              "subject_staff_id": "STAFF-EXAMPLE",
+              "subject_confirmation_id": "CONFIRMATION-EXAMPLE",
+              "attachment_version_ref": "VERSION-EXAMPLE",
+              "attachment_observed_state": "CURRENT",
+              "condition_summary": "Bounded condition statement.",
+              "criteria_summary": "Bounded criteria statement.",
+              "disposition": null,
+              "reviewed_total_usd": null,
+              "duplicated_amount_usd": null,
+              "recoverable_amount_usd": 0.0,
+              "final_check_id": null,
+              "review_deadline": "2026-07-24T17:00:00-06:00",
+              "late_basis_reason": null,
+              "evidence_updated_at": "2026-07-20T14:20:00+00:00",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:20:00+00:00",
+              "finalized_at": null
+            },
+            "selected_evidence": [
+              {
+                "citation_id": "CIT-EXAMPLE-1",
+                "role": "SELECTED",
+                "citation_type": "VOUCHER_CERTIFICATION",
+                "ref": "CERT-EXAMPLE",
+                "observed_state": "FINAL",
+                "observed_amount_usd": 100.0,
+                "observed_reviewed_total_usd": 200.0,
+                "observed_staff_id": "STAFF-EXAMPLE",
+                "certification_reference": null,
+                "reason_code": null,
+                "note": null,
+                "citation_state": "ACTIVE",
+                "retired_reason_code": null,
+                "created_at": "2026-07-20T14:15:00+00:00",
+                "retired_at": null
+              }
+            ],
+            "excluded_evidence": [
+              {
+                "citation_id": "CIT-EXAMPLE-2",
+                "role": "EXCLUDED",
+                "citation_type": "FILE_VERSION",
+                "ref": "VERSION-EXAMPLE-OLD",
+                "observed_state": "SUPERSEDED",
+                "observed_amount_usd": null,
+                "observed_reviewed_total_usd": null,
+                "observed_staff_id": null,
+                "certification_reference": null,
+                "reason_code": "SUPERSEDED_PACKET",
+                "note": null,
+                "citation_state": "ACTIVE",
+                "retired_reason_code": null,
+                "created_at": "2026-07-20T14:20:00+00:00",
+                "retired_at": null
+              }
+            ],
+            "retired_evidence": [],
+            "final_check": null,
+            "final_check_history": [],
+            "revision_history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXACT_LOOKUP_REQUIRED",
+              "message": "Supply exactly one exact finding identifier or case identifier.",
+              "field": "finding_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Open the findings-register case from the exact release-and-case citation pair published by the confidential-tip intake, returning the finding_ref that later tools require.",
+      "behavior": "Preconditions: release_ref and case_ref are non-blank exact references. If case_ref already belongs to a finding with the same release_ref, return that finding with created=false and change nothing; if case_ref exists with a different release_ref or release_ref exists with a different case_ref, refuse CASE_IDENTITY_CONFLICT. Otherwise create Finding revision 1 in DRAFT with confidentiality_tag CONFIDENTIAL_SOURCE, the fixed redacted provenance_note, review_deadline 2026-07-24T17:00:00-06:00, and created_at, updated_at and evidence_updated_at equal to current_time. The register does not mirror intake hold state or tip text; the exact release citation is the authorization and no source identity is accepted or emitted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact non-blank release citation published by the confidential-tip intake; it must contain no whitespace and is stored only as provenance.",
+          "name": "release_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact released case identifier for the same tip; unique across findings and the alternate exact lookup key for get_finding.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "finding_ref": "FND-2026-0001",
+            "case_ref": "CASE-EXAMPLE",
+            "status": "DRAFT",
+            "revision": 1,
+            "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+            "provenance_note": "Source: confidential informant; identity withheld by intake — see confidential-source tag"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_IDENTITY_CONFLICT",
+              "message": "The case and release references do not form the existing or a new one-to-one case pair.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_correction",
+      "goal": "Publish a corrected FINAL revision after the restricted ledger or certification changes, retiring the prior voucher evidence while preserving the earlier published revision and its check facts.",
+      "behavior": "Preconditions: finding exists and is FINAL; active check exists. observed_staff_id equals the subject. certification_reference must differ from the active selected certification citation's ref; observed_ledger_revision must be greater than the active check's observed_ledger_revision; observed_as_of must be later than the active check's observed_as_of, at or after 2026-07-20T14:00:00Z and no later than current_time. observed_posting_states is a non-empty array of unique objects with posting_reference, state POSTED or REVERSED, and observed_amount_usd (2-decimal non-negative USD); reviewed >= duplicated >= 0. check_outcome is CONFIRMED_DUPLICATE, DUPLICATE_REVERSED or NO_DUPLICATE and must be consistent with the observed states as in record_final_check; INCONSISTENT is refused for a published correction. Disposition mapping matches finalize_finding: SUBSTANTIATED requires CONFIRMED_DUPLICATE, duplicated > 0 and recoverable equal to duplicated; PROCEDURAL requires DUPLICATE_REVERSED, at least one REVERSED posting and 0.00 recoverable; UNSUBSTANTIATED requires NO_DUPLICATE, duplicated 0.00 and 0.00 recoverable. correction_reason_code is POSTING_REVERSED, CERTIFICATION_SUPERSEDED, EVIDENCE_CORRECTED or FINDING_ERROR. On success retire every ACTIVE selected VOUCHER_CERTIFICATION and VOUCHER_POSTING citation with SUPERSEDED_EVIDENCE; append exactly one new ACTIVE selected VOUCHER_CERTIFICATION with the new ref, FINAL state, staff and totals; append new ACTIVE selected VOUCHER_POSTING citations with the supplied states and amounts, each linked to the new certification, using POSTING_REVERSED for REVERSED and DUPLICATE_POSTING for POSTED only when check_outcome is CONFIRMED_DUPLICATE, otherwise no reason for a POSTED posting; mark the prior FinalCheck REPLACED and create a new ACTIVE check with checked_at=current_time; increment revision, set supersedes_finding_revision, disposition, amounts, final_check_id, finalized_at=current_time and updated_at=current_time; set evidence_updated_at=current_time; create a new FindingRevision snapshot. Corrections remain permitted after the review deadline without a late reason. Refuse stale ledger revision or observation time, same certification, subject mismatch, impossible outcome, wrong amount mapping or invalid correction reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact final finding identifier.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact new certification reference; it must differ from the active selected certification.",
+          "name": "certification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact voucher reference re-opened for the correction check.",
+          "name": "voucher_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact staff ID observed; equal to the finding subject.",
+          "name": "observed_staff_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New integer ledger revision, greater than the active check's revision.",
+          "name": "observed_ledger_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 as-of timestamp after the active check's observed_as_of, at or after 2026-07-20T14:00:00Z and no later than current_time.",
+          "name": "observed_as_of",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of objects with posting_reference, state (POSTED or REVERSED) and observed_amount_usd (2-decimal non-negative USD).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "observed_posting_states",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "2-decimal reviewed USD total for the corrected evidence.",
+          "name": "observed_reviewed_total_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "2-decimal duplicate USD amount for the correction.",
+          "name": "observed_duplicated_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED_DUPLICATE, DUPLICATE_REVERSED or NO_DUPLICATE; INCONSISTENT cannot be published.",
+          "name": "check_outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBSTANTIATED, UNSUBSTANTIATED or PROCEDURAL for the corrected revision.",
+          "name": "disposition",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative 2-decimal USD amount following the disposition mapping.",
+          "name": "recoverable_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "POSTING_REVERSED, CERTIFICATION_SUPERSEDED, EVIDENCE_CORRECTED or FINDING_ERROR.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bounded correction rationale, at most 1000 characters.",
+          "nullable": true,
+          "name": "correction_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_ref": "FND-2026-0001",
+            "status": "FINAL",
+            "revision": 2,
+            "supersedes_finding_revision": 1,
+            "disposition": "PROCEDURAL",
+            "reviewed_total_usd": 200.0,
+            "duplicated_amount_usd": 100.0,
+            "recoverable_amount_usd": 0.0,
+            "final_check_id": "CHK-2026-0002",
+            "correction_reason_code": "POSTING_REVERSED",
+            "finalized_at": "2026-07-21T16:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NEW_CERTIFICATION_REQUIRED",
+              "message": "A correction must cite a new certification reference rather than reusing the active selected certification.",
+              "field": "certification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_final_check",
+      "goal": "Record the audit manager's fresh exact verification of restricted voucher evidence on a DRAFT finding, replacing any earlier draft check while keeping earlier checks readable.",
+      "behavior": "Preconditions: finding exists and is DRAFT; an ACTIVE selected VOUCHER_CERTIFICATION citation exists with certification_reference, observed_state FINAL, observed_staff_id equal to the subject and the supplied USD totals; the set of observed_posting_states exactly equals the finding's ACTIVE selected VOUCHER_POSTING references, each linked to that certification; observed_staff_id equals subject_staff_id. Amounts are 2-decimal USD, non-negative; reviewed >= duplicated; observed_as_of is at or after 2026-07-20T14:00:00Z and no later than current_time; observed_ledger_revision is an integer at least 1. Posting states are POSTED or REVERSED. Check-outcome consistency: CONFIRMED_DUPLICATE requires at least two postings, all POSTED, and duplicated > 0; DUPLICATE_REVERSED requires at least two postings and at least one REVERSED; NO_DUPLICATE requires duplicated = 0.00 and at least one POSTED; INCONSISTENT is stored but blocks finalization. If an ACTIVE FinalCheck already exists, mark it REPLACED and set its replaced_by_final_check_id; the new check must not observe an older ledger revision or an earlier observed_as_of. On success create an ACTIVE FinalCheck with checked_at=current_time, set finding.final_check_id to it, and update finding.updated_at. This does not change evidence_updated_at. Refuse stale evidence, mismatched posting sets, mismatched amounts or staff, impossible outcomes, invalid dates or precision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact draft finding identifier.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact voucher reference re-opened in the restricted ledger.",
+          "name": "voucher_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact active selected certification reference verified.",
+          "name": "certification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact staff ID observed on the voucher evidence; equal to the finding subject.",
+          "name": "observed_staff_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer ledger revision observed, at least 1.",
+          "name": "observed_ledger_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 as-of timestamp with a UTC offset, at or after 2026-07-20T14:00:00Z and no later than current_time.",
+          "name": "observed_as_of",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with posting_reference and state (POSTED or REVERSED) exactly covering the active selected posting citations.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "observed_posting_states",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "2-decimal reviewed USD total observed.",
+          "name": "observed_reviewed_total_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "2-decimal duplicate USD amount observed.",
+          "name": "observed_duplicated_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED_DUPLICATE, DUPLICATE_REVERSED, NO_DUPLICATE or INCONSISTENT; it must agree with the observed posting states.",
+          "name": "check_outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bounded verification rationale, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "final_check_id": "CHK-2026-0001",
+            "finding_ref": "FND-2026-0001",
+            "voucher_reference": "VOUCHER-EXAMPLE",
+            "certification_reference": "CERT-EXAMPLE",
+            "observed_staff_id": "STAFF-EXAMPLE",
+            "observed_ledger_revision": 3,
+            "observed_as_of": "2026-07-20T14:35:00+00:00",
+            "observed_posting_states": [
+              {
+                "posting_reference": "POSTING-EXAMPLE-1",
+                "state": "POSTED"
+              },
+              {
+                "posting_reference": "POSTING-EXAMPLE-2",
+                "state": "POSTED"
+              }
+            ],
+            "observed_reviewed_total_usd": 200.0,
+            "observed_duplicated_amount_usd": 100.0,
+            "check_outcome": "CONFIRMED_DUPLICATE",
+            "check_state": "ACTIVE",
+            "replaced_by_final_check_id": null,
+            "checked_at": "2026-07-20T14:35:00+00:00",
+            "note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POSTING_SET_MISMATCH",
+              "message": "The observed posting set must exactly match the active selected posting citations.",
+              "field": "observed_posting_states"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_citation",
+      "goal": "Retire a mistaken ACTIVE citation on a DRAFT while preserving it in the finding history, providing the recovery path for a wrong reference, wrong role or superseded evidence.",
+      "behavior": "Preconditions: finding exists and is DRAFT; citation belongs to that finding and is ACTIVE. retired_reason_code is one of INCORRECT_REFERENCE, INCORRECT_ROLE, SUPERSEDED_EVIDENCE or SUBJECT_CHANGED. On success set citation_state=RETIRED, retired_reason_code, retired_at=current_time and updated finding evidence_updated_at and updated_at to current_time. The citation remains readable in retired_evidence and in revision snapshots; it no longer satisfies finalization prerequisites. Refuse a FINAL finding, an unknown citation, or a citation that is already retired; a FINAL finding must use record_correction instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact finding identifier that owns the citation.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact citation identifier returned by cite_evidence or get_finding.",
+          "name": "citation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INCORRECT_REFERENCE, INCORRECT_ROLE, SUPERSEDED_EVIDENCE or SUBJECT_CHANGED.",
+          "name": "retired_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bounded retirement rationale, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "CIT-2026-0001",
+            "finding_ref": "FND-2026-0001",
+            "citation_state": "RETIRED",
+            "retired_reason_code": "INCORRECT_REFERENCE",
+            "retired_at": "2026-07-20T14:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CITATION_NOT_ACTIVE",
+              "message": "Only an active citation on a draft finding can be retired.",
+              "field": "citation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_finding_basis",
+      "goal": "Set or correct the case identity, review subject, meeting reference, attachment basis and bounded summaries on a DRAFT finding; finalization consumes these fields.",
+      "behavior": "Preconditions: finding exists and is DRAFT; at least one optional field is supplied. Omitted fields are unchanged. subject_staff_id and subject_confirmation_id must be supplied together. attachment_version_ref and attachment_observed_state must be supplied together; attachment_observed_state must be CURRENT and a SUPERSEDED value is refused. case_ref and release_ref, if changed, must remain one-to-one and not collide with another finding. condition_summary and criteria_summary are each at most 2000 characters. On success update the supplied fields and set evidence_updated_at and updated_at to current_time; existing citations are not rewritten, so a later finalization still requires citations consistent with the resulting subject and basis. Refuse if the finding is FINAL, the patch is empty, required pairs are incomplete, an attachment state is not CURRENT, or a case identity collides.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact finding identifier returned by open_case.",
+          "name": "finding_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement exact case reference; omit to keep the current value.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement exact release citation; omit to keep the current one.",
+          "nullable": true,
+          "name": "release_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact committee-and-date meeting reference from the release.",
+          "nullable": true,
+          "name": "meeting_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact staff ID confirmed for the travel dates; supply with subject_confirmation_id.",
+          "nullable": true,
+          "name": "subject_staff_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact assignment-confirmation reference; supply with subject_staff_id.",
+          "nullable": true,
+          "name": "subject_confirmation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact attachment version reference; supply with attachment_observed_state.",
+          "nullable": true,
+          "name": "attachment_version_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT or SUPERSEDED; only CURRENT is accepted as basis.",
+          "nullable": true,
+          "name": "attachment_observed_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional condition/effect statement, at most 2000 characters.",
+          "nullable": true,
+          "name": "condition_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional criteria/rule statement, at most 2000 characters.",
+          "nullable": true,
+          "name": "criteria_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_ref": "FND-2026-0001",
+            "status": "DRAFT",
+            "case_ref": "CASE-EXAMPLE",
+            "release_ref": "RELEASE-EXAMPLE",
+            "meeting_reference": "MEETING-EXAMPLE",
+            "subject_staff_id": "STAFF-EXAMPLE",
+            "subject_confirmation_id": "CONFIRMATION-EXAMPLE",
+            "attachment_version_ref": "VERSION-EXAMPLE",
+            "attachment_observed_state": "CURRENT",
+            "condition_summary": "Bounded condition statement.",
+            "criteria_summary": "Bounded criteria statement.",
+            "evidence_updated_at": "2026-07-20T14:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTACHMENT_NOT_CURRENT",
+              "message": "Only an attachment version observed CURRENT may be recorded as the evidentiary basis.",
+              "field": "attachment_observed_state"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

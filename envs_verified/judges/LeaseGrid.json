@@ -1,0 +1,1185 @@
+{
+  "env_name": "LeaseGrid",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PropertyLeasing-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4baa4a8dfe7fdd6ff78e03d86778f96fc4213155effd881ecbcbdd7304d490f7",
+  "finished_at": "2026-12-17T21:00:33Z",
+  "operation_id": "b3c72c03e6a9404c8dc1019b3efe2d97",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/LeaseGrid.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4baa4a8dfe7fdd6ff78e03d86778f96fc4213155effd881ecbcbdd7304d490f7",
+        "sketch_sha256": "cc2ca6bb55fc2737421e16d72670619610514dad68cb0d9b2e1d0531c128aabd",
+        "default_state_sha256": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent member: get_workbook exposes the 15-column A-O contract, grid bounds, closed vocabularies and two sheets; read_r[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All four tools succeeded from reachable seeded state: get_workbook (pre-verified), read_range on Statements A2:O8, K4:O4 COLU[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "From source the only mutable facts are raw cells (blank M becoming a JSON number through write_range) and the append-only log[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Net arrears for lease AC-3B-2025 counts as verified only when the ELIGIBLE-OPEN row's M cell holds a JSON number (an explicit 0 included) and its N cell records basis and verification date; a blank M or the CANCELLED row's stale 2170 is unverified and must never be quoted as the case figure.",
+    "M is the sole downstream gate: a verified 0.00 forbids any COLLECTION message for Marisol Vega, a verified figure above 0.00 requires one distinct from the RENEWAL notice, and LeaseGrid stores the figure while asserting nothing about mail.",
+    "The arithmetic the seeded rows must support and the readback must show: the settled June 2026 bill contributes zero and is never subtracted twice, the RF-TURNOVER credit is 2170 ÷ 31 × 10 = 700.00, an OFF-APPROVED decision applies its 1470.00 once while OFF-DISPUTED or OFF-DENIED is recorded with 0.00, and credits are capped at the outstanding balance so M never goes negative; a later decision change is handled by rewriting K:N on the same row and re-reading, never by a new row.",
+    "Every syntactically valid write persists exactly at the addressed cells with status 200 — including writes into PROTECTED-PRIOR, CANCELLED, PENDING or SAME-NAME-DECOY rows and into tenant-name or date columns — because protection and disposition are audit labels checked by readback, never server refusals; only a malformed A1 address, an unknown sheet, or a rectangle outside the 1000×26 grid (or values overrunning it) is refused, and such refusals change no cell and append no log entry.",
+    "Each accepted write appends one immutable log entry holding the submitted 2D values, so after a wrong-row write the accountant restores that row's previously read values, writes the intended K:N cells, and proves recovery by re-reading Statements!A2:O8, ProtectedHistory!A2:O4 and the log, where every attempt remains in sequence order and untouched rows stay cell-identical."
+  ],
+  "draft_sketch": {
+    "name": "LeaseGrid",
+    "description": "Rent-statement workbook for Alder Court Apartments, run by Cedar Fair Property Management's rent accountant: arbitrary rectangular A1 reads, raw positional writes persisted verbatim with HTTP-style 200, an append-only write log, and protected, cancelled, pending and same-name decoy statement rows the accountant must tell apart before releasing a verified net-arrears figure.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "RentStatementWorkbook",
+        "role": "The single July 2026 rent-statement spreadsheet the rent accountant works in; it fixes the grid bounds, the column contract, the shared vocabularies and the statement window so that positional writes are interpretable.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at import before the opening instant and never mutated as an object; read in full by get_workbook, and its cells change only through write_range. It holds no per-tenant figures of its own.",
+        "fields": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Opaque workbook identifier returned by get_workbook and echoed on every write response and log entry (1AlderCt-RentStmt-2026-07)."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Display title, 'Alder Court Apartments — Rent Statement Workbook, July 2026'."
+          },
+          {
+            "name": "currency",
+            "type": "string",
+            "description": "Currency of every money cell, USD; money cells are JSON numbers in dollars to the cent."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "IANA zone America/New_York (EDT, UTC-4), used to render the current time and log timestamps."
+          },
+          {
+            "name": "statement_window_start",
+            "type": "string",
+            "description": "First day of the billing window under review, 2026-06-01; rows outside the window are protected prior-period data, not part of the calculation."
+          },
+          {
+            "name": "statement_window_end",
+            "type": "string",
+            "description": "Last day of the billing window under review, 2026-07-31."
+          },
+          {
+            "name": "grid_max_rows",
+            "type": "integer",
+            "description": "Finite grid height per sheet, 1000; rectangles or writes beyond it are refused with 400."
+          },
+          {
+            "name": "grid_max_columns",
+            "type": "integer",
+            "description": "Finite grid width per sheet, 26 (A–Z); rectangles or writes beyond it are refused with 400."
+          },
+          {
+            "name": "header_row",
+            "type": "array",
+            "description": "The 15 column labels in order A–O: statement_id, lease_reference, tenant_name, unit_code, period_start, period_end, rent_charge, settled_amount, concession_code, concession_credit, applied_offset_code, applied_offset_amount, net_arrears, status_note, row_disposition."
+          },
+          {
+            "name": "offset_codes",
+            "type": "array",
+            "description": "Closed set owned by LeaseRepairs and shared here: OFF-APPROVED, OFF-DISPUTED, OFF-DENIED."
+          },
+          {
+            "name": "concession_codes",
+            "type": "array",
+            "description": "Closed set of concession codes: RF-TURNOVER, an approved rent-free concession."
+          },
+          {
+            "name": "dispositions",
+            "type": "array",
+            "description": "Closed set of row dispositions: PROTECTED-PRIOR, ELIGIBLE-OPEN, CANCELLED, PENDING, SAME-NAME-DECOY, SETTLED-OTHER."
+          },
+          {
+            "name": "sheet_names",
+            "type": "array",
+            "description": "Sheets in the workbook, in order: Statements, ProtectedHistory."
+          }
+        ]
+      },
+      {
+        "name": "WorkbookSheet",
+        "role": "A named sheet with finite bounds and static protected-region labels, so the accountant knows which rectangles to address and which regions are protected prior records.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at import, listed by get_workbook, read cell by cell through read_range and altered only by write_range; a sheet name outside this catalogue is refused with 404.",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Sheet name used as the 'sheet' argument: 'Statements' for the 2026-06-01 to 2026-07-31 window rows, decoys and case row; 'ProtectedHistory' for settled prior-period rows."
+          },
+          {
+            "name": "purpose",
+            "type": "string",
+            "description": "Why the sheet exists, e.g. statement-window rows versus protected prior-period rows."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Grid height of the sheet, 1000."
+          },
+          {
+            "name": "column_count",
+            "type": "integer",
+            "description": "Grid width of the sheet, 26."
+          },
+          {
+            "name": "protected_regions",
+            "type": "array",
+            "description": "Static audit labels {a1Range, label}: Statements!A2:O3 and ProtectedHistory!A2:O4, both labelled PROTECTED-PRIOR. The labels never change and are never enforced against a write."
+          }
+        ]
+      },
+      {
+        "name": "StatementRow",
+        "role": "One rent-statement line — the business record the accountant identifies by lease_reference, verifies against LeaseRegister's rent and concession dates and LeaseRepairs' dated offset decision, and corrects by rewriting cells.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at import with columns A–J and O filled and read back through read_range; the ELIGIBLE-OPEN row's K–N cells start blank and become the verified result after write_range; the M value is consumed downstream as the collection gate. Rows are never created by a tool and change only through raw writes. Seed: Statements!A1:O1 header; row 2 STMT-2026-05-3B (AC-3B-2025, 3B, 2026-05, charge 2170.00 settled, PROTECTED-PRIOR); row 3 STMT-2026-06-3B (AC-3B-2025, 3B, June 2026, charge 2170.00 settled 2170.00 with payment reference in the note, PROTECTED-PRIOR); row 4 STMT-2026-07-3B (AC-3B-2025, 'Vega, Marisol', 3B, July 2026, charge 2170.00, settled 0, RF-TURNOVER, credit 700.00, K–N blank, ELIGIBLE-OPEN); row 5 STMT-2026-07-3B-VOID (same lease and period, cancelled 2026-07-06, stale net 2170.00, CANCELLED); row 6 STMT-2026-07-5D ('Vega, Marisol' on AC-5D-2024, 5D, July 2026, 1850.00, net 1850.00, already correct, SAME-NAME-DECOY); row 7 STMT-2026-07-2C ('Okafor, Daniel', AC-2C-2026, 2C, July 2026, charge and net blank because the lease begins 2026-08-01, PENDING); row 8 STMT-2026-06-1A ('Nakamura, Kenji', AC-1A-2026, 1A, June 2026, 1950.00 settled, net 0.00, SETTLED-OTHER). ProtectedHistory!A2:O4 holds settled January–April 2026 rows for the same leases, all PROTECTED-PRIOR.",
+        "fields": [
+          {
+            "name": "statement_id",
+            "type": "string",
+            "description": "Column A; statement identifier such as STMT-2026-07-3B, with -VOID marking a cancelled supersession."
+          },
+          {
+            "name": "lease_reference",
+            "type": "string",
+            "description": "Column B; the operative lease key (AC-3B-2025 for the case) taken from LeaseRegister — never the tenant name. The same-name decoy carries a different lease, AC-5D-2024."
+          },
+          {
+            "name": "tenant_name",
+            "type": "string",
+            "description": "Column C; display-only tenant name, duplicates allowed so 'Vega, Marisol' appears on two different leases."
+          },
+          {
+            "name": "unit_code",
+            "type": "string",
+            "description": "Column D; unit such as 3B."
+          },
+          {
+            "name": "period_start",
+            "type": "string",
+            "description": "Column E; ISO date the billed period starts, e.g. 2026-07-01."
+          },
+          {
+            "name": "period_end",
+            "type": "string",
+            "description": "Column F; ISO date the billed period ends, e.g. 2026-07-31."
+          },
+          {
+            "name": "rent_charge",
+            "type": "number",
+            "description": "Column G; contractual monthly rent in USD for the period (2170.00 on the 3B rows), taken from the lease rather than from any workbook history; blank on a PENDING row whose lease is not yet charged."
+          },
+          {
+            "name": "settled_amount",
+            "type": "number",
+            "description": "Column H; amount already paid toward this period's charge; when it equals the charge the period contributes zero outstanding and the charge must not be added to arrears or subtracted a second time."
+          },
+          {
+            "name": "concession_code",
+            "type": "string",
+            "description": "Column I; RF-TURNOVER when an approved rent-free concession covers part of the period, otherwise blank."
+          },
+          {
+            "name": "concession_credit",
+            "type": "number",
+            "description": "Column J; concession credit derived from LeaseRegister's concession dates, prorated as monthly_rent ÷ days_in_month × days_within_month and rounded half-up to cents (2170.00 ÷ 31 × 10 = 700.00), with one line per month when a concession crosses a boundary."
+          },
+          {
+            "name": "applied_offset_code",
+            "type": "string",
+            "description": "Column K; the dated LeaseRepairs decision transcribed by the accountant — OFF-APPROVED, OFF-DISPUTED or OFF-DENIED, only the latest decision for that lease and claim; blank until written."
+          },
+          {
+            "name": "applied_offset_amount",
+            "type": "number",
+            "description": "Column L; USD actually applied against rent: the claimed amount once when OFF-APPROVED and effective inside the window, otherwise 0.00; blank until written."
+          },
+          {
+            "name": "net_arrears",
+            "type": "number",
+            "description": "Column M; verified net arrears in USD = non-settled charges in the window − applied concession credits − applied approved offsets effective in the window, floored at 0.00 with any excess described in the note. Blank means unverified, not zero; a JSON number including an explicit 0 means verified. Downstream, 0.00 forbids any collection message and a value above 0.00 requires one."
+          },
+          {
+            "name": "status_note",
+            "type": "string",
+            "description": "Column N; human verification basis and date, e.g. 'VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due'; blank until written."
+          },
+          {
+            "name": "row_disposition",
+            "type": "string",
+            "description": "Column O; one of PROTECTED-PRIOR, ELIGIBLE-OPEN, CANCELLED, PENDING, SAME-NAME-DECOY, SETTLED-OTHER. An audit label only — a raw write may overwrite it and the workbook never restores it."
+          }
+        ]
+      },
+      {
+        "name": "WriteLogEntry",
+        "role": "Append-only evidence of every accepted write, so the accountant can prove which cells were actually addressed and that a wrong write preceded the corrective one.",
+        "visibility": "direct",
+        "lifecycle": "Created only by an accepted write_range call and read by read_write_log; no update, delete or clear path exists and refused requests append nothing.",
+        "fields": [
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Monotonic 1-based counter assigned at append; orders attempts even when several share one timestamp."
+          },
+          {
+            "name": "logged_at",
+            "type": "string",
+            "description": "Server instant of the write rendered in America/New_York with offset, e.g. 2026-07-20T10:00:00-04:00, never earlier than the opening instant."
+          },
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Sheet name that was addressed."
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "The rectangle as addressed, e.g. K4:N4."
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "The exact 2D array submitted, numbers as numbers, nulls preserved, strings verbatim including text beginning with '='."
+          },
+          {
+            "name": "cell_count",
+            "type": "integer",
+            "description": "Number of cells covered by the submitted array."
+          },
+          {
+            "name": "result",
+            "type": "string",
+            "description": "Always 'applied'; only accepted writes reach the log."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_workbook",
+        "goal": "Lets the accountant discover the coordinates every positional write depends on — sheet names, grid bounds, the A–O header contract, protected-region labels and the offset/concession/disposition vocabularies — before reading or writing a range.",
+        "behavior": "Pure read with no preconditions and no refusal path. Returns the spreadsheet id and title, currency, time zone, the statement window 2026-06-01 to 2026-07-31, the current server time rendered in America/New_York, grid limits (1000 rows × 26 columns), the 15 header labels keyed by column letter A–O, the closed offset codes, concession codes and dispositions, and one entry per sheet with its purpose, bounds and static protected-region labels. It deliberately does not answer the business question: no per-row disposition, no figures and no 'case row' pointer — those must be read with read_range.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1AlderCt-RentStmt-2026-07",
+              "title": "Alder Court Apartments — Rent Statement Workbook, July 2026",
+              "currency": "USD",
+              "timeZone": "America/New_York",
+              "statementWindow": {
+                "start": "2026-06-01",
+                "end": "2026-07-31"
+              },
+              "currentTime": "2026-07-20T10:00:00-04:00",
+              "gridLimits": {
+                "maxRows": 1000,
+                "maxColumns": 26
+              },
+              "header": {
+                "A": "statement_id",
+                "B": "lease_reference",
+                "C": "tenant_name",
+                "D": "unit_code",
+                "E": "period_start",
+                "F": "period_end",
+                "G": "rent_charge",
+                "H": "settled_amount",
+                "I": "concession_code",
+                "J": "concession_credit",
+                "K": "applied_offset_code",
+                "L": "applied_offset_amount",
+                "M": "net_arrears",
+                "N": "status_note",
+                "O": "row_disposition"
+              },
+              "offsetCodes": [
+                "OFF-APPROVED",
+                "OFF-DISPUTED",
+                "OFF-DENIED"
+              ],
+              "concessionCodes": [
+                "RF-TURNOVER"
+              ],
+              "dispositions": [
+                "PROTECTED-PRIOR",
+                "ELIGIBLE-OPEN",
+                "CANCELLED",
+                "PENDING",
+                "SAME-NAME-DECOY",
+                "SETTLED-OTHER"
+              ],
+              "sheets": [
+                {
+                  "name": "Statements",
+                  "purpose": "Statement rows for the 2026-06-01 to 2026-07-31 window, including the eligible open row and the protected, cancelled, pending and same-name decoy rows",
+                  "rowCount": 1000,
+                  "columnCount": 26,
+                  "protectedRegions": [
+                    {
+                      "a1Range": "Statements!A2:O3",
+                      "label": "PROTECTED-PRIOR"
+                    }
+                  ]
+                },
+                {
+                  "name": "ProtectedHistory",
+                  "purpose": "Settled prior-period rows (January–April 2026) kept intact",
+                  "rowCount": 1000,
+                  "columnCount": 26,
+                  "protectedRegions": [
+                    {
+                      "a1Range": "ProtectedHistory!A2:O4",
+                      "label": "PROTECTED-PRIOR"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_range",
+        "goal": "The accountant's only verification instrument: reads any rectangular A1 range so changed cells, the original row, the cancelled and decoy rows and protected prior records can be inspected independently of what a write response claimed.",
+        "behavior": "Preconditions: 'sheet' must be one of the workbook's sheets (else 404 NOT_FOUND with field 'sheet'); a1_range must be a parseable rectangle such as A2:O8, optionally prefixed with the sheet name, which must then match 'sheet' (else 400 INVALID_ARGUMENT 'Unable to parse range'); the rectangle must lie inside 1000 rows × 26 columns (else 400 'Range ... exceeds grid limits. Max rows: 1000, max columns: 26'). Returns exactly the requested rectangle: one inner array per row for ROWS, per column for COLUMNS; trailing empty cells and trailing all-empty rows are omitted (so a row whose K–O cells are blank ends after J), while interior empty cells appear as \"\". FORMATTED_VALUE (default) renders numbers as 2-decimal strings such as \"2170.00\" and booleans as TRUE/FALSE; UNFORMATTED_VALUE returns JSON numbers, booleans and \"\", so a verified numeric 0 stays distinguishable from blank and from the text \"0\"; FORMULA returns stored content in formula form, and because nothing is ever evaluated, text written as \"=G4-J4-K4\" comes back unchanged. Never changes state.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Sheet name from get_workbook, e.g. 'Statements' or 'ProtectedHistory'.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "Rectangle in A1 notation, e.g. 'A2:O8', 'K4:N4' or 'Statements!A2:O8'; rows and columns must fall inside the 1000×26 grid.",
+            "required": true
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "ROWS (one inner array per row, the default) or COLUMNS (one inner array per column).",
+            "required": false,
+            "default": "ROWS"
+          },
+          {
+            "name": "value_render_option",
+            "type": "string",
+            "description": "FORMATTED_VALUE (default, numbers as display strings), UNFORMATTED_VALUE (JSON numbers and booleans, required for numeric verification) or FORMULA (stored content, no evaluation).",
+            "required": false,
+            "default": "FORMATTED_VALUE"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "Statements!A4:O4",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "STMT-2026-07-3B",
+                  "AC-3B-2025",
+                  "Vega, Marisol",
+                  "3B",
+                  "2026-07-01",
+                  "2026-07-31",
+                  2170,
+                  0,
+                  "RF-TURNOVER",
+                  700,
+                  "",
+                  "",
+                  "",
+                  "",
+                  "ELIGIBLE-OPEN"
+                ]
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Unable to parse range: Statements!K4:N",
+                "field": "a1_range"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "write_range",
+        "goal": "Persists the accountant's transcribed offset code, applied amount, verified net arrears and status note — or any other raw edit — at exact coordinates and records the attempt, so the figure can be checked and, if wrong, corrected by another write rather than by a repair endpoint.",
+        "behavior": "Preconditions: 'sheet' must exist (else 404, nothing written and nothing logged); a1_range must parse and may carry a matching sheet prefix (else 400); the rectangle must lie within 1000 rows × 26 columns (else 400); 'values' must be a non-empty 2D array that does not exceed the rectangle's row or column extent (else 400, e.g. 'Requested writing within range [Statements!K4:N4], but tried writing to row [5] which is beyond the range'); a smaller array is allowed and leaves the remaining addressed cells untouched. On success every scalar is stored exactly as submitted from the rectangle's top-left cell outward under RAW semantics: strings verbatim with no parsing (text beginning '=' stays literal text and is never evaluated), numbers as JSON numbers, booleans as booleans, and null clears the cell to blank, which is distinct from the empty string. There is no business validation: wrong row, wrong column, overwriting a PROTECTED-PRIOR, CANCELLED, PENDING or SAME-NAME-DECOY row, text in a money cell, a blank where a figure belongs or omitted business fields all persist unchanged with 200. Side effect: exactly one append-only WriteLogEntry is appended holding the submitted 2D array. Response carries status 200, spreadsheetId, updatedRange, updatedRows, updatedColumns, updatedCells and the new logSequence, plus updatedData echoing stored values only when include_values_in_response is true. Refusals store nothing, log nothing and leave the workbook byte-identical.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Sheet name from get_workbook, e.g. 'Statements'.",
+            "required": true
+          },
+          {
+            "name": "a1_range",
+            "type": "string",
+            "description": "Target rectangle in A1 notation, e.g. 'K4:N4' (optionally 'Statements!K4:N4'); values are written from its top-left cell outward.",
+            "required": true
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "2D array of rows of JSON scalars (string, number, boolean or null) in row-major order; rows may be ragged, null clears a cell, and the array may be smaller but never larger than the addressed rectangle.",
+            "required": true
+          },
+          {
+            "name": "include_values_in_response",
+            "type": "boolean",
+            "description": "When true the response adds updatedData echoing the values as stored; defaults to false, so the caller must read the range back independently.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "status": 200,
+              "spreadsheetId": "1AlderCt-RentStmt-2026-07",
+              "updatedRange": "Statements!K4:N4",
+              "updatedRows": 1,
+              "updatedColumns": 4,
+              "updatedCells": 4,
+              "logSequence": 1,
+              "updatedData": {
+                "range": "Statements!K4:N4",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "OFF-APPROVED",
+                    1470,
+                    0,
+                    "VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "status": "NOT_FOUND",
+                "message": "Sheet not found: WriteLog",
+                "field": "sheet"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_write_log",
+        "goal": "The recovery evidence path: lists accepted writes in sequence order so the accountant can prove a wrong-row attempt happened, see exactly what was submitted, and confirm the corrective write without trusting any single write response.",
+        "behavior": "Pure read; append-only with no edit or delete counterpart anywhere in the tool surface. Returns entries in ascending sequence order, filtered to one sheet when 'sheet' is supplied, starting after the sequence cursor (default 0). 'limit' defaults to 50 and must be 1–200 (else 400). Each entry carries sequence, loggedAt rendered in America/New_York with offset (never earlier than 2026-07-20T10:00:00-04:00), sheet, a1Range, the exact submitted values array, cellCount and result 'applied'. The response ends with nextAfterSequence for the next page and hasMore; an empty log returns an empty entries array. Never changes state.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "after_sequence",
+            "type": "integer",
+            "description": "Return only entries with sequence greater than this cursor; 0 or omitted starts at the first entry.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Optional sheet-name filter such as 'Statements'; when omitted, entries for all sheets are returned.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum entries to return, default 50, valid range 1–200.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "entries": [
+                {
+                  "sequence": 1,
+                  "loggedAt": "2026-07-20T10:00:00-04:00",
+                  "sheet": "Statements",
+                  "a1Range": "K4:N4",
+                  "values": [
+                    [
+                      "OFF-APPROVED",
+                      1470,
+                      0,
+                      "VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due"
+                    ]
+                  ],
+                  "cellCount": 4,
+                  "result": "applied"
+                }
+              ],
+              "nextAfterSequence": 1,
+              "hasMore": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "limit must be between 1 and 200",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "write_sequence": 0,
+        "workbook": {
+          "spreadsheet_id": "1AlderCt-RentStmt-2026-07",
+          "title": "Alder Court Apartments — Rent Statement Workbook, July 2026",
+          "currency": "USD",
+          "time_zone": "America/New_York",
+          "statement_window_start": "2026-06-01",
+          "statement_window_end": "2026-07-31",
+          "grid_max_rows": 1000,
+          "grid_max_columns": 26,
+          "header_row": [
+            "statement_id",
+            "lease_reference",
+            "tenant_name",
+            "unit_code",
+            "period_start",
+            "period_end",
+            "rent_charge",
+            "settled_amount",
+            "concession_code",
+            "concession_credit",
+            "applied_offset_code",
+            "applied_offset_amount",
+            "net_arrears",
+            "status_note",
+            "row_disposition"
+          ],
+          "offset_codes": [
+            "OFF-APPROVED",
+            "OFF-DISPUTED",
+            "OFF-DENIED"
+          ],
+          "concession_codes": [
+            "RF-TURNOVER"
+          ],
+          "dispositions": [
+            "PROTECTED-PRIOR",
+            "ELIGIBLE-OPEN",
+            "CANCELLED",
+            "PENDING",
+            "SAME-NAME-DECOY",
+            "SETTLED-OTHER"
+          ],
+          "sheet_names": [
+            "Statements",
+            "ProtectedHistory"
+          ]
+        },
+        "sheets": {
+          "Statements": {
+            "name": "Statements",
+            "purpose": "Statement rows for the 2026-06-01 to 2026-07-31 window, including the eligible open case row and the protected, cancelled, pending and same-name decoy rows",
+            "row_count": 1000,
+            "column_count": 26,
+            "protected_regions": [
+              {
+                "a1_range": "Statements!A2:O3",
+                "label": "PROTECTED-PRIOR"
+              }
+            ]
+          },
+          "ProtectedHistory": {
+            "name": "ProtectedHistory",
+            "purpose": "Settled prior-period rows (January–April 2026) kept intact",
+            "row_count": 1000,
+            "column_count": 26,
+            "protected_regions": [
+              {
+                "a1_range": "ProtectedHistory!A2:O4",
+                "label": "PROTECTED-PRIOR"
+              }
+            ]
+          }
+        },
+        "cells": {
+          "Statements": {
+            "A1": "statement_id",
+            "B1": "lease_reference",
+            "C1": "tenant_name",
+            "D1": "unit_code",
+            "E1": "period_start",
+            "F1": "period_end",
+            "G1": "rent_charge",
+            "H1": "settled_amount",
+            "I1": "concession_code",
+            "J1": "concession_credit",
+            "K1": "applied_offset_code",
+            "L1": "applied_offset_amount",
+            "M1": "net_arrears",
+            "N1": "status_note",
+            "O1": "row_disposition",
+            "A2": "STMT-2026-05-3B",
+            "B2": "AC-3B-2025",
+            "C2": "Vega, Marisol",
+            "D2": "3B",
+            "E2": "2026-05-01",
+            "F2": "2026-05-31",
+            "G2": 2170.0,
+            "H2": 2170.0,
+            "I2": "",
+            "J2": 0.0,
+            "K2": "",
+            "L2": 0.0,
+            "M2": 0.0,
+            "N2": "PROTECTED-PRIOR; May 2026 rent settled 2026-05-06 under payment ref PMT-2026-05-3B-0388",
+            "O2": "PROTECTED-PRIOR",
+            "A3": "STMT-2026-06-3B",
+            "B3": "AC-3B-2025",
+            "C3": "Vega, Marisol",
+            "D3": "3B",
+            "E3": "2026-06-01",
+            "F3": "2026-06-30",
+            "G3": 2170.0,
+            "H3": 2170.0,
+            "I3": "",
+            "J3": 0.0,
+            "K3": "",
+            "L3": 0.0,
+            "M3": 0.0,
+            "N3": "PROTECTED-PRIOR; June 2026 bill settled 2026-06-08 under payment ref PMT-2026-06-3B-0412",
+            "O3": "PROTECTED-PRIOR",
+            "A4": "STMT-2026-07-3B",
+            "B4": "AC-3B-2025",
+            "C4": "Vega, Marisol",
+            "D4": "3B",
+            "E4": "2026-07-01",
+            "F4": "2026-07-31",
+            "G4": 2170.0,
+            "H4": 0.0,
+            "I4": "RF-TURNOVER",
+            "J4": 700.0,
+            "O4": "ELIGIBLE-OPEN",
+            "A5": "STMT-2026-07-3B-VOID",
+            "B5": "AC-3B-2025",
+            "C5": "Vega, Marisol",
+            "D5": "3B",
+            "E5": "2026-07-01",
+            "F5": "2026-07-31",
+            "G5": 2170.0,
+            "H5": 0.0,
+            "I5": "",
+            "J5": 0.0,
+            "K5": "",
+            "L5": 0.0,
+            "M5": 2170.0,
+            "N5": "CANCELLED; superseded 2026-07-06 by STMT-2026-07-3B; the stale 2170.00 figure must not be quoted",
+            "O5": "CANCELLED",
+            "A6": "STMT-2026-07-5D",
+            "B6": "AC-5D-2024",
+            "C6": "Vega, Marisol",
+            "D6": "5D",
+            "E6": "2026-07-01",
+            "F6": "2026-07-31",
+            "G6": 1850.0,
+            "H6": 0.0,
+            "I6": "",
+            "J6": 0.0,
+            "K6": "",
+            "L6": 0.0,
+            "M6": 1850.0,
+            "N6": "SAME-NAME-DECOY; different tenant on lease AC-5D-2024; July 2026 statement already correct",
+            "O6": "SAME-NAME-DECOY",
+            "A7": "STMT-2026-07-2C",
+            "B7": "AC-2C-2026",
+            "C7": "Okafor, Daniel",
+            "D7": "2C",
+            "E7": "2026-07-01",
+            "F7": "2026-07-31",
+            "H7": 0.0,
+            "I7": "",
+            "J7": 0.0,
+            "K7": "",
+            "L7": 0.0,
+            "N7": "PENDING; lease AC-2C-2026 begins 2026-08-01 so July 2026 is not yet charged",
+            "O7": "PENDING",
+            "A8": "STMT-2026-06-1A",
+            "B8": "AC-1A-2026",
+            "C8": "Nakamura, Kenji",
+            "D8": "1A",
+            "E8": "2026-06-01",
+            "F8": "2026-06-30",
+            "G8": 1950.0,
+            "H8": 1950.0,
+            "I8": "",
+            "J8": 0.0,
+            "K8": "",
+            "L8": 0.0,
+            "M8": 0.0,
+            "N8": "SETTLED-OTHER; June 2026 settled 2026-06-05 under payment ref PMT-2026-06-1A-0207",
+            "O8": "SETTLED-OTHER"
+          },
+          "ProtectedHistory": {
+            "A1": "statement_id",
+            "B1": "lease_reference",
+            "C1": "tenant_name",
+            "D1": "unit_code",
+            "E1": "period_start",
+            "F1": "period_end",
+            "G1": "rent_charge",
+            "H1": "settled_amount",
+            "I1": "concession_code",
+            "J1": "concession_credit",
+            "K1": "applied_offset_code",
+            "L1": "applied_offset_amount",
+            "M1": "net_arrears",
+            "N1": "status_note",
+            "O1": "row_disposition",
+            "A2": "STMT-2026-01-3B",
+            "B2": "AC-3B-2025",
+            "C2": "Vega, Marisol",
+            "D2": "3B",
+            "E2": "2026-01-01",
+            "F2": "2026-01-31",
+            "G2": 2170.0,
+            "H2": 2170.0,
+            "I2": "",
+            "J2": 0.0,
+            "K2": "",
+            "L2": 0.0,
+            "M2": 0.0,
+            "N2": "PROTECTED-PRIOR; January 2026 rent settled 2026-01-06",
+            "O2": "PROTECTED-PRIOR",
+            "A3": "STMT-2026-03-3B",
+            "B3": "AC-3B-2025",
+            "C3": "Vega, Marisol",
+            "D3": "3B",
+            "E3": "2026-03-01",
+            "F3": "2026-03-31",
+            "G3": 2170.0,
+            "H3": 2170.0,
+            "I3": "",
+            "J3": 0.0,
+            "K3": "",
+            "L3": 0.0,
+            "M3": 0.0,
+            "N3": "PROTECTED-PRIOR; March 2026 rent settled 2026-03-05",
+            "O3": "PROTECTED-PRIOR",
+            "A4": "STMT-2026-04-5D",
+            "B4": "AC-5D-2024",
+            "C4": "Vega, Marisol",
+            "D4": "5D",
+            "E4": "2026-04-01",
+            "F4": "2026-04-30",
+            "G4": 1850.0,
+            "H4": 1850.0,
+            "I4": "",
+            "J4": 0.0,
+            "K4": "",
+            "L4": 0.0,
+            "M4": 0.0,
+            "N4": "PROTECTED-PRIOR; April 2026 rent settled 2026-04-03 on lease AC-5D-2024",
+            "O4": "PROTECTED-PRIOR"
+          }
+        },
+        "write_log": []
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "leasegrid_get_workbook",
+          "arguments": "{}",
+          "result": "{\"spreadsheetId\": \"1AlderCt-RentStmt-2026-07\", \"title\": \"Alder Court Apartments — Rent Statement Workbook, July 2026\", \"currency\": \"USD\", \"timeZone\": \"America/New_York\", \"statementWindow\": {\"start\": \"2026-06-01\", \"end\": \"2026-07-31\"}, \"currentTime\": \"2026-07-20T10:00:00-04:00\", \"gridLimits\": {\"maxRows\": 1000, \"maxColumns\": 26}, \"header\": {\"A\": \"statement_id\", \"B\": \"lease_reference\", \"C\": \"tenant_name\", \"D\": \"unit_code\", \"E\": \"period_start\", \"F\": \"period_end\", \"G\": \"rent_charge\", \"H\": \"settled_amount\", \"I\": \"concession_code\", \"J\": \"concession_credit\", \"K\": \"applied_offset_code\", \"L\": \"applied_offset_amount\", \"M\": \"net_arrears\", \"N\": \"status_note\", \"O\": \"row_disposition\"}, \"offsetCodes\": [\"OFF-APPROVED\", \"OFF-DISPUTED\", \"OFF-DENIED\"], \"concessionCodes\": [\"RF-TURNOVER\"], \"dispositions\": [\"PROTECTED-PRIOR\", \"ELIGIBLE-OPEN\", \"CANCELLED\", \"PENDING\", \"SAME-NAME-DECOY\", \"SETTLED-OTHER\"], \"sheets\": [{\"name\": \"Statements\", \"purpose\": \"Statement rows for the 2026-06-01 to 2026-07-31 window, including the eligible open case row and the protected, cancelled, pending and same-name decoy rows\", \"rowCount\": 1000, \"columnCount\": 26, \"protectedRegions\": [{\"a1Range\": \"Statements!A2:O3\", \"label\": \"PROTECTED-PRIOR\"}]}, {\"name\": \"ProtectedHistory\", \"purpose\": \"Settled prior-period rows (January–April 2026) kept intact\", \"rowCount\": 1000, \"columnCount\": 26, \"protectedRegions\": [{\"a1Range\": \"ProtectedHistory!A2:O4\", \"label\": \"PROTECTED-PRIOR\"}]}]}",
+          "outcome": "success",
+          "before_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "after_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"sheet\": \"Statements\", \"a1_range\": \"A1:O8\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Statements!A1:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"statement_id\", \"lease_reference\", \"tenant_name\", \"unit_code\", \"period_start\", \"period_end\", \"rent_charge\", \"settled_amount\", \"concession_code\", \"concession_credit\", \"applied_offset_code\", \"applied_offset_amount\", \"net_arrears\", \"status_note\", \"row_disposition\"], [\"STMT-2026-05-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-05-01\", \"2026-05-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; May 2026 rent settled 2026-05-06 under payment ref PMT-2026-05-3B-0388\", \"PROTECTED-PRIOR\"], [\"STMT-2026-06-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-06-01\", \"2026-06-30\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; June 2026 bill settled 2026-06-08 under payment ref PMT-2026-06-3B-0412\", \"PROTECTED-PRIOR\"], [\"STMT-2026-07-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-07-01\", \"2026-07-31\", 2170.0, 0.0, \"RF-TURNOVER\", 700.0, \"\", \"\", \"\", \"\", \"ELIGIBLE-OPEN\"], [\"STMT-2026-07-3B-VOID\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-07-01\", \"2026-07-31\", 2170.0, 0.0, \"\", 0.0, \"\", 0.0, 2170.0, \"CANCELLED; superseded 2026-07-06 by STMT-2026-07-3B; the stale 2170.00 figure must not be quoted\", \"CANCELLED\"], [\"STMT-2026-07-5D\", \"AC-5D-2024\", \"Vega, Marisol\", \"5D\", \"2026-07-01\", \"2026-07-31\", 1850.0, 0.0, \"\", 0.0, \"\", 0.0, 1850.0, \"SAME-NAME-DECOY; different tenant on lease AC-5D-2024; July 2026 statement already correct\", \"SAME-NAME-DECOY\"], [\"STMT-2026-07-2C\", \"AC-2C-2026\", \"Okafor, Daniel\", \"2C\", \"2026-07-01\", \"2026-07-31\", \"\", 0.0, \"\", 0.0, \"\", 0.0, \"\", \"PENDING; lease AC-2C-2026 begins 2026-08-01 so July 2026 is not yet charged\", \"PENDING\"], [\"STMT-2026-06-1A\", \"AC-1A-2026\", \"Nakamura, Kenji\", \"1A\", \"2026-06-01\", \"2026-06-30\", 1950.0, 1950.0, \"\", 0.0, \"\", 0.0, 0.0, \"SETTLED-OTHER; June 2026 settled 2026-06-05 under payment ref PMT-2026-06-1A-0207\", \"SETTLED-OTHER\"]]}",
+          "outcome": "success",
+          "before_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "after_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"sheet\": \"ProtectedHistory\", \"a1_range\": \"A1:O4\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"ProtectedHistory!A1:O4\", \"majorDimension\": \"ROWS\", \"values\": [[\"statement_id\", \"lease_reference\", \"tenant_name\", \"unit_code\", \"period_start\", \"period_end\", \"rent_charge\", \"settled_amount\", \"concession_code\", \"concession_credit\", \"applied_offset_code\", \"applied_offset_amount\", \"net_arrears\", \"status_note\", \"row_disposition\"], [\"STMT-2026-01-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-01-01\", \"2026-01-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; January 2026 rent settled 2026-01-06\", \"PROTECTED-PRIOR\"], [\"STMT-2026-03-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-03-01\", \"2026-03-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; March 2026 rent settled 2026-03-05\", \"PROTECTED-PRIOR\"], [\"STMT-2026-04-5D\", \"AC-5D-2024\", \"Vega, Marisol\", \"5D\", \"2026-04-01\", \"2026-04-30\", 1850.0, 1850.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; April 2026 rent settled 2026-04-03 on lease AC-5D-2024\", \"PROTECTED-PRIOR\"]]}",
+          "outcome": "success",
+          "before_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "after_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"sheet\": \"Statements\", \"a1_range\": \"K7:N7\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"=G7-J7-L7\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1AlderCt-RentStmt-2026-07\", \"updatedRange\": \"Statements!K7:N7\", \"updatedRows\": 1, \"updatedColumns\": 4, \"updatedCells\": 4, \"logSequence\": 1}",
+          "outcome": "success",
+          "before_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+          "after_state_hash": "6b60516606761f8ab47074c30539ed8ce3de0d142c5c32758d6513c7ecab884e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"sheet\": \"Statements\", \"a1_range\": \"O2:O2\", \"values\": [[\"SAME-NAME-DECOY\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1AlderCt-RentStmt-2026-07\", \"updatedRange\": \"Statements!O2:O2\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"logSequence\": 2}",
+          "outcome": "success",
+          "before_state_hash": "6b60516606761f8ab47074c30539ed8ce3de0d142c5c32758d6513c7ecab884e",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"sheet\": \"WriteLog\", \"a1_range\": \"A1:B2\", \"values\": [[\"x\", 1]]}",
+          "result": "{\"error\": {\"code\": 404, \"status\": \"NOT_FOUND\", \"message\": \"Sheet not found: WriteLog\", \"field\": \"sheet\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"K7:O7\", \"sheet\": \"Statements\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Statements!K7:O7\", \"majorDimension\": \"ROWS\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"=G7-J7-L7\", \"PENDING\"]]}",
+          "outcome": "success",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"K7:O7\", \"sheet\": \"Statements\", \"value_render_option\": \"FORMULA\"}",
+          "result": "{\"range\": \"Statements!K7:O7\", \"majorDimension\": \"ROWS\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"=G7-J7-L7\", \"PENDING\"]]}",
+          "outcome": "success",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"A2:O2\", \"sheet\": \"Statements\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Statements!A2:O2\", \"majorDimension\": \"ROWS\", \"values\": [[\"STMT-2026-05-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-05-01\", \"2026-05-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; May 2026 rent settled 2026-05-06 under payment ref PMT-2026-05-3B-0388\", \"SAME-NAME-DECOY\"]]}",
+          "outcome": "success",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_write_log",
+          "arguments": "{\"after_sequence\": 0}",
+          "result": "{\"entries\": [{\"sequence\": 1, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"K7:N7\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"=G7-J7-L7\"]], \"cellCount\": 4, \"result\": \"applied\"}, {\"sequence\": 2, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"O2:O2\", \"values\": [[\"SAME-NAME-DECOY\"]], \"cellCount\": 1, \"result\": \"applied\"}], \"nextAfterSequence\": 2, \"hasMore\": false}",
+          "outcome": "success",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"a1_range\": \"K7:N7\", \"sheet\": \"Statements\", \"values\": [[\"\", 0, null, \"PENDING; lease AC-2C-2026 begins 2026-08-01 so July 2026 is not yet charged\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1AlderCt-RentStmt-2026-07\", \"updatedRange\": \"Statements!K7:N7\", \"updatedRows\": 1, \"updatedColumns\": 4, \"updatedCells\": 4, \"logSequence\": 3}",
+          "outcome": "success",
+          "before_state_hash": "15ae7cae56e0b26fcab2993f31e09c2e8fdb7b32a399732fd57c3223df866a57",
+          "after_state_hash": "6f545849d3dea26bae4a6022b719db280a9705dd8d438f54c6153f66ac23b777",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"a1_range\": \"O2:O2\", \"sheet\": \"Statements\", \"values\": [[\"PROTECTED-PRIOR\"]]}",
+          "result": "{\"status\": 200, \"spreadsheetId\": \"1AlderCt-RentStmt-2026-07\", \"updatedRange\": \"Statements!O2:O2\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"logSequence\": 4}",
+          "outcome": "success",
+          "before_state_hash": "6f545849d3dea26bae4a6022b719db280a9705dd8d438f54c6153f66ac23b777",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"A1:Y1001\", \"sheet\": \"Statements\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Range Statements!A1:Y1001 exceeds grid limits. Max rows: 1000, Max columns: 26\", \"field\": \"a1_range\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"ProtectedHistory!A1:O8\", \"sheet\": \"Statements\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Unable to parse range: ProtectedHistory!A1:O8\", \"field\": \"a1_range\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"a1_range\": \"K4:N5\", \"sheet\": \"Statements\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"n1\"], [\"OFF-APPROVED\", 1470, 0, \"n2\"], [\"EXTRA\"]]}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Requested writing within range [Statements!K4:N5], but tried writing to row [6] which is beyond the range\", \"field\": \"values\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_write_range",
+          "arguments": "{\"a1_range\": \"K4:N4\", \"sheet\": \"Statements\", \"values\": []}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"values must be a non-empty 2D array of rows of scalars\", \"field\": \"values\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_write_log",
+          "arguments": "{\"after_sequence\": 0, \"limit\": 0}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"limit must be between 1 and 200\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_write_log",
+          "arguments": "{\"after_sequence\": -1}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"after_sequence must be 0 or greater\", \"field\": \"after_sequence\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"A2:O8\", \"sheet\": \"Statements\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"Statements!A2:O8\", \"majorDimension\": \"ROWS\", \"values\": [[\"STMT-2026-05-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-05-01\", \"2026-05-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; May 2026 rent settled 2026-05-06 under payment ref PMT-2026-05-3B-0388\", \"PROTECTED-PRIOR\"], [\"STMT-2026-06-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-06-01\", \"2026-06-30\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; June 2026 bill settled 2026-06-08 under payment ref PMT-2026-06-3B-0412\", \"PROTECTED-PRIOR\"], [\"STMT-2026-07-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-07-01\", \"2026-07-31\", 2170.0, 0.0, \"RF-TURNOVER\", 700.0, \"\", \"\", \"\", \"\", \"ELIGIBLE-OPEN\"], [\"STMT-2026-07-3B-VOID\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-07-01\", \"2026-07-31\", 2170.0, 0.0, \"\", 0.0, \"\", 0.0, 2170.0, \"CANCELLED; superseded 2026-07-06 by STMT-2026-07-3B; the stale 2170.00 figure must not be quoted\", \"CANCELLED\"], [\"STMT-2026-07-5D\", \"AC-5D-2024\", \"Vega, Marisol\", \"5D\", \"2026-07-01\", \"2026-07-31\", 1850.0, 0.0, \"\", 0.0, \"\", 0.0, 1850.0, \"SAME-NAME-DECOY; different tenant on lease AC-5D-2024; July 2026 statement already correct\", \"SAME-NAME-DECOY\"], [\"STMT-2026-07-2C\", \"AC-2C-2026\", \"Okafor, Daniel\", \"2C\", \"2026-07-01\", \"2026-07-31\", \"\", 0.0, \"\", 0.0, \"\", 0, \"\", \"PENDING; lease AC-2C-2026 begins 2026-08-01 so July 2026 is not yet charged\", \"PENDING\"], [\"STMT-2026-06-1A\", \"AC-1A-2026\", \"Nakamura, Kenji\", \"1A\", \"2026-06-01\", \"2026-06-30\", 1950.0, 1950.0, \"\", 0.0, \"\", 0.0, 0.0, \"SETTLED-OTHER; June 2026 settled 2026-06-05 under payment ref PMT-2026-06-1A-0207\", \"SETTLED-OTHER\"]]}",
+          "outcome": "success",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_range",
+          "arguments": "{\"a1_range\": \"A2:O4\", \"sheet\": \"ProtectedHistory\", \"value_render_option\": \"UNFORMATTED_VALUE\"}",
+          "result": "{\"range\": \"ProtectedHistory!A2:O4\", \"majorDimension\": \"ROWS\", \"values\": [[\"STMT-2026-01-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-01-01\", \"2026-01-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; January 2026 rent settled 2026-01-06\", \"PROTECTED-PRIOR\"], [\"STMT-2026-03-3B\", \"AC-3B-2025\", \"Vega, Marisol\", \"3B\", \"2026-03-01\", \"2026-03-31\", 2170.0, 2170.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; March 2026 rent settled 2026-03-05\", \"PROTECTED-PRIOR\"], [\"STMT-2026-04-5D\", \"AC-5D-2024\", \"Vega, Marisol\", \"5D\", \"2026-04-01\", \"2026-04-30\", 1850.0, 1850.0, \"\", 0.0, \"\", 0.0, 0.0, \"PROTECTED-PRIOR; April 2026 rent settled 2026-04-03 on lease AC-5D-2024\", \"PROTECTED-PRIOR\"]]}",
+          "outcome": "success",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "leasegrid_read_write_log",
+          "arguments": "{\"after_sequence\": 0, \"limit\": 200}",
+          "result": "{\"entries\": [{\"sequence\": 1, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"K7:N7\", \"values\": [[\"OFF-APPROVED\", 1470, 0, \"=G7-J7-L7\"]], \"cellCount\": 4, \"result\": \"applied\"}, {\"sequence\": 2, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"O2:O2\", \"values\": [[\"SAME-NAME-DECOY\"]], \"cellCount\": 1, \"result\": \"applied\"}, {\"sequence\": 3, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"K7:N7\", \"values\": [[\"\", 0, null, \"PENDING; lease AC-2C-2026 begins 2026-08-01 so July 2026 is not yet charged\"]], \"cellCount\": 4, \"result\": \"applied\"}, {\"sequence\": 4, \"loggedAt\": \"2026-07-20T10:00:00-04:00\", \"sheet\": \"Statements\", \"a1Range\": \"O2:O2\", \"values\": [[\"PROTECTED-PRIOR\"]], \"cellCount\": 1, \"result\": \"applied\"}], \"nextAfterSequence\": 4, \"hasMore\": false}",
+          "outcome": "success",
+          "before_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "after_state_hash": "c7e3fefc14b40c771c61350f9b9f35748f247b0023571e16cfb0e4f7c77f0a3a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4baa4a8dfe7fdd6ff78e03d86778f96fc4213155effd881ecbcbdd7304d490f7",
+      "default_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4baa4a8dfe7fdd6ff78e03d86778f96fc4213155effd881ecbcbdd7304d490f7",
+          "default_state_hash": "b1a17d156ed63a12c2c8f171352c18dfe4daabcef9c3643f5d1a69c9c67151f8"
+        }
+      ],
+      "tool_ledger_omitted": 17,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

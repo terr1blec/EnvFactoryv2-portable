@@ -1,0 +1,1194 @@
+{
+  "name": "TraceSuppliers",
+  "description": "Approved-supplier directory for Northfield Foods' Dock 4 cold warehouse at Eagan, Minnesota. Supplier quality managers resolve a gate-captured supplier string and site code to one approved legal entity, read effective-dated approval history, keep versioned notice recipients current, and record a case-scoped identity confirmation that releases the supplier key and recipient snapshot downstream.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SupplierEntity",
+      "role": "The legal counterparty that owns identity surviving gate-string variants; it carries the supplier key the restricted lot-test table is keyed by, plus the legal name and trade name a recall notice must use.",
+      "visibility": "direct",
+      "lifecycle": "Opening directory records exist only as approved-supplier-file fixtures; no public tool creates or edits an entity. Highmoor Creamery LLC (SUP-4182065, trade name \"Highmoor Creamery\", active) and the namesake Highmoor Creamery Co-operative (SUP-7710394, identical trade string, different site and registration, approval suspended 2026-05-02) are the case-relevant pair; North Prairie Bakery Inc. (SUP-3305412), its namesake North Prairie Bakery Co-op (SUP-3309981, withdrawn 2026-01-12) and Cedar Valley Produce LLC (SUP-5602781) are unrelated deliveries. Read by find_supplier_site, get_supplier and check_notice_recipients; consumed by record_identity_confirmation, which selects exactly one entity and refuses a non-active vendor_master_state.",
+      "fields": [
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Opaque stable vendor-master key of the form SUP-#######; the value the restricted lot-test table is keyed by. Released downstream only through a recorded identity confirmation; never printed in a member description or opening request."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Registered legal name as filed, e.g. \"Highmoor Creamery LLC\"; the name a confirmation and a recall notice must carry."
+        },
+        {
+          "name": "trade_name",
+          "type": "string",
+          "description": "The dba string that appears at the gate and on the receipt, e.g. \"Highmoor Creamery\"; compared case-insensitively for gate-string agreement and display, never sufficient for identity."
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "description": "One of llc, cooperative, corporation."
+        },
+        {
+          "name": "registrant_contact_name",
+          "type": "string",
+          "description": "Person named as the entity-level registrant contact in the approved-supplier file."
+        },
+        {
+          "name": "registrant_contact_email",
+          "type": "string",
+          "description": "Email of the registrant contact (fictional .example domain)."
+        },
+        {
+          "name": "registrant_contact_phone",
+          "type": "string",
+          "description": "Phone of the registrant contact in E.164-like +1-###-555-#### form."
+        },
+        {
+          "name": "vendor_master_state",
+          "type": "string",
+          "description": "active or inactive; an inactive entity cannot be selected by record_identity_confirmation. All opening fixtures are active."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the vendor-master record was opened, ISO 8601 with the America/Chicago offset; returned by get_supplier."
+        }
+      ]
+    },
+    {
+      "name": "SupplierSite",
+      "role": "The registered facility where approval, product scope and every exact-key lookup attach; the gate-captured site code resolves to exactly one of these, which is what makes identity name-independent.",
+      "visibility": "direct",
+      "lifecycle": "Created in the approved-supplier file, never by a public tool. find_supplier_site resolves a site by exact site_code, by exact fda_facility_registration_number, or by the recovery composite site_state + product_family; get_supplier returns every site of an entity; check_notice_recipients and record_identity_confirmation require the selected site's site_code to equal the gate site code, so a wrong plant of the right company is refused. Fixtures: SIT-1041 (MW-D-2214, Cokato MN), SIT-1052 (MW-D-2087, Litchfield MN), SIT-1002 (MW-B-1502, Elk River MN), SIT-1006 (MW-B-1655, Hutchinson MN), SIT-1003 (MW-P-1188, Owatonna MN).",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier of the form SIT-#### allocated in this directory; referenced by approval events, contacts and identity confirmations, and returned by find_supplier_site and get_supplier."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Owning legal entity; ties the site to SupplierEntity.supplier_key."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Northfield's local gate-captured site code, treated as an exact key: MW-D-2214, MW-D-2087, MW-B-1502, MW-B-1655, MW-P-1188. Not an FDA registration number; the two fields coexist as independent disambiguation attributes."
+        },
+        {
+          "name": "site_name_as_registered",
+          "type": "string",
+          "description": "Facility name as filed for registration, e.g. \"Highmoor Creamery - Cokato plant\"."
+        },
+        {
+          "name": "street",
+          "type": "string",
+          "description": "Registered street address of the facility."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Registered city; with state it gives a second independent identity attribute."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter US state code of the facility; also the recovery composite key site_state."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "ZIP code of the facility."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code; US for every opening site."
+        },
+        {
+          "name": "fda_facility_registration_number",
+          "type": "string",
+          "description": "Illustrative fictional 11-digit facility registration number (19344062718, 18775204613, 16620938554, 16620938872, 17482063977); an exact lookup key and the name-independent way to tell namesakes apart."
+        },
+        {
+          "name": "registration_status",
+          "type": "string",
+          "description": "One of registered, renewal_due, expired; every opening site is registered."
+        },
+        {
+          "name": "registration_renewal_opens_on",
+          "type": "string",
+          "description": "First day of the current biennial renewal window; 2026-10-01 for every opening site, a legitimate future attribute at the opening instant. Business date, America/Chicago."
+        },
+        {
+          "name": "registration_renewal_closes_on",
+          "type": "string",
+          "description": "Last day of the current biennial renewal window; 2026-12-31 for every opening site. Business date, America/Chicago."
+        },
+        {
+          "name": "product_families",
+          "type": "array",
+          "description": "Array drawn from the closed set cultured_dairy, fluid_dairy, cheese, bakery, fresh_produce, frozen_foods. Describes supplier scope only; it is never a lot or test inference and never selects a lot."
+        }
+      ]
+    },
+    {
+      "name": "SupplierApproval",
+      "role": "The only source of approval state: an append-only, effective-dated event that makes \"approved\" a fact resolvable at a date rather than an assertion.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded in the approved-supplier verification file during audits and reviews; no public tool appends, edits or deletes an event here, so this immutable source evidence is corrected only by a later event recorded outside this directory. get_approval_history returns the ordered events plus the status resolved at a requested date; find_supplier_site, get_supplier, check_notice_recipients and record_identity_confirmation all resolve approval through that same rule.",
+      "fields": [
+        {
+          "name": "approval_event_id",
+          "type": "string",
+          "description": "Identifier of the form APV-#### allocated in the approved-supplier file; cited as the governing event on a confirmation."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Entity whose approval this event states."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site the approval covers; approval attaches to a facility, never to a name."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of approved, conditional, suspended, withdrawn, pending. Only approved authorizes a confirmation or notice dispatch; conditional and pending never do."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Business date the status takes effect, America/Chicago (e.g. 2024-03-11 for the LLC, 2026-05-02 for the namesake's suspension)."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Business date the status stops applying, or null when open-ended. Status at date D is the latest event with effective_from <= D and effective_to null or > D."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Verification activity: onsite_audit, records_review, sampling_and_testing, certificate_review or other."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Pointer into the approved-supplier verification file (audit report or verification file id, e.g. ASF-2024-0311-HM); never a lot certificate and never a restricted test record."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Business role that recorded the event, e.g. \"supplier quality manager\"."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the event was entered, ISO 8601 with the America/Chicago offset."
+        },
+        {
+          "name": "supersedes_approval_event_id",
+          "type": "string",
+          "description": "Earlier event this one replaces, or null; the superseded event stays visible for audit."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason recorded when a superseding event corrects a mis-keyed date or basis; null on ordinary events."
+        }
+      ]
+    },
+    {
+      "name": "NoticeContact",
+      "role": "A versioned notice recipient for one entity and optional site; the record a recall coordinator must re-read at issue time so a retired contact or a suspended namesake's contacts are never dispatched.",
+      "visibility": "direct",
+      "lifecycle": "Created as an opening fixture and thereafter only by retire_notice_contact, which sets retired_at and retirement_reason on the current version and optionally records a replacement version effective at the same instant. No path edits a name, email or phone in place. get_supplier returns every version with its version_state; check_notice_recipients returns only versions current at the requested instant and lists the others as excluded with dates; record_identity_confirmation snapshots the versions current at confirmation time as evidence only. Fixtures for Highmoor Creamery LLC: CNT-2201 former plant quality manager retired 2026-04-30 (role_change) replaced by CNT-2202 effective 2026-05-01; CNT-2203 after-hours line (24x7); CNT-2204 entity-level regulatory affairs effective 2025-06-02; CNT-2205 primary QA contact effective 2026-08-01, still not yet effective at the opening instant.",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Identifier of the form CNT-#### allocated in this directory; required by retire_notice_contact and returned by get_supplier and check_notice_recipients."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Entity the contact belongs to; a check or retirement never spans entities."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site the contact covers, or null for an entity-level contact such as regulatory affairs."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "One of plant_quality_manager, after_hours_line, regulatory_affairs, primary_qa_contact. The first three form the dispatch set."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Person or line name receiving the notice, e.g. \"Priya Raghunathan\" or \"Highmoor Creamery after-hours line\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Business title of the recipient."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Fictional notice email on a .example domain; changed only by retiring the version and recording a replacement."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone in +1-###-555-#### form."
+        },
+        {
+          "name": "coverage",
+          "type": "string",
+          "description": "One of business_hours, after_hours, 24x7."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Instant the version becomes current, ISO 8601 with the America/Chicago offset; a future value keeps the version non-current until that instant."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "Instant the version stops being current, or null while open-ended; set only by retire_notice_contact and never edited afterwards."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "One of role_change, departure, contact_bounced, consolidation, site_closed, data_entry_error; null while the version is open-ended."
+        },
+        {
+          "name": "supersedes_contact_id",
+          "type": "string",
+          "description": "The earlier version this one replaces, or null; builds the version chain displayed on read-back."
+        }
+      ]
+    },
+    {
+      "name": "SupplierIdentityConfirmation",
+      "role": "The supplier quality manager's case-scoped determination: it settles which legal entity and site the gate record actually is, records the namesakes it inspected and why they were excluded, and is the artifact that releases the supplier key downstream.",
+      "visibility": "direct",
+      "lifecycle": "Absent for the opening case at 09:00 CDT; created only by record_identity_confirmation and read by get_identity_confirmation. Starts current; when a replacement names it, the older record becomes superseded with its invalidated_reason and a superseded_by_confirmation_id while keeping the supplier key, recipient snapshot and exclusions it released. The recipient snapshot is evidence at its own recipients_evaluated_as_of only and never authorizes a later dispatch.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Identifier of the form SIC-#### allocated at creation; the key get_identity_confirmation reads back."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current or superseded. Only a current confirmation releases a supplier key for downstream use."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Shipment reference taken from the overnight alert, e.g. SHP-2026-0716-4821; bound to the receipt reference on first confirmation."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Warehouse receipt reference from the receiving index, e.g. RCV-2026-0716-0913."
+        },
+        {
+          "name": "gate_string",
+          "type": "string",
+          "description": "Supplier name captured at the gate, normalized from the receipt's supplier string; must agree with the selected entity's trade or legal name."
+        },
+        {
+          "name": "gate_site_code",
+          "type": "string",
+          "description": "Site code captured at the gate; must equal the selected site's site_code, which is what stops a wrong plant of the right company."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "The released supplier key the restricted lot-test lookup is keyed by."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "The selected supplier site."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "The selected site's stored site code, copied from SupplierSite for independent comparison with the gate code."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Legal name of the confirmed entity, copied from the directory for scope verification."
+        },
+        {
+          "name": "trade_name",
+          "type": "string",
+          "description": "Trade name of the confirmed entity, copied from the directory."
+        },
+        {
+          "name": "fda_facility_registration_number",
+          "type": "string",
+          "description": "Registration number of the confirmed site, copied from the directory."
+        },
+        {
+          "name": "approval_status_at_receipt",
+          "type": "string",
+          "description": "Status resolved from approval events at as_of_receipt_date; always approved on a stored confirmation because anything else is refused."
+        },
+        {
+          "name": "approval_effective_from",
+          "type": "string",
+          "description": "Effective date of the governing approval event at as_of_receipt_date."
+        },
+        {
+          "name": "governing_approval_event_id",
+          "type": "string",
+          "description": "The approval event that governed at as_of_receipt_date, derived internally rather than supplied by the caller."
+        },
+        {
+          "name": "as_of_receipt_date",
+          "type": "string",
+          "description": "Business date the approval was evaluated against, normally the receipt date; never after the current Chicago date."
+        },
+        {
+          "name": "considered_candidates",
+          "type": "array",
+          "description": "Inspected and excluded entities: each entry lists supplier_key, legal_name, site_id, site_code, fda_facility_registration_number, approval_status_at_receipt, approval_effective_from and exclusion_reason (approval_not_effective_at_date or wrong_site_code), with values copied from stored directory and approval records."
+        },
+        {
+          "name": "recipient_snapshot",
+          "type": "array",
+          "description": "Contacts current at recipients_evaluated_as_of, each with contact_id, role, name, email, site_id and version_state; derived internally and stale by definition after that instant."
+        },
+        {
+          "name": "recipients_evaluated_as_of",
+          "type": "string",
+          "description": "Instant the snapshot was evaluated, taken from current_time at confirmation."
+        },
+        {
+          "name": "invalidated_reason",
+          "type": "string",
+          "description": "Null while current; one of wrong_entity, wrong_site, wrong_receipt_reference, wrong_as_of_date once superseded."
+        },
+        {
+          "name": "supersedes_confirmation_id",
+          "type": "string",
+          "description": "The confirmation this one replaced, or null."
+        },
+        {
+          "name": "superseded_by_confirmation_id",
+          "type": "string",
+          "description": "The replacement that retired this record, or null while current."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text remark that never overrides structured directory or approval evidence; null when omitted."
+        },
+        {
+          "name": "confirmed_by",
+          "type": "string",
+          "description": "Fixed operator identity \"Supplier Quality Manager, Northfield Foods\"."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Instant the confirmation was recorded, taken from current_time, ISO 8601 with the America/Chicago offset."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_notice_recipients",
+      "goal": "Re-read which notice recipients may actually be dispatched for one supplier at a stated instant, with the approval gate applied and every retired or not-yet-effective contact version listed as excluded. This is the read a recall coordinator repeats at issue time so a snapshot taken earlier is shown to be stale and a suspended namesake's contacts can never be used.",
+      "behavior": "Precondition: an exact supplier_key from find_supplier_site or a confirmation read-back; site_id optionally narrows to one facility, otherwise site-scoped and entity-level contacts of that supplier are both considered. Resolves approval at the as_of instant from approval events and selects only contacts with effective_from <= as_of and retired_at null or later than as_of whose role is in required_roles. eligible is true only when the resolved status is approved and at least one such contact exists. ineligibility_reason is entity_suspended (status suspended or withdrawn), approval_not_effective_at_date (pending, conditional, or an approval not yet effective at as_of) or no_eligible_recipients; in an ineligible result recipients is empty and every current contact appears in excluded_contacts with exclusion_reason entity_not_approved. Required-role contacts outside the required set appear with exclusion_reason role_not_required; superseded versions appear with retired or not_yet_effective. as_of defaults to current_time and may not be later than current_time (refused as as_of_in_future), so a future state cannot be pre-authorized. A blank or wildcard key is refused with exact_key_required; an unknown key returns result 'no_match' with eligible false and empty arrays. Never returns lot, certificate, receipt or test data, and never spans entities. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque vendor-master key of the entity whose recipients are being checked.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SIT-#### limiting the check to one facility's contacts plus that entity's entity-level contacts.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant (ISO 8601 with offset) at which contacts and approval are evaluated; defaults to the current instant and may not be later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Roles that must be covered; items are plant_quality_manager, after_hours_line, regulatory_affairs or primary_qa_contact. Defaults to the three dispatch roles plant_quality_manager, after_hours_line and regulatory_affairs.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "required_roles",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "supplier_key": "SUP-3305412",
+            "legal_name": "North Prairie Bakery Inc.",
+            "site_id": null,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "approval_status_at_as_of": "approved",
+            "approval_effective_from": "2023-09-05",
+            "required_roles": [
+              "plant_quality_manager",
+              "after_hours_line",
+              "regulatory_affairs"
+            ],
+            "eligible": true,
+            "ineligibility_reason": null,
+            "recipients": [
+              {
+                "contact_id": "CNT-2301",
+                "role": "plant_quality_manager",
+                "name": "Marcus Deere",
+                "title": "Plant Quality Manager",
+                "email": "marcus.deere@northprairiebakery.example",
+                "phone": "+1-763-555-0127",
+                "coverage": "business_hours",
+                "site_id": "SIT-1002",
+                "effective_from": "2023-09-05T00:00:00-05:00",
+                "dispatch_eligible": true
+              }
+            ],
+            "excluded_contacts": [
+              {
+                "contact_id": "CNT-2302",
+                "role": "after_hours_line",
+                "name": "North Prairie Bakery after-hours line",
+                "email": "afterhours@northprairiebakery.example",
+                "site_id": "SIT-1002",
+                "version_state": "not_yet_effective",
+                "exclusion_reason": "not_yet_effective",
+                "effective_from": "2026-08-01T00:00:00-05:00",
+                "retired_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "ineligible",
+          "return": {
+            "result": "matched",
+            "supplier_key": "SUP-3309981",
+            "legal_name": "North Prairie Bakery Co-op",
+            "site_id": null,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "approval_status_at_as_of": "withdrawn",
+            "approval_effective_from": "2026-01-12",
+            "required_roles": [
+              "plant_quality_manager",
+              "after_hours_line",
+              "regulatory_affairs"
+            ],
+            "eligible": false,
+            "ineligibility_reason": "entity_suspended",
+            "recipients": [],
+            "excluded_contacts": [
+              {
+                "contact_id": "CNT-2311",
+                "role": "plant_quality_manager",
+                "name": "Boyd Halvorsen",
+                "email": "boyd.halvorsen@northprairiebakerycoop.example",
+                "site_id": "SIT-1006",
+                "version_state": "current",
+                "exclusion_reason": "entity_not_approved",
+                "effective_from": "2025-04-14T00:00:00-05:00",
+                "retired_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "as_of_in_future",
+              "message": "as_of must not be later than the current instant; a future recipient state cannot be authorized in advance.",
+              "field": "as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_supplier_site",
+      "goal": "Turn the supplier string and site code captured at the gate on a warehouse receipt into a short list of candidate supplier sites with their approval standing, so the manager can pick one entity by exact key instead of by name. Its supplier_key and site_id feed get_supplier, get_approval_history, check_notice_recipients and record_identity_confirmation.",
+      "behavior": "Requires gate_string plus exactly one selective key: site_code, or fda_facility_registration_number, or the recovery composite site_state AND product_family. site_code and registration number are trimmed and compared case-insensitively as exact values. Blank, wildcard ('*', '%'), whitespace-only or fragment input, and gate_string with no selective key or a site_state without product_family, are refused with exact_key_required naming only the offending parameter. as_of_date defaults to the America/Chicago calendar date of current_time (2026-07-20) and a later date is refused with as_of_in_future. Returns at most 10 header rows, each with the approval status resolved from approval events at as_of_date; an unknown site code or registration number returns result 'no_match', match_count 0 and an empty candidates array that names no alternative. Contacts, notes, lot codes and test data are never returned. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Supplier name captured at the gate and carried on the receipt. It is compared case-insensitively with each candidate's legal and trade name to report `gate_string_matches`; it never selects an entity by itself.",
+          "name": "gate_string",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact gate-captured site code from the receipt. Supply this, or `fda_facility_registration_number`, or `site_state` with `product_family`.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact facility registration number, the name-independent alternative to `site_code`.",
+          "nullable": true,
+          "name": "fda_facility_registration_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Two-letter US state, used only with `product_family` on the recovery path when the gate site code is unusable.",
+          "nullable": true,
+          "name": "site_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of cultured_dairy, fluid_dairy, cheese, bakery, fresh_produce, frozen_foods; used only together with `site_state`.",
+          "nullable": true,
+          "name": "product_family",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business date (YYYY-MM-DD, America/Chicago) at which approval is resolved; defaults to the current Chicago date and must not be later than it.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "as_of_date": "2026-07-20",
+            "match_count": 1,
+            "candidates": [
+              {
+                "supplier_key": "SUP-3305412",
+                "legal_name": "North Prairie Bakery Inc.",
+                "trade_name": "North Prairie Bakery",
+                "site_id": "SIT-1002",
+                "site_code": "MW-B-1502",
+                "fda_facility_registration_number": "16620938554",
+                "city": "Elk River",
+                "state": "MN",
+                "product_families": [
+                  "bakery"
+                ],
+                "approval_status_at_as_of": "approved",
+                "approval_effective_from": "2023-09-05",
+                "approval_event_id": "APV-5021",
+                "gate_string_matches": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "result": "no_match",
+            "as_of_date": "2026-07-20",
+            "match_count": 0,
+            "candidates": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "exact_key_required",
+              "message": "Supply an exact site_code or fda_facility_registration_number, or site_state with product_family; a supplier name alone cannot be resolved.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_approval_history",
+      "goal": "Show the append-only approval timeline for one supplier (optionally one site) and the status resolved at a chosen business date, so approval standing can be argued from events rather than asserted — for example the approved record effective 2024-03-11 against the namesake suspended effective 2026-05-02.",
+      "behavior": "Precondition: an exact supplier_key, optionally narrowed by site_id. Returns events ordered by effective_from ascending with status, effective dates, basis, evidence_reference, recorded_by, recorded_at, supersession link and correction_reason, plus resolved_status and resolved_event_id at as_of_date. Status at a date is the latest event with effective_from <= date and effective_to null or later than date; conditional, pending, suspended and withdrawn are reported as themselves and never as approved. as_of_date defaults to the Chicago date of current_time and a future date is refused with as_of_in_future. An unknown supplier_key or a site_id not owned by it returns result 'no_match' with an empty events array and null resolved_status. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque vendor-master key from `find_supplier_site` or a confirmation read-back.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SIT-#### to narrow the timeline to one facility; omit for the whole entity.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business date (YYYY-MM-DD, America/Chicago) at which the status is resolved; defaults to the current Chicago date and must not be later.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "supplier_key": "SUP-3305412",
+            "site_id": null,
+            "as_of_date": "2026-07-16",
+            "resolved_status": "approved",
+            "resolved_event_id": "APV-5021",
+            "events": [
+              {
+                "approval_event_id": "APV-5021",
+                "supplier_key": "SUP-3305412",
+                "site_id": "SIT-1002",
+                "status": "approved",
+                "effective_from": "2023-09-05",
+                "effective_to": null,
+                "basis": "onsite_audit",
+                "evidence_reference": "ASF-2023-0905-NPB",
+                "recorded_by": "supplier quality manager",
+                "recorded_at": "2023-09-05T00:00:00-05:00",
+                "supersedes_approval_event_id": null,
+                "correction_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "as_of_in_future",
+              "message": "as_of_date must not be later than the current Chicago date.",
+              "field": "as_of_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_identity_confirmation",
+      "goal": "Read one identity confirmation back by exact confirmation_id or exact receipt_reference, with its correction chain, so the intake coordinator, recall coordinator and supplier quality manager can independently verify which entity and site were confirmed, which supplier key was released, which namesakes were excluded and why, and whether an earlier determination was replaced.",
+      "behavior": "Precondition: exactly one of confirmation_id or receipt_reference supplied; neither, both, or a blank or wildcard value is refused with exact_key_required. Returns the requested confirmation in full plus chain, every confirmation recorded for the same receipt_reference ordered oldest to newest, each with state, invalidated_reason, supplier_key, site_id and superseded_by_confirmation_id, so a superseded determination stays inspectable. An unknown identifier returns result 'no_match' with confirmation null and an empty chain, the same shape for an unknown receipt and a receipt outside this directory, naming no other case. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SIC-#### returned when the confirmation was recorded.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact warehouse receipt reference, when the confirmation id is not at hand.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "confirmation": {
+              "confirmation_id": "SIC-7001",
+              "state": "superseded",
+              "case_reference": "SHP-2026-0702-3190",
+              "receipt_reference": "RCV-2026-0702-0755",
+              "gate_string": "North Prairie Bakery",
+              "gate_site_code": "MW-B-1502",
+              "supplier_key": "SUP-3305412",
+              "site_id": "SIT-1002",
+              "site_code": "MW-B-1502",
+              "legal_name": "North Prairie Bakery Inc.",
+              "approval_status_at_receipt": "approved",
+              "approval_effective_from": "2023-09-05",
+              "governing_approval_event_id": "APV-5021",
+              "as_of_receipt_date": "2026-07-02",
+              "considered_candidates": [
+                {
+                  "supplier_key": "SUP-3309981",
+                  "legal_name": "North Prairie Bakery Co-op",
+                  "site_id": "SIT-1006",
+                  "site_code": "MW-B-1655",
+                  "fda_facility_registration_number": "16620938872",
+                  "approval_status_at_receipt": "withdrawn",
+                  "approval_effective_from": "2026-01-12",
+                  "exclusion_reason": "approval_not_effective_at_date"
+                }
+              ],
+              "recipient_snapshot": [
+                {
+                  "contact_id": "CNT-2301",
+                  "role": "plant_quality_manager",
+                  "name": "Marcus Deere",
+                  "email": "marcus.deere@northprairiebakery.example",
+                  "site_id": "SIT-1002",
+                  "version_state": "current"
+                }
+              ],
+              "recipients_evaluated_as_of": "2026-07-02T08:40:00-05:00",
+              "invalidated_reason": "wrong_as_of_date",
+              "supersedes_confirmation_id": null,
+              "superseded_by_confirmation_id": "SIC-7002",
+              "note": null,
+              "confirmed_by": "Supplier Quality Manager, Northfield Foods",
+              "confirmed_at": "2026-07-02T08:40:00-05:00"
+            },
+            "chain": [
+              {
+                "confirmation_id": "SIC-7001",
+                "state": "superseded",
+                "supplier_key": "SUP-3305412",
+                "site_id": "SIT-1002",
+                "invalidated_reason": "wrong_as_of_date",
+                "superseded_by_confirmation_id": "SIC-7002"
+              },
+              {
+                "confirmation_id": "SIC-7002",
+                "state": "current",
+                "supplier_key": "SUP-3305412",
+                "site_id": "SIT-1002",
+                "invalidated_reason": null,
+                "superseded_by_confirmation_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "exact_key_required",
+              "message": "Supply exactly one exact identifier: confirmation_id or receipt_reference.",
+              "field": "confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_supplier",
+      "goal": "Read one supplier in full by exact supplier_key: legal entity, every registered site with product families and registration data, the approval standing resolved at the current instant, and every contact version with its state. This is where the manager gets site_id values for check_notice_recipients and record_identity_confirmation and sees retired and not-yet-effective contact versions.",
+      "behavior": "Precondition: an exact supplier_key obtained from find_supplier_site or from a prior confirmation. Returns the entity, its registrant contact, all sites (address, registration number, registration_status, biennial renewal window, product_families, approval status and governing event resolved at current_time) and every contact version marked version_state current, retired or not_yet_effective with dispatch_eligible evaluated at current_time. A blank or wildcard key is refused with exact_key_required; an unknown key returns result 'no_match' with supplier null, the same shape as a read of an entity outside this directory, naming no alternative. There is no name-fragment, enumeration or bulk read. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque vendor-master key of the form SUP-#######, discovered from `find_supplier_site` or a confirmation read-back.",
+          "name": "supplier_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "supplier": {
+              "supplier_key": "SUP-3305412",
+              "legal_name": "North Prairie Bakery Inc.",
+              "trade_name": "North Prairie Bakery",
+              "entity_type": "corporation",
+              "vendor_master_state": "active",
+              "registrant_contact": {
+                "name": "Alicia Vang",
+                "email": "alicia.vang@northprairiebakery.example",
+                "phone": "+1-763-555-0118"
+              },
+              "created_at": "2023-08-22T10:15:00-05:00",
+              "sites": [
+                {
+                  "site_id": "SIT-1002",
+                  "site_code": "MW-B-1502",
+                  "site_name_as_registered": "North Prairie Bakery - Elk River plant",
+                  "street": "1420 Jackson Ave NW",
+                  "city": "Elk River",
+                  "state": "MN",
+                  "postal_code": "55330",
+                  "country": "US",
+                  "fda_facility_registration_number": "16620938554",
+                  "registration_status": "registered",
+                  "registration_renewal_window": {
+                    "opens_on": "2026-10-01",
+                    "closes_on": "2026-12-31"
+                  },
+                  "product_families": [
+                    "bakery"
+                  ],
+                  "approval_status_as_of": "approved",
+                  "approval_effective_from": "2023-09-05",
+                  "governing_approval_event_id": "APV-5021"
+                }
+              ],
+              "contacts": [
+                {
+                  "contact_id": "CNT-2301",
+                  "site_id": "SIT-1002",
+                  "role": "plant_quality_manager",
+                  "name": "Marcus Deere",
+                  "title": "Plant Quality Manager",
+                  "email": "marcus.deere@northprairiebakery.example",
+                  "phone": "+1-763-555-0127",
+                  "coverage": "business_hours",
+                  "effective_from": "2023-09-05T00:00:00-05:00",
+                  "retired_at": null,
+                  "retirement_reason": null,
+                  "supersedes_contact_id": null,
+                  "version_state": "current",
+                  "dispatch_eligible": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "exact_key_required",
+              "message": "supplier_key must be one exact key; wildcard or blank keys are not accepted.",
+              "field": "supplier_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_identity_confirmation",
+      "goal": "Record the case-scoped determination that a gate record is one specific approved supplier site, listing the namesakes inspected and why they were excluded, and release the supplier key plus a timestamped recipient snapshot downstream to the restricted lot-test lookup and the recall notice.",
+      "behavior": "Preconditions and checks, in order: every key and reference must be exact (blank or wildcard refused with exact_key_required); supplier_key must exist and have vendor_master_state active (unknown key or site_id not owned by it refused with no_match, vendor_inactive for an inactive entity); the selected site's site_code must equal gate_site_code after trim and case folding (refused with gate_site_code_mismatch, which stops the wrong plant of the right company); gate_string must equal the entity's legal_name or trade_name case-insensitively (refused with gate_string_mismatch); as_of_receipt_date must not be later than the Chicago date of current_time (refused with as_of_in_future); the approval status resolved from approval events at as_of_receipt_date must be approved, so a namesake suspended on 2026-05-02 or any pending, conditional or withdrawn record is refused with approval_not_effective_at_date, naming only the caller's own input. excluded_candidates must name at least one existing supplier_key with a site_id owned by it, must not name the selected entity, must not repeat a candidate (duplicate_candidate), and each exclusion_reason must be consistent with stored evidence: approval_not_effective_at_date requires the resolved status at as_of_receipt_date to be other than approved, wrong_site_code requires the candidate's site code to differ from gate_site_code, otherwise the write is refused with exclusion_reason_contradicts_evidence. The case_reference and receipt_reference pair is bound on first confirmation: a current confirmation holding the same receipt_reference with a different case_reference, or the same case_reference with a different receipt_reference, blocks the write with predecessor_conflict unless it is the record named by supersedes_confirmation_id. When supersedes_confirmation_id is supplied it must exist and be state current (supersede_target_not_current otherwise) and supersede_reason is required, one of wrong_entity, wrong_site, wrong_receipt_reference, wrong_as_of_date. Effects: creates a confirmation in state current with the governing approval event, approved effective date, legal name, site code and registration number derived from stored records, and a recipient_snapshot derived internally from contacts current at current_time (site-scoped and entity-level, all roles) with recipients_evaluated_as_of set to current_time; the named predecessor becomes superseded with invalidated_reason and superseded_by_confirmation_id and stays readable. confirmed_by is fixed and confirmed_at is current_time. Any refusal stores nothing and leaves the complete state unchanged. Returns the stored confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment reference taken from the overnight alert; bound to the receipt reference on first confirmation.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Warehouse receipt reference from the receiving index.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier name captured at the gate and carried on the receipt.",
+          "name": "gate_string",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code captured at the gate; must equal the selected site's stored code, which stops a wrong plant of the right company.",
+          "name": "gate_site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact SUP-####### of the entity being confirmed, from `find_supplier_site`.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIT-#### of the selected facility, from `find_supplier_site` or `get_supplier`; must belong to `supplier_key`.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date (YYYY-MM-DD, America/Chicago) the approval is evaluated against, normally the receipt date; never after the current Chicago date.",
+          "format": "date",
+          "name": "as_of_receipt_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more inspected-and-excluded candidates, each with keys supplier_key (SUP-#######), site_id (SIT-####) and exclusion_reason, one of approval_not_effective_at_date or wrong_site_code; each reason is checked against stored approval events and site codes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "excluded_candidates",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SIC-#### of the current confirmation this record replaces; omit on a first determination.",
+          "nullable": true,
+          "name": "supersedes_confirmation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required with `supersedes_confirmation_id`: one of wrong_entity, wrong_site, wrong_receipt_reference, wrong_as_of_date.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text remark; it never overrides structured evidence.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "SIC-7001",
+            "state": "current",
+            "case_reference": "SHP-2026-0702-3190",
+            "receipt_reference": "RCV-2026-0702-0755",
+            "gate_string": "North Prairie Bakery",
+            "gate_site_code": "MW-B-1502",
+            "supplier_key": "SUP-3305412",
+            "site_id": "SIT-1002",
+            "site_code": "MW-B-1502",
+            "legal_name": "North Prairie Bakery Inc.",
+            "trade_name": "North Prairie Bakery",
+            "fda_facility_registration_number": "16620938554",
+            "approval_status_at_receipt": "approved",
+            "approval_effective_from": "2023-09-05",
+            "governing_approval_event_id": "APV-5021",
+            "as_of_receipt_date": "2026-07-02",
+            "considered_candidates": [
+              {
+                "supplier_key": "SUP-3309981",
+                "legal_name": "North Prairie Bakery Co-op",
+                "site_id": "SIT-1006",
+                "site_code": "MW-B-1655",
+                "fda_facility_registration_number": "16620938872",
+                "approval_status_at_receipt": "withdrawn",
+                "approval_effective_from": "2026-01-12",
+                "exclusion_reason": "approval_not_effective_at_date"
+              }
+            ],
+            "recipient_snapshot": [
+              {
+                "contact_id": "CNT-2301",
+                "role": "plant_quality_manager",
+                "name": "Marcus Deere",
+                "email": "marcus.deere@northprairiebakery.example",
+                "site_id": "SIT-1002",
+                "version_state": "current"
+              }
+            ],
+            "recipients_evaluated_as_of": "2026-07-02T08:40:00-05:00",
+            "invalidated_reason": null,
+            "supersedes_confirmation_id": null,
+            "superseded_by_confirmation_id": null,
+            "note": null,
+            "confirmed_by": "Supplier Quality Manager, Northfield Foods",
+            "confirmed_at": "2026-07-02T08:40:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_not_effective_at_date",
+              "message": "The selected supplier site was not approved on as_of_receipt_date.",
+              "field": "as_of_receipt_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_notice_contact",
+      "goal": "Retire a notice recipient version as of an instant and, when needed, record its replacement version, so a departed manager, a bounced mailbox or a mis-keyed address stops being dispatch-eligible without any in-place edit of the old record. The next check_notice_recipients and confirmation read show the change.",
+      "behavior": "Preconditions: contact_id must belong to supplier_key (otherwise refused with unknown_contact, naming no other contact). retirement_reason must be one of role_change, departure, contact_bounced, consolidation, site_closed, data_entry_error. effective_from is the instant the version stops being current and must be later than the version's own effective_from (refused as retirement_before_start) and the version must not already be retired (refused as contact_already_retired). A replacement block, when supplied, creates a new version effective at the same instant with supersedes_contact_id pointing at the retired one; its role must be one of the four notice roles and no other current version of the same role at the same supplier and site scope may be current at that instant (refused as role_overlap). Future-dated retirements and future-dated replacements are accepted and stay out of any earlier evaluation. Retirement is persistent: the retired version keeps its values with retired_at and retirement_reason and appears as excluded in later reads. Returns the retired version and the replacement, if any, each with version_state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque vendor-master key that must own the contact.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CNT-#### of the contact version to retire, from `get_supplier` or `check_notice_recipients`.",
+          "name": "contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of role_change, departure, contact_bounced, consolidation, site_closed, data_entry_error; stored on the retired version.",
+          "enum": [
+            "role_change",
+            "departure",
+            "contact_bounced",
+            "consolidation",
+            "site_closed",
+            "data_entry_error"
+          ],
+          "name": "retirement_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant (ISO 8601 with offset) the version stops being current; stored as `retired_at` and used as the replacement version's effective instant.",
+          "format": "date-time",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional replacement version. Required keys: role (one of the four notice roles), name, title, email, phone, coverage (business_hours, after_hours, 24x7); optional key site_id (SIT-####, or null for an entity-level contact).",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "replacement",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "matched",
+            "supplier_key": "SUP-3305412",
+            "retired_contact": {
+              "contact_id": "CNT-2301",
+              "site_id": "SIT-1002",
+              "role": "plant_quality_manager",
+              "name": "Marcus Deere",
+              "email": "marcus.deere@northprairiebakery.example",
+              "coverage": "business_hours",
+              "effective_from": "2023-09-05T00:00:00-05:00",
+              "retired_at": "2026-07-20T09:30:00-05:00",
+              "retirement_reason": "departure",
+              "supersedes_contact_id": null,
+              "version_state": "retired"
+            },
+            "replacement_contact": {
+              "contact_id": "CNT-2303",
+              "site_id": "SIT-1002",
+              "role": "plant_quality_manager",
+              "name": "Iris Talbert",
+              "title": "Plant Quality Manager",
+              "email": "iris.talbert@northprairiebakery.example",
+              "phone": "+1-763-555-0149",
+              "coverage": "business_hours",
+              "effective_from": "2026-07-20T09:30:00-05:00",
+              "retired_at": null,
+              "retirement_reason": null,
+              "supersedes_contact_id": "CNT-2301",
+              "version_state": "current"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "role_overlap",
+              "message": "Another current version of this role at the same scope is still current at effective_from.",
+              "field": "replacement"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

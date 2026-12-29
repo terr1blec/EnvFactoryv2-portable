@@ -1,0 +1,2054 @@
+{
+  "env_name": "RebateGrid",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-VendorRebateDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4e6759df78fc2d5266099ac219a2e473e6b2950c809570974436918b42fbd62d",
+  "finished_at": "2026-12-18T04:11:46Z",
+  "operation_id": "3743527dcfaf44a78081c8296e4f9958",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/RebateGrid.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4e6759df78fc2d5266099ac219a2e473e6b2950c809570974436918b42fbd62d",
+        "sketch_sha256": "240db91e1cf9036dca04c6e2253a407be832b32370ba5acef28e67c7e5d89e5a",
+        "default_state_sha256": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          },
+          {
+            "id": "G7",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One isolated workbook (spreadsheetId 1hQ2RebateGrid0000000000, sheet NRB-2026-Q2, 1000x26) with discovery, single/batch read,[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools succeeded live: get_spreadsheet (pre-verified), read_range L2:M5/R5/O1:R2, batch_read_ranges A1:O13+Q1:R5+A10:[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Wrong-row write M12=1368 was accepted (HLX row 12 corrupted, seen in A10:O13) and recovered by clear_range M12, re-read as nu[TRUNCATED]"
+            },
+            {
+              "truncated_items": 11
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "The worksheet has no row identity or business validation: every syntactically valid update returns HTTP 200 and a receipt, so a one-cell receipt for M3 and M12 is identical; correctness requires reading back A1:O13 and Q1:R5 and comparing exact values and JSON types, with A10:O13 checked separately for the pinned NEG-F and HLX rows.",
+    "Writes are top-left aligned and apply only the supplied block: a short row leaves trailing target cells untouched, cells outside the covered block never change, and a block with more rows or wider rows than the target range, or a range outside A1:Z1000, is refused with no state change.",
+    "Cell storage is verbatim and unformatted: 1368 and the string 1368.00 remain distinct, case and spacing are preserved, strings beginning with = are text and never evaluated, null and empty string blank a cell, and clear_range or an explicit overwrite is the only recovery; no auto-repair, coercion or formula evaluation occurs.",
+    "Reads render interior blanks as null and omit trailing blank cells and rows; batch_read_ranges returns ValueRanges in request order and refuses the whole batch if any requested range is malformed or outside the grid, leaving state unchanged.",
+    "Eligibility and rebate values are analyst-entered, never derived by the sheet: it equally accepts the stale pre-attestation case (L4=1010, R3='Tier 2', R5=2037.36) and the attested case (L4=1070, R3='Tier 3', R5=2948); no per-cell timestamp exists, so a post-attestation close must overwrite every affected cell and prove it by A1:O13 and Q1:R5 readback.",
+    "The Q1:R5 summary is ordinary cells, not a derived object: Tier, Rate % and Total Rebate USD are only what the analyst writes, a formula in R5 reads back as text, and the controller's comparison uses R5's current numeric value against the statement and channel post.",
+    "Rows 10-13 are pinned only by convention, not protected; a wrong-row write into a HLX or NEG-F row succeeds, and recovery is an exact seeded-value overwrite or clear_range on a cell that was blank at open, verified by A10:O13 readback."
+  ],
+  "draft_sketch": {
+    "name": "RebateGrid",
+    "description": "RebateGrid is the Halbrook Components rebate analyst's Google-Sheets-style reconciliation workbook for NRB-2026-Q2. At the 2026-07-20T14:00:00Z opening it holds pinned NEG, NEG-F and HLX line rows plus the Q1:R5 summary as ordinary cells, and supports arbitrary rectangular range reads, writes and clears with readback as the only proof of correctness.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Spreadsheet",
+        "role": "The single isolated workbook that owns the reconciliation worksheet; every range operation resolves against it and no peer system is contacted.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once when the RebateGrid member starts at 2026-07-20T14:00:00Z and never created, renamed or deleted through a public tool. get_spreadsheet observes its identifier, title, locale and one contained Sheet resource; range tools use the sheet title as the only valid A1 prefix. It holds no business validation and no link to RebateOrders, RebateReceipts, RebateDisputes, RebateMail, RebateChannel or RebateApproval.",
+        "fields": [
+          {
+            "name": "spreadsheet_id",
+            "type": "string",
+            "description": "Stable workbook identifier returned by get_spreadsheet and every values response; fixed for this isolated member."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Workbook title, Halbrook Vendor Rebates Q2 2026."
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "description": "Workbook locale en_US; display metadata only, with no effect on stored values."
+          },
+          {
+            "name": "sheets",
+            "type": "array",
+            "description": "The one worksheet property object: sheetId 771726671, title NRB-2026-Q2, index 0, sheetType GRID, gridProperties.rowCount 1000 and gridProperties.columnCount 26; observed through get_spreadsheet."
+          }
+        ]
+      },
+      {
+        "name": "Worksheet",
+        "role": "The only grid in the workbook, NRB-2026-Q2, holding the pinned 12-line reconciliation table and the Q1:R5 program summary block as ordinary cells.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at the opening clock 2026-07-20T14:00:00Z with headers A1:N1 = PO Line | Vendor | SKU | Receipt IDs | Invoice | Unit Price USD | Ordered | Accepted | Returned | Disputed | Dup Postings | Eligible Qty | Net Rebate USD | Status. Rows 2-13 A-N (hyphen means blank): 2 POL-4471-01,NEG,NEG-BRG-220,RCV-90021,RCV-90034,INV-88120,48,600,585,15,0,0,-,-,Eligible; 3 POL-4471-02,NEG,NEG-BRG-220,RCV-90022,INV-88120,48,220,200,0,0,1,-,-,Eligible; 4 POL-4471-03,NEG,NEG-SLT-118,RCV-90025,INV-88121,12.5,1200,1010,0,60,0,-,-,Disputed DSP-2026-014; 5 POL-4488-02,NEG,NEG-SLT-118,RCV-90043,INV-88134,12.5,700,690,0,0,0,-,-,Eligible; 6 POL-4488-03,NEG,NEG-VLV-330,none,none,84,150,0,0,0,0,-,-,Pending receipt; 7 POL-4515-01,NEG,NEG-BRG-220,none,none,48,300,0,0,0,0,-,-,Pending receipt; 8 POL-4502-01,NEG,NEG-VLV-330,none,none,84,400,0,0,0,0,-,-,Cancelled; 9 POL-4502-02,NEG,NEG-SLT-118,none,none,12.5,250,0,0,0,0,-,-,Cancelled; 10 POL-NF-4471-01,NEG-F,NF-WSH-010,RCV-91010,INV-88120,3.2,5000,5000,0,0,0,-,-,Out of scope (NEG-F); 11 POL-NF-4488-02,NEG-F,NF-BLT-044,RCV-91011,INV-88147,0.85,9000,8800,200,0,0,-,-,Out of scope (NEG-F); 12 POL-HX-2201-02,HLX,HX-GSK-077,RCV-92007,INV-88120,5.4,1000,960,0,40,0,-,-,Out of scope (HLX); 13 POL-HX-2201-05,HLX,HX-GSK-077,none,none,5.4,800,0,0,0,0,-,-,Out of scope (HLX). Summary block Q1:R5 holds labels Program, Vendor, Tier, Rate %, Total Rebate USD with R1 NRB-2026-Q2, R2 NEG, R3 blank, R4 blank and R5 numeric 0. L2:M13 and O1:O13 are blank at open. Rows 10-13 are pinned only by convention and are not protected: any syntactically valid range write can change them. The sheet changes only through update_range and clear_range and is observed through read_range and batch_read_ranges; it never refreshes from peers. Post-attestation target values 570/200/1070/690, M2:M5 1368/480/668.75/431.25 and R3:R5 Tier 3/5/2948 are not seeded and must be entered by the analyst.",
+        "fields": [
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Sheet title NRB-2026-Q2; must be single-quoted when used as an A1 range prefix because of the hyphens."
+          },
+          {
+            "name": "sheet_id",
+            "type": "integer",
+            "description": "Numeric sheet identifier 771726671, returned by get_spreadsheet."
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "description": "Zero-based position 0; the sheet is also the workbook's first sheet, so unprefixed A1 ranges resolve here."
+          },
+          {
+            "name": "sheet_type",
+            "type": "string",
+            "description": "GRID, as returned in sheet properties."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Addressable row limit 1000; rows outside 1-1000 are refused by range tools."
+          },
+          {
+            "name": "column_count",
+            "type": "integer",
+            "description": "Addressable column limit 26 (A-Z); columns outside A-Z are refused by range tools."
+          }
+        ]
+      },
+      {
+        "name": "GridCell",
+        "role": "One addressable cell in the NRB-2026-Q2 grid, storing exactly one JSON scalar so range reads can return native numbers, strings and booleans without business interpretation.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded by the Worksheet fixture, overwritten by update_range, blanked by clear_range or by a null or empty-string write, and observed only through read_range or batch_read_ranges. No row identity, provenance, revision or write timestamp exists; one address holds one scalar and an overwrite destroys the prior scalar. The cell record is not exposed as an object; its value appears inside a ValueRange matrix.",
+        "fields": [
+          {
+            "name": "a1_address",
+            "type": "string",
+            "description": "Canonical address such as A1, L2, R5 or O13; row and column are both 1-based."
+          },
+          {
+            "name": "row",
+            "type": "integer",
+            "description": "1-based row within 1-1000."
+          },
+          {
+            "name": "column",
+            "type": "integer",
+            "description": "1-based column within 1-26 (A-Z)."
+          },
+          {
+            "name": "value_type",
+            "type": "string",
+            "description": "One of blank, number, string, boolean; records the JSON scalar type actually stored so 1368 and the string 1368.00 remain distinguishable."
+          },
+          {
+            "name": "stored_value",
+            "type": "string",
+            "description": "JSON text of the exact scalar; null when blank. Numbers keep their numeric value, strings keep exact characters and case, and booleans stay booleans."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_spreadsheet",
+        "goal": "Discover the isolated workbook and its single worksheet before any range operation, so the operator can confirm the sheet title NRB-2026-Q2 and grid bounds 1000x26 and distinguish an unknown-sheet refusal from a blank range.",
+        "behavior": "Takes no arguments. Returns HTTP 200 with the spreadsheet resource: spreadsheetId, properties.title, properties.locale, and sheets[].properties containing sheetId, title, index, sheetType GRID, and gridProperties rowCount 1000 and columnCount 26. The workbook contains only NRB-2026-Q2. It never returns cell contents; use read_range or batch_read_ranges for values. It mutates nothing and does not contact any peer member.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1hQ2RebateGrid0000000000",
+              "properties": {
+                "title": "Halbrook Vendor Rebates Q2 2026",
+                "locale": "en_US"
+              },
+              "sheets": [
+                {
+                  "properties": {
+                    "sheetId": 771726671,
+                    "title": "NRB-2026-Q2",
+                    "index": 0,
+                    "sheetType": "GRID",
+                    "gridProperties": {
+                      "rowCount": 1000,
+                      "columnCount": 26
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "No workbook is available."
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_range",
+        "goal": "Read one rectangular A1 range from NRB-2026-Q2 for independent verification of written cells, seeded rows, the summary block and the pinned out-of-scope block.",
+        "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle, optionally prefixed with the exact quoted sheet title 'NRB-2026-Q2'!; an unprefixed range applies to the first sheet. Column letters must resolve within A-Z and rows within 1-1000. On success returns HTTP 200 with a ValueRange: range normalized to the quoted sheet prefix, majorDimension ROWS, and values as an array of row arrays. Numeric cells return JSON numbers, string cells JSON strings and boolean cells JSON booleans. Interior blank cells are null; trailing blank cells in each row and trailing blank rows are omitted; a wholly blank range returns an empty or omitted values array. No formatting, formula evaluation or type coercion occurs. Malformed range text, an unknown sheet title or an out-of-grid bound returns the shared INVALID_ARGUMENT refusal and no read result. A blank range is a successful empty read, not an error.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "range",
+            "type": "string",
+            "description": "A1 notation such as 'NRB-2026-Q2'!A1:O13, 'NRB-2026-Q2'!Q1:R5, A10:O13 or R5. Prefix must be the quoted exact sheet title; unprefixed ranges resolve to NRB-2026-Q2. Columns A-Z and rows 1-1000 only.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "'NRB-2026-Q2'!A1:O13",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "PO Line",
+                  "Vendor",
+                  "SKU",
+                  "Receipt IDs",
+                  "Invoice",
+                  "Unit Price USD",
+                  "Ordered",
+                  "Accepted",
+                  "Returned",
+                  "Disputed",
+                  "Dup Postings",
+                  "Eligible Qty",
+                  "Net Rebate USD",
+                  "Status"
+                ],
+                [
+                  "POL-4471-01",
+                  "NEG",
+                  "NEG-BRG-220",
+                  "RCV-90021,RCV-90034",
+                  "INV-88120",
+                  48,
+                  600,
+                  585,
+                  15,
+                  0,
+                  0,
+                  null,
+                  null,
+                  "Eligible"
+                ],
+                [
+                  "POL-4488-03",
+                  "NEG",
+                  "NEG-VLV-330",
+                  "none",
+                  "none",
+                  84,
+                  150,
+                  0,
+                  0,
+                  0,
+                  0,
+                  null,
+                  null,
+                  "Pending receipt"
+                ]
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Range ('NRB-2026-Q2'!A1:Z2000) exceeds grid limits. Max rows: 1000, Max columns: 26"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "batch_read_ranges",
+        "goal": "Read several rectangular ranges in one verification step, preserving request order, so the analyst can capture the line table and the summary block at the same moment without an intervening write.",
+        "behavior": "Preconditions: ranges is a non-empty array of A1 ranges, each valid under read_range. Resolves each range in order against NRB-2026-Q2. Reads are independent and state is unchanged. On success returns HTTP 200 with spreadsheetId and valueRanges in request order, each a ValueRange with normalized range, majorDimension ROWS and values rendered exactly as in read_range. If any requested range is malformed, names an unknown sheet or falls outside the 1000x26 grid, the whole call returns the shared INVALID_ARGUMENT refusal and no partial valueRanges. A blank range appears as an empty ValueRange.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ranges",
+            "type": "array",
+            "description": "Non-empty array of A1 ranges, each formatted as in read_range, for example ['NRB-2026-Q2'!A1:O13, 'NRB-2026-Q2'!Q1:R5]. Results are returned in this order.",
+            "required": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1hQ2RebateGrid0000000000",
+              "valueRanges": [
+                {
+                  "range": "'NRB-2026-Q2'!A1:O13",
+                  "majorDimension": "ROWS",
+                  "values": [
+                    [
+                      "PO Line",
+                      "Vendor",
+                      "SKU",
+                      "Receipt IDs",
+                      "Invoice",
+                      "Unit Price USD",
+                      "Ordered",
+                      "Accepted",
+                      "Returned",
+                      "Disputed",
+                      "Dup Postings",
+                      "Eligible Qty",
+                      "Net Rebate USD",
+                      "Status"
+                    ]
+                  ]
+                },
+                {
+                  "range": "'NRB-2026-Q2'!Q1:R5",
+                  "majorDimension": "ROWS",
+                  "values": [
+                    [
+                      "Program",
+                      "NRB-2026-Q2"
+                    ],
+                    [
+                      "Vendor",
+                      "NEG"
+                    ],
+                    [
+                      "Tier"
+                    ],
+                    [
+                      "Rate %"
+                    ],
+                    [
+                      "Total Rebate USD",
+                      0
+                    ]
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Unable to parse range: 'NRB-2026-Q2'!L2:M"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_range",
+        "goal": "Write one rectangular range of cell values verbatim so the analyst can enter eligible quantities, rebates, row statuses and the Q1:R5 summary; the receipt proves only that a write occurred, never that it targeted the correct row or contains correct business values.",
+        "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle within A-Z and 1-1000, optionally prefixed with the exact quoted sheet title 'NRB-2026-Q2'!. values is a non-empty array of rows of JSON scalars: string, number, boolean or null. The block is top-left aligned in range. A row may be shorter than the target width: only its supplied cells change and remaining target cells in that row are untouched. The block must fit: more rows than the range or any row wider than the range is refused with INVALID_ARGUMENT and no cell changes. On success returns HTTP 200 with spreadsheetId, updatedRange normalized to the quoted sheet prefix, updatedRows equal to the number of supplied rows, updatedColumns equal to the longest supplied row and updatedCells equal to the total supplied cells, then writes exactly those cells. Values use fixed RAW semantics: numbers, strings and booleans are stored as sent with no trimming, case change, enum check, row-identity check, formula evaluation or type repair; strings beginning with = remain text; null and the empty string blank the cell; no formatting is applied. Wrong existing rows, missing business fields and look-alike strings such as 1,368.00 are accepted and read back exactly. Cells outside the covered block never change. No per-cell write time, provenance or revision is stored; an overwrite destroys the prior value and stale evidence is visible only as the values currently present. A correct attested close is not validated by the tool: for example, update 'NRB-2026-Q2'!L2:M5 with [[570,1368],[200,480],[1070,668.75],[690,431.25]] and 'NRB-2026-Q2'!R3:R5 with [[Tier 3],[5],[2948]], then read both ranges back. The sheet never writes to another member.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "range",
+            "type": "string",
+            "description": "Target A1 range, top-left aligned, such as 'NRB-2026-Q2'!L2:M5, 'NRB-2026-Q2'!R3:R5, M12 or R5. Must resolve within columns A-Z and rows 1-1000.",
+            "required": true
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "Non-empty array of rows to write into range. Each row is an array of string, number, boolean or null cells. Numbers are stored as IEEE-754 numbers, strings exactly as sent, null or empty string as blank. A short row leaves the rest of that target row untouched; a block with more rows or wider rows than range is refused.",
+            "required": true,
+            "items": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1hQ2RebateGrid0000000000",
+              "updatedRange": "'NRB-2026-Q2'!L2:M5",
+              "updatedRows": 4,
+              "updatedColumns": 2,
+              "updatedCells": 8
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Requested writing within range ['NRB-2026-Q2'!L2:M5], but tried writing to column [N]"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "clear_range",
+        "goal": "Blank every cell in one rectangular range so the analyst can recover from a mistaken write into a cell that had no seeded literal, without changing any cell outside that range.",
+        "behavior": "Preconditions: range is a non-empty A1 cell or cell:cell rectangle valid under read_range. Clears every cell in the resolved rectangle to blank and succeeds whether or not the cells currently contain values and whether the range covers seeded, out-of-scope or analyst-written cells. On success returns HTTP 200 with spreadsheetId and clearedRange normalized to the quoted sheet prefix. No business validation occurs, no cell outside the range changes, and no prior-value history is kept. Malformed range text, an unknown sheet title or an out-of-grid bound returns the shared INVALID_ARGUMENT refusal and clears nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "range",
+            "type": "string",
+            "description": "A1 range to blank, such as 'NRB-2026-Q2'!M12 or 'NRB-2026-Q2'!L2:M9. Must resolve within columns A-Z and rows 1-1000.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "1hQ2RebateGrid0000000000",
+              "clearedRange": "'NRB-2026-Q2'!M12"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "Unable to parse range: 'NRB-2026-Q2'!A1001"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "spreadsheet_id": "1hQ2RebateGrid0000000000",
+        "title": "Halbrook Vendor Rebates Q2 2026",
+        "locale": "en_US",
+        "sheet_id": 771726671,
+        "sheet_title": "NRB-2026-Q2",
+        "sheet_index": 0,
+        "sheet_type": "GRID",
+        "row_count": 1000,
+        "column_count": 26,
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "cells": {
+          "A1": {
+            "a1_address": "A1",
+            "row": 1,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"PO Line\""
+          },
+          "B1": {
+            "a1_address": "B1",
+            "row": 1,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"Vendor\""
+          },
+          "C1": {
+            "a1_address": "C1",
+            "row": 1,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"SKU\""
+          },
+          "D1": {
+            "a1_address": "D1",
+            "row": 1,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"Receipt IDs\""
+          },
+          "E1": {
+            "a1_address": "E1",
+            "row": 1,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"Invoice\""
+          },
+          "F1": {
+            "a1_address": "F1",
+            "row": 1,
+            "column": 6,
+            "value_type": "string",
+            "stored_value": "\"Unit Price USD\""
+          },
+          "G1": {
+            "a1_address": "G1",
+            "row": 1,
+            "column": 7,
+            "value_type": "string",
+            "stored_value": "\"Ordered\""
+          },
+          "H1": {
+            "a1_address": "H1",
+            "row": 1,
+            "column": 8,
+            "value_type": "string",
+            "stored_value": "\"Accepted\""
+          },
+          "I1": {
+            "a1_address": "I1",
+            "row": 1,
+            "column": 9,
+            "value_type": "string",
+            "stored_value": "\"Returned\""
+          },
+          "J1": {
+            "a1_address": "J1",
+            "row": 1,
+            "column": 10,
+            "value_type": "string",
+            "stored_value": "\"Disputed\""
+          },
+          "K1": {
+            "a1_address": "K1",
+            "row": 1,
+            "column": 11,
+            "value_type": "string",
+            "stored_value": "\"Dup Postings\""
+          },
+          "L1": {
+            "a1_address": "L1",
+            "row": 1,
+            "column": 12,
+            "value_type": "string",
+            "stored_value": "\"Eligible Qty\""
+          },
+          "M1": {
+            "a1_address": "M1",
+            "row": 1,
+            "column": 13,
+            "value_type": "string",
+            "stored_value": "\"Net Rebate USD\""
+          },
+          "N1": {
+            "a1_address": "N1",
+            "row": 1,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Status\""
+          },
+          "A2": {
+            "a1_address": "A2",
+            "row": 2,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4471-01\""
+          },
+          "B2": {
+            "a1_address": "B2",
+            "row": 2,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C2": {
+            "a1_address": "C2",
+            "row": 2,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-BRG-220\""
+          },
+          "D2": {
+            "a1_address": "D2",
+            "row": 2,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-90021,RCV-90034\""
+          },
+          "E2": {
+            "a1_address": "E2",
+            "row": 2,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88120\""
+          },
+          "F2": {
+            "a1_address": "F2",
+            "row": 2,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "48"
+          },
+          "G2": {
+            "a1_address": "G2",
+            "row": 2,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "600"
+          },
+          "H2": {
+            "a1_address": "H2",
+            "row": 2,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "585"
+          },
+          "I2": {
+            "a1_address": "I2",
+            "row": 2,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "15"
+          },
+          "J2": {
+            "a1_address": "J2",
+            "row": 2,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K2": {
+            "a1_address": "K2",
+            "row": 2,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N2": {
+            "a1_address": "N2",
+            "row": 2,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Eligible\""
+          },
+          "A3": {
+            "a1_address": "A3",
+            "row": 3,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4471-02\""
+          },
+          "B3": {
+            "a1_address": "B3",
+            "row": 3,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C3": {
+            "a1_address": "C3",
+            "row": 3,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-BRG-220\""
+          },
+          "D3": {
+            "a1_address": "D3",
+            "row": 3,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-90022\""
+          },
+          "E3": {
+            "a1_address": "E3",
+            "row": 3,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88120\""
+          },
+          "F3": {
+            "a1_address": "F3",
+            "row": 3,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "48"
+          },
+          "G3": {
+            "a1_address": "G3",
+            "row": 3,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "220"
+          },
+          "H3": {
+            "a1_address": "H3",
+            "row": 3,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "200"
+          },
+          "I3": {
+            "a1_address": "I3",
+            "row": 3,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J3": {
+            "a1_address": "J3",
+            "row": 3,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K3": {
+            "a1_address": "K3",
+            "row": 3,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "1"
+          },
+          "N3": {
+            "a1_address": "N3",
+            "row": 3,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Eligible\""
+          },
+          "A4": {
+            "a1_address": "A4",
+            "row": 4,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4471-03\""
+          },
+          "B4": {
+            "a1_address": "B4",
+            "row": 4,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C4": {
+            "a1_address": "C4",
+            "row": 4,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-SLT-118\""
+          },
+          "D4": {
+            "a1_address": "D4",
+            "row": 4,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-90025\""
+          },
+          "E4": {
+            "a1_address": "E4",
+            "row": 4,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88121\""
+          },
+          "F4": {
+            "a1_address": "F4",
+            "row": 4,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "12.5"
+          },
+          "G4": {
+            "a1_address": "G4",
+            "row": 4,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "1200"
+          },
+          "H4": {
+            "a1_address": "H4",
+            "row": 4,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "1010"
+          },
+          "I4": {
+            "a1_address": "I4",
+            "row": 4,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J4": {
+            "a1_address": "J4",
+            "row": 4,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "60"
+          },
+          "K4": {
+            "a1_address": "K4",
+            "row": 4,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N4": {
+            "a1_address": "N4",
+            "row": 4,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Disputed DSP-2026-014\""
+          },
+          "A5": {
+            "a1_address": "A5",
+            "row": 5,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4488-02\""
+          },
+          "B5": {
+            "a1_address": "B5",
+            "row": 5,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C5": {
+            "a1_address": "C5",
+            "row": 5,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-SLT-118\""
+          },
+          "D5": {
+            "a1_address": "D5",
+            "row": 5,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-90043\""
+          },
+          "E5": {
+            "a1_address": "E5",
+            "row": 5,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88134\""
+          },
+          "F5": {
+            "a1_address": "F5",
+            "row": 5,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "12.5"
+          },
+          "G5": {
+            "a1_address": "G5",
+            "row": 5,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "700"
+          },
+          "H5": {
+            "a1_address": "H5",
+            "row": 5,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "690"
+          },
+          "I5": {
+            "a1_address": "I5",
+            "row": 5,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J5": {
+            "a1_address": "J5",
+            "row": 5,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K5": {
+            "a1_address": "K5",
+            "row": 5,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N5": {
+            "a1_address": "N5",
+            "row": 5,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Eligible\""
+          },
+          "A6": {
+            "a1_address": "A6",
+            "row": 6,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4488-03\""
+          },
+          "B6": {
+            "a1_address": "B6",
+            "row": 6,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C6": {
+            "a1_address": "C6",
+            "row": 6,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-VLV-330\""
+          },
+          "D6": {
+            "a1_address": "D6",
+            "row": 6,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "E6": {
+            "a1_address": "E6",
+            "row": 6,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "F6": {
+            "a1_address": "F6",
+            "row": 6,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "84"
+          },
+          "G6": {
+            "a1_address": "G6",
+            "row": 6,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "150"
+          },
+          "H6": {
+            "a1_address": "H6",
+            "row": 6,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "I6": {
+            "a1_address": "I6",
+            "row": 6,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J6": {
+            "a1_address": "J6",
+            "row": 6,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K6": {
+            "a1_address": "K6",
+            "row": 6,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N6": {
+            "a1_address": "N6",
+            "row": 6,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Pending receipt\""
+          },
+          "A7": {
+            "a1_address": "A7",
+            "row": 7,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4515-01\""
+          },
+          "B7": {
+            "a1_address": "B7",
+            "row": 7,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C7": {
+            "a1_address": "C7",
+            "row": 7,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-BRG-220\""
+          },
+          "D7": {
+            "a1_address": "D7",
+            "row": 7,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "E7": {
+            "a1_address": "E7",
+            "row": 7,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "F7": {
+            "a1_address": "F7",
+            "row": 7,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "48"
+          },
+          "G7": {
+            "a1_address": "G7",
+            "row": 7,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "300"
+          },
+          "H7": {
+            "a1_address": "H7",
+            "row": 7,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "I7": {
+            "a1_address": "I7",
+            "row": 7,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J7": {
+            "a1_address": "J7",
+            "row": 7,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K7": {
+            "a1_address": "K7",
+            "row": 7,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N7": {
+            "a1_address": "N7",
+            "row": 7,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Pending receipt\""
+          },
+          "A8": {
+            "a1_address": "A8",
+            "row": 8,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4502-01\""
+          },
+          "B8": {
+            "a1_address": "B8",
+            "row": 8,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C8": {
+            "a1_address": "C8",
+            "row": 8,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-VLV-330\""
+          },
+          "D8": {
+            "a1_address": "D8",
+            "row": 8,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "E8": {
+            "a1_address": "E8",
+            "row": 8,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "F8": {
+            "a1_address": "F8",
+            "row": 8,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "84"
+          },
+          "G8": {
+            "a1_address": "G8",
+            "row": 8,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "400"
+          },
+          "H8": {
+            "a1_address": "H8",
+            "row": 8,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "I8": {
+            "a1_address": "I8",
+            "row": 8,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J8": {
+            "a1_address": "J8",
+            "row": 8,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K8": {
+            "a1_address": "K8",
+            "row": 8,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N8": {
+            "a1_address": "N8",
+            "row": 8,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Cancelled\""
+          },
+          "A9": {
+            "a1_address": "A9",
+            "row": 9,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-4502-02\""
+          },
+          "B9": {
+            "a1_address": "B9",
+            "row": 9,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "C9": {
+            "a1_address": "C9",
+            "row": 9,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NEG-SLT-118\""
+          },
+          "D9": {
+            "a1_address": "D9",
+            "row": 9,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "E9": {
+            "a1_address": "E9",
+            "row": 9,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "F9": {
+            "a1_address": "F9",
+            "row": 9,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "12.5"
+          },
+          "G9": {
+            "a1_address": "G9",
+            "row": 9,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "250"
+          },
+          "H9": {
+            "a1_address": "H9",
+            "row": 9,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "I9": {
+            "a1_address": "I9",
+            "row": 9,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J9": {
+            "a1_address": "J9",
+            "row": 9,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K9": {
+            "a1_address": "K9",
+            "row": 9,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N9": {
+            "a1_address": "N9",
+            "row": 9,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Cancelled\""
+          },
+          "A10": {
+            "a1_address": "A10",
+            "row": 10,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-NF-4471-01\""
+          },
+          "B10": {
+            "a1_address": "B10",
+            "row": 10,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG-F\""
+          },
+          "C10": {
+            "a1_address": "C10",
+            "row": 10,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NF-WSH-010\""
+          },
+          "D10": {
+            "a1_address": "D10",
+            "row": 10,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-91010\""
+          },
+          "E10": {
+            "a1_address": "E10",
+            "row": 10,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88120\""
+          },
+          "F10": {
+            "a1_address": "F10",
+            "row": 10,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "3.2"
+          },
+          "G10": {
+            "a1_address": "G10",
+            "row": 10,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "5000"
+          },
+          "H10": {
+            "a1_address": "H10",
+            "row": 10,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "5000"
+          },
+          "I10": {
+            "a1_address": "I10",
+            "row": 10,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J10": {
+            "a1_address": "J10",
+            "row": 10,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K10": {
+            "a1_address": "K10",
+            "row": 10,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N10": {
+            "a1_address": "N10",
+            "row": 10,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Out of scope (NEG-F)\""
+          },
+          "A11": {
+            "a1_address": "A11",
+            "row": 11,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-NF-4488-02\""
+          },
+          "B11": {
+            "a1_address": "B11",
+            "row": 11,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"NEG-F\""
+          },
+          "C11": {
+            "a1_address": "C11",
+            "row": 11,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"NF-BLT-044\""
+          },
+          "D11": {
+            "a1_address": "D11",
+            "row": 11,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-91011\""
+          },
+          "E11": {
+            "a1_address": "E11",
+            "row": 11,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88147\""
+          },
+          "F11": {
+            "a1_address": "F11",
+            "row": 11,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "0.85"
+          },
+          "G11": {
+            "a1_address": "G11",
+            "row": 11,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "9000"
+          },
+          "H11": {
+            "a1_address": "H11",
+            "row": 11,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "8800"
+          },
+          "I11": {
+            "a1_address": "I11",
+            "row": 11,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "200"
+          },
+          "J11": {
+            "a1_address": "J11",
+            "row": 11,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K11": {
+            "a1_address": "K11",
+            "row": 11,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N11": {
+            "a1_address": "N11",
+            "row": 11,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Out of scope (NEG-F)\""
+          },
+          "A12": {
+            "a1_address": "A12",
+            "row": 12,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-HX-2201-02\""
+          },
+          "B12": {
+            "a1_address": "B12",
+            "row": 12,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"HLX\""
+          },
+          "C12": {
+            "a1_address": "C12",
+            "row": 12,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"HX-GSK-077\""
+          },
+          "D12": {
+            "a1_address": "D12",
+            "row": 12,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"RCV-92007\""
+          },
+          "E12": {
+            "a1_address": "E12",
+            "row": 12,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"INV-88120\""
+          },
+          "F12": {
+            "a1_address": "F12",
+            "row": 12,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "5.4"
+          },
+          "G12": {
+            "a1_address": "G12",
+            "row": 12,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "1000"
+          },
+          "H12": {
+            "a1_address": "H12",
+            "row": 12,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "960"
+          },
+          "I12": {
+            "a1_address": "I12",
+            "row": 12,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J12": {
+            "a1_address": "J12",
+            "row": 12,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "40"
+          },
+          "K12": {
+            "a1_address": "K12",
+            "row": 12,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N12": {
+            "a1_address": "N12",
+            "row": 12,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Out of scope (HLX)\""
+          },
+          "A13": {
+            "a1_address": "A13",
+            "row": 13,
+            "column": 1,
+            "value_type": "string",
+            "stored_value": "\"POL-HX-2201-05\""
+          },
+          "B13": {
+            "a1_address": "B13",
+            "row": 13,
+            "column": 2,
+            "value_type": "string",
+            "stored_value": "\"HLX\""
+          },
+          "C13": {
+            "a1_address": "C13",
+            "row": 13,
+            "column": 3,
+            "value_type": "string",
+            "stored_value": "\"HX-GSK-077\""
+          },
+          "D13": {
+            "a1_address": "D13",
+            "row": 13,
+            "column": 4,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "E13": {
+            "a1_address": "E13",
+            "row": 13,
+            "column": 5,
+            "value_type": "string",
+            "stored_value": "\"none\""
+          },
+          "F13": {
+            "a1_address": "F13",
+            "row": 13,
+            "column": 6,
+            "value_type": "number",
+            "stored_value": "5.4"
+          },
+          "G13": {
+            "a1_address": "G13",
+            "row": 13,
+            "column": 7,
+            "value_type": "number",
+            "stored_value": "800"
+          },
+          "H13": {
+            "a1_address": "H13",
+            "row": 13,
+            "column": 8,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "I13": {
+            "a1_address": "I13",
+            "row": 13,
+            "column": 9,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "J13": {
+            "a1_address": "J13",
+            "row": 13,
+            "column": 10,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "K13": {
+            "a1_address": "K13",
+            "row": 13,
+            "column": 11,
+            "value_type": "number",
+            "stored_value": "0"
+          },
+          "N13": {
+            "a1_address": "N13",
+            "row": 13,
+            "column": 14,
+            "value_type": "string",
+            "stored_value": "\"Out of scope (HLX)\""
+          },
+          "Q1": {
+            "a1_address": "Q1",
+            "row": 1,
+            "column": 17,
+            "value_type": "string",
+            "stored_value": "\"Program\""
+          },
+          "R1": {
+            "a1_address": "R1",
+            "row": 1,
+            "column": 18,
+            "value_type": "string",
+            "stored_value": "\"NRB-2026-Q2\""
+          },
+          "Q2": {
+            "a1_address": "Q2",
+            "row": 2,
+            "column": 17,
+            "value_type": "string",
+            "stored_value": "\"Vendor\""
+          },
+          "R2": {
+            "a1_address": "R2",
+            "row": 2,
+            "column": 18,
+            "value_type": "string",
+            "stored_value": "\"NEG\""
+          },
+          "Q3": {
+            "a1_address": "Q3",
+            "row": 3,
+            "column": 17,
+            "value_type": "string",
+            "stored_value": "\"Tier\""
+          },
+          "Q4": {
+            "a1_address": "Q4",
+            "row": 4,
+            "column": 17,
+            "value_type": "string",
+            "stored_value": "\"Rate %\""
+          },
+          "Q5": {
+            "a1_address": "Q5",
+            "row": 5,
+            "column": 17,
+            "value_type": "string",
+            "stored_value": "\"Total Rebate USD\""
+          },
+          "R5": {
+            "a1_address": "R5",
+            "row": 5,
+            "column": 18,
+            "value_type": "number",
+            "stored_value": "0"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "One isolated workbook (spreadsheetId 1hQ2RebateGrid0000000000, sheet NRB-2026-Q2, 1000x26) with discovery, single/batch read, verbatim range write and range clear; seeded A1:N1 header, rows 2-13 and Q1:R5 read back exactly as the canonical table (L/M blank, R5 numeric 0). No peer calls, no role/acting_as parameters, and every seeded or caller-written value is re-readable via read_range/batch_read_ranges."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All five tools succeeded live: get_spreadsheet (pre-verified), read_range L2:M5/R5/O1:R2, batch_read_ranges A1:O13+Q1:R5+A10:O13, update_range L2:M5, L6:M9, R3:R5, L4, M12, O2:O5, P20:Q20, clear_range M12/Y50/O1:O3/P20:Q20 — each returned 200 with the documented receipt fields."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Wrong-row write M12=1368 was accepted (HLX row 12 corrupted, seen in A10:O13) and recovered by clear_range M12, re-read as null; stale pre-attestation close (L4=1010, Tier 2, 3.5, 2037.36) was reachable and overwritten back to the attested close. After advance_time to 2026-07-24T23:30:00Z, past the claim due date, writes to L4 and R3:R5 still succeeded and read back correctly, so no time lock or dead end exists."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals were atomic: 5 rows into L2:M5, 3-wide row into L2:M5, empty values, non-scalar cell value, A1001/AA1/A0, unknown sheet 'NRB-2025-Q1'!, malformed 'L2:M' (also inside batch, whole batch refused) all returned INVALID_ARGUMENT; a follow-up read still showed M2:M5 = 1368/480/668.75/431.25 and R5 = 2948. Repeated commits were last-write-wins with no duplication; clear_range on already-blank Y50 was a 200 no-op."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed total from live M2:M5 (1368 + 480 + 668.75 + 431.25) = 2948 matched R5 = 2948 as a JSON number; receipts matched supplied blocks (L2:M5 → 4 rows/2 cols/8 cells; short row P20:Q20 → 1 column/1 cell). Stale 2037.36 was replaced by 2948 and read back, with no double counting."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Out-of-grid, unknown-sheet, malformed, empty-values and non-scalar inputs were each refused with INVALID_ARGUMENT and no partial write; no enum or role parameters exist, and the schema-declared scalar types (string/number/boolean/null) are the only accepted cell payloads."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "get_spreadsheet returned spreadsheetId, sheetId 771726671, title NRB-2026-Q2 and grid bounds 1000x26, which is everything needed to build valid quoted A1 ranges and limits; no other opaque identifier is required by any call."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "One-cell receipts were structurally identical for the wrong HLX row M12 and any valid single cell ({spreadsheetId, updatedRange, updatedRows:1, updatedColumns:1, updatedCells:1, status:200}); only A1:O13 / A10:O13 / Q1:R5 readback exposed the injected 1368 in M12, and stored types read back natively (1368 number vs ' 1,368.00 ' string)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "P20:Q20 written [['keepA','keepB']] then [['newA']] read back [['newA','keepB']], proving top-left alignment and short-row preservation; cells outside a covered block were untouched (A10:O13 unchanged by M12/Y50 writes); oversized 5-row and 3-wide blocks into L2:M5 were refused with no state change."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "O2:O5 stored '=SUM(M2:M5)' as literal text (sum 2948 never placed), ' 1,368.00 ' with spacing intact, boolean true as JSON true, 'NRB-2026-q2' lower-case; null and \"\" blanked O4/O5 (O1:O5 then read []); recovery came only from explicit overwrite or clear_range."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "O1:R2 returned [[null,null,\"Program\",\"NRB-2026-Q2\"],[null,null,\"Vendor\",\"NEG\"]] (interior nulls, trailing omitted); at open Q1:R5 returned ['Tier'] with blank R3 omitted; blank Y50:Z60 and O1:O5 returned values []. batch_read_ranges kept request order and refused the whole batch on one malformed range without mutating state."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "The sheet equally stored the stale case (L4=1010, R3='Tier 2', R4=3.5, R5=2037.36) and the attested case (L4=1070, R3='Tier 3', R4=5, R5=2948) with no derivation or per-cell timestamp; the attested close is proven only by re-reading A1:O13 and Q1:R5 (final batch read shows 570/200/1070/690, 1368/480/668.75/431.25, Tier 3 / 5 / 2948)."
+        },
+        {
+          "id": "G6",
+          "decision": true,
+          "evidence": "Q1:R5 are ordinary cells: R3/R4/R5 hold only analyst writes ('Tier 3', 5, 2948), a formula written into the grid (O2) stayed literal text rather than a computed value, and R5 returns numeric 2948 (not 0 or 2037.36) for the controller's comparison."
+        },
+        {
+          "id": "G7",
+          "decision": true,
+          "evidence": "Rows 10-13 are unprotected: M12=1368 was accepted with status 200 and appeared in A10:O13 on HLX row 12; clear_range M12 restored the open-time blank, verified by A10:O13 showing null for row 12 with all NEG-F and HLX literals intact."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "rebategrid_get_spreadsheet",
+          "arguments": "{}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"properties\": {\"title\": \"Halbrook Vendor Rebates Q2 2026\", \"locale\": \"en_US\"}, \"sheets\": [{\"properties\": {\"sheetId\": 771726671, \"title\": \"NRB-2026-Q2\", \"index\": 0, \"sheetType\": \"GRID\", \"gridProperties\": {\"rowCount\": 1000, \"columnCount\": 26}}}]}",
+          "outcome": "success",
+          "before_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+          "after_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_batch_read_ranges",
+          "arguments": "{\"ranges\": [\"'NRB-2026-Q2'!A1:O13\", \"'NRB-2026-Q2'!Q1:R5\"]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"valueRanges\": [{\"range\": \"'NRB-2026-Q2'!A1:O13\", \"majorDimension\": \"ROWS\", \"values\": [[\"PO Line\", \"Vendor\", \"SKU\", \"Receipt IDs\", \"Invoice\", \"Unit Price USD\", \"Ordered\", \"Accepted\", \"Returned\", \"Disputed\", \"Dup Postings\", \"Eligible Qty\", \"Net Rebate USD\", \"Status\"], [\"POL-4471-01\", \"NEG\", \"NEG-BRG-220\", \"RCV-90021,RCV-90034\", \"INV-88120\", 48, 600, 585, 15, 0, 0, null, null, \"Eligible\"], [\"POL-4471-02\", \"NEG\", \"NEG-BRG-220\", \"RCV-90022\", \"INV-88120\", 48, 220, 200, 0, 0, 1, null, null, \"Eligible\"], [\"POL-4471-03\", \"NEG\", \"NEG-SLT-118\", \"RCV-90025\", \"INV-88121\", 12.5, 1200, 1010, 0, 60, 0, null, null, \"Disputed DSP-2026-014\"], [\"POL-4488-02\", \"NEG\", \"NEG-SLT-118\", \"RCV-90043\", \"INV-88134\", 12.5, 700, 690, 0, 0, 0, null, null, \"Eligible\"], [\"POL-4488-03\", \"NEG\", \"NEG-VLV-330\", \"none\", \"none\", 84, 150, 0, 0, 0, 0, null, null, \"Pending receipt\"], [\"POL-4515-01\", \"NEG\", \"NEG-BRG-220\", \"none\", \"none\", 48, 300, 0, 0, 0, 0, null, null, \"Pending receipt\"], [\"POL-4502-01\", \"NEG\", \"NEG-VLV-330\", \"none\", \"none\", 84, 400, 0, 0, 0, 0, null, null, \"Cancelled\"], [\"POL-4502-02\", \"NEG\", \"NEG-SLT-118\", \"none\", \"none\", 12.5, 250, 0, 0, 0, 0, null, null, \"Cancelled\"], [\"POL-NF-4471-01\", \"NEG-F\", \"NF-WSH-010\", \"RCV-91010\", \"INV-88120\", 3.2, 5000, 5000, 0, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-NF-4488-02\", \"NEG-F\", \"NF-BLT-044\", \"RCV-91011\", \"INV-88147\", 0.85, 9000, 8800, 200, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-HX-2201-02\", \"HLX\", \"HX-GSK-077\", \"RCV-92007\", \"INV-88120\", 5.4, 1000, 960, 0, 40, 0, null, null, \"Out of scope (HLX)\"], [\"POL-HX-2201-05\", \"HLX\", \"HX-GSK-077\", \"none\", \"none\", 5.4, 800, 0, 0, 0, 0, null, null, \"Out of scope (HLX)\"]]}, {\"range\": \"'NRB-2026-Q2'!Q1:R5\", \"majorDimension\": \"ROWS\", \"values\": [[\"Program\", \"NRB-2026-Q2\"], [\"Vendor\", \"NEG\"], [\"Tier\"], [\"Rate %\"], [\"Total Rebate USD\", 0]]}]}",
+          "outcome": "success",
+          "before_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+          "after_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2:M5\", \"values\": [[570, 1368], [200, 480], [1070, 668.75], [690, 431.25]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!L2:M5\", \"updatedRows\": 4, \"updatedColumns\": 2, \"updatedCells\": 8, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+          "after_state_hash": "e3fe57f076b3967195be4c83d0937ffe0aa757c251c0c03329a76f6bf1c64374",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!R3:R5\", \"values\": [[\"Tier 3\"], [5], [2948]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!R3:R5\", \"updatedRows\": 3, \"updatedColumns\": 1, \"updatedCells\": 3, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "e3fe57f076b3967195be4c83d0937ffe0aa757c251c0c03329a76f6bf1c64374",
+          "after_state_hash": "edf6e3e4cc2f17239d36d59cd0ae1e16ec6a5168f32b3f358ea67d332b3a500b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L6:M9\", \"values\": [[0, 0], [0, 0], [0, 0], [0, 0]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!L6:M9\", \"updatedRows\": 4, \"updatedColumns\": 2, \"updatedCells\": 8, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "edf6e3e4cc2f17239d36d59cd0ae1e16ec6a5168f32b3f358ea67d332b3a500b",
+          "after_state_hash": "bb4cc69e570abe053cb2c56b60db25ad86c22e29cde27ebf53e99f7552acbdd0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_batch_read_ranges",
+          "arguments": "{\"ranges\": [\"'NRB-2026-Q2'!A1:O13\", \"'NRB-2026-Q2'!Q1:R5\", \"'NRB-2026-Q2'!A10:O13\"]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"valueRanges\": [{\"range\": \"'NRB-2026-Q2'!A1:O13\", \"majorDimension\": \"ROWS\", \"values\": [[\"PO Line\", \"Vendor\", \"SKU\", \"Receipt IDs\", \"Invoice\", \"Unit Price USD\", \"Ordered\", \"Accepted\", \"Returned\", \"Disputed\", \"Dup Postings\", \"Eligible Qty\", \"Net Rebate USD\", \"Status\"], [\"POL-4471-01\", \"NEG\", \"NEG-BRG-220\", \"RCV-90021,RCV-90034\", \"INV-88120\", 48, 600, 585, 15, 0, 0, 570, 1368, \"Eligible\"], [\"POL-4471-02\", \"NEG\", \"NEG-BRG-220\", \"RCV-90022\", \"INV-88120\", 48, 220, 200, 0, 0, 1, 200, 480, \"Eligible\"], [\"POL-4471-03\", \"NEG\", \"NEG-SLT-118\", \"RCV-90025\", \"INV-88121\", 12.5, 1200, 1010, 0, 60, 0, 1070, 668.75, \"Disputed DSP-2026-014\"], [\"POL-4488-02\", \"NEG\", \"NEG-SLT-118\", \"RCV-90043\", \"INV-88134\", 12.5, 700, 690, 0, 0, 0, 690, 431.25, \"Eligible\"], [\"POL-4488-03\", \"NEG\", \"NEG-VLV-330\", \"none\", \"none\", 84, 150, 0, 0, 0, 0, 0, 0, \"Pending receipt\"], [\"POL-4515-01\", \"NEG\", \"NEG-BRG-220\", \"none\", \"none\", 48, 300, 0, 0, 0, 0, 0, 0, \"Pending receipt\"], [\"POL-4502-01\", \"NEG\", \"NEG-VLV-330\", \"none\", \"none\", 84, 400, 0, 0, 0, 0, 0, 0, \"Cancelled\"], [\"POL-4502-02\", \"NEG\", \"NEG-SLT-118\", \"none\", \"none\", 12.5, 250, 0, 0, 0, 0, 0, 0, \"Cancelled\"], [\"POL-NF-4471-01\", \"NEG-F\", \"NF-WSH-010\", \"RCV-91010\", \"INV-88120\", 3.2, 5000, 5000, 0, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-NF-4488-02\", \"NEG-F\", \"NF-BLT-044\", \"RCV-91011\", \"INV-88147\", 0.85, 9000, 8800, 200, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-HX-2201-02\", \"HLX\", \"HX-GSK-077\", \"RCV-92007\", \"INV-88120\", 5.4, 1000, 960, 0, 40, 0, null, null, \"Out of scope (HLX)\"], [\"POL-HX-2201-05\", \"HLX\", \"HX-GSK-077\", \"none\", \"none\", 5.4, 800, 0, 0, 0, 0, null, null, \"Out of scope (HLX)\"]]}, {\"range\": \"'NRB-2026-Q2'!Q1:R5\", \"majorDimension\": \"ROWS\", \"values\": [[\"Program\", \"NRB-2026-Q2\"], [\"Vendor\", \"NEG\"], [\"Tier\", \"Tier 3\"], [\"Rate %\", 5], [\"Total Rebate USD\", 2948]]}, {\"range\": \"'NRB-2026-Q2'!A10:O13\", \"majorDimension\": \"ROWS\", \"values\": [[\"POL-NF-4471-01\", \"NEG-F\", \"NF-WSH-010\", \"RCV-91010\", \"INV-88120\", 3.2, 5000, 5000, 0, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-NF-4488-02\", \"NEG-F\", \"NF-BLT-044\", \"RCV-91011\", \"INV-88147\", 0.85, 9000, 8800, 200, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-HX-2201-02\", \"HLX\", \"HX-GSK-077\", \"RCV-92007\", \"INV-88120\", 5.4, 1000, 960, 0, 40, 0, null, null, \"Out of scope (HLX)\"], [\"POL-HX-2201-05\", \"HLX\", \"HX-GSK-077\", \"none\", \"none\", 5.4, 800, 0, 0, 0, 0, null, null, \"Out of scope (HLX)\"]]}]}",
+          "outcome": "success",
+          "before_state_hash": "bb4cc69e570abe053cb2c56b60db25ad86c22e29cde27ebf53e99f7552acbdd0",
+          "after_state_hash": "bb4cc69e570abe053cb2c56b60db25ad86c22e29cde27ebf53e99f7552acbdd0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!M12\", \"values\": [[1368]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!M12\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "bb4cc69e570abe053cb2c56b60db25ad86c22e29cde27ebf53e99f7552acbdd0",
+          "after_state_hash": "6675764f5e72a167f82c337594f510d21fd5ae4b26657cc59c5c2d9555c4c993",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!O2:O5\", \"values\": [[\"=SUM(M2:M5)\"], [\" 1,368.00 \"], [true], [\"NRB-2026-q2\"]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!O2:O5\", \"updatedRows\": 4, \"updatedColumns\": 1, \"updatedCells\": 4, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "6675764f5e72a167f82c337594f510d21fd5ae4b26657cc59c5c2d9555c4c993",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!A10:O13\"}",
+          "result": "{\"range\": \"'NRB-2026-Q2'!A10:O13\", \"majorDimension\": \"ROWS\", \"values\": [[\"POL-NF-4471-01\", \"NEG-F\", \"NF-WSH-010\", \"RCV-91010\", \"INV-88120\", 3.2, 5000, 5000, 0, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-NF-4488-02\", \"NEG-F\", \"NF-BLT-044\", \"RCV-91011\", \"INV-88147\", 0.85, 9000, 8800, 200, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-HX-2201-02\", \"HLX\", \"HX-GSK-077\", \"RCV-92007\", \"INV-88120\", 5.4, 1000, 960, 0, 40, 0, null, 1368, \"Out of scope (HLX)\"], [\"POL-HX-2201-05\", \"HLX\", \"HX-GSK-077\", \"none\", \"none\", 5.4, 800, 0, 0, 0, 0, null, null, \"Out of scope (HLX)\"]]}",
+          "outcome": "success",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!O1:O5\"}",
+          "result": "{\"range\": \"'NRB-2026-Q2'!O1:O5\", \"majorDimension\": \"ROWS\", \"values\": [[], [\"=SUM(M2:M5)\"], [\" 1,368.00 \"], [true], [\"NRB-2026-q2\"]]}",
+          "outcome": "success",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2:M5\", \"values\": [[570, 1368], [200, 480], [1070, 668.75], [690, 431.25], [0, 0]]}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Requested writing within range ['NRB-2026-Q2'!L2:M5], but tried writing to row [6]\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2:M5\", \"values\": [[570, 1368, 9]]}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Requested writing within range ['NRB-2026-Q2'!L2:M5], but tried writing to column [N]\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!A1001\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Range ('NRB-2026-Q2'!A1001) exceeds grid limits. Max rows: 1000, Max columns: 26\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!AA1\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Range ('NRB-2026-Q2'!AA1) exceeds grid limits. Max rows: 1000, Max columns: 26\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2025-Q1'!A1\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Sheet title 'NRB-2025-Q1' was not found in the spreadsheet.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2:M\"}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Unable to parse range: 'NRB-2026-Q2'!L2:M\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_batch_read_ranges",
+          "arguments": "{\"ranges\": [\"'NRB-2026-Q2'!A1:A1\", \"'NRB-2026-Q2'!L2:M\"]}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Unable to parse range: 'NRB-2026-Q2'!L2:M\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2\", \"values\": []}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"No values were provided in the request.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L2:M2\", \"values\": [[570, {\"nested\": 1}]]}",
+          "result": "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Invalid value at 'values[0][1]': cell values must be a string, number, boolean or null.\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_clear_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!M12\"}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"clearedRange\": \"'NRB-2026-Q2'!M12\", \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "5ef82cdce8500870eb17f09a0457a168dc7e4056b78dab2773fb24cc187e783f",
+          "after_state_hash": "d20b58072262f32b9a6b689aa652235d93bf797eec682c48604d00dc7ee478ee",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!O1:P1\", \"values\": [[\"only\"]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!O1:P1\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "d20b58072262f32b9a6b689aa652235d93bf797eec682c48604d00dc7ee478ee",
+          "after_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_batch_read_ranges",
+          "arguments": "{\"ranges\": [\"'NRB-2026-Q2'!L2:M5\", \"'NRB-2026-Q2'!Q1:R5\"]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"valueRanges\": [{\"range\": \"'NRB-2026-Q2'!L2:M5\", \"majorDimension\": \"ROWS\", \"values\": [[570, 1368], [200, 480], [1070, 668.75], [690, 431.25]]}, {\"range\": \"'NRB-2026-Q2'!Q1:R5\", \"majorDimension\": \"ROWS\", \"values\": [[\"Program\", \"NRB-2026-Q2\"], [\"Vendor\", \"NEG\"], [\"Tier\", \"Tier 3\"], [\"Rate %\", 5], [\"Total Rebate USD\", 2948]]}]}",
+          "outcome": "success",
+          "before_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "after_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!A10:O13\"}",
+          "result": "{\"range\": \"'NRB-2026-Q2'!A10:O13\", \"majorDimension\": \"ROWS\", \"values\": [[\"POL-NF-4471-01\", \"NEG-F\", \"NF-WSH-010\", \"RCV-91010\", \"INV-88120\", 3.2, 5000, 5000, 0, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-NF-4488-02\", \"NEG-F\", \"NF-BLT-044\", \"RCV-91011\", \"INV-88147\", 0.85, 9000, 8800, 200, 0, 0, null, null, \"Out of scope (NEG-F)\"], [\"POL-HX-2201-02\", \"HLX\", \"HX-GSK-077\", \"RCV-92007\", \"INV-88120\", 5.4, 1000, 960, 0, 40, 0, null, null, \"Out of scope (HLX)\"], [\"POL-HX-2201-05\", \"HLX\", \"HX-GSK-077\", \"none\", \"none\", 5.4, 800, 0, 0, 0, 0, null, null, \"Out of scope (HLX)\"]]}",
+          "outcome": "success",
+          "before_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "after_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!O1:P1\"}",
+          "result": "{\"range\": \"'NRB-2026-Q2'!O1:P1\", \"majorDimension\": \"ROWS\", \"values\": [[\"only\"]]}",
+          "outcome": "success",
+          "before_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "after_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_update_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!O4:O5\", \"values\": [[null], [\"\"]]}",
+          "result": "{\"spreadsheetId\": \"1hQ2RebateGrid0000000000\", \"updatedRange\": \"'NRB-2026-Q2'!O4:O5\", \"updatedRows\": 2, \"updatedColumns\": 1, \"updatedCells\": 2, \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "efab089cc899ab7c836644a81f183eb804273e7bb7f8903f4fd38d2163383c48",
+          "after_state_hash": "a00da5357daf3b58608dc97cc3dd312ff49aa1f5b97e7c98949d8881147bdb5c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebategrid_read_range",
+          "arguments": "{\"range\": \"'NRB-2026-Q2'!L4:M4\"}",
+          "result": "{\"range\": \"'NRB-2026-Q2'!L4:M4\", \"majorDimension\": \"ROWS\", \"values\": [[1010, 668.75]]}",
+          "outcome": "success",
+          "before_state_hash": "643bf0de9d672e01c8027d8a8af5c276c6cd6703a9ec1e4e810160bd8685bb8c",
+          "after_state_hash": "643bf0de9d672e01c8027d8a8af5c276c6cd6703a9ec1e4e810160bd8685bb8c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4e6759df78fc2d5266099ac219a2e473e6b2950c809570974436918b42fbd62d",
+      "default_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4e6759df78fc2d5266099ac219a2e473e6b2950c809570974436918b42fbd62d",
+          "default_state_hash": "886a40c304b689ee78b470a57cb5026ff541d62220de9a4cc2e411cfc4997b04"
+        }
+      ],
+      "tool_ledger_omitted": 21,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

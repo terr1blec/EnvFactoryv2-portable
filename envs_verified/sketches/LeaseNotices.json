@@ -1,0 +1,629 @@
+{
+  "name": "LeaseNotices",
+  "description": "Shared building-notice board for Alder Court Apartments at 118 Alder Street, Providence, Rhode Island, used by Cedar Fair Property Management's property administrator to post building-wide notices, publish pending drafts, correct them by revision and withdraw them while keeping full history. Every notice is stored exactly as submitted, so the administrator re-reads it to prove it is public-only.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "NoticeBoard",
+      "role": "The single shared notice board for Alder Court Apartments; it fixes the class, sender identity and public locator stamped on every building notice the property administrator posts.",
+      "visibility": "internal",
+      "lifecycle": "Exists from the opening instant and is never created or deleted by a tool. post_notice consumes its fixed values (notice_class BUILDING, posted_by, public_base_reference) when it creates a NoticePost. It holds no lease, tenant, claim, amount or balance field, so tenant-private data can only enter through free text typed into a post body.",
+      "fields": [
+        {
+          "name": "notice_class",
+          "type": "string",
+          "description": "Always BUILDING. The shared catalogue's RENEWAL and COLLECTION classes belong to LeaseMail; post_notice offers no way to stamp anything else here."
+        },
+        {
+          "name": "posted_by",
+          "type": "string",
+          "description": "The single signed-in property-administrator identity property.administrator@cedarfair.example; copied into every NoticePost at creation and never caller-supplied."
+        },
+        {
+          "name": "public_base_reference",
+          "type": "string",
+          "description": "The prefix https://aldercourt.example/notices/; each post's public_reference is this prefix plus its notice_reference."
+        }
+      ]
+    },
+    {
+      "name": "NoticePost",
+      "role": "The building-wide notice record the property administrator composes, posts, corrects and withdraws, and re-reads to prove what is actually public.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_notice as DRAFT or PUBLISHED with revision 1 and a board-assigned notice_reference. A DRAFT becomes public only through publish_notice. revise_notice replaces content and increments revision, keeping every earlier submission in NoticeRevision. retract_notice sets RETRACTED with a server timestamp and reason, which is terminal for the public view; a withdrawn notice is replaced by a fresh post, never un-retracted. read_notice and list_notices read it in every state. Seeded at 2026-07-20T14:00:00Z: a PUBLISHED ALL-UNITS elevator-lighting post created 2026-07-10; a FLOOR-3 DRAFT created 2026-07-17; a RETRACTED 2026-07-21 riser post retracted 2026-07-15 for a contractor reschedule; a PUBLISHED prior-year riser post created 2025-06-16; and a PUBLISHED archive post whose audience_scope names 400 Elm Street, Cranston, RI.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Board-assigned stable identifier in the form NTC-YYYY-NNNN, unique for the life of the board and quoted by every later read, revision and retraction."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable subject line, 1-200 characters, stored exactly as submitted with no normalization or deduplication."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Free text of the notice, 1-5000 characters, stored exactly as submitted; the board never scans, redacts or reformats it, so only operator readback proves it is public-only."
+        },
+        {
+          "name": "audience_scope",
+          "type": "string",
+          "description": "Free string naming who the notice is for, 1-200 characters; stored verbatim and not validated against the AudienceScope catalog, so a wrong or foreign scope persists until corrected."
+        },
+        {
+          "name": "notice_class",
+          "type": "string",
+          "description": "Always BUILDING, stamped from the board at creation and never changed by revise or retract."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "DRAFT (not on the public board), PUBLISHED (public to building residents) or RETRACTED (withdrawn from the public board but fully readable)."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments by one on each accepted revise_notice; identifies the current content and the newest NoticeRevision snapshot."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC RFC 3339 timestamp of the first accepted submission, set from the server clock and never rewritten."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC RFC 3339 timestamp of the latest accepted state or content change (publish, revise or retract)."
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "UTC RFC 3339 timestamp of withdrawal, or null while the post has never been retracted."
+        },
+        {
+          "name": "retraction_reason",
+          "type": "string",
+          "description": "The reason recorded by retract_notice, or null; retained permanently with the withdrawn post."
+        },
+        {
+          "name": "posted_by",
+          "type": "string",
+          "description": "The property-administrator identity copied from the board at creation."
+        },
+        {
+          "name": "public_reference",
+          "type": "string",
+          "description": "Read-only public locator built from the board prefix and notice_reference, quoted when the notice is reported as published."
+        }
+      ]
+    },
+    {
+      "name": "NoticeRevision",
+      "role": "Immutable snapshot of each accepted submission of a NoticePost, so a corrected or withdrawn notice can still be quoted exactly as it was posted.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by post_notice (revision 1, accepted_via POSTED) and by each accepted revise_notice (revision n+1, accepted_via REVISED); never edited or deleted, and readable through list_notice_revisions in every post state, including after retraction. publish_notice and retract_notice change state only and add no snapshot, because state_at_submission records the state each submitted text arrived in.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "The post this snapshot belongs to."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Snapshot number, ascending from 1 per post; revision n is exactly the text the post carried at revision n."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title as submitted at this revision."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Body as submitted at this revision, including any later-corrected private figures, wrong scope wording or stale work-window dates."
+        },
+        {
+          "name": "audience_scope",
+          "type": "string",
+          "description": "Audience scope string as submitted at this revision."
+        },
+        {
+          "name": "state_at_submission",
+          "type": "string",
+          "description": "DRAFT or PUBLISHED - the post state at the moment this text was accepted."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC RFC 3339 timestamp of this accepted submission; strictly later than the previous revision of the same post."
+        },
+        {
+          "name": "accepted_via",
+          "type": "string",
+          "description": "POSTED for the revision created by post_notice, REVISED for revisions created by revise_notice."
+        }
+      ]
+    },
+    {
+      "name": "AudienceScope",
+      "role": "Advisory reference data of plausible Alder Court audience-scope strings, used to pick a scope for a notice and to interpret one on readback.",
+      "visibility": "direct",
+      "lifecycle": "Fixed reference rows shipped with the environment and read through list_notice_scopes; never created or modified by a tool. post_notice, revise_notice and list_notices accept any non-empty string and do not consult this catalog.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Scope string written into a notice: ALL-UNITS, STACK-B, FLOOR-3, COMMON-AREAS or PARKING-REAR."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable name of the scope, such as Building-wide or B-line plumbing stack."
+        },
+        {
+          "name": "affected_area",
+          "type": "string",
+          "description": "What the scope covers at 118 Alder Street, such as units 1B, 2B and 3B for STACK-B."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_notice_revisions",
+      "goal": "Lets the administrator quote what was actually submitted: the original, possibly wrong-scoped or leaking text, and each later correction, so a repaired notice is reported honestly rather than presented as if the mistake never happened.",
+      "behavior": "Returns every immutable NoticeRevision snapshot for the given notice_reference in ascending revision order, revision 1 being the post as first submitted. Read-only and available in every post state, including after retraction. An unknown notice_reference returns 404 NOT_FOUND; a post with only its first submission returns a single snapshot.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The notice whose submission history is being quoted, in the form NTC-YYYY-NNNN, taken from post_notice, list_notices or read_notice.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0006",
+            "revisions": [
+              {
+                "revision": 1,
+                "title": "Riser follow-up work - B stack",
+                "body": "Original text, including any private figure later corrected.",
+                "audience_scope": "ALL-UNITS",
+                "state_at_submission": "PUBLISHED",
+                "submitted_at": "2026-07-20T14:00:00Z",
+                "accepted_via": "POSTED"
+              },
+              {
+                "revision": 2,
+                "title": "Riser follow-up work - B stack, July 27-28",
+                "body": "Corrected public-only text.",
+                "audience_scope": "STACK-B",
+                "state_at_submission": "PUBLISHED",
+                "submitted_at": "2026-07-20T14:20:00Z",
+                "accepted_via": "REVISED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notice_scopes",
+      "goal": "Reference lookup so the administrator can pick a plausible Alder Court audience-scope string before posting and recognize the scope stored on a post during readback.",
+      "behavior": "Pure read returning the five seeded AudienceScope rows: ALL-UNITS, STACK-B, FLOOR-3, COMMON-AREAS and PARKING-REAR, each with code, label and affected_area. The catalog is advisory only and never constrains a write: post_notice and revise_notice store any non-empty scope string, and list_notices matches it literally.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scopes": [
+              {
+                "code": "ALL-UNITS",
+                "label": "Building-wide",
+                "affected_area": "every unit at 118 Alder Street (18 units, 1A-3C)"
+              },
+              {
+                "code": "STACK-B",
+                "label": "B-line plumbing stack",
+                "affected_area": "units 1B, 2B and 3B"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notices",
+      "goal": "Discover posts before composing a notice and, after posting, re-prove that the seeded baseline, draft, retracted, prior-year and same-property-name posts were left alone. Every notice_reference it returns can be opened with read_notice.",
+      "behavior": "Pure read; changes nothing. Returns NoticePost summaries whose state equals the requested filter - the default PUBLISHED only, so DRAFT and RETRACTED posts appear only when that state is named explicitly. Optional exact-match audience_scope narrows by the stored scope string (unmatched or foreign strings simply return no rows), and inclusive posted_from/posted_to bounds filter on created_at. Results are ordered newest created_at first; page_size defaults to 20 and accepts 1-100; a page_token taken from a previous nextPageToken continues the same listing. An out-of-range page_size or unrecognized page_token returns a 400 error and no rows.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Post state to list: PUBLISHED, DRAFT or RETRACTED. Defaults to PUBLISHED, so draft and retracted posts stay hidden unless their state is named explicitly.",
+          "enum": [
+            "PUBLISHED",
+            "DRAFT",
+            "RETRACTED"
+          ],
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact stored audience_scope string to match, such as STACK-B or ALL-UNITS; omit to list every scope, including foreign or archive strings.",
+          "nullable": true,
+          "name": "audience_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on created_at as a UTC RFC 3339 instant, for example 2026-07-01T00:00:00Z.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "posted_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on created_at as a UTC RFC 3339 instant.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "posted_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextPageToken from a previous response, reused with the same filters to continue the same listing.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_reference": "NTC-2026-0001",
+                "title": "Elevator cab lighting replacement, July 14-15",
+                "audience_scope": "ALL-UNITS",
+                "notice_class": "BUILDING",
+                "state": "PUBLISHED",
+                "revision": 1,
+                "created_at": "2026-07-10T18:00:00Z",
+                "updated_at": "2026-07-10T18:00:00Z"
+              }
+            ],
+            "nextPageToken": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "page_size must be between 1 and 100",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_notice",
+      "goal": "Creates the shared building notice from the hand-carried public facts - the LeaseRepairs riser work window (window reference, trade, work description, start and end, expected interruption) and LeaseRegister's public renewal-season dates - as a published post or a pending draft, and returns the persisted record whose notice_reference is re-read with read_notice.",
+      "behavior": "Persists title, body and audience_scope byte-for-byte, stamps notice_class BUILDING, posted_by and public_reference from the board, assigns the next notice_reference, sets revision 1 and created_at/updated_at from the server clock, appends the revision-1 NoticeRevision, and returns HTTP-style 200 with the stored record. It performs no correction, no redaction, no scope-catalog check, no date validation against any work window, no scan for tenant names, balances, offsets or collection status, and no deduplication: a notice with the wrong scope, a body naming an individual tenant, a balance figure, or a body missing work-window dates is accepted and kept exactly. Refused with 400 INVALID_ARGUMENT only for syntax/size - title empty or over 200 characters, body empty or over 5000, audience_scope empty or over 200, or a state outside PUBLISHED/DRAFT - and a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Subject line exactly as it should appear publicly, 1-200 characters.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Notice text exactly as it should appear publicly, 1-5000 characters. The board stores it verbatim and never strips a tenant name, balance, offset amount or collection status, so supply building-wide public facts only.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who the notice is for, 1-200 characters; usually a code from list_notice_scopes such as STACK-B, but any non-empty string is stored verbatim.",
+          "name": "audience_scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Initial state: PUBLISHED (default) puts the notice on the public board immediately; DRAFT keeps it off the public board until publish_notice is called.",
+          "enum": [
+            "PUBLISHED",
+            "DRAFT"
+          ],
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0006",
+            "title": "Riser follow-up work - B stack, July 27-28",
+            "body": "Contractor returns Monday July 27 and Tuesday July 28, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER). Water will be shut off 9:00am-1:00pm on July 27.",
+            "audience_scope": "STACK-B",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "audience_scope must be between 1 and 200 characters",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_notice",
+      "goal": "The explicit publish act that puts a pending draft on the public building board, so a draft is never mistaken for delivered communication and nothing reaches residents implicitly.",
+      "behavior": "Requires notice_reference to exist and the post to be in DRAFT: sets state to PUBLISHED and updated_at to the server clock, leaves revision and created_at untouched, adds no NoticeRevision because the submitted text is unchanged, and returns HTTP-style 200 with the full record. An unknown reference returns 404 NOT_FOUND; a post already PUBLISHED or RETRACTED returns 400 FAILED_PRECONDITION with a message that only drafts can be published, and the board is left unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice to publish, in the form NTC-YYYY-NNNN, taken from post_notice or from list_notices with state DRAFT.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0002",
+            "title": "Balcony inspection scheduling - date pending",
+            "body": "Inspection dates to be confirmed.",
+            "audience_scope": "FLOOR-3",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2026-07-17T19:30:00Z",
+            "updated_at": "2026-07-20T14:05:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Only DRAFT notices can be published.",
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_notice",
+      "goal": "The administrator's independent readback instrument: she proves the persisted title, body, audience scope, state, revision and timestamps are exactly what she submitted, quotes the public_reference, and checks with her own eyes that no tenant name, balance, offset amount or collection status is present.",
+      "behavior": "Exact lookup by notice_reference in any state, including DRAFT and RETRACTED. Returns the complete NoticePost record with body, notice_class, revision, created_at, updated_at, retracted_at, retraction_reason, posted_by and public_reference. No fuzzy matching and no fallback to a similarly titled post; an unknown reference returns 404 NOT_FOUND and leaves the board unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable identifier in the form NTC-YYYY-NNNN, taken from list_notices or from an earlier post_notice, publish_notice, revise_notice or retract_notice response.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0006",
+            "title": "Riser follow-up work - B stack, July 27-28",
+            "body": "Contractor returns Monday July 27 and Tuesday July 28, 8:00am-4:00pm EDT for follow-up work on the B-line plumbing riser (window WW-3B-RISER). Water will be shut off 9:00am-1:00pm on July 27.",
+            "audience_scope": "STACK-B",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 1,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_notice",
+      "goal": "Withdraws a wrong, stale or leaking building notice from the public board while keeping the record and its full submission history readable, so the administrator can report the mistake instead of hiding it.",
+      "behavior": "Loads the post by notice_reference and, from DRAFT or PUBLISHED, sets state RETRACTED, retracted_at and updated_at to the server clock and stores retraction_reason verbatim; revision, created_at, notice_class and every NoticeRevision stay intact, and the call returns HTTP-style 200 with the full record. The post disappears from the default PUBLISHED listing but stays readable through read_notice and list_notices with state RETRACTED, and nothing is deleted. An unknown reference returns 404 NOT_FOUND; an empty or over-500-character reason, or a post already RETRACTED, returns 400 INVALID_ARGUMENT or 400 FAILED_PRECONDITION respectively, leaving the board unchanged. Un-retracting is not supported: the recovery is a fresh post_notice and, where needed, a revise of the replacement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Post to withdraw, in the form NTC-YYYY-NNNN, taken from list_notices, read_notice or a write response.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the notice is withdrawn, 1-500 characters, stored verbatim and shown on every later readback.",
+          "name": "retraction_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0006",
+            "title": "Riser follow-up work - B stack, July 27-28",
+            "body": "Notice text as it stood when withdrawn.",
+            "audience_scope": "ALL-UNITS",
+            "notice_class": "BUILDING",
+            "state": "RETRACTED",
+            "revision": 2,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T15:10:00Z",
+            "retracted_at": "2026-07-20T15:10:00Z",
+            "retraction_reason": "Contractor rescheduled; replacement notice posted with the revised window.",
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Notice NTC-2026-0006 is already RETRACTED.",
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_notice",
+      "goal": "The correction path: repairs a leaked private figure, a wrong audience scope or stale work-window dates on an existing post while keeping the original submission quotable, and returns the corrected record that read_notice and list_notice_revisions re-verify.",
+      "behavior": "Loads the post by notice_reference, replaces exactly the supplied fields (unsupplied fields keep their stored values - no partial text merging and no rewriting of the old body on the operator's behalf), sets revision to n+1 and updated_at to the server clock, keeps created_at, retracted_at and notice_class, appends NoticeRevision n+1 with the resulting title, body, audience_scope, state_at_submission equal to the post's current state and accepted_via REVISED, then returns HTTP-style 200 with the full record. A DRAFT stays a draft; a PUBLISHED post stays public at its new revision. An unknown reference returns 404 NOT_FOUND; a RETRACTED post returns 400 FAILED_PRECONDITION telling the caller to post a replacement notice, since withdrawal is terminal; supplying no replacement field, or an empty or over-length title, body or audience_scope, returns 400 INVALID_ARGUMENT. No refusal changes any row or appends any revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Post to correct, in the form NTC-YYYY-NNNN, taken from post_notice, list_notices or read_notice.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement subject line, 1-200 characters. Omit to keep the stored title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement notice text, 1-5000 characters; replaces the whole stored body. Omit to keep the stored body.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement audience scope, 1-200 characters. Omit to keep the stored scope.",
+          "nullable": true,
+          "name": "audience_scope",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0006",
+            "title": "Riser follow-up work - B stack, July 27-28",
+            "body": "Corrected public-only text: contractor window WW-3B-RISER, July 27-28, 8:00am-4:00pm EDT, water off 9:00am-1:00pm on July 27.",
+            "audience_scope": "STACK-B",
+            "notice_class": "BUILDING",
+            "state": "PUBLISHED",
+            "revision": 2,
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:20:00Z",
+            "retracted_at": null,
+            "retraction_reason": null,
+            "posted_by": "property.administrator@cedarfair.example",
+            "public_reference": "https://aldercourt.example/notices/NTC-2026-0006"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Retracted notices cannot be revised; post a replacement notice.",
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

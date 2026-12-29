@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import random
 from copy import deepcopy
-from fractions import Fraction
 
 WRITING_VALUES = {
     "length": ("short", "medium", "detailed"),
@@ -42,7 +41,7 @@ def validate_writing_style(style: dict) -> None:
 
 
 def allocate_writing(count: int, weights: dict, seed: int, *, namespace: str = "opening", enabled: bool = True) -> list[dict | None]:
-    """Largest remainder per axis, independently shuffled with SHA256-derived streams."""
+    """Seeded rounding keeps floor/ceiling quotas without starving small workers' minority styles."""
     validate_writing_weights(weights)
     if type(count) is not int or count < 0:
         raise ValueError("Writing schedule count must be a nonnegative integer.")
@@ -56,14 +55,13 @@ def allocate_writing(count: int, weights: dict, seed: int, *, namespace: str = "
     for axis, values in WRITING_VALUES.items():
         rng = random.Random(int.from_bytes(hashlib.sha256(f"writing-v1:{seed}:{namespace}:{axis}".encode()).digest(), "big"))
         total = sum(weights[axis].values())
-        shares = {value: Fraction(count * weights[axis][value], total) for value in values}
-        quotas = {value: int(shares[value]) for value in values}
-        ties = list(values)
-        rng.shuffle(ties)
-        order = sorted(ties, key=lambda value: shares[value] - quotas[value], reverse=True)
-        for value in order[:count - sum(quotas.values())]:
-            quotas[value] += 1
-        labels = [value for value in values for _ in range(quotas[value])]
+        # Randomize rounding without replacement bias: quotas always sum to count,
+        # even when all but one style have zero weight.
+        carry = rng.randrange(total)
+        labels = []
+        for value in values:
+            quota, carry = divmod(carry + count * weights[axis][value], total)
+            labels.extend([value] * quota)
         rng.shuffle(labels)
         for profile, label in zip(profiles, labels):
             profile[axis] = label

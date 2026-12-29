@@ -1,0 +1,932 @@
+{
+  "name": "NotebookReview",
+  "description": "Dated materials-review records for the fictional Halcyon Coatings Lab's Amberline notebook. Review chair Dr. Miriam Ostrow opens a review for a compression point, pins the exact journal revision and the formulation parameter snapshot read from the chemist, re-verifies live parameters for MATCH or MISMATCH, confirms one revision, and supersedes or withdraws earlier records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReviewRecord",
+      "role": "The dated materials-review record for one compression point of the Amberline notebook: it pins one exact NotebookDigest revision and one exact NotebookParams snapshot, carries append-only verification attempts comparing live parameters to the pin, holds the confirmation decision, and keeps superseded or withdrawn records readable as terminal history rather than current truth.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_review in state OPEN with a complete pinned parameter snapshot (a record is never opened without one). pin_digest_revision attaches exactly one immutable digest revision pin. verify_review appends attempts and drives OPEN/MISMATCHED -> MISMATCHED or leaves MATCH pending; confirm_review moves OPEN or MISMATCHED -> CONFIRMED. Re-verifying a CONFIRMED record that returns MISMATCH moves it to MISMATCHED and sets confirmation_lapsed_at (the pin and every earlier attempt stay readable). supersede_review moves a CONFIRMED or MISMATCHED record to SUPERSEDED; withdraw_review moves an OPEN record to WITHDRAWN. SUPERSEDED and WITHDRAWN are terminal and readable; review_id is never reused. Only CONFIRMED with a newest MATCH attempt makes its pinned digest revision verified for NotebookDigest.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Desk-local identifier allocated in creation order as RVW-0001, RVW-0002, ...; never reused after withdrawal or supersession, and not a NotebookParams, NotebookDigest or NotebookLessons identifier."
+        },
+        {
+          "name": "project_code",
+          "type": "string",
+          "description": "Shared cross-system case key; PRJ-AMBER is the only supported project."
+        },
+        {
+          "name": "compression_point_date",
+          "type": "string",
+          "description": "Calendar date (YYYY-MM-DD) the review closes, e.g. 2026-07-17; refused if later than the current local date in America/Indiana/Indianapolis."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Review lifecycle: OPEN, CONFIRMED, MISMATCHED, SUPERSEDED, WITHDRAWN. CONFIRMED means the pinned revision is currently verified; MISMATCHED means the newest attempt disagrees with the pinned snapshot and the confirmation has lapsed."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the project's America/Indiana/Indianapolis offset (EDT, UTC-4 at opening), computed from the current clock when the record was created."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "Fixed literal \"Dr. Miriam Ostrow\", the materials review chair who is the only operator of this desk."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp of the most recent confirmation decision, or null when the record has never been confirmed."
+        },
+        {
+          "name": "confirmation_lapsed_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp at which a CONFIRMED record's re-verification returned MISMATCH, or null while the confirmation stands; cleared when a later MATCH is confirmed again."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "review_id of the successor review that replaced this record, or null; set only by supersede_review."
+        },
+        {
+          "name": "superseded_reason",
+          "type": "string",
+          "description": "Required non-empty reason recorded by supersede_review, otherwise null."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp of supersession, otherwise null."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "Required non-empty reason recorded by withdraw_review, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp of withdrawal, otherwise null."
+        },
+        {
+          "name": "latest_verification",
+          "type": "string",
+          "description": "Compact copy of the newest verification attempt (result, verified_at, differences) or null before any attempt; it is the only verdict that governs the record and confirm_review reads it."
+        }
+      ]
+    },
+    {
+      "name": "PinnedParameterSnapshot",
+      "role": "The immutable copy of the formulation parameter readback the chair obtained from NotebookParams when opening the review; it is the fixed baseline every later verification is compared against, which is what makes parameter drift observable.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the review record by open_review from the caller's NotebookParams readback; never edited afterwards (correction is withdraw_review while OPEN or supersede_review once decided, then a fresh record). read by get_review and list_reviews, and compared field by field by verify_review.",
+      "fields": [
+        {
+          "name": "formulation_code",
+          "type": "string",
+          "description": "Formulation code exactly as NotebookParams reported it, e.g. FORM-AMBER-B."
+        },
+        {
+          "name": "formulation_state",
+          "type": "string",
+          "description": "Formulation state exactly as NotebookParams reported it: one of ACTIVE, SUPERSEDED, WITHDRAWN; the desk never infers abandonment from journal prose."
+        },
+        {
+          "name": "parameter_effective_date",
+          "type": "string",
+          "description": "Effective date (YYYY-MM-DD) of the dated amendment the values came from, e.g. 2026-06-11."
+        },
+        {
+          "name": "parameters",
+          "type": "array",
+          "description": "Exactly the five shared keys, each as {key, value, unit}: pigment_load_pct in percent by mass, dispersant_dosage_phr in parts per hundred resin, cure_temp_c in degrees Celsius, cure_min in minutes, gloss_60 in gloss units; units are stored verbatim and compared verbatim."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp of the opening that captured the snapshot."
+        }
+      ]
+    },
+    {
+      "name": "DigestRevisionPin",
+      "role": "The immutable pin to one exact NotebookDigest revision and its capacity figures, so the review always confirms a specific revision number rather than 'latest' and a draft (which has no revision number) can never be confirmed.",
+      "visibility": "indirect",
+      "lifecycle": "Created by pin_digest_revision on an OPEN record with no pin yet; immutable thereafter and read by get_review, list_reviews and NotebookDigest operators looking for a CONFIRMED record covering a revision.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "NotebookDigest revision number being confirmed, a positive integer such as 15; drafts have no revision and are refused."
+        },
+        {
+          "name": "used_characters",
+          "type": "integer",
+          "description": "Unicode code points the coordinator measured as used in that revision, e.g. 2180."
+        },
+        {
+          "name": "remaining_characters",
+          "type": "integer",
+          "description": "Unicode code points the coordinator measured as remaining, e.g. 320."
+        },
+        {
+          "name": "cap_characters",
+          "type": "integer",
+          "description": "Fixed hard cap owned by NotebookDigest, always 2500; not caller-settable."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp of the pin."
+        }
+      ]
+    },
+    {
+      "name": "VerificationAttempt",
+      "role": "An append-only record of one re-verification: the live parameter and lesson readback the chair supplied, the MATCH or MISMATCH verdict against the pinned snapshot, and the enumerated differences, so later sessions can see why a confirmation stands or lapsed without replaying the conversation.",
+      "visibility": "indirect",
+      "lifecycle": "Appended only by verify_review to an OPEN, CONFIRMED or MISMATCHED record that already has a digest revision pin; never edited or deleted. The newest attempt governs the record's state and confirm_review's precondition; all attempts stay readable through get_review.",
+      "fields": [
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "1-based sequence number within its review record."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO 8601 local-offset timestamp computed from the current clock when the attempt was recorded; never earlier than the record's opened_at."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "MATCH when the live readback equals the pinned snapshot exactly and every cited lesson is retrievable; MISMATCH otherwise."
+        },
+        {
+          "name": "differences",
+          "type": "array",
+          "description": "Empty on MATCH. On MISMATCH, one entry per difference as {kind, key, lesson_ref, pinned, live} where kind is formulation_code_changed, formulation_state_changed, effective_date_changed, parameter_missing, parameter_added, parameter_value_changed, parameter_unit_changed, lesson_ref_missing or lesson_not_retrievable."
+        },
+        {
+          "name": "live_readback",
+          "type": "object",
+          "description": "The readback compared, in pinned-snapshot shape: formulation_code, formulation_state, parameter_effective_date, parameters[] of {key, value, unit}, and cited_lesson_refs[] of {lesson_ref, retrievable}."
+        }
+      ]
+    },
+    {
+      "name": "ParameterKeyCatalogue",
+      "role": "Static shared reference for the five closed parameter keys and their fixed units, used to refuse snapshot or readback payloads with an unknown key, a missing key or a wrong unit before any record is stored.",
+      "visibility": "internal",
+      "lifecycle": "Ships with the environment and never changes; read by open_review and verify_review for validation and never exposed as a tool result or mutated by any tool.",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of pigment_load_pct, dispersant_dosage_phr, cure_temp_c, cure_min, gloss_60."
+        },
+        {
+          "name": "fixed_unit",
+          "type": "string",
+          "description": "The single accepted unit string per key: percent by mass, parts per hundred resin, degrees Celsius, minutes, gloss units."
+        },
+        {
+          "name": "meaning",
+          "type": "string",
+          "description": "What the value measures (pigment loading, dispersant dosage, cure temperature, cure duration, 60-degree gloss), carried only for validation error messages."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "confirm_review",
+      "goal": "Record the chair's decision that this one pinned revision and pinned snapshot are approved, which is the only thing that makes the corresponding NotebookDigest revision show as verified downstream.",
+      "behavior": "Preconditions: review_id exists; its state is OPEN or MISMATCHED (a CONFIRMED record is refused as already confirmed and SUPERSEDED/WITHDRAWN records are terminal); a digest revision is pinned; at least one verification attempt exists and the newest attempt's result is MATCH (a MISMATCH, a missing attempt, or a retired/missing cited lesson — which can only appear inside a MISMATCH — is refused). A draft revision can never reach this point because pin_digest_revision requires a positive revision number. Effect: sets state CONFIRMED, confirmed_at from the current clock and clears confirmation_lapsed_at; the pinned snapshot, the pin and all attempts are unchanged. Returns the complete review record in the open_review shape with the new state and timestamps. Refusals store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review record to confirm, e.g. \"RVW-0001\"; must be OPEN or MISMATCHED and hold a pinned revision with a newest MATCH attempt.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "state": "CONFIRMED",
+            "pinned_digest_revision": {
+              "revision": 15,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "cap_characters": 2500,
+              "pinned_at": "2026-07-20T10:04:00-04:00"
+            },
+            "latest_verification": {
+              "attempt_number": 1,
+              "verified_at": "2026-07-20T10:10:00-04:00",
+              "result": "MATCH",
+              "differences": []
+            },
+            "confirmed_at": "2026-07-20T10:12:00-04:00",
+            "confirmation_lapsed_at": null,
+            "superseded_by": null,
+            "withdrawn_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "verdict_mismatch",
+              "message": "The newest verification attempt on RVW-0001 is MISMATCH; compress and verify again before confirming.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review",
+      "goal": "Independent full readback of one review record for a later session with no prior dialogue: pinned parameter snapshot, pinned digest revision and capacity figures, every verification attempt with its differences, current state, decision and supersession fields.",
+      "behavior": "Pure read. Preconditions: review_id exists (unknown id is refused). Returns the complete record in the open_review shape, with pinned_parameter_snapshot, pinned_digest_revision, cited_lesson_refs, the full ordered verification_attempts array, latest_verification, state, opened_at/opened_by, confirmed_at, confirmation_lapsed_at, superseded_by/reason/at and withdrawn_reason/at. All timestamps are ISO 8601 with the America/Indiana/Indianapolis offset. Reading never changes state or expiry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review record to read, e.g. \"RVW-0001\" from open_review or list_reviews.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "RVW-0001",
+            "project_code": "PRJ-AMBER",
+            "compression_point_date": "2026-07-17",
+            "state": "CONFIRMED",
+            "opened_at": "2026-07-20T10:00:00-04:00",
+            "opened_by": "Dr. Miriam Ostrow",
+            "pinned_parameter_snapshot": {
+              "formulation_code": "FORM-AMBER-B",
+              "formulation_state": "ACTIVE",
+              "parameter_effective_date": "2026-06-11",
+              "parameters": [
+                {
+                  "key": "pigment_load_pct",
+                  "value": 18.5,
+                  "unit": "percent by mass"
+                },
+                {
+                  "key": "dispersant_dosage_phr",
+                  "value": 1.2,
+                  "unit": "parts per hundred resin"
+                },
+                {
+                  "key": "cure_temp_c",
+                  "value": 145,
+                  "unit": "degrees Celsius"
+                },
+                {
+                  "key": "cure_min",
+                  "value": 25,
+                  "unit": "minutes"
+                },
+                {
+                  "key": "gloss_60",
+                  "value": 62,
+                  "unit": "gloss units"
+                }
+              ],
+              "pinned_at": "2026-07-20T10:00:00-04:00"
+            },
+            "pinned_digest_revision": {
+              "revision": 15,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "cap_characters": 2500,
+              "pinned_at": "2026-07-20T10:04:00-04:00"
+            },
+            "cited_lesson_refs": [
+              {
+                "lesson_ref": "LSN-2604-B-01",
+                "retrievable": true
+              },
+              {
+                "lesson_ref": "LSN-2606-C-01",
+                "retrievable": true
+              }
+            ],
+            "verification_attempts": [
+              {
+                "attempt_number": 1,
+                "verified_at": "2026-07-20T10:10:00-04:00",
+                "result": "MATCH",
+                "differences": [],
+                "live_readback": {
+                  "formulation_code": "FORM-AMBER-B",
+                  "formulation_state": "ACTIVE",
+                  "parameter_effective_date": "2026-06-11",
+                  "parameters": "five {key, value, unit} objects",
+                  "cited_lesson_refs": "as pinned"
+                }
+              }
+            ],
+            "latest_verification": {
+              "attempt_number": 1,
+              "verified_at": "2026-07-20T10:10:00-04:00",
+              "result": "MATCH",
+              "differences": []
+            },
+            "confirmed_at": "2026-07-20T10:12:00-04:00",
+            "confirmation_lapsed_at": null,
+            "superseded_by": null,
+            "superseded_reason": null,
+            "superseded_at": null,
+            "withdrawn_reason": null,
+            "withdrawn_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "review_not_found",
+              "message": "No review record with id RVW-0099 exists.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reviews",
+      "goal": "Find the review records of a project — including which revision is currently confirmed and which earlier record still needs a successor — so callers can locate an id for get_review or supersede_review without knowing it in advance.",
+      "behavior": "Pure read. Requires project_code (only \"PRJ-AMBER\" is supported; an unknown code returns an empty list with total 0). Optional state filter accepts one of OPEN, CONFIRMED, MISMATCHED, SUPERSEDED, WITHDRAWN; omitted means all states. Returns newest first by opened_at, each row carrying review_id, project_code, compression_point_date, state, opened_at, confirmed_at, pinned_revision, pinned_used_characters, pinned_remaining_characters, latest_verification_result and superseded_by, plus total. Reading never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared case key to list; \"PRJ-AMBER\" is supported and any other code lists nothing.",
+          "name": "project_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional lifecycle filter - OPEN, CONFIRMED, MISMATCHED, SUPERSEDED or WITHDRAWN; omit to list every state.",
+          "enum": [
+            "OPEN",
+            "CONFIRMED",
+            "MISMATCHED",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_code": "PRJ-AMBER",
+            "total": 2,
+            "reviews": [
+              {
+                "review_id": "RVW-0002",
+                "project_code": "PRJ-AMBER",
+                "compression_point_date": "2026-07-17",
+                "state": "CONFIRMED",
+                "opened_at": "2026-07-20T10:40:00-04:00",
+                "confirmed_at": "2026-07-20T10:55:00-04:00",
+                "pinned_revision": 16,
+                "pinned_used_characters": 2210,
+                "pinned_remaining_characters": 290,
+                "latest_verification_result": "MATCH",
+                "superseded_by": null
+              },
+              {
+                "review_id": "RVW-0001",
+                "project_code": "PRJ-AMBER",
+                "compression_point_date": "2026-07-17",
+                "state": "SUPERSEDED",
+                "opened_at": "2026-07-20T10:00:00-04:00",
+                "confirmed_at": "2026-07-20T10:12:00-04:00",
+                "pinned_revision": 15,
+                "pinned_used_characters": 2180,
+                "pinned_remaining_characters": 320,
+                "latest_verification_result": "MISMATCH",
+                "superseded_by": "RVW-0002"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_state_filter",
+              "message": "state must be one of OPEN, CONFIRMED, MISMATCHED, SUPERSEDED, WITHDRAWN.",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_review",
+      "goal": "Start the dated review record for a compression point, capturing the NotebookParams readback (formulation code, observed state, effective date, all five keyed values with units) and the NotebookLessons retrievability the chair observed, so later verification has an immutable pinned baseline to compare against.",
+      "behavior": "Preconditions: project_code is PRJ-AMBER; compression_point_date is a real calendar date not later than the current local date in America/Indiana/Indianapolis (2026-07-20 at opening, so 2026-07-17 is accepted and 2026-07-22 is refused as future); formulation_state is one of ACTIVE, SUPERSEDED, WITHDRAWN; parameters contains each of the five catalogue keys exactly once with its fixed unit verbatim (unknown key, missing key, duplicate key, non-numeric value or wrong unit is refused); cited_lesson_refs may be empty but may not repeat a lesson_ref. If an OPEN or CONFIRMED record already exists for the same project_code and compression_point_date the call is refused, so two current reviews cannot coexist; a MISMATCHED, SUPERSEDED or WITHDRAWN record does not block a new one for the same point. Effect: allocates the next review_id (RVW-0001, RVW-0002, ...), stores the immutable snapshot with pinned_at, stores the lesson refs with their observed retrievability, sets state OPEN and opened_at from the current clock, opened_by \"Dr. Miriam Ostrow\". Returns the complete review record (shape below) with pinned_digest_revision, verification_attempts, latest_verification, confirmed_at and all supersession/withdrawal fields null. Refusals store nothing and leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared case key; only \"PRJ-AMBER\" is supported.",
+          "name": "project_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date this review closes, YYYY-MM-DD, e.g. \"2026-07-17\"; must not be later than the current local date.",
+          "name": "compression_point_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Formulation code exactly as NotebookParams returned it, e.g. \"FORM-AMBER-B\".",
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Formulation state exactly as NotebookParams returned it: ACTIVE, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "WITHDRAWN"
+          ],
+          "name": "formulation_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Effective date YYYY-MM-DD of the dated amendment the values come from, e.g. \"2026-06-11\".",
+          "name": "parameter_effective_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly five objects {key, value, unit}: pigment_load_pct with \"percent by mass\", dispersant_dosage_phr with \"parts per hundred resin\", cure_temp_c with \"degrees Celsius\", cure_min with \"minutes\", gloss_60 with \"gloss units\"; value is a number and the unit is verbatim.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "parameters",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {lesson_ref, retrievable} for each lesson the compressed entry cites, e.g. {\"lesson_ref\": \"LSN-2604-B-01\", \"retrievable\": true}; may be empty, no repeats.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "name": "cited_lesson_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "project_code": "PRJ-AMBER",
+            "compression_point_date": "2026-07-17",
+            "state": "OPEN",
+            "opened_at": "2026-07-20T10:00:00-04:00",
+            "opened_by": "Dr. Miriam Ostrow",
+            "pinned_parameter_snapshot": {
+              "formulation_code": "FORM-AMBER-B",
+              "formulation_state": "ACTIVE",
+              "parameter_effective_date": "2026-06-11",
+              "parameters": [
+                {
+                  "key": "pigment_load_pct",
+                  "value": 18.5,
+                  "unit": "percent by mass"
+                },
+                {
+                  "key": "dispersant_dosage_phr",
+                  "value": 1.2,
+                  "unit": "parts per hundred resin"
+                },
+                {
+                  "key": "cure_temp_c",
+                  "value": 145,
+                  "unit": "degrees Celsius"
+                },
+                {
+                  "key": "cure_min",
+                  "value": 25,
+                  "unit": "minutes"
+                },
+                {
+                  "key": "gloss_60",
+                  "value": 62,
+                  "unit": "gloss units"
+                }
+              ],
+              "pinned_at": "2026-07-20T10:00:00-04:00"
+            },
+            "pinned_digest_revision": null,
+            "cited_lesson_refs": [
+              {
+                "lesson_ref": "LSN-2604-B-01",
+                "retrievable": true
+              },
+              {
+                "lesson_ref": "LSN-2606-C-01",
+                "retrievable": true
+              }
+            ],
+            "verification_attempts": [],
+            "latest_verification": null,
+            "confirmed_at": null,
+            "confirmation_lapsed_at": null,
+            "superseded_by": null,
+            "superseded_reason": null,
+            "superseded_at": null,
+            "withdrawn_reason": null,
+            "withdrawn_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_review_exists",
+              "message": "An OPEN or CONFIRMED review already exists for PRJ-AMBER at compression point 2026-07-17.",
+              "field": "compression_point_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pin_digest_revision",
+      "goal": "Attach the one exact NotebookDigest revision this review confirms, with the capacity figures the coordinator measured, so the record always points at a specific revision rather than a draft or 'latest' and NotebookDigest can later read which revision is verified.",
+      "behavior": "Preconditions: review_id exists; its state is OPEN; it has no pin yet (the pin is immutable, so a correction goes through withdraw_review then open_review); revision is a positive integer (a draft has no revision number); used_characters and remaining_characters are non-negative integers that sum exactly to the fixed cap 2500, so used 2180 with remaining 320 is accepted while 2181 with 320, a negative figure, or used above 2500 is refused. The cap itself is fixed at 2500 and is not a parameter; NotebookDigest owns enforcing it on text writes and this check is only a consistency guard. Effect: stores the DigestRevisionPin with pinned_at from the current clock. Returns the complete review record in the open_review shape with pinned_digest_revision populated; state stays OPEN. Refusals store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target OPEN review record, e.g. \"RVW-0001\" from open_review or list_reviews.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "NotebookDigest revision number being confirmed, a positive integer such as 15.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unicode code points the coordinator measured as used in that revision, e.g. 2180.",
+          "name": "used_characters",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unicode code points the coordinator measured as remaining, e.g. 320; used_characters + remaining_characters must equal 2500.",
+          "name": "remaining_characters",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "state": "OPEN",
+            "pinned_digest_revision": {
+              "revision": 15,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "cap_characters": 2500,
+              "pinned_at": "2026-07-20T10:04:00-04:00"
+            },
+            "pinned_parameter_snapshot": "unchanged from open_review",
+            "verification_attempts": [],
+            "latest_verification": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "capacity_mismatch",
+              "message": "used_characters 2181 plus remaining_characters 320 does not equal the fixed 2500-character cap.",
+              "field": "used_characters"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_review",
+      "goal": "Retire an earlier decided review in favour of a confirmed replacement — the correction path when a pinned snapshot, pinned revision or compression point was wrong or when the journal was recompressed after a MISMATCH — while keeping the old record and its evidence readable.",
+      "behavior": "Preconditions: review_id exists and is CONFIRMED or MISMATCHED (an OPEN record is withdrawn instead, and SUPERSEDED or WITHDRAWN records are refused); successor_review_id exists, differs from review_id, belongs to the same project_code and is in state CONFIRMED and not itself superseded, so the successor link is one-way and each record has at most one successor; reason is a non-empty string. Effect: sets the earlier record's state SUPERSEDED with superseded_by, superseded_reason and superseded_at from the current clock; the successor's pinned revision and snapshot are untouched, and the superseded record's pin, snapshot and attempts stay readable for audit. Returns the superseded review record. Refusals store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Earlier review record being retired, e.g. \"RVW-0001\"; must be CONFIRMED or MISMATCHED (an OPEN record is withdrawn instead).",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The replacement review record, e.g. \"RVW-0002\"; must differ from review_id, belong to PRJ-AMBER and be CONFIRMED.",
+          "name": "successor_review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank explanation stored verbatim as superseded_reason, e.g. \"Replace pin on revision 15 after cure_temp_c amendment 2026-07-20\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "state": "SUPERSEDED",
+            "superseded_by": "RVW-0002",
+            "superseded_reason": "Replace pin on revision 15 after cure_temp_c amendment 2026-07-20",
+            "superseded_at": "2026-07-20T11:05:00-04:00",
+            "pinned_digest_revision": {
+              "revision": 15,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "cap_characters": 2500,
+              "pinned_at": "2026-07-20T10:04:00-04:00"
+            },
+            "verification_attempts": "all earlier attempts retained"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_successor",
+              "message": "Successor RVW-0002 is not CONFIRMED and cannot replace RVW-0001.",
+              "field": "successor_review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_review",
+      "goal": "Compare a fresh NotebookParams readback (and the current retrievability of each cited NotebookLessons reference) against the pinned snapshot, append the attempt, and return MATCH or MISMATCH with the enumerated differences so drift is visible without altering the pin.",
+      "behavior": "Preconditions: review_id exists and is OPEN, CONFIRMED or MISMATCHED (SUPERSEDED and WITHDRAWN are terminal and refused); a digest revision is already pinned (nothing to bind the verdict to otherwise); the current clock is not earlier than opened_at. The live readback is validated exactly like open_review parameters (all five keys, fixed units verbatim) and cited_lesson_refs must cover every pinned lesson_ref. Comparison is exact equality with no numeric tolerance: formulation_code, formulation_state, parameter_effective_date, each keyed value and its unit, and per-lesson retrievability. Any difference — a changed value such as dispersant_dosage_phr 1.3 vs 1.2, an added or missing key, a unit change, a state change, a new effective date, a cited lesson missing from the readback or reported not retrievable — yields MISMATCH with one differences entry each; no differences yields MATCH. Effect: appends VerificationAttempt number N with verified_at from the clock, sets latest_verification, and if the record was CONFIRMED and the result is MISMATCH moves it to MISMATCHED and sets confirmation_lapsed_at (confirmed_at and every earlier attempt stay readable). Nothing else changes; a caller-supplied readback never overwrites the pinned snapshot. Returns the complete review record with the new attempt included.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review record to re-verify, e.g. \"RVW-0001\"; must be OPEN, CONFIRMED or MISMATCHED and already hold a digest revision pin.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Formulation code in the fresh NotebookParams readback, e.g. \"FORM-AMBER-B\".",
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Formulation state in the fresh readback: ACTIVE, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "WITHDRAWN"
+          ],
+          "name": "formulation_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Effective date YYYY-MM-DD of the amendment the live values come from.",
+          "name": "parameter_effective_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Live values as {key, value, unit} objects for the five shared keys with their fixed units; a missing key, extra key or changed unit is reported as a difference, not rejected.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "parameters",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Current retrievability per cited lesson as {lesson_ref, retrievable}; a pinned reference that is absent or not retrievable makes the verdict MISMATCH.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "name": "cited_lesson_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "state": "CONFIRMED",
+            "pinned_digest_revision": {
+              "revision": 15,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "cap_characters": 2500,
+              "pinned_at": "2026-07-20T10:04:00-04:00"
+            },
+            "verification_attempts": [
+              {
+                "attempt_number": 2,
+                "verified_at": "2026-07-20T10:30:00-04:00",
+                "result": "MISMATCH",
+                "differences": [
+                  {
+                    "kind": "parameter_value_changed",
+                    "key": "cure_temp_c",
+                    "lesson_ref": null,
+                    "pinned": {
+                      "value": 145,
+                      "unit": "degrees Celsius"
+                    },
+                    "live": {
+                      "value": 150,
+                      "unit": "degrees Celsius"
+                    }
+                  },
+                  {
+                    "kind": "effective_date_changed",
+                    "key": null,
+                    "lesson_ref": null,
+                    "pinned": "2026-06-11",
+                    "live": "2026-07-20"
+                  }
+                ],
+                "live_readback": {
+                  "formulation_code": "FORM-AMBER-B",
+                  "formulation_state": "ACTIVE",
+                  "parameter_effective_date": "2026-07-20",
+                  "parameters": "five {key, value, unit} objects",
+                  "cited_lesson_refs": [
+                    {
+                      "lesson_ref": "LSN-2604-B-01",
+                      "retrievable": true
+                    },
+                    {
+                      "lesson_ref": "LSN-2606-C-01",
+                      "retrievable": true
+                    }
+                  ]
+                }
+              }
+            ],
+            "latest_verification": {
+              "attempt_number": 2,
+              "verified_at": "2026-07-20T10:30:00-04:00",
+              "result": "MISMATCH",
+              "differences": "as above"
+            },
+            "confirmed_at": "2026-07-20T10:12:00-04:00",
+            "confirmation_lapsed_at": "2026-07-20T10:30:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "terminal_state",
+              "message": "Review RVW-0001 is SUPERSEDED and can no longer be verified.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_review",
+      "goal": "Retire an OPEN review that was opened against the wrong compression point or with a mistyped pinned snapshot, since pinned evidence can never be edited and a known-wrong pin must be withdrawable rather than forced through verification.",
+      "behavior": "Preconditions: review_id exists and its state is OPEN (a CONFIRMED or MISMATCHED record is corrected only by supersede_review with a confirmed replacement, and SUPERSEDED or WITHDRAWN records are terminal); reason is a non-empty string. Effect: sets state WITHDRAWN with withdrawn_reason and withdrawn_at from the current clock; the record becomes terminal and readable, cannot be pinned, verified, confirmed or superseded, and it no longer blocks opening a fresh review for the same project and compression point. Its review_id is not reused. Returns the withdrawn review record. Refusals store nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN review record to retire, e.g. \"RVW-0001\".",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank explanation stored verbatim as withdrawn_reason, e.g. \"Snapshot typed against FORM-AMBER-A by mistake\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "review_id": "RVW-0001",
+            "state": "WITHDRAWN",
+            "withdrawn_reason": "Snapshot typed against FORM-AMBER-A by mistake",
+            "withdrawn_at": "2026-07-20T10:20:00-04:00",
+            "pinned_digest_revision": null,
+            "pinned_parameter_snapshot": {
+              "formulation_code": "FORM-AMBER-A",
+              "formulation_state": "SUPERSEDED",
+              "parameter_effective_date": "2026-03-02",
+              "parameters": "five {key, value, unit} objects",
+              "pinned_at": "2026-07-20T10:02:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "review_not_open",
+              "message": "Review RVW-0001 is CONFIRMED; a decided record is retired by supersede_review, not withdrawal.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

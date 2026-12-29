@@ -6,10 +6,11 @@ import re
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
+from agents.exceptions import MaxTurnsExceeded
+
 from src.gen.task_contract import parse_proposal, quotes_request, render_design_brief, unique_json_keys
-from src.utils.decorator import ModelOutputValidationError, retry
-from src.utils.hashing import sha256_json
-from src.utils.parser import json_error_context, loads_lenient, parse_structured_output, truncate
+from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Attempt, Task, phase_public_input, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
@@ -17,11 +18,19 @@ from src.gen.query_gen.prompts import (
     PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
 )
 
-from .execute import run_public_tool_loop
+from .execute import is_readonly_variant, run_public_tool_loop
 from .writing import phase_writing_style
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
+
+
+class ProposalValidationError(ModelOutputValidationError):
+    """Carry a parsed draft to the next same-Design repair without publishing it as a task."""
+
+    def __init__(self, error: ModelOutputValidationError, draft: dict):
+        super().__init__(str(error))
+        self.draft = draft
 
 
 def build_evidence_scaffold(spec) -> dict:
@@ -78,7 +87,6 @@ def _with_public_input(request: str, public_input: str) -> str:
     return request + "\n\nPublic input:\n" + public_input if request.strip() else public_input
 
 
-@retry("propose_agent", max_retries=1)
 async def propose(
     gen,
     context: QueryGenContext,
@@ -116,12 +124,15 @@ async def propose(
         prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
     if getattr(gen.config, "difficulty_tier", "standard") == "hard":
         prompt += PROPOSE_HARD_MODE_ADDENDUM
-    if (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply":
+    if is_readonly_variant(context):
         prompt += (
             "\n# Read-Only Variant Constraint (ZERO WRITES)\n"
             "This variant has expected_action_mode='readonly_reply'. Do NOT call any mutating/write tool "
             "(even an idempotent write that leaves state unchanged) or alter any environment state; deliver "
             "all requested reconciled facts in reference_reply and bind them via rows_equal + answer_facts. "
+            "Every answer_facts field typed 'id' must be a genuine public record/entity identifier from the "
+            "tools — never invent a multi-word prose label just to key a summary (use key: null for a "
+            "singleton summary with distinct units/currencies). "
             "On preservation constraint(s), bind BOTH unchanged state assertions AND a trajectory: true "
             "rows_equal (expected=[]) assertion prohibiting any write/mutating tool call so even idempotent "
             "writes fail grading. Reject if the Design spec requires writes.\n"
@@ -141,11 +152,9 @@ async def propose(
         if dossier_block:
             prompt += dossier_block
     contract_repair = bool(task.construction.get("contract_repair")) and getattr(task, "reference", None) is not None
-    base_cache = getattr(context, "_propose_base_payloads", None)
-    if base_cache is None:
-        base_cache = {}
-        context._propose_base_payloads = base_cache
-    base_payload = deepcopy(base_cache.get(sub_id))
+    # One invocation owns the linear packet history; no outer retry can desynchronize it.
+    base_payload = None
+    existing_evidence = preserved_evidence
     if contract_repair:
         prompt += (
             "\n# Binding-Only Contract Repair (Tools Disabled)\n"
@@ -153,10 +162,10 @@ async def propose(
             "from the verified parent proposal. Reply directly with <proposal>, preserving those "
             "fields byte-for-byte and repairing only evidence bindings."
         )
-        base_payload = base_payload or _contract_base(task, context, parent_evidence, preserved_evidence)
+        base_payload = _contract_base(task, context, parent_evidence, preserved_evidence)
         if base_payload is not None:
-            base_cache[sub_id] = deepcopy(base_payload)
-            prompt += PROPOSE_PATCH_HINT.format(digest=sha256_json(base_payload))
+            existing_evidence = deepcopy(base_payload["evidence"])
+            prompt += PROPOSE_PATCH_HINT
         if getattr(task, "spec", None) is not None and getattr(context, "current_turn", None) is not None:
             from .binding_draft import render_binding_draft_for_prompt
             try:
@@ -168,24 +177,34 @@ async def propose(
                 pass  # Optional prompt context; binding validation below is still mandatory.
             else:
                 prompt += "\nRead-only host-computed state diff:\n" + summary
-    max_binding_repairs = 6
+    max_binding_repairs = int(getattr(gen.config, "max_binding_repairs", 3))
+    retry_with_tools = False
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
-        if repair_attempt or contract_repair:
+        binding_only = contract_repair or (repair_attempt > 0 and not retry_with_tools)
+        if binding_only:
             loop_kwargs["allow_tools"] = False
         if compact_enabled:
             loop_kwargs["compact_session"] = True
             loop_kwargs["readonly_dossier"] = dossier
-        trajectory, _, reason, _ = await run_public_tool_loop(
-            gen, context, agent, prompt, sub_id=sub_id,
-            use_mailbox=True, raise_on_error=True, budget_hint=True,
-            reset_note=(
-                "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
-                "packet (full proposal or permitted patch; preserve valid task and tool_calls)."
-                if repair_attempt or contract_repair else reset_note
-            ),
-            **loop_kwargs,
-        )
+        try:
+            trajectory, _, reason, _ = await run_public_tool_loop(
+                gen, context, agent, prompt, sub_id=sub_id,
+                use_mailbox=True, raise_on_error=True, budget_hint=True,
+                reset_note=(
+                    "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
+                    "packet (full proposal or permitted patch; preserve valid task and tool_calls)."
+                    if binding_only else reset_note
+                ),
+                **loop_kwargs,
+            )
+        except MaxTurnsExceeded as exc:
+            # Removing the outer retry must not turn an SDK turn limit into a
+            # lifecycle crash. The normal construction budget owns the next try.
+            cm = getattr(gen, "context_manager", None)
+            if cm is None or not cm.get_prompt_contract(context.id, sub_id):
+                raise
+            raise ModelOutputError(f"Propose exhausted SDK turns before a valid packet: {exc}") from exc
         # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
         exploration = task.construction.setdefault("exploration", {"tools": []})
         exploration["tools"] += [
@@ -206,23 +225,22 @@ async def propose(
             raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
         final_text = trajectory[-1].get("content", "")
         tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
+        proposal = None
+        retry_with_tools = False
         try:
             payload = _proposal_payload(final_text, base_payload, freeze_plan=contract_repair)
             raw_request = None
             if "rejection" not in payload:
+                if contract_repair:
+                    # The model owns only bindings. Ignore incidental rewrites before validation,
+                    # and retain literal whitespace/public input from the verified parent.
+                    payload["task"] = {"request": task.query, "reference_reply": task.construction["reference_reply"]}
+                    payload["tool_calls"] = deepcopy(task.construction["tool_calls"])
                 authored = payload.get("task")
                 raw_request = authored.get("request") if isinstance(authored, dict) else None
-                if contract_repair:
-                    # Compare before parse_proposal can trim away a frozen-request change.
-                    if raw_request != task.query or (public_input and public_input not in task.query):
-                        raise ModelOutputValidationError(
-                            "Binding-only repair must preserve the raw task.request exactly, including public input; "
-                            "keep task.request, task.reference_reply, and tool_calls exactly unchanged from the parent proposal."
-                        )
-                elif isinstance(raw_request, str):
+                if not contract_repair and isinstance(raw_request, str):
                     raw_request = authored["request"] = _with_public_input(raw_request, public_input)
                 base_payload = deepcopy(payload)  # Validation may normalize evidence in place.
-                base_cache[sub_id] = deepcopy(base_payload)
             if preserved_evidence:
                 _preserve_evidence(payload, preserved_evidence)
             proposal = parse_proposal(
@@ -231,10 +249,13 @@ async def propose(
                 tool_names=tool_names,
                 max_steps=gen.config.max_plan_calls,
                 require_bindings=True,
+                existing_evidence=existing_evidence,
             )
             if "rejection" not in proposal and (public_input or contract_repair):
                 # Parser normalization applies to authoring, never the literal/frozen request.
                 proposal["task"]["request"] = raw_request
+                if contract_repair:
+                    proposal["task"]["reference_reply"] = task.construction["reference_reply"]
             if "rejection" not in proposal and not contract_repair and not tool_names.intersection(exploration["tools"]):
                 raise ModelOutputValidationError(
                     "A proposal needs at least one exploratory public tool call."
@@ -244,32 +265,31 @@ async def propose(
                 from src.gen.grade_gen.bindings import validate_binding_paths
                 validate_binding_paths(proposal["evidence"], context.current_turn.init_state)
                 if contract_repair:
-                    if (proposal["task"] != {"request": task.query, "reference_reply": task.construction["reference_reply"]}
-                            or sha256_json(proposal["tool_calls"]) != sha256_json(task.construction["tool_calls"])):
-                        raise ModelOutputValidationError(
-                            "Binding-only contract repair must preserve task.request, task.reference_reply, and "
-                            "tool_calls exactly unchanged from the parent proposal; edit only evidence bindings."
-                        )
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task, reference=task.reference)
                 else:
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task)
-                phases = context.current_scenario.pending_phases[:1]
+                scenario = context.current_scenario
+                phases = [phase for phase in scenario.phases if phase.id in task.covered] or scenario.pending_phases[:1]
                 if reference is not None and any(phase.goal_dependencies for phase in phases):
                     from .goal_dependencies import require_goal_dependencies
+                    # Missing systems may require fresh discovery and a different reference plan.
+                    retry_with_tools = not contract_repair
                     task.construction["goal_dependency_use"] = require_goal_dependencies(
                         gen.tool_manager, phases, reference,
                     )
         except ModelOutputValidationError as exc:
-            # Share the tool-free repair budget across all Propose attempts for this candidate.
-            used = int(task.construction.get("_binding_retries_used") or 0)
             cm = getattr(gen, "context_manager", None)
-            if (repair_attempt < max_binding_repairs and used < max_binding_repairs
+            if (repair_attempt < max_binding_repairs
                     and (contract_repair or tool_names.intersection(exploration["tools"]))
                     and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
-                task.construction["_binding_retries_used"] = used + 1
-                hint = PROPOSE_PATCH_HINT.format(digest=sha256_json(base_payload)) if base_payload is not None else ""
+                task.construction["_binding_retries_used"] = repair_attempt + 1
+                hint = PROPOSE_PATCH_HINT if base_payload is not None else ""
+                if retry_with_tools:
+                    hint = "\nInspect the missing evidence as needed and send a full <proposal> with the corrected plan."
                 cm.set_prompt(context.id, sub_id, str(exc) + hint)
                 continue
+            if proposal is not None and not contract_repair:
+                raise ProposalValidationError(exc, proposal) from exc
             raise
         if reference is not None:
             task.reference = reference
@@ -279,7 +299,6 @@ async def propose(
                 "termination_reason": reference.termination_reason,
                 "error": "",
             }
-        base_cache.pop(sub_id, None)
         return proposal
     raise ModelOutputValidationError("Propose failed binding validation.")
 
@@ -639,9 +658,9 @@ def _require_disposed_choices(
         format_undisposed_choices, prune_stale_unbound_fields, unchanged_unbound_field_conflicts, undisposed_choices,
     )
     from .execute import execute_calls, is_readonly_variant, require_reference_delivery
+    readonly = is_readonly_variant(context)
     attempt = reference
     if attempt is None:
-        readonly = is_readonly_variant(context)
         readonly_report: dict | None = {} if readonly else None
         if readonly:
             attempt, error = execute_calls(
@@ -654,8 +673,11 @@ def _require_disposed_choices(
                 gen, context, proposal["task"]["request"], proposal["tool_calls"],
                 proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
             )
-        if error: # The host's own plan execution reports a failing plan
-            return
+        if error:
+            if error.startswith("$from resolution failed"):
+                # A bad result path is a cheap packet repair, not a fresh world exploration.
+                raise ModelOutputValidationError(error)
+            return  # Other plan errors keep the host's execution/crash routing.
         if task is not None:
             exec_meta = task.construction.setdefault("execution", {})
             if readonly_report:
@@ -722,39 +744,30 @@ def _require_disposed_choices(
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
     if choices:
-        draft_hint = ""
-        if draft is None and getattr(task, "spec", None) is not None:
-            draft = draft_binding_from_execution(
-                task.spec, context.current_turn.init_state, attempt.final_state, attempt.trajectory,
-            )
-        if draft is not None:
-            from .binding_draft import render_binding_draft_for_prompt
-            missing_paths = {item["field"] for item in choices}
-            draft_hint = "\n\nHost-computed diff for uncovered fields (do not pin tool-generated IDs):\n" + truncate(
-                render_binding_draft_for_prompt(draft, only_paths=missing_paths), 4000,
-            )
-        mirror_hint = ""
-        uncovered_cols = {(p[0], p[1]) for item in choices if len(p := item["field"].split(".", 2)) == 3}
-        if any(
-            any(other_env != env and isinstance(attempt.final_state.get(other_env), dict) and col in attempt.final_state[other_env]
-                for other_env in attempt.final_state)
-            for env, col in uncovered_cols
-        ):
-            mirror_hint = (
-                " Cross-environment mirror note: keep BOTH environments covered (mention both Envs in the "
-                "assertion scope or add a separate assertion for the mirrored Env); do NOT replace one Env with the other."
-            )
         raise ModelOutputValidationError(
-            "Your reference calls set these stored values (grouped by Env.collection[record_id]), "
-            f"but no assertion compares them and no binding declares them unbound: "
-            f"{format_undisposed_choices(choices)}. For each field, either compare it in the assertion "
-            "that selects that record (add it to fields and to expected rows), or, when the request and "
-            "public rules leave its value open, add it to that check's binding as "
-            '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
-            "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
-            + mirror_hint
-            + draft_hint
+            "Your reference calls set these stored values, but no assertion compares them and "
+            "no binding declares them unbound. Missing field paths with example records: "
+            f"{format_undisposed_choices(choices)}. Compare the required values for all affected "
+            "records, including required producer and recipient outcomes. Use a dynamic join for "
+            "tool-generated identifiers, or attach structured \"predicates\" (one_of, numeric_range, "
+            "contains_tokens, non_empty) on the assertion for legally bounded values or required stored "
+            "reasons/notes instead of exact-literal pinning. For a field whose value the request and public rules leave "
+            'open, add "unbound_fields": {"Env.collection.field": "why any value is acceptable"} '
+            '(or "Env.collection" for an incidental append-only log/event collection) to the applicable check.'
         )
+    if readonly and task is not None and getattr(task, "spec", None) is not None:
+        from src.gen.grade_gen.bindings import is_readonly_delivery_subgoal
+        missing_delivery = [
+            check.id for check in task.spec.checks
+            if check.kind == "subgoal" and not is_readonly_delivery_subgoal(proposal["evidence"], check.id)
+        ]
+        if missing_delivery:
+            raise ModelOutputValidationError(
+                "Read-only variant requires every subgoal's non-unchanged assertions to be covered by "
+                f"binding.answer_facts; missing coverage on subgoal(s): {missing_delivery}. "
+                "Bind each requested derived ID, currency amount (amount:<code>), or unit-bearing "
+                "quantity (number:<unit>) via rows_equal + answer_facts and state them in reference_reply."
+            )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt
 
@@ -769,8 +782,8 @@ def apply_proposal_patch(base_payload: dict, patch: dict, *, freeze_plan: bool =
         raise ModelOutputValidationError("proposal_patch must contain one JSON object.")
     if unknown := patch.keys() - allowed:
         raise ModelOutputValidationError(f"Unknown proposal_patch keys: {sorted(unknown)}.")
-    if "base_sha256" in patch and patch["base_sha256"] != sha256_json(base_payload):
-        raise ModelOutputValidationError("proposal_patch.base_sha256 does not match the host-held packet.")
+    # Older prompts emitted a digest; the host owns a single linear base now.
+    # Accept the legacy field without treating an echoed hash as authoritative.
     if freeze_plan and patch.keys() & {"set_task", "set_tool_calls", "patch_tool_calls"}:
         raise ModelOutputValidationError("The parent task and tool_calls are frozen; patch only evidence.")
     result = deepcopy(base_payload)
@@ -815,13 +828,67 @@ def apply_proposal_patch(base_payload: dict, patch: dict, *, freeze_plan: bool =
     return result
 
 
+def _decode_proposal_patch(value) -> dict:
+    """Allow formatting repairs, never complete a truncated replacement or choose among packets."""
+    if isinstance(value, dict):
+        return value
+    if not isinstance(value, str):
+        raise ModelOutputValidationError("<proposal_patch> must contain one JSON object, not an array or multiple packets.")
+    text = value.strip()
+    stack, in_string, escaped, end, mismatch = [], False, False, None, False
+    if text.startswith("{"):
+        for index, char in enumerate(text):
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in "{[":
+                stack.append(char)
+            elif char in "}]":
+                if not stack or stack.pop() != {"}": "{", "]": "["}[char]:
+                    mismatch = True
+                    break
+                if not stack:
+                    end = index + 1
+                    break
+    if end is None:
+        # Recover complete closed-tag patches that only dropped 1-3 trailing outer '}' braces,
+        # while still rejecting arrays, open strings, or truncated array/value bodies.
+        if (not mismatch and not in_string and text.endswith("}")
+                and 1 <= len(stack) <= 3 and all(ch == "{" for ch in stack)):
+            try:
+                recovered = loads_lenient(text + "}" * len(stack), object_pairs_hook=unique_json_keys)
+            except json.JSONDecodeError:
+                recovered = None
+            if isinstance(recovered, dict):
+                return recovered
+        raise ModelOutputValidationError(
+            "<proposal_patch> requires one complete root JSON object; the packet is truncated or has mismatched brackets."
+        )
+    if not re.fullmatch(r"(?:\s|\}|<\|(?:end|eot_id|im_end)\|>)*", text[end:]):
+        raise ModelOutputValidationError("<proposal_patch> contains ambiguous trailing content after its JSON object.")
+    try:
+        return loads_lenient(text[:end], object_pairs_hook=unique_json_keys)
+    except json.JSONDecodeError as exc:
+        raise ModelOutputValidationError(
+            f"<proposal_patch> must contain one valid JSON object: {exc.msg} at "
+            f"{json_error_context(text, exc)}. Check brackets there and escape quotes inside strings."
+        ) from exc
+
+
 def _proposal_payload(final_text: str, base_payload: dict | None = None, *, freeze_plan: bool = False) -> dict:
     """The <proposal> packet; a tag quoted in prose or a fenced block after prose still yields the last object."""
     blocks = parse_structured_output(final_text, object_pairs_hook=unique_json_keys)
     if "proposal_patch" in blocks:
         if base_payload is None or "proposal" in blocks:
             raise ModelOutputValidationError("Send a full <proposal> without a patch when there is no unambiguous base.")
-        return apply_proposal_patch(base_payload, blocks["proposal_patch"], freeze_plan=freeze_plan)
+        patch = _decode_proposal_patch(blocks["proposal_patch"])
+        return apply_proposal_patch(base_payload, patch, freeze_plan=freeze_plan)
     tagged = blocks.get("proposal")
     candidates = tagged if isinstance(tagged, list) else [tagged] if tagged is not None else []
     candidates += _FENCED_JSON.findall(final_text) if not candidates else []
@@ -856,11 +923,11 @@ def start_plan(parent: Task, operator: dict) -> str:
     ))
 
 
-def proposal_feedback(task: Task, failure: str) -> str:
+def proposal_feedback(task: Task, failure: str, *, draft: dict | None = None) -> str:
     """Give Propose its failed task/call/evidence packet for repair."""
-    if not task.query or task.spec is None:
+    if task.spec is None or (not task.query and draft is None):
         return failure
-    proposal = {
+    proposal = draft if draft is not None else {
         "task": {
             "request": task.query,
             "reference_reply": task.construction.get("reference_reply"),
@@ -868,8 +935,11 @@ def proposal_feedback(task: Task, failure: str) -> str:
         "tool_calls": task.construction.get("tool_calls", []),
         "evidence": task.construction.get("evidence", {}),
     }
-    return (
-        f"{failure}\n"
-        "# Failed proposal\n"
-        f"{json.dumps(proposal, ensure_ascii=False, separators=(',', ':'))}"
-    )
+    text = json.dumps(proposal, ensure_ascii=False, separators=(",", ":"))
+    if draft is not None and len(text) > 65536:
+        # Never send truncated evidence or spend the whole new session on a rejected draft.
+        text = json.dumps({"task": draft["task"], "tool_calls": draft["tool_calls"]}, ensure_ascii=False)
+        if len(text) > 65536:
+            return failure
+        return f"{failure}\n# Failed proposal (evidence omitted for size; rebuild all bindings)\n{text}"
+    return f"{failure}\n# Failed proposal\n{text}"

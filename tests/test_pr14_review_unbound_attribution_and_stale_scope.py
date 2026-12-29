@@ -30,7 +30,7 @@ def cold_brook():
 def review_problem(spec, evidence, problem, check_id=HELD):
     checks = [{"check_id": check.id, "problem": problem if check.id == check_id else "",
                "verdict": "propose" if check.id == check_id else "ok"} for check in spec.checks]
-    return parse_review({"checks": checks, "levers": [], "clauses": []}, spec, "", evidence)
+    return parse_review({"checks": checks, "request_gaps": []}, spec, "", evidence)
 
 
 def test_summary_above_evidence_lists_only_each_checks_own_keys(cold_brook):

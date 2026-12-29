@@ -1,0 +1,122 @@
+{
+  "name": "GridTelemetry",
+  "description": "Offline discrete electrical switching simulator for Copper Basin Electric Cooperative's Ocotillo Substation telemetry console. The dispatch controller presents accepted BKR-104, DS-1042 and GRD-1042 receipts for order SO-2026-0721-04, reads derived FDR-12 load and energized flags, traces append-only derivations, and checks the terminal clearance target; at opening FDR-12 reads 4.8 MW with feeder and source bus energized.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "TelemetryPoint"
+    },
+    {
+      "name": "SwitchReceipt"
+    },
+    {
+      "name": "PositionVector"
+    },
+    {
+      "name": "TelemetrySnapshot"
+    },
+    {
+      "name": "DerivationRecord"
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_telemetry_target",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order reference, e.g. \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_telemetry_console",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order reference, e.g. \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_derivations",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order reference, e.g. \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum derivations to return; default 20, capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of derivations to skip from the start of the journal; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "read_feeder_snapshot",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order reference, e.g. \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional snapshot sequence number to re-read; omit for the latest.",
+          "nullable": true,
+          "name": "snapshot_seq",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_switch_receipt",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order reference, e.g. \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Peer mutation record with required keys receipt_ref, order_ref, device_ref, action_code, permit_ref, prior_position, new_position and event_time; optional mutation_seq, basis_snapshot_seq and source_console (GRID_BREAKER, GRID_ISOLATOR or GRID_GROUND).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "receipt",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

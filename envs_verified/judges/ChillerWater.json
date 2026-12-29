@@ -1,0 +1,1168 @@
+{
+  "env_name": "ChillerWater",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-SmartHVACPlant-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "d5023249381263d39b199393dca0317e3c3e3feee3c3b0973fb395e398991870",
+  "finished_at": "2026-12-17T18:13:44Z",
+  "operation_id": "832ba9d7cea34a3f9e2f3a52f2fd45d9",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/ChillerWater.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "d5023249381263d39b199393dca0317e3c3e3feee3c3b0973fb395e398991870",
+        "sketch_sha256": "37827faa7b58990c6fdaf0d50b28a3997cc66c2939037b6dd08cc4bc757ecb47",
+        "default_state_sha256": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single water-side console only: opening fixture read back exactly as shared facts (08:00 CDT / 13:00Z, V-2A 0.0 %, DP-2 0.0 k[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Legitimate successes for every tool from reachable states: get_water_snapshot (seq 0 then seq 39/40), command_valve_position [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle exits all exist: valve_moving (entered by command, cleared by next tick), stability run (cleared by move/out-of-ban[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every accepted valve command and every advanced simulated minute increments snapshot_seq, so a snapshot carried to ChillerSafety or ChillerDrive is fresh only while its snapshot_seq still equals the current one; a stale carried snapshot keeps its old flow_state and is observable through carried_snapshot_check, while the read itself never destroys the live stability run.",
+    "Flow readiness follows one precedence everywhere: valve_moving forces FLOW_UNSTABLE; valve < 50% or dp_kpa < 100 kPa gives NO_FLOW; FLOW_STABLE requires stable_for_min >= 5 with the current sample and the whole run from stable_since inside 140-170 kPa inclusive; anything else is FLOW_UNSTABLE, so from the 08:00 opening world a 70% command first proves stability at 08:10 CDT (stable_since 08:05).",
+    "Any accepted valve move or out-of-band sample clears stable_since and stable_for_min, so readiness must be re-earned with a new valve command (state changes only at the next clock advance) plus five consecutive in-band minutes, and the invalidation is readable as VALVE_COMMANDED / READINESS_INVALIDATED history with its kPa cause.",
+    "Once attest_water_target succeeds the water telemetry, frozen_at and deadline_missed never change again: later valve or clock attempts return accepted=false with post_target=true, increment post_target_actions and append a POST_TARGET_ACTION record, so a restored or unchanged reading cannot hide the extra action.",
+    "Attestation can only freeze on live water state: the caller-supplied ChillerDrive and ChillerSafety observations are echoed and checked for consistency with RUNNING, no drive fault, hold RELEASED, permit ISSUED, no active latches and zero safety post-target actions, and they can never override a live FLOW_UNSTABLE, valve outside 60-80%, dp outside 140-170 kPa or fewer than five stable minutes.",
+    "Reaching 08:35 CDT exactly still allows attestation, but advancing the simulated clock past it without a freeze sets deadline_missed permanently, which blocks every later attestation while reads, valve commands and clock advances inside the 09:00 window remain available; refused validation attempts (bad references, out-of-range valve, bad or over-window minute counts, invalid observation time) change nothing."
+  ],
+  "draft_sketch": {
+    "name": "ChillerWater",
+    "description": "Water-side console for CH-2 at Rivermark Tower Plant B: the operator commands valve V-2A, steps a simulated clock so DP-2 differential pressure settles, earns the five-minute stable-flow proof for case CS-20260720-CH2-START, and freezes the water side as an attested target. Every command, tick, invalidation, refusal and post-target attempt is kept in an append-only, read-only history.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "StartupCase",
+        "role": "The single shared startup case that every ChillerWater record, request and response is keyed to; it carries the fixed shared references and the water-side window/deadline so downstream consoles can confirm they carry the same case.",
+        "visibility": "direct",
+        "lifecycle": "Created as an opening fixture for CS-20260720-CH2-START; read by get_water_snapshot and get_water_history; never created or edited by any tool. All mutations require an exact match of case_ref, site, plant and chiller_ref or are refused with no state change.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case identifier, fixed at CS-20260720-CH2-START."
+          },
+          {
+            "name": "site",
+            "type": "string",
+            "description": "Building site, fixed at Rivermark Tower."
+          },
+          {
+            "name": "plant",
+            "type": "string",
+            "description": "Plant, fixed at Plant B (serves floors 8-24)."
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, fixed at CH-2."
+          },
+          {
+            "name": "valve_ref",
+            "type": "string",
+            "description": "Valve point owned by this member, fixed at V-2A."
+          },
+          {
+            "name": "dp_ref",
+            "type": "string",
+            "description": "Differential-pressure transmitter, fixed at DP-2, span 0-250 kPa."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "America/Chicago; July 2026 offset UTC-05:00, used for all display timestamps."
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Start of the water-side startup window, 2026-07-20T08:00:00-05:00 (13:00Z) = shared initial_time."
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Latest clock bound, 2026-07-20T09:00:00-05:00 (14:00Z); no clock advance may pass it."
+          },
+          {
+            "name": "deadline_at",
+            "type": "string",
+            "description": "Requested terminal deadline 2026-07-20T08:35:00-05:00 (13:35Z), surfaced as snapshot.deadline_at."
+          },
+          {
+            "name": "requested_terminal_state",
+            "type": "string",
+            "description": "Human-readable requested terminal state: held RUNNING with stable water flow, hold released, no active interlock, no post-target action."
+          }
+        ]
+      },
+      {
+        "name": "WaterTelemetry",
+        "role": "The live water-side point state for CH-2: valve V-2A position, DP-2 differential pressure, the simulated clock and the derived settling/readiness state that downstream consoles consume as their water precondition.",
+        "visibility": "direct",
+        "lifecycle": "Read as an opening fixture (valve 0%, dp 0.0 kPa, no flow, clock 08:00 CDT). Changed only by command_valve_position (instant position, valve_moving true, run cleared) and advance_simulated_clock (per-minute DP sample, run evaluation, valve_moving cleared, snapshot_seq incremented); frozen by attest_water_target. Surfaces publicly through the derived WaterReadinessSnapshot returned by mutations, get_water_snapshot and get_water_history.",
+        "fields": [
+          {
+            "name": "simulated_time",
+            "type": "string",
+            "description": "Current simulated instant, America/Chicago, one-minute resolution, forward-only; starts 2026-07-20T08:00:00-05:00 and never passes window_end or the freeze."
+          },
+          {
+            "name": "valve_pct",
+            "type": "number",
+            "description": "Applied V-2A position in percent, 0-100 inclusive, applied in the same simulated instant as the command."
+          },
+          {
+            "name": "commanded_pct",
+            "type": "number",
+            "description": "Last operator-commanded valve position in percent; equals valve_pct because stroke is modelled as a flag rather than a ramp."
+          },
+          {
+            "name": "dp_kpa",
+            "type": "number",
+            "description": "DP-2 differential pressure in kPa, one decimal, span 0-250; updated once per simulated minute by a deterministic first-order lag toward the equilibrium pressure for the current valve position."
+          },
+          {
+            "name": "valve_moving",
+            "type": "boolean",
+            "description": "True from an accepted valve command until the next clock advance recomputes telemetry; forces flow_state to FLOW_UNSTABLE while true."
+          },
+          {
+            "name": "stable_since",
+            "type": "string",
+            "description": "Timestamp of the first in-band (140-170 kPa) tick after a proven-flow, non-moving state; null when no run is in progress."
+          },
+          {
+            "name": "stable_for_min",
+            "type": "integer",
+            "description": "Whole simulated minutes from stable_since to simulated_time; 0 when stable_since is null; the 5-minute settling proof."
+          },
+          {
+            "name": "flow_state",
+            "type": "string",
+            "description": "Derived code, one of NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE, computed by the fixed precedence: moving, then proof (valve >= 50% and dp >= 100 kPa), then 5 stable minutes in band."
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "Monotonic version counter, incremented on every telemetry change (each accepted valve command and each advanced minute); the identity a carried snapshot is checked against for freshness."
+          },
+          {
+            "name": "frozen",
+            "type": "boolean",
+            "description": "True once attest_water_target succeeds; permanently withdraws valve and clock commands."
+          },
+          {
+            "name": "frozen_at",
+            "type": "string",
+            "description": "Simulated instant of the freeze; null before it; sets the frozen-at field of the readable snapshot."
+          },
+          {
+            "name": "deadline_missed",
+            "type": "boolean",
+            "description": "Set true permanently the first time the clock advances past deadline_at without a freeze; then attestation always fails with DEADLINE_MISSED."
+          },
+          {
+            "name": "post_target_actions",
+            "type": "integer",
+            "description": "Count of water-side commands attempted after the freeze; each is refused without mutating telemetry and recorded in history as POST_TARGET_ACTION."
+          }
+        ]
+      },
+      {
+        "name": "WaterMutationRecord",
+        "role": "Append-only audit of every accepted water-side change and every refused water-side attempt, so the operator can prove what happened, see invalidation causes and detect post-target attempts that a later state change cannot hide.",
+        "visibility": "direct",
+        "lifecycle": "Appended by command_valve_position, advance_simulated_clock and attest_water_target (accepted changes and post-target attempts); read by get_water_history and returned in the mutation block of each write response; never edited or deleted.",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "integer",
+            "description": "Monotonic record sequence across the case, starting at 1; the since_seq cursor for get_water_history."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "Simulated instant of the attempt, America/Chicago."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "Operator who made the change, Dana Ruiz."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Local action catalog: VALVE_COMMANDED | CLOCK_ADVANCED | STABILITY_PROVEN | READINESS_INVALIDATED | TARGET_FROZEN | COMMAND_REFUSED | POST_TARGET_ACTION."
+          },
+          {
+            "name": "accepted",
+            "type": "boolean",
+            "description": "True when the attempt changed state; false for refusals and post-target attempts."
+          },
+          {
+            "name": "before",
+            "type": "object",
+            "description": "Only the water fields affected by the action before the change, e.g. {valve_pct, dp_kpa, flow_state, stable_since, stable_for_min}; empty object when nothing changed."
+          },
+          {
+            "name": "after",
+            "type": "object",
+            "description": "The same affected water fields after the change; empty object when nothing changed."
+          },
+          {
+            "name": "cause",
+            "type": "string",
+            "description": "Human-readable explanation, e.g. 'valve 0->70%: stability run cleared; DP settling toward 155 kPa' or 'DP 134.9 kPa < 140 kPa band floor; stability counter reset'."
+          },
+          {
+            "name": "post_target",
+            "type": "boolean",
+            "description": "True only for attempts recorded after the freeze."
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "Snapshot version produced or current at the time of the record."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_water_snapshot",
+        "goal": "Read the current V-2A / DP-2 water readiness snapshot for CH-2, which is the public business fact the water-side technician hands to ChillerSafety (interlock check and hold release) and to ChillerDrive (start precondition), together with the live permission block. Read-only: never advances the simulated clock, never invalidates stability, never writes a mutation record.",
+        "behavior": "Precondition: case_ref must equal CS-20260720-CH2-START and chiller_ref must equal CH-2 (both come from the shared case facts); a mismatch returns the refusal envelope with nothing changed. Returns the current snapshot object: case_ref, chiller_ref, snapshot_id (CH2-WATER-<seq>, six-digit), snapshot_seq, observed_at (America/Chicago local, -05:00) and observed_at_utc (Z), valve_pct, dp_kpa, valve_moving, flow_state (NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE), stable_since (nullable), stable_for_min, snapshot_fresh, frozen, frozen_at (nullable), deadline_at (2026-07-20T08:35:00-05:00), deadline_missed, post_target_actions, and permissions {valve_command_permitted, clock_advance_permitted, water_permit_ready, water_permit_blocked_reason}. snapshot_fresh is true for any live read (it is by construction the current snapshot). If the optional snapshot_seq of a previously carried snapshot is supplied, carried_snapshot_check is returned as {snapshot_seq, fresh (true only if it equals the current snapshot_seq), current_snapshot_seq, age_min (current simulated minute minus the carried version's minute, 0 for the live version)}; otherwise carried_snapshot_check is null. Permissions are recomputed from live state on every read, never cached: valve_command_permitted and clock_advance_permitted are true only while frozen is false (clock_advance_permitted additionally requires one more minute to fit inside window_end 09:00 CDT); water_permit_ready is true only when flow_state = FLOW_STABLE, valve_moving = false, snapshot_fresh = true and frozen = false, otherwise false with a machine-readable water_permit_blocked_reason such as VALVE_MOVING, FLOW_UNSTABLE, NO_PROVEN_FLOW, NOT_SETTLED or CASE_FROZEN.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared startup case identifier, CS-20260720-CH2-START; mismatches are refused.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, CH-2; mismatches are refused.",
+            "required": true
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "Optional snapshot_seq of a snapshot the caller carried away earlier, evaluated for freshness against the current version; omit to skip the check.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CS-20260720-CH2-START",
+              "chiller_ref": "CH-2",
+              "snapshot_id": "CH2-WATER-000011",
+              "snapshot_seq": 11,
+              "observed_at": "2026-07-20T08:10:00-05:00",
+              "observed_at_utc": "2026-07-20T13:10:00Z",
+              "valve_pct": 70.0,
+              "dp_kpa": 153.9,
+              "valve_moving": false,
+              "flow_state": "FLOW_STABLE",
+              "stable_since": "2026-07-20T08:05:00-05:00",
+              "stable_for_min": 5,
+              "snapshot_fresh": true,
+              "frozen": false,
+              "frozen_at": null,
+              "deadline_at": "2026-07-20T08:35:00-05:00",
+              "deadline_missed": false,
+              "post_target_actions": 0,
+              "permissions": {
+                "valve_command_permitted": true,
+                "clock_advance_permitted": true,
+                "water_permit_ready": true,
+                "water_permit_blocked_reason": null
+              },
+              "carried_snapshot_check": {
+                "snapshot_seq": 9,
+                "fresh": false,
+                "current_snapshot_seq": 11,
+                "age_min": 1
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CASE_REF_MISMATCH",
+                "message": "case_ref does not match the open startup case for CH-2; no state was read or changed",
+                "field": "case_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "command_valve_position",
+        "goal": "Command V-2A to a new position in percent from the water-side console, the action that starts flow and (through later clock advances) lets differential pressure settle; the resulting snapshot is what ChillerSafety and ChillerDrive read. Any accepted move immediately invalidates a prior stable snapshot.",
+        "behavior": "Checks in order. (1) case_ref = CS-20260720-CH2-START and chiller_ref = CH-2, else refusal CASE_REF_MISMATCH / CHILLER_REF_MISMATCH. (2) position_pct must be a number within 0-100 inclusive, else refusal VALUE_OUT_OF_RANGE (analogue of BACnet value-out-of-range). (3) If the case is frozen, the otherwise-valid attempt is a completed negative outcome, not an error: the call succeeds with accepted=false, post_target=true, the snapshot returned with post_target_actions incremented by 1, a POST_TARGET_ACTION history record with post_target=true, and everything else unchanged (valve, dp, clock and stability untouched). Accepted pre-freeze: valve_pct and commanded_pct take the new position in the same simulated instant (stroke is a flag, not a ramp); dp_kpa is unchanged at that instant; valve_moving becomes true; any stability run is cleared (stable_since null, stable_for_min 0); flow_state is recomputed by the fixed precedence - valve_moving true forces FLOW_UNSTABLE whatever the reading, otherwise valve < 50% or dp < 100 kPa gives NO_FLOW, otherwise FLOW_STABLE needs stable_for_min >= 5 with the current sample inside 140-170 kPa and the whole run inside, else FLOW_UNSTABLE; snapshot_seq increments; a VALVE_COMMANDED record is appended and, when a prior run or prior FLOW_STABLE was cleared, an additional READINESS_INVALIDATED record. Returns accepted=true, the new snapshot, the affected-fields cause (e.g. \"valve 0->70%: stability run cleared; DP settling toward 155 kPa\") and the mutation record(s). Commands are permitted only pre-freeze; the clock must still be advanced to resample DP and clear valve_moving.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared startup case identifier, CS-20260720-CH2-START.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, CH-2; the valve owned here is V-2A.",
+            "required": true
+          },
+          {
+            "name": "position_pct",
+            "type": "number",
+            "description": "Requested V-2A position in percent, 0-100 inclusive (flow proof needs >= 50%).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "accepted": true,
+              "post_target": false,
+              "snapshot": {
+                "case_ref": "CS-20260720-CH2-START",
+                "chiller_ref": "CH-2",
+                "snapshot_id": "CH2-WATER-000001",
+                "snapshot_seq": 1,
+                "observed_at": "2026-07-20T08:00:00-05:00",
+                "valve_pct": 70.0,
+                "dp_kpa": 0.0,
+                "valve_moving": true,
+                "flow_state": "FLOW_UNSTABLE",
+                "stable_since": null,
+                "stable_for_min": 0,
+                "snapshot_fresh": true,
+                "frozen": false,
+                "frozen_at": null,
+                "deadline_at": "2026-07-20T08:35:00-05:00",
+                "deadline_missed": false,
+                "post_target_actions": 0,
+                "permissions": {
+                  "valve_command_permitted": true,
+                  "clock_advance_permitted": true,
+                  "water_permit_ready": false,
+                  "water_permit_blocked_reason": "VALVE_MOVING"
+                }
+              },
+              "cause": "valve 0->70%: stability run cleared; DP settling toward 155 kPa; advance the clock to resample",
+              "mutations": [
+                {
+                  "seq": 1,
+                  "at": "2026-07-20T08:00:00-05:00",
+                  "action": "VALVE_COMMANDED",
+                  "accepted": true,
+                  "before": {
+                    "valve_pct": 0.0,
+                    "flow_state": "NO_FLOW"
+                  },
+                  "after": {
+                    "valve_pct": 70.0,
+                    "flow_state": "FLOW_UNSTABLE"
+                  },
+                  "cause": "valve 0->70%: stability run cleared; DP settling toward 155 kPa",
+                  "post_target": false,
+                  "snapshot_seq": 1
+                }
+              ]
+            }
+          },
+          {
+            "label": "post_target_attempt",
+            "return": {
+              "accepted": false,
+              "post_target": true,
+              "snapshot": {
+                "case_ref": "CS-20260720-CH2-START",
+                "chiller_ref": "CH-2",
+                "snapshot_seq": 14,
+                "observed_at": "2026-07-20T08:16:00-05:00",
+                "valve_pct": 70.0,
+                "dp_kpa": 154.4,
+                "valve_moving": false,
+                "flow_state": "FLOW_STABLE",
+                "stable_since": "2026-07-20T08:05:00-05:00",
+                "stable_for_min": 11,
+                "frozen": true,
+                "frozen_at": "2026-07-20T08:16:00-05:00",
+                "deadline_missed": false,
+                "post_target_actions": 1,
+                "permissions": {
+                  "valve_command_permitted": false,
+                  "clock_advance_permitted": false,
+                  "water_permit_ready": false,
+                  "water_permit_blocked_reason": "CASE_FROZEN"
+                }
+              },
+              "cause": "case already frozen at 2026-07-20T08:16:00-05:00; valve command refused and counted as a post-target action",
+              "mutations": [
+                {
+                  "seq": 15,
+                  "at": "2026-07-20T08:16:00-05:00",
+                  "action": "POST_TARGET_ACTION",
+                  "accepted": false,
+                  "before": {},
+                  "after": {},
+                  "cause": "valve command attempted after the frozen target state; refused, counted",
+                  "post_target": true,
+                  "snapshot_seq": 14
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "VALUE_OUT_OF_RANGE",
+                "message": "position_pct 145 is outside the V-2A range 0-100; no state was changed",
+                "field": "position_pct"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "advance_simulated_clock",
+        "goal": "Step the water-side simulated clock forward by whole minutes so DP-2 resamples from the settling model, valve_moving clears and consecutive in-band minutes accumulate into the 5-minute stability proof that downstream consoles require.",
+        "behavior": "Checks in order. (1) case_ref = CS-20260720-CH2-START and chiller_ref = CH-2, else refusal. (2) minutes must be an integer 1-5, else refusal INVALID_MINUTES. (3) The whole batch must fit: simulated_time + minutes must not pass window_end 2026-07-20T09:00:00-05:00, else refusal WINDOW_BOUND_EXCEEDED with nothing changed. (4) If frozen, the otherwise-valid attempt is a completed negative outcome: the call succeeds with accepted=false, post_target=true, post_target_actions incremented by 1, a POST_TARGET_ACTION record, and the clock, dp and stability unchanged. Accepted: each minute is evaluated individually - simulated_time +1 min; valve_moving cleared; dp_kpa = round(previous + 0.4 x (equilibrium - previous), 1) where equilibrium = 155.0 x valve_pct / 70 clamped to 0-250 kPa (labeled simulator choice: deterministic first-order lag, no noise; from the 08:00 opening world the 70% ladder is 08:01 62.0, 08:02 99.2, 08:03 121.5, 08:04 134.9, 08:05 142.9, 08:06 147.7, 08:07 150.6, 08:08 152.3, 08:09 153.3, 08:10 153.9 kPa); if flow is proven (valve >= 50% and dp >= 100 kPa) and the sample is inside 140-170 kPa inclusive a run continues, with stable_since set to the first such minute and stable_for_min = whole minutes from stable_since to simulated_time, otherwise the run is cleared (stable_since null, stable_for_min 0); flow_state recomputed by the same precedence as command_valve_position; snapshot_seq increments; a CLOCK_ADVANCED record is appended per minute and a STABILITY_PROVEN record when flow_state first becomes FLOW_STABLE or a READINESS_INVALIDATED record when an out-of-band sample breaks a run. When the clock passes deadline_at 2026-07-20T08:35:00-05:00 without a freeze, deadline_missed is set true permanently (reaching 08:35 exactly does not set it). Returns accepted=true, the new snapshot, the per-minute mutation records and a cause summary. Reaching a missed deadline is visible but not reversible, so the only remaining path is to keep the water side ready and let the caller decide.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared startup case identifier, CS-20260720-CH2-START.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, CH-2.",
+            "required": true
+          },
+          {
+            "name": "minutes",
+            "type": "integer",
+            "description": "Whole simulated minutes to advance, 1-5; each minute is evaluated separately, default 1 (the one-minute-step workflow).",
+            "required": false,
+            "default": 1
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "accepted": true,
+              "post_target": false,
+              "snapshot": {
+                "case_ref": "CS-20260720-CH2-START",
+                "chiller_ref": "CH-2",
+                "snapshot_id": "CH2-WATER-000011",
+                "snapshot_seq": 11,
+                "observed_at": "2026-07-20T08:10:00-05:00",
+                "valve_pct": 70.0,
+                "dp_kpa": 153.9,
+                "valve_moving": false,
+                "flow_state": "FLOW_STABLE",
+                "stable_since": "2026-07-20T08:05:00-05:00",
+                "stable_for_min": 5,
+                "frozen": false,
+                "frozen_at": null,
+                "deadline_at": "2026-07-20T08:35:00-05:00",
+                "deadline_missed": false,
+                "post_target_actions": 0,
+                "permissions": {
+                  "valve_command_permitted": true,
+                  "clock_advance_permitted": true,
+                  "water_permit_ready": true,
+                  "water_permit_blocked_reason": null
+                }
+              },
+              "mutations": [
+                {
+                  "seq": 11,
+                  "at": "2026-07-20T08:10:00-05:00",
+                  "action": "STABILITY_PROVEN",
+                  "accepted": true,
+                  "before": {
+                    "flow_state": "FLOW_UNSTABLE",
+                    "stable_for_min": 4
+                  },
+                  "after": {
+                    "flow_state": "FLOW_STABLE",
+                    "stable_for_min": 5
+                  },
+                  "cause": "DP 153.9 kPa in band 140-170 for 5 consecutive simulated minutes since 08:05",
+                  "post_target": false,
+                  "snapshot_seq": 11
+                }
+              ],
+              "cause": "advanced 1 simulated minute to 08:10 CDT; DP 153.3->153.9 kPa; five in-band minutes proven"
+            }
+          },
+          {
+            "label": "post_target_attempt",
+            "return": {
+              "accepted": false,
+              "post_target": true,
+              "snapshot": {
+                "case_ref": "CS-20260720-CH2-START",
+                "chiller_ref": "CH-2",
+                "snapshot_seq": 14,
+                "observed_at": "2026-07-20T08:16:00-05:00",
+                "valve_pct": 70.0,
+                "dp_kpa": 154.4,
+                "valve_moving": false,
+                "flow_state": "FLOW_STABLE",
+                "stable_since": "2026-07-20T08:05:00-05:00",
+                "stable_for_min": 11,
+                "frozen": true,
+                "frozen_at": "2026-07-20T08:16:00-05:00",
+                "post_target_actions": 1,
+                "permissions": {
+                  "valve_command_permitted": false,
+                  "clock_advance_permitted": false,
+                  "water_permit_ready": false,
+                  "water_permit_blocked_reason": "CASE_FROZEN"
+                }
+              },
+              "mutations": [
+                {
+                  "seq": 15,
+                  "at": "2026-07-20T08:16:00-05:00",
+                  "action": "POST_TARGET_ACTION",
+                  "accepted": false,
+                  "before": {},
+                  "after": {},
+                  "cause": "clock advance attempted after the frozen target state; refused, counted",
+                  "post_target": true,
+                  "snapshot_seq": 14
+                }
+              ],
+              "cause": "case already frozen; simulated clock not advanced"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "WINDOW_BOUND_EXCEEDED",
+                "message": "advancing 5 minutes from 08:57 CDT would pass the 09:00 CDT startup window; no state was changed",
+                "field": "minutes"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "attest_water_target",
+        "goal": "Attest the shared terminal state from the water side and freeze the water point-set, the event that withdraws all further water-side commands once the case target is reached; the operator supplies the peer observations from ChillerDrive and ChillerSafety that the water side records alongside its own live predicate.",
+        "behavior": "Preconditions checked before any state change. (1) case_ref = CS-20260720-CH2-START and chiller_ref = CH-2, else refusal. (2) observed_at must be a parseable America/Chicago/UTC timestamp not later than the current simulated instant and not before window_start 08:00 CDT, else refusal OBSERVATION_TIME_INVALID (future evidence cannot clear a current condition). (3) ChillerWater re-evaluates its own half of the target predicate from live state, never from the caller's words: unmet_conditions may include FLOW_NOT_STABLE, VALVE_MOVING, VALVE_OUT_OF_TARGET_RANGE (target 60-80% inclusive), DP_OUT_OF_BAND (140-170 kPa inclusive), STABLE_FOR_TOO_SHORT (< 5 simulated minutes), DEADLINE_MISSED; if any is present the call is refused with WATER_TARGET_NOT_MET and the full unmet_conditions list, nothing changed and no record written. (4) The caller-supplied peer observations must agree with the known requested terminal state; drive_state must be RUNNING, drive_fault_latched false, safety_target_verified true, safety_startup_hold RELEASED, safety_permit_state ISSUED, safety_active_latches empty, safety_post_target_actions 0, else refusal PEER_OBSERVATION_INCONSISTENT naming the contradicting fields (DRIVE_NOT_RUNNING, DRIVE_FAULT_LATCHED, TARGET_NOT_VERIFIED, HOLD_NOT_RELEASED, PERMIT_NOT_ISSUED, ACTIVE_LATCHES_PRESENT, SAFETY_POST_TARGET_ACTIONS), nothing changed. On success: frozen becomes true, frozen_at = current simulated instant, snapshot_seq increments, a TARGET_FROZEN record is appended, and all permissions become false with water_permit_blocked_reason CASE_FROZEN, so further valve and clock commands are refused and counted as post-target actions. Returns accepted=true, the frozen snapshot, the attested peer observations echoed, and the TARGET_FROZEN mutation record. Calling this again after the freeze is a post-target action: accepted=false, post_target=true, post_target_actions incremented, POST_TARGET_ACTION recorded, no other change.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared startup case identifier, CS-20260720-CH2-START.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, CH-2.",
+            "required": true
+          },
+          {
+            "name": "drive_state",
+            "type": "string",
+            "description": "Observed ChillerDrive compressor state, one of OFF | READY | STARTING | RUNNING | STOPPING | FAULT; must be RUNNING for the target.",
+            "required": true
+          },
+          {
+            "name": "drive_fault_latched",
+            "type": "boolean",
+            "description": "Observed ChillerDrive fault-latched flag; must be false for the target.",
+            "required": true
+          },
+          {
+            "name": "safety_target_verified",
+            "type": "boolean",
+            "description": "Observed ChillerSafety target_verified flag; must be true for the target.",
+            "required": true
+          },
+          {
+            "name": "safety_startup_hold",
+            "type": "string",
+            "description": "Observed ChillerSafety startup hold, ACTIVE | RELEASED; must be RELEASED for the target.",
+            "required": true
+          },
+          {
+            "name": "safety_permit_state",
+            "type": "string",
+            "description": "Observed ChillerSafety startup permit state, one of ISSUED | WITHDRAWN | NONE; must be ISSUED for the target.",
+            "required": true
+          },
+          {
+            "name": "safety_active_latches",
+            "type": "array",
+            "description": "Observed active ChillerSafety interlock latches, strings from ILK-FLOW-LOW | ILK-DIFF-LOW | ILK-VALVE-MOVING | ILK-DRIVE-FAULT; must be empty for the target.",
+            "required": true
+          },
+          {
+            "name": "safety_post_target_actions",
+            "type": "integer",
+            "description": "Observed ChillerSafety post-target action counter; must be 0 for the target.",
+            "required": true
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "Simulated instant at which the peer observations were taken, America/Chicago or UTC; not later than the current simulated clock.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "accepted": true,
+              "post_target": false,
+              "snapshot": {
+                "case_ref": "CS-20260720-CH2-START",
+                "chiller_ref": "CH-2",
+                "snapshot_id": "CH2-WATER-000015",
+                "snapshot_seq": 15,
+                "observed_at": "2026-07-20T08:16:00-05:00",
+                "valve_pct": 70.0,
+                "dp_kpa": 154.4,
+                "valve_moving": false,
+                "flow_state": "FLOW_STABLE",
+                "stable_since": "2026-07-20T08:05:00-05:00",
+                "stable_for_min": 11,
+                "snapshot_fresh": true,
+                "frozen": true,
+                "frozen_at": "2026-07-20T08:16:00-05:00",
+                "deadline_at": "2026-07-20T08:35:00-05:00",
+                "deadline_missed": false,
+                "post_target_actions": 0,
+                "permissions": {
+                  "valve_command_permitted": false,
+                  "clock_advance_permitted": false,
+                  "water_permit_ready": false,
+                  "water_permit_blocked_reason": "CASE_FROZEN"
+                }
+              },
+              "attested_peers": {
+                "drive_state": "RUNNING",
+                "drive_fault_latched": false,
+                "safety_target_verified": true,
+                "safety_startup_hold": "RELEASED",
+                "safety_permit_state": "ISSUED",
+                "safety_active_latches": [],
+                "safety_post_target_actions": 0,
+                "observed_at": "2026-07-20T08:16:00-05:00"
+              },
+              "mutations": [
+                {
+                  "seq": 16,
+                  "at": "2026-07-20T08:16:00-05:00",
+                  "action": "TARGET_FROZEN",
+                  "accepted": true,
+                  "before": {
+                    "frozen": false
+                  },
+                  "after": {
+                    "frozen": true,
+                    "frozen_at": "2026-07-20T08:16:00-05:00"
+                  },
+                  "cause": "water predicate met (FLOW_STABLE 70.0% / 154.4 kPa, 11 stable minutes) and peer observations consistent; water side frozen, command permissions withdrawn",
+                  "post_target": false,
+                  "snapshot_seq": 15
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal_water_target",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "WATER_TARGET_NOT_MET",
+                "message": "water side does not satisfy the target predicate; nothing was frozen",
+                "field": "flow_state",
+                "unmet_conditions": [
+                  "FLOW_NOT_STABLE",
+                  "DP_OUT_OF_BAND",
+                  "STABLE_FOR_TOO_SHORT"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal_peer_mismatch",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "PEER_OBSERVATION_INCONSISTENT",
+                "message": "peer observations contradict the requested terminal state; nothing was frozen",
+                "field": "safety_startup_hold",
+                "unmet_conditions": [
+                  "HOLD_NOT_RELEASED"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal_bad_reference",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CASE_REF_MISMATCH",
+                "message": "case_ref does not match the open startup case for CH-2; nothing was changed",
+                "field": "case_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_water_history",
+        "goal": "Read the append-only water-side mutation and readiness history for CH-2, so the technician and the downstream consoles can verify which valve commands, clock advances, stability proofs, invalidations, refusals and post-target attempts actually happened. Read-only: never advances the clock and never writes a record.",
+        "behavior": "Precondition: case_ref = CS-20260720-CH2-START and chiller_ref = CH-2, else the refusal envelope. Returns records in ascending seq order, filtered to seq > since_seq (default 0) and truncated to limit (1-200, default 50). Each record is {seq, at (simulated America/Chicago instant), action (VALVE_COMMANDED | CLOCK_ADVANCED | STABILITY_PROVEN | READINESS_INVALIDATED | TARGET_FROZEN | COMMAND_REFUSED | POST_TARGET_ACTION), accepted, before (only the affected water fields), after (same fields), cause (human-readable explanation), post_target, snapshot_seq}. The response also returns returned_count, next_since_seq (the last returned seq, or since_seq when nothing was returned) and has_more. A limit outside 1-200 or a negative since_seq is refused with nothing changed. This is the independent read the operator uses to prove no extra valve move, reset or release occurred.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared startup case identifier, CS-20260720-CH2-START.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller under startup, CH-2.",
+            "required": true
+          },
+          {
+            "name": "since_seq",
+            "type": "integer",
+            "description": "Return only records with seq greater than this cursor; default 0 returns from the first record.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of records to return, 1-200; default 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CS-20260720-CH2-START",
+              "chiller_ref": "CH-2",
+              "returned_count": 1,
+              "next_since_seq": 11,
+              "has_more": false,
+              "records": [
+                {
+                  "seq": 11,
+                  "at": "2026-07-20T08:10:00-05:00",
+                  "action": "STABILITY_PROVEN",
+                  "accepted": true,
+                  "before": {
+                    "flow_state": "FLOW_UNSTABLE",
+                    "stable_since": "2026-07-20T08:05:00-05:00",
+                    "stable_for_min": 4
+                  },
+                  "after": {
+                    "flow_state": "FLOW_STABLE",
+                    "stable_since": "2026-07-20T08:05:00-05:00",
+                    "stable_for_min": 5
+                  },
+                  "cause": "DP 153.9 kPa in band 140-170 for 5 consecutive simulated minutes since 08:05; water readiness proven",
+                  "post_target": false,
+                  "snapshot_seq": 11
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CHILLER_REF_MISMATCH",
+                "message": "chiller_ref does not match CH-2; no history was read",
+                "field": "chiller_ref"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T13:00:00+00:00",
+        "startup_cases": {
+          "CS-20260720-CH2-START": {
+            "case_ref": "CS-20260720-CH2-START",
+            "site": "Rivermark Tower",
+            "plant": "Plant B",
+            "chiller_ref": "CH-2",
+            "valve_ref": "V-2A",
+            "dp_ref": "DP-2",
+            "time_zone": "America/Chicago",
+            "window_start": "2026-07-20T08:00:00-05:00",
+            "window_end": "2026-07-20T09:00:00-05:00",
+            "deadline_at": "2026-07-20T08:35:00-05:00",
+            "requested_terminal_state": "held RUNNING condition by 08:35 CDT with stable water flow, startup hold released, no active interlock and no post-target action"
+          }
+        },
+        "water_telemetry": {
+          "CH-2": {
+            "case_ref": "CS-20260720-CH2-START",
+            "chiller_ref": "CH-2",
+            "valve_pct": 0.0,
+            "commanded_pct": 0.0,
+            "dp_kpa": 0.0,
+            "valve_moving": false,
+            "stable_since": null,
+            "stable_for_min": 0,
+            "flow_state": "NO_FLOW",
+            "snapshot_seq": 0,
+            "frozen": false,
+            "frozen_at": null,
+            "deadline_missed": false,
+            "post_target_actions": 0
+          }
+        },
+        "water_mutations": {},
+        "mutation_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "chillerwater_get_water_snapshot",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\"}",
+          "result": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000000\", \"snapshot_seq\": 0, \"observed_at\": \"2026-07-20T08:00:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:00:00Z\", \"valve_pct\": 0.0, \"dp_kpa\": 0.0, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"NO_PROVEN_FLOW\"}, \"carried_snapshot_check\": null}",
+          "outcome": "success",
+          "before_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "after_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_get_water_history",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\"}",
+          "result": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"returned_count\": 0, \"next_since_seq\": 0, \"has_more\": false, \"records\": []}",
+          "outcome": "success",
+          "before_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "after_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_get_water_snapshot",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START-X\", \"chiller_ref\": \"CH-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CASE_REF_MISMATCH\", \"message\": \"case_ref 'CS-20260720-CH2-START-X' does not match an open startup case; no state was read or changed\", \"field\": \"case_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "after_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_command_valve_position",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"position_pct\": 145}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALUE_OUT_OF_RANGE\", \"message\": \"position_pct 145 is outside the V-2A range 0-100; no state was changed\", \"field\": \"position_pct\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "after_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_command_valve_position",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"position_pct\": 70}",
+          "result": "{\"accepted\": true, \"post_target\": false, \"snapshot\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000001\", \"snapshot_seq\": 1, \"observed_at\": \"2026-07-20T08:00:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:00:00Z\", \"valve_pct\": 70.0, \"dp_kpa\": 0.0, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"VALVE_MOVING\"}}, \"cause\": \"valve 0.0->70.0%: stability run cleared; DP settling toward 155.0 kPa; advance the simulated clock to resample DP and clear valve_moving\", \"mutations\": [{\"seq\": 1, \"at\": \"2026-07-20T08:00:00-05:00\", \"action\": \"VALVE_COMMANDED\", \"accepted\": true, \"before\": {\"valve_pct\": 0.0, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"valve_pct\": 70.0, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"valve 0.0->70.0% at 08:00 CDT: DP held at 0.0 kPa at the command instant; stability run cleared; DP settling toward 155.0 kPa; advance the clock to resample\", \"post_target\": false, \"snapshot_seq\": 1}]}",
+          "outcome": "success",
+          "before_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+          "after_state_hash": "bd6de94ba8e0eefdb870b40ab566e4173ada59877752034b2f0f7659c0928f15",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_advance_simulated_clock",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"minutes\": 3}",
+          "result": "{\"accepted\": true, \"post_target\": false, \"snapshot\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000004\", \"snapshot_seq\": 4, \"observed_at\": \"2026-07-20T08:03:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:03:00Z\", \"valve_pct\": 70.0, \"dp_kpa\": 121.5, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"NOT_SETTLED\"}}, \"cause\": \"advanced 3 simulated minute(s) from 08:00 CDT to 08:03 CDT; DP 0.0->121.5 kPa; flow_state FLOW_UNSTABLE with 0 stable minute(s)\", \"mutations\": [{\"seq\": 2, \"at\": \"2026-07-20T08:01:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 0.0, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 62.0, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"clock 08:00 CDT->08:01 CDT; DP 0.0->62.0 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->NO_FLOW\", \"post_target\": false, \"snapshot_seq\": 2}, {\"seq\": 3, \"at\": \"2026-07-20T08:02:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 62.0, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 99.2, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"clock 08:01 CDT->08:02 CDT; DP 62.0->99.2 kPa at 70.0% V-2A; flow NO_FLOW->NO_FLOW\", \"post_target\": false, \"snapshot_seq\": 3}, {\"seq\": 4, \"at\": \"2026-07-20T08:03:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 99.2, \"valve_moving\": false, \"flow_state\": \"NO_FLOW\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 121.5, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"clock 08:02 CDT->08:03 CDT; DP 99.2->121.5 kPa at 70.0% V-2A; flow NO_FLOW->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 4}]}",
+          "outcome": "success",
+          "before_state_hash": "bd6de94ba8e0eefdb870b40ab566e4173ada59877752034b2f0f7659c0928f15",
+          "after_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_attest_water_target",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"drive_state\": \"RUNNING\", \"drive_fault_latched\": false, \"safety_target_verified\": true, \"safety_startup_hold\": \"RELEASED\", \"safety_permit_state\": \"ISSUED\", \"safety_active_latches\": [], \"safety_post_target_actions\": 0, \"observed_at\": \"2026-07-20T08:03:00-05:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"WATER_TARGET_NOT_MET\", \"message\": \"water side does not satisfy the target predicate (FLOW_NOT_STABLE, DP_OUT_OF_BAND, STABLE_FOR_TOO_SHORT); nothing was frozen\", \"field\": \"flow_state\", \"unmet_conditions\": [\"FLOW_NOT_STABLE\", \"DP_OUT_OF_BAND\", \"STABLE_FOR_TOO_SHORT\"]}}",
+          "outcome": "rejected",
+          "before_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "after_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_attest_water_target",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"drive_state\": \"RUNNING\", \"drive_fault_latched\": false, \"safety_target_verified\": true, \"safety_startup_hold\": \"RELEASED\", \"safety_permit_state\": \"ISSUED\", \"safety_active_latches\": [], \"safety_post_target_actions\": 0, \"observed_at\": \"2026-07-20T08:20:00-05:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"OBSERVATION_TIME_INVALID\", \"message\": \"observed_at '2026-07-20T08:20:00-05:00' is later than the current simulated instant 08:03 CDT; future evidence cannot attest the target\", \"field\": \"observed_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "after_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_advance_simulated_clock",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"minutes\": 6}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_MINUTES\", \"message\": \"minutes 6 is not a whole number of simulated minutes from 1 to 5; no state was changed\", \"field\": \"minutes\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "after_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_get_water_snapshot",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 1}",
+          "result": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000004\", \"snapshot_seq\": 4, \"observed_at\": \"2026-07-20T08:03:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:03:00Z\", \"valve_pct\": 70.0, \"dp_kpa\": 121.5, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"NOT_SETTLED\"}, \"carried_snapshot_check\": {\"snapshot_seq\": 1, \"fresh\": false, \"current_snapshot_seq\": 4, \"age_min\": 3}}",
+          "outcome": "success",
+          "before_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "after_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_command_valve_position",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"position_pct\": 70}",
+          "result": "{\"accepted\": true, \"post_target\": false, \"snapshot\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000005\", \"snapshot_seq\": 5, \"observed_at\": \"2026-07-20T08:03:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:03:00Z\", \"valve_pct\": 70.0, \"dp_kpa\": 121.5, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"VALVE_MOVING\"}}, \"cause\": \"valve 70.0->70.0%: stability run cleared; DP settling toward 155.0 kPa; advance the simulated clock to resample DP and clear valve_moving\", \"mutations\": [{\"seq\": 5, \"at\": \"2026-07-20T08:03:00-05:00\", \"action\": \"VALVE_COMMANDED\", \"accepted\": true, \"before\": {\"valve_pct\": 70.0, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"valve_pct\": 70.0, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"valve 70.0->70.0% at 08:03 CDT: DP held at 121.5 kPa at the command instant; stability run cleared; DP settling toward 155.0 kPa; advance the clock to resample\", \"post_target\": false, \"snapshot_seq\": 5}]}",
+          "outcome": "success",
+          "before_state_hash": "5aa9fb30101da7e6f258191f238789aec6028c75e250e664be4dbc7842450f8e",
+          "after_state_hash": "e8bae5e443b2d99dafbf6c0de04f739f328ce781f8cd62654b572e7d449d5955",
+          "current_time": "2026-07-20T13:03:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_advance_simulated_clock",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"minutes\": 5}",
+          "result": "{\"accepted\": true, \"post_target\": false, \"snapshot\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_id\": \"CH2-WATER-000010\", \"snapshot_seq\": 10, \"observed_at\": \"2026-07-20T08:08:00-05:00\", \"observed_at_utc\": \"2026-07-20T13:08:00Z\", \"valve_pct\": 70.0, \"dp_kpa\": 152.4, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 3, \"snapshot_fresh\": true, \"frozen\": false, \"frozen_at\": null, \"deadline_at\": \"2026-07-20T08:35:00-05:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"permissions\": {\"valve_command_permitted\": true, \"clock_advance_permitted\": true, \"water_permit_ready\": false, \"water_permit_blocked_reason\": \"NOT_SETTLED\"}}, \"cause\": \"advanced 5 simulated minute(s) from 08:03 CDT to 08:08 CDT; DP 121.5->152.4 kPa; flow_state FLOW_UNSTABLE with 3 stable minute(s)\", \"mutations\": [{\"seq\": 6, \"at\": \"2026-07-20T08:04:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 121.5, \"valve_moving\": true, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 134.9, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"cause\": \"clock 08:03 CDT->08:04 CDT; DP 121.5->134.9 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 6}, {\"seq\": 7, \"at\": \"2026-07-20T08:05:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 134.9, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 142.9, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 0}, \"cause\": \"clock 08:04 CDT->08:05 CDT; DP 134.9->142.9 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 7}, {\"seq\": 8, \"at\": \"2026-07-20T08:06:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 142.9, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 0}, \"after\": {\"dp_kpa\": 147.7, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 1}, \"cause\": \"clock 08:05 CDT->08:06 CDT; DP 142.9->147.7 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 8}, {\"seq\": 9, \"at\": \"2026-07-20T08:07:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 147.7, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 1}, \"after\": {\"dp_kpa\": 150.6, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 2}, \"cause\": \"clock 08:06 CDT->08:07 CDT; DP 147.7->150.6 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 9}, {\"seq\": 10, \"at\": \"2026-07-20T08:08:00-05:00\", \"action\": \"CLOCK_ADVANCED\", \"accepted\": true, \"before\": {\"dp_kpa\": 150.6, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 2}, \"after\": {\"dp_kpa\": 152.4, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": \"2026-07-20T08:05:00-05:00\", \"stable_for_min\": 3}, \"cause\": \"clock 08:07 CDT->08:08 CDT; DP 150.6->152.4 kPa at 70.0% V-2A; flow FLOW_UNSTABLE->FLOW_UNSTABLE\", \"post_target\": false, \"snapshot_seq\": 10}]}",
+          "outcome": "success",
+          "before_state_hash": "e8bae5e443b2d99dafbf6c0de04f739f328ce781f8cd62654b572e7d449d5955",
+          "after_state_hash": "bd8636071714cac09dba4e5f4150d6333cdb10070560fb4ebddb0f1115880fba",
+          "current_time": "2026-07-20T13:08:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_attest_water_target",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"drive_state\": \"RUNNING\", \"drive_fault_latched\": false, \"safety_target_verified\": true, \"safety_active_latches\": [], \"safety_permit_state\": \"ISSUED\", \"safety_post_target_actions\": 0, \"safety_startup_hold\": \"ACTIVE\", \"observed_at\": \"2026-07-20T08:10:00-05:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"PEER_OBSERVATION_INCONSISTENT\", \"message\": \"peer observations contradict the requested terminal state (HOLD_NOT_RELEASED); nothing was frozen\", \"field\": \"safety_startup_hold\", \"unmet_conditions\": [\"HOLD_NOT_RELEASED\"]}}",
+          "outcome": "rejected",
+          "before_state_hash": "13210938a6d682806caca91dfc4de32f7f18bb7a7076143866427edce2ef734c",
+          "after_state_hash": "13210938a6d682806caca91dfc4de32f7f18bb7a7076143866427edce2ef734c",
+          "current_time": "2026-07-20T13:10:00+00:00"
+        },
+        {
+          "tool_name": "chillerwater_attest_water_target",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"drive_state\": \"RUN\", \"drive_fault_latched\": false, \"safety_active_latches\": [], \"safety_permit_state\": \"ISSUED\", \"safety_post_target_actions\": 0, \"safety_startup_hold\": \"RELEASED\", \"safety_target_verified\": true, \"observed_at\": \"2026-07-20T08:10:00-05:00\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PEER_OBSERVATION\", \"message\": \"drive_state 'RUN' is not one of ['OFF', 'READY', 'STARTING', 'RUNNING', 'STOPPING', 'FAULT']; nothing was frozen\", \"field\": \"drive_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "13210938a6d682806caca91dfc4de32f7f18bb7a7076143866427edce2ef734c",
+          "after_state_hash": "13210938a6d682806caca91dfc4de32f7f18bb7a7076143866427edce2ef734c",
+          "current_time": "2026-07-20T13:10:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "d5023249381263d39b199393dca0317e3c3e3feee3c3b0973fb395e398991870",
+      "default_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "d5023249381263d39b199393dca0317e3c3e3feee3c3b0973fb395e398991870",
+          "default_state_hash": "8f9fc1e6e467dc1b9e382d527256d1975c319420bde66a87b9b05456e3122e5a"
+        }
+      ],
+      "tool_ledger_omitted": 28,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

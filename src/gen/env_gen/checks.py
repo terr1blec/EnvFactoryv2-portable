@@ -40,7 +40,7 @@ MAX_REPORTED = 8 # Findings per kind; more add tokens without new information
 MAX_TOOL_PROBE_STATES = 3 # Argument probes are bounded; every recorded write is still round-trip checked
 STATE_ROUND_TRIP_PREFIX = "These successful writes leave a saved state that cannot round-trip through its schema unchanged;"
 
-_READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview", "check")
+_READ_VERBS = ("get", "list", "search", "find", "lookup", "view", "describe", "query", "preview", "check", "read", "fetch", "inspect")
 _WRITE_PHRASES = ("check_in", "check_out") # Read verbs that also start a write tool's name
 # A sketch that says a read-named tool writes (or that it changes nothing) outranks the name
 _DECLARES_WRITE = re.compile(

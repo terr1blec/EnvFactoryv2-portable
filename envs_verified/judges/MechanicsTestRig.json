@@ -1,0 +1,1160 @@
+{
+  "env_name": "MechanicsTestRig",
+  "registered": true,
+  "run_id": "20261216_160504_c08db5f0",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "a6d705087b9217f67075f3de7e31b5f65e83717495a1af282c55e3d11f03efe0",
+  "finished_at": "2026-12-16T08:15:18Z",
+  "operation_id": "5468241c67654acb866ae9faa9bbea71",
+  "artifact": "/Users/bytedance/Desktop/Workspace/ToolAgent-data/analysis/ecosystem/simulation_20261216/MechanicsLab/envs/judges/MechanicsTestRig.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "a6d705087b9217f67075f3de7e31b5f65e83717495a1af282c55e3d11f03efe0",
+        "sketch_sha256": "77652de907a1ffb2cf87e9fb134d2f0e4a1d059ab9823798e72d7cadc33da290",
+        "default_state_sha256": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six tools form one coherent loop: get_bench_status (identity/limits/state/templates) → run_experiment (4 templates + explicit[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool succeeded live: run_experiment created exc-001 (3000 samples, mixed_step_sweep), held-001 (1500, double_pulse), ex[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Only void_run leaves 'completed' (completed→voided, rows retained and still returned by get_run/get_run_trace for h-a and swp[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Hidden stiffness and damping are consumed only by the integrator; no public tool, run field, diagnostic or error returns k, c, resonance, damping ratio or any force/displacement ratio, so peers can identify the module only by fitting the published pre-step trace.",
+    "Every run resets the carriage to its stated initial_x_m and initial_v_m_per_s (default 0/0), records exactly sample_count pre-step rows n=0..N-1 with t_s=n*0.001, and publishes the final post_step_state separately; the post-step state is never counted as an extra sample.",
+    "Explicit force_n arrays and template expansions are fixed before stepping and use the same integrator; changing any force or profile parameter changes the published trace, while a zero_force run is still a completed run whose rows are exact zeros for the fit to reject.",
+    "A completed run's rows, force array, initial conditions, dt and mass are immutable; void_run only changes status to voided and records reason, time and an optional replacement that must be a different completed run of the same bench, module and kind, and voided runs remain readable by get_run and get_run_trace but cannot be named as replacements.",
+    "Published x, v, a and F are quantized to 1e-6 in their SI units after full-precision integration, with the resolution echoed in run metadata; sub-resolution motion can therefore read as exact zeros even though the internal trajectory used full precision.",
+    "run_experiment accepts new runs only inside the 2026-07-20 08:00 to 2026-07-24 17:00 America/Denver campaign window, while void_run remains available after it so a published record can always be retired; created_at and voided_at use -06:00."
+  ],
+  "draft_sketch": {
+    "name": "MechanicsTestRig",
+    "description": "MechanicsTestRig is the Bench 1 instrument at MechanicsLab: a technician commands bounded force profiles on a known 2.0 kg carriage, the rig integrates the hidden mass-spring-damper at a fixed 1 kHz, and it publishes immutable excitation and held-out traces with pre-step x, v, a and applied force in SI units.",
+    "domain": "general",
+    "entities": [
+      {
+        "name": "Bench",
+        "role": "Static Bench 1 facility record and current carriage state; supplies the identity, constants, limits and sensor resolution used by every run.",
+        "visibility": "direct",
+        "lifecycle": "Read through get_bench_status. run_experiment resets carriage_x_m and carriage_v_m_per_s to the run's initial conditions and updates them to the post-step state after stepping. Fixed constants, limits, templates and campaign window never change.",
+        "fields": [
+          {
+            "name": "bench_label",
+            "type": "string",
+            "description": "Fixed bench identity: \"Bench 1\"."
+          },
+          {
+            "name": "facility",
+            "type": "string",
+            "description": "Fixed facility description: \"MechanicsLab, Boulder, Colorado, USA\"."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "Fixed local time zone for displayed timestamps: \"America/Denver\"; July 2026 offset is -06:00."
+          },
+          {
+            "name": "axis_convention",
+            "type": "string",
+            "description": "Horizontal, one-dimensional bench; positive force and positive displacement are on the same axis; x = 0 is the carriage rest position."
+          },
+          {
+            "name": "dt_s",
+            "type": "number",
+            "description": "Fixed integration and recording timestep in seconds: 0.001 s (1 kHz). Not caller-settable."
+          },
+          {
+            "name": "known_mass_kg",
+            "type": "number",
+            "description": "Fixed known moving mass in kilograms: 2.0 kg. Published to peers; not a hidden coefficient."
+          },
+          {
+            "name": "force_limit_n",
+            "type": "number",
+            "description": "Fixed absolute per-sample force ceiling in newtons: 6.0 N (simulator choice). Applies to explicit arrays and expanded templates."
+          },
+          {
+            "name": "travel_limit_m",
+            "type": "number",
+            "description": "Fixed absolute initial-displacement limit in metres: 0.25 m (simulator choice). Also the bench-scale design bound for campaign profiles."
+          },
+          {
+            "name": "velocity_limit_m_per_s",
+            "type": "number",
+            "description": "Fixed absolute initial-velocity limit in metres per second: 3.0 m/s (simulator choice)."
+          },
+          {
+            "name": "sensor_resolution",
+            "type": "object",
+            "description": "Per-channel published decimal resolution in SI units: {x_m: 1e-6, v_m_per_s: 1e-6, a_m_per_s2: 1e-6, force_n: 1e-6} (simulator choice). Values are rounded half away from zero after full-precision integration."
+          },
+          {
+            "name": "campaign_window_start",
+            "type": "string",
+            "description": "Campaign opening instant: \"2026-07-20T08:00:00-06:00\"."
+          },
+          {
+            "name": "campaign_window_end",
+            "type": "string",
+            "description": "Campaign closing instant: \"2026-07-24T17:00:00-06:00\"."
+          },
+          {
+            "name": "supported_run_kinds",
+            "type": "array",
+            "description": "Run classifications that can be published: [\"excitation\", \"held_out\"]."
+          },
+          {
+            "name": "supported_profile_templates",
+            "type": "array",
+            "description": "Deterministic profile templates available to run_experiment: [\"mixed_step_sweep\", \"double_pulse\", \"zero_force\", \"short_weak_kick\"] (simulator choices)."
+          },
+          {
+            "name": "carriage_x_m",
+            "type": "number",
+            "description": "Current carriage displacement in metres, published quantized to 1e-6 m; starts at 0.0 and is updated to the post-step state after each run."
+          },
+          {
+            "name": "carriage_v_m_per_s",
+            "type": "number",
+            "description": "Current carriage velocity in metres per second, published quantized to 1e-6 m/s; starts at 0.0 and is updated to the post-step state after each run."
+          },
+          {
+            "name": "mounted_module_label",
+            "type": "string",
+            "description": "Public label of the currently mounted module: \"Module 4\"."
+          }
+        ]
+      },
+      {
+        "name": "MountedModule",
+        "role": "The currently mounted client module; its public label and client identify the case, while its hidden stiffness and damping drive the bench dynamics and are never published.",
+        "visibility": "indirect",
+        "lifecycle": "Fixed opening record for Module 4 / Vantage Suspension on Bench 1. Its public projection appears in get_bench_status and every run summary. k_n_per_m and c_n_s_per_m are consumed only by run_experiment's integrator and are never returned by any tool.",
+        "fields": [
+          {
+            "name": "module_label",
+            "type": "string",
+            "description": "Public module identity: \"Module 4\"."
+          },
+          {
+            "name": "client",
+            "type": "string",
+            "description": "Public client identity: \"Vantage Suspension\"."
+          },
+          {
+            "name": "bench_label",
+            "type": "string",
+            "description": "Bench carrying the module: \"Bench 1\"."
+          },
+          {
+            "name": "mounted_at",
+            "type": "string",
+            "description": "Mounting instant: \"2026-07-20T08:00:00-06:00\"."
+          },
+          {
+            "name": "k_n_per_m",
+            "type": "number",
+            "description": "Hidden spring stiffness in N/m for the mounted unit; simulator choice seeded at 80.0 N/m. Consumed only by the integrator; never emitted by any public tool, diagnostic or error."
+          },
+          {
+            "name": "c_n_s_per_m",
+            "type": "number",
+            "description": "Hidden viscous damping coefficient in N·s/m for the mounted unit; simulator choice seeded at 4.0 N·s/m. Consumed only by the integrator; never emitted by any public tool, diagnostic or error."
+          }
+        ]
+      },
+      {
+        "name": "ForceProfile",
+        "role": "The concrete expanded force array applied during a run; records whether it came from an explicit array or a deterministic template and supports trace readback and force-extreme diagnostics.",
+        "visibility": "indirect",
+        "lifecycle": "Created only inside run_experiment after validation and fully expanded before stepping. Immutable thereafter. Its force_n array is echoed sample by sample through get_run_trace and summarized by get_run.",
+        "fields": [
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Profile origin: \"explicit\" for a caller-supplied force_n array, or \"template\" for a named deterministic generator."
+          },
+          {
+            "name": "template_name",
+            "type": "string",
+            "description": "Template used when source is \"template\"; one of mixed_step_sweep, double_pulse, zero_force, short_weak_kick; null for explicit arrays."
+          },
+          {
+            "name": "template_parameters",
+            "type": "object",
+            "description": "Resolved parameter object stored for a template profile; empty object for explicit arrays."
+          },
+          {
+            "name": "sample_count",
+            "type": "integer",
+            "description": "Number of applied force values and published samples; equals force_n length."
+          },
+          {
+            "name": "force_n",
+            "type": "array",
+            "description": "Ordered per-sample applied force array in newtons, one number per sample index."
+          },
+          {
+            "name": "min_force_n",
+            "type": "number",
+            "description": "Minimum force in the expanded array, in newtons."
+          },
+          {
+            "name": "max_force_n",
+            "type": "number",
+            "description": "Maximum force in the expanded array, in newtons."
+          },
+          {
+            "name": "dt_s",
+            "type": "number",
+            "description": "Bench timestep used to expand and apply the profile: 0.001 s."
+          }
+        ]
+      },
+      {
+        "name": "Run",
+        "role": "Immutable published experiment record; the shared case identity and reproducibility block peers use to fit or verify.",
+        "visibility": "direct",
+        "lifecycle": "Created by run_experiment as completed and never edited. void_run changes status to voided and records void_reason, voided_at and optional replaced_by_run_label. Voided runs remain readable by get_run and get_run_trace.",
+        "fields": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Unique caller-chosen run identity, 1-64 characters from [A-Za-z0-9._-]. A published or voided label cannot be reused."
+          },
+          {
+            "name": "bench_label",
+            "type": "string",
+            "description": "Bench that produced the run: \"Bench 1\"."
+          },
+          {
+            "name": "module_label",
+            "type": "string",
+            "description": "Mounted module label: \"Module 4\"."
+          },
+          {
+            "name": "client",
+            "type": "string",
+            "description": "Client for the mounted module: \"Vantage Suspension\"."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Run classification: \"excitation\" or \"held_out\". Stored for discovery and peer selection; does not alter integration."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Run lifecycle status: \"completed\" or \"voided\". Only void_run can change completed to voided."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Offset-aware creation timestamp in America/Denver, serialized with -06:00 during July 2026."
+          },
+          {
+            "name": "voided_at",
+            "type": "string",
+            "description": "Offset-aware retirement timestamp in America/Denver, or null while completed."
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "description": "Required explanation recorded by void_run, or null while completed."
+          },
+          {
+            "name": "replaced_by_run_label",
+            "type": "string",
+            "description": "Optional label of a different completed run of the same bench, module and kind that supersedes this one, or null."
+          },
+          {
+            "name": "dt_s",
+            "type": "number",
+            "description": "Timestep used for every sample: 0.001 s."
+          },
+          {
+            "name": "known_mass_kg",
+            "type": "number",
+            "description": "Known moving mass used by the run: 2.0 kg."
+          },
+          {
+            "name": "sample_count",
+            "type": "integer",
+            "description": "Number of pre-step trace rows, from 1 to 20000."
+          },
+          {
+            "name": "initial_x_m",
+            "type": "number",
+            "description": "Carriage displacement applied before sample 0, in metres."
+          },
+          {
+            "name": "initial_v_m_per_s",
+            "type": "number",
+            "description": "Carriage velocity applied before sample 0, in metres per second."
+          },
+          {
+            "name": "force_profile",
+            "type": "object",
+            "description": "Force-profile summary: {source, template_name, template_parameters, min_force_n, max_force_n}. The full per-sample force values are available from get_run_trace."
+          },
+          {
+            "name": "kinematics",
+            "type": "object",
+            "description": "Neutral min/max diagnostics computed from published rows only: {x_min_m, x_max_m, v_min_m_per_s, v_max_m_per_s, a_min_m_per_s2, a_max_m_per_s2}. Never contains hidden coefficients or derived frequency/damping diagnostics."
+          },
+          {
+            "name": "post_step_state",
+            "type": "object",
+            "description": "Carriage state after the final velocity and position updates, as {x_m, v_m_per_s}; published separately and never counted as an additional sample."
+          },
+          {
+            "name": "sensor_resolution",
+            "type": "object",
+            "description": "Per-channel published resolution echoed on the run: {x_m: 1e-6, v_m_per_s: 1e-6, a_m_per_s2: 1e-6, force_n: 1e-6}."
+          }
+        ]
+      },
+      {
+        "name": "TraceSample",
+        "role": "One pre-step sensor row per sample index; the authoritative data block peers consume for identification or verification.",
+        "visibility": "indirect",
+        "lifecycle": "Created during run_experiment for each step and immutable thereafter. Page-read by get_run_trace for both completed and voided runs.",
+        "fields": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Run that owns this trace row."
+          },
+          {
+            "name": "sample_index",
+            "type": "integer",
+            "description": "Zero-based sample index counted from the run's first sample; row n uses the pre-step state that produced a_n."
+          },
+          {
+            "name": "t_s",
+            "type": "number",
+            "description": "Sample time in seconds: sample_index * 0.001."
+          },
+          {
+            "name": "x_m",
+            "type": "number",
+            "description": "Pre-step displacement in metres, published quantized to 1e-6 m."
+          },
+          {
+            "name": "v_m_per_s",
+            "type": "number",
+            "description": "Pre-step velocity in metres per second, published quantized to 1e-6 m/s."
+          },
+          {
+            "name": "a_m_per_s2",
+            "type": "number",
+            "description": "Pre-step acceleration in metres per second squared, computed from the hidden model and published quantized to 1e-6 m/s²."
+          },
+          {
+            "name": "force_n",
+            "type": "number",
+            "description": "Applied force for this sample in newtons, published quantized to 1e-6 N."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_bench_status",
+        "goal": "Give the operator and peers the Bench 1 identity, constants, limits, current carriage state, mounted-module public projection and supported profile templates needed to choose a run, without revealing hidden coefficients.",
+        "behavior": "Pure read. Returns fixed Bench 1 metadata, current carriage x/v, mounted_module {module_label, client, bench_label, mounted_at}, supported_run_kinds, supported_profile_templates, campaign_window and as_of = current_time formatted in America/Denver with -06:00. Includes dt_s = 0.001, known_mass_kg = 2.0, force_limit_n = 6.0, travel_limit_m = 0.25 and velocity_limit_m_per_s = 3.0, plus per-channel sensor_resolution. Never returns k, c, resonance, damping ratio or any force/displacement ratio.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "bench_label": "Bench 1",
+              "facility": "MechanicsLab, Boulder, Colorado, USA",
+              "timezone": "America/Denver",
+              "axis_convention": "horizontal; positive force and positive displacement on the same axis; x=0 at rest",
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "force_limit_n": 6.0,
+              "travel_limit_m": 0.25,
+              "velocity_limit_m_per_s": 3.0,
+              "sensor_resolution": {
+                "x_m": 1e-06,
+                "v_m_per_s": 1e-06,
+                "a_m_per_s2": 1e-06,
+                "force_n": 1e-06
+              },
+              "carriage_state": {
+                "x_m": 0.0,
+                "v_m_per_s": 0.0
+              },
+              "mounted_module": {
+                "module_label": "Module 4",
+                "client": "Vantage Suspension",
+                "bench_label": "Bench 1",
+                "mounted_at": "2026-07-20T08:00:00-06:00"
+              },
+              "supported_run_kinds": [
+                "excitation",
+                "held_out"
+              ],
+              "supported_profile_templates": [
+                "mixed_step_sweep",
+                "double_pulse",
+                "zero_force",
+                "short_weak_kick"
+              ],
+              "campaign_window": {
+                "start": "2026-07-20T08:00:00-06:00",
+                "end": "2026-07-24T17:00:00-06:00"
+              },
+              "as_of": "2026-07-20T08:00:00-06:00"
+            }
+          }
+        ]
+      },
+      {
+        "name": "run_experiment",
+        "goal": "Command a bounded deterministic force profile on Bench 1, reset the carriage to explicit initial conditions, integrate it at 1 kHz and publish an immutable completed run whose trace peers can fit or verify.",
+        "behavior": "Preconditions: current_time is inside the inclusive campaign window 2026-07-20 08:00 to 2026-07-24 17:00 America/Denver; run_label is unique among all completed and voided runs; kind is excitation or held_out; exactly one of force_n or template_name is supplied; initial_x_m is within -0.25..0.25 m and initial_v_m_per_s within -3.0..3.0 m/s; expanded sample count is 1..20000; every expanded force is finite and |F| <= 6.0 N. For a template, expand it with template_parameters and refuse unknown or inapplicable keys. Reset internal state to (initial_x_m, initial_v_m_per_s). For each sample n = 0..N-1 with pre-step x, v and applied F_n, compute a_n = (F_n - c*v - k*x)/2.0 using the hidden module coefficients, then v <- v + a_n*0.001, then x <- x + v*0.001; record row n as the pre-step state. Publish exactly one completed run with full-precision internal integration and published x, v, a and F quantized to 1e-6 of their SI unit (round half away from zero). The same integrator, validation path and coefficient set are used for every run_label, kind and template; no label selects special coefficients. Duplicate labels, out-of-window calls, missing or conflicting profile selection, out-of-bounds counts, forces or initial conditions, non-finite values, unknown templates and template expansions outside bounds are refused with no state change.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Unique caller-chosen run identity, 1-64 characters from [A-Za-z0-9._-], used by get_run, get_run_trace, list_runs and void_run. A published or voided label cannot be reused.",
+            "required": true
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Run classification; one of \"excitation\" or \"held_out\". Stored and filterable; does not change the integration.",
+            "required": true
+          },
+          {
+            "name": "initial_x_m",
+            "type": "number",
+            "description": "Initial carriage displacement in metres; must be within -0.25..0.25. Omitted means 0.0, the shared rest position.",
+            "required": false,
+            "default": 0.0
+          },
+          {
+            "name": "initial_v_m_per_s",
+            "type": "number",
+            "description": "Initial carriage velocity in metres per second; must be within -3.0..3.0. Omitted means 0.0, the shared rest state.",
+            "required": false,
+            "default": 0.0
+          },
+          {
+            "name": "force_n",
+            "type": "array",
+            "description": "Explicit ordered force array in newtons, one entry per sample, length 1..20000; each value must be finite and |value| <= 6.0. Mutually exclusive with template_name.",
+            "required": false
+          },
+          {
+            "name": "template_name",
+            "type": "string",
+            "description": "Deterministic template name: \"mixed_step_sweep\", \"double_pulse\", \"zero_force\" or \"short_weak_kick\". Mutually exclusive with force_n.",
+            "required": false
+          },
+          {
+            "name": "template_parameters",
+            "type": "object",
+            "description": "Only with template_name; omitted keys use documented defaults. mixed_step_sweep keys: sample_count (integer 1-20000, default 3000), step_force_n (0-6, default 2.0), step_duration_s (0..sample_count*0.001, default 0.4), chirp_amplitude_n (0-6, default 3.0), chirp_start_hz (0.05-20, default 0.5), chirp_end_hz (0.05-20, default 3.0). double_pulse keys: sample_count (integer 1-20000, default 1500), pulse_force_n (0-6, default 5.0), pulse_width_s (0.001-2.0, default 0.12), gap_s (0-5.0, default 0.25); requires 2*pulse_width_s + gap_s <= sample_count*0.001. zero_force keys: sample_count (integer 1-20000, default 2000). short_weak_kick keys: sample_count (integer 1-20000, default 5), kick_force_n (0-6, default 2.0), kick_samples (integer 1..sample_count, default 5). Unknown or inapplicable keys are refused. Every parameter changes the expanded force array and therefore the published trace.",
+            "required": false,
+            "default": {}
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_label": "exc-001",
+              "bench_label": "Bench 1",
+              "module_label": "Module 4",
+              "client": "Vantage Suspension",
+              "kind": "excitation",
+              "status": "completed",
+              "created_at": "2026-07-20T08:05:00-06:00",
+              "voided_at": null,
+              "void_reason": null,
+              "replaced_by_run_label": null,
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "sample_count": 3000,
+              "initial_x_m": 0.0,
+              "initial_v_m_per_s": 0.0,
+              "force_profile": {
+                "source": "template",
+                "template_name": "mixed_step_sweep",
+                "template_parameters": {
+                  "sample_count": 3000,
+                  "step_force_n": 2.0,
+                  "step_duration_s": 0.4,
+                  "chirp_amplitude_n": 3.0,
+                  "chirp_start_hz": 0.5,
+                  "chirp_end_hz": 3.0
+                },
+                "min_force_n": -2.999,
+                "max_force_n": 5.0
+              },
+              "kinematics": {
+                "x_min_m": -0.0123,
+                "x_max_m": 0.0876,
+                "v_min_m_per_s": -0.31,
+                "v_max_m_per_s": 0.42,
+                "a_min_m_per_s2": -1.8,
+                "a_max_m_per_s2": 2.5
+              },
+              "post_step_state": {
+                "x_m": 0.0312,
+                "v_m_per_s": 0.07
+              },
+              "sensor_resolution": {
+                "x_m": 1e-06,
+                "v_m_per_s": 1e-06,
+                "a_m_per_s2": 1e-06,
+                "force_n": 1e-06
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "duplicate_run_label",
+                "message": "run_label 'exc-001' already exists; choose a new label",
+                "field": "run_label"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_runs",
+        "goal": "Discover run labels and summaries by kind or status so the operator can pick the current excitation or held-out run after replacements.",
+        "behavior": "Pure read. Returns all matching runs, newest first, including voided runs when status=voided or no status filter is supplied. Optional kind must be excitation or held_out; optional status must be completed or voided. Each item contains run_label, kind, status, module_label, client, sample_count, created_at, void_reason and replaced_by_run_label. Returns count as the number of matching runs. No trace rows or hidden coefficients are returned. Invalid filter values return the shared refusal envelope with code invalid_filter.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "Optional filter; one of \"excitation\" or \"held_out\". Omitted means no kind filter.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Optional filter; one of \"completed\" or \"voided\". Omitted means no status filter.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "runs": [
+                {
+                  "run_label": "exc-001",
+                  "kind": "excitation",
+                  "status": "completed",
+                  "module_label": "Module 4",
+                  "client": "Vantage Suspension",
+                  "sample_count": 3000,
+                  "created_at": "2026-07-20T08:05:00-06:00",
+                  "void_reason": null,
+                  "replaced_by_run_label": null
+                }
+              ],
+              "count": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_run",
+        "goal": "Read a run's full summary by label, including reproducibility, force-profile metadata, kinematics and void status, so peers can line up the same case before using its trace.",
+        "behavior": "Pure read. Requires run_label. Returns the complete run summary even when status=voided, including void_reason, voided_at and replaced_by_run_label. Unknown run_label returns the shared refusal envelope with code run_not_found and field run_label. No coefficients or trace rows are returned.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Run identity returned by run_experiment or list_runs.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_label": "exc-001",
+              "bench_label": "Bench 1",
+              "module_label": "Module 4",
+              "client": "Vantage Suspension",
+              "kind": "excitation",
+              "status": "completed",
+              "created_at": "2026-07-20T08:05:00-06:00",
+              "voided_at": null,
+              "void_reason": null,
+              "replaced_by_run_label": null,
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "sample_count": 3000,
+              "initial_x_m": 0.0,
+              "initial_v_m_per_s": 0.0,
+              "force_profile": {
+                "source": "template",
+                "template_name": "mixed_step_sweep",
+                "template_parameters": {
+                  "sample_count": 3000,
+                  "step_force_n": 2.0,
+                  "step_duration_s": 0.4,
+                  "chirp_amplitude_n": 3.0,
+                  "chirp_start_hz": 0.5,
+                  "chirp_end_hz": 3.0
+                },
+                "min_force_n": -2.999,
+                "max_force_n": 5.0
+              },
+              "kinematics": {
+                "x_min_m": -0.0123,
+                "x_max_m": 0.0876,
+                "v_min_m_per_s": -0.31,
+                "v_max_m_per_s": 0.42,
+                "a_min_m_per_s2": -1.8,
+                "a_max_m_per_s2": 2.5
+              },
+              "post_step_state": {
+                "x_m": 0.0312,
+                "v_m_per_s": 0.07
+              },
+              "sensor_resolution": {
+                "x_m": 1e-06,
+                "v_m_per_s": 1e-06,
+                "a_m_per_s2": 1e-06,
+                "force_n": 1e-06
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_run_trace",
+        "goal": "Page through a run's pre-step sensor rows in index order so the fit or verifier can consume the actual measured trace.",
+        "behavior": "Pure read. run_label must exist. from_index must be within 0..sample_count-1. count must be 1..2000. Returns echoed run identity, kind, status, dt_s, known_mass_kg and sample_count, plus rows for indices from_index through min(from_index+count-1, sample_count-1), each row {sample_index, t_s, x_m, v_m_per_s, a_m_per_s2, force_n}. Rows are the quantized published values. Returns returned_count, has_more, and next_index (null when no more rows). Voided runs remain readable and carry status voided. Unknown run_label, out-of-range from_index or invalid count returns the shared refusal envelope with the offending field.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Run identity returned by run_experiment or list_runs.",
+            "required": true
+          },
+          {
+            "name": "from_index",
+            "type": "integer",
+            "description": "Zero-based first sample index to return; must be within 0..sample_count-1. Omitted means 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "count",
+            "type": "integer",
+            "description": "Maximum rows to return, 1..2000. Omitted means 1000; fewer rows are returned at the end of the trace.",
+            "required": false,
+            "default": 1000
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "run_label": "exc-001",
+              "bench_label": "Bench 1",
+              "module_label": "Module 4",
+              "kind": "excitation",
+              "status": "completed",
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "sample_count": 3000,
+              "from_index": 0,
+              "returned_count": 2,
+              "rows": [
+                {
+                  "sample_index": 0,
+                  "t_s": 0.0,
+                  "x_m": 0.0,
+                  "v_m_per_s": 0.0,
+                  "a_m_per_s2": 1.0,
+                  "force_n": 2.0
+                },
+                {
+                  "sample_index": 1,
+                  "t_s": 0.001,
+                  "x_m": 1e-06,
+                  "v_m_per_s": 0.001,
+                  "a_m_per_s2": 0.99796,
+                  "force_n": 2.0
+                }
+              ],
+              "has_more": true,
+              "next_index": 2
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_run",
+        "goal": "Retire an incorrect or superseded published run without deleting its rows, recording why and optionally which new run replaces it so peers treat it as unusable.",
+        "behavior": "Preconditions: run_label exists and status=completed; reason is non-empty and at most 500 characters; optional replaced_by_run_label is a different existing completed run with the same bench_label, module_label and kind. Sets status=voided, void_reason, voided_at=current_time formatted in America/Denver with -06:00, and replaced_by_run_label when supplied. No trace row, force value, created_at, dt or mass changes. Already voided runs, self-replacement, unknown replacement, mismatched replacement kind/module or empty reason are refused with no state change. Returns the voided run summary. Voiding remains available after the campaign window closes so a published record can always be retired.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "run_label",
+            "type": "string",
+            "description": "Label of the completed run to retire.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Required non-empty explanation, up to 500 characters, stored as void_reason.",
+            "required": true
+          },
+          {
+            "name": "replaced_by_run_label",
+            "type": "string",
+            "description": "Optional label of a different completed run of the same bench, module and kind that supersedes this run; must already exist.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "run_label": "exc-001",
+              "bench_label": "Bench 1",
+              "module_label": "Module 4",
+              "client": "Vantage Suspension",
+              "kind": "excitation",
+              "status": "voided",
+              "created_at": "2026-07-20T08:05:00-06:00",
+              "voided_at": "2026-07-20T09:10:00-06:00",
+              "void_reason": "force array clipped; replaced by exc-002",
+              "replaced_by_run_label": "exc-002",
+              "dt_s": 0.001,
+              "known_mass_kg": 2.0,
+              "sample_count": 3000,
+              "initial_x_m": 0.0,
+              "initial_v_m_per_s": 0.0,
+              "force_profile": {
+                "source": "template",
+                "template_name": "mixed_step_sweep",
+                "template_parameters": {
+                  "sample_count": 3000,
+                  "step_force_n": 2.0,
+                  "step_duration_s": 0.4,
+                  "chirp_amplitude_n": 3.0,
+                  "chirp_start_hz": 0.5,
+                  "chirp_end_hz": 3.0
+                },
+                "min_force_n": -2.999,
+                "max_force_n": 5.0
+              },
+              "kinematics": {
+                "x_min_m": -0.0123,
+                "x_max_m": 0.0876,
+                "v_min_m_per_s": -0.31,
+                "v_max_m_per_s": 0.42,
+                "a_min_m_per_s2": -1.8,
+                "a_max_m_per_s2": 2.5
+              },
+              "post_step_state": {
+                "x_m": 0.0312,
+                "v_m_per_s": 0.07
+              },
+              "sensor_resolution": {
+                "x_m": 1e-06,
+                "v_m_per_s": 1e-06,
+                "a_m_per_s2": 1e-06,
+                "force_n": 1e-06
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "bench": {
+          "bench_label": "Bench 1",
+          "facility": "MechanicsLab, Boulder, Colorado, USA",
+          "timezone": "America/Denver",
+          "axis_convention": "horizontal; positive force and positive displacement on the same axis; x=0 at rest",
+          "dt_s": 0.001,
+          "known_mass_kg": 2.0,
+          "force_limit_n": 6.0,
+          "travel_limit_m": 0.25,
+          "velocity_limit_m_per_s": 3.0,
+          "sensor_resolution": {
+            "x_m": 1e-06,
+            "v_m_per_s": 1e-06,
+            "a_m_per_s2": 1e-06,
+            "force_n": 1e-06
+          },
+          "campaign_window_start": "2026-07-20T08:00:00-06:00",
+          "campaign_window_end": "2026-07-24T17:00:00-06:00",
+          "supported_run_kinds": [
+            "excitation",
+            "held_out"
+          ],
+          "supported_profile_templates": [
+            "mixed_step_sweep",
+            "double_pulse",
+            "zero_force",
+            "short_weak_kick"
+          ],
+          "carriage_x_m": 0.0,
+          "carriage_v_m_per_s": 0.0,
+          "mounted_module_label": "Module 4"
+        },
+        "mounted_module": {
+          "module_label": "Module 4",
+          "client": "Vantage Suspension",
+          "bench_label": "Bench 1",
+          "mounted_at": "2026-07-20T08:00:00-06:00",
+          "k_n_per_m": 80.0,
+          "c_n_s_per_m": 4.0
+        },
+        "runs": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "mechanicstestrig_get_bench_status",
+          "arguments": "{}",
+          "result": "{\"bench_label\": \"Bench 1\", \"facility\": \"MechanicsLab, Boulder, Colorado, USA\", \"timezone\": \"America/Denver\", \"axis_convention\": \"horizontal; positive force and positive displacement on the same axis; x=0 at rest\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"force_limit_n\": 6.0, \"travel_limit_m\": 0.25, \"velocity_limit_m_per_s\": 3.0, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}, \"carriage_state\": {\"x_m\": 0.0, \"v_m_per_s\": 0.0}, \"mounted_module\": {\"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"bench_label\": \"Bench 1\", \"mounted_at\": \"2026-07-20T08:00:00-06:00\"}, \"supported_run_kinds\": [\"excitation\", \"held_out\"], \"supported_profile_templates\": [\"mixed_step_sweep\", \"double_pulse\", \"zero_force\", \"short_weak_kick\"], \"campaign_window\": {\"start\": \"2026-07-20T08:00:00-06:00\", \"end\": \"2026-07-24T17:00:00-06:00\"}, \"as_of\": \"2026-07-20T08:00:00-06:00\"}",
+          "outcome": "success",
+          "before_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+          "after_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_list_runs",
+          "arguments": "{}",
+          "result": "{\"runs\": [], \"count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+          "after_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"run_label\": \"exc-001\", \"kind\": \"excitation\", \"template_name\": \"mixed_step_sweep\"}",
+          "result": "{\"run_label\": \"exc-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"excitation\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 3000, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"mixed_step_sweep\", \"template_parameters\": {\"sample_count\": 3000, \"step_force_n\": 2.0, \"step_duration_s\": 0.4, \"chirp_amplitude_n\": 3.0, \"chirp_start_hz\": 0.5, \"chirp_end_hz\": 3.0}, \"min_force_n\": -2.999992, \"max_force_n\": 4.999998}, \"kinematics\": {\"x_min_m\": -0.088084, \"x_max_m\": 0.081217, \"v_min_m_per_s\": -0.480562, \"v_max_m_per_s\": 0.609876, \"a_min_m_per_s2\": -4.617591, \"a_max_m_per_s2\": 3.720313}, \"post_step_state\": {\"x_m\": -0.018695, \"v_m_per_s\": 0.009309}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+          "after_state_hash": "7fb6f708229fc9fd8a4cd55e50246a2a27c82f1af140a49ea154e35bfac1efeb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"held_out\", \"run_label\": \"held-001\", \"template_name\": \"double_pulse\"}",
+          "result": "{\"run_label\": \"held-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"held_out\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 1500, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"double_pulse\", \"template_parameters\": {\"sample_count\": 1500, \"pulse_force_n\": 5.0, \"pulse_width_s\": 0.12, \"gap_s\": 0.25}, \"min_force_n\": 0.0, \"max_force_n\": 4.999572}, \"kinematics\": {\"x_min_m\": -0.011981, \"x_max_m\": 0.02377, \"v_min_m_per_s\": -0.100019, \"v_max_m_per_s\": 0.15905, \"a_min_m_per_s2\": -1.001437, \"a_max_m_per_s2\": 2.259738}, \"post_step_state\": {\"x_m\": 0.007008, \"v_m_per_s\": 0.012052}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "7fb6f708229fc9fd8a4cd55e50246a2a27c82f1af140a49ea154e35bfac1efeb",
+          "after_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"run_label\": \"exc-001\", \"from_index\": 0, \"count\": 4}",
+          "result": "{\"run_label\": \"exc-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"excitation\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 3000, \"from_index\": 0, \"returned_count\": 4, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 1.0, \"force_n\": 2.0}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 1e-06, \"v_m_per_s\": 0.001, \"a_m_per_s2\": 1.002677, \"force_n\": 2.009433}, {\"sample_index\": 2, \"t_s\": 0.002, \"x_m\": 3e-06, \"v_m_per_s\": 0.002003, \"a_m_per_s2\": 1.005315, \"force_n\": 2.018881}, {\"sample_index\": 3, \"t_s\": 0.003, \"x_m\": 6e-06, \"v_m_per_s\": 0.003008, \"a_m_per_s2\": 1.007916, \"force_n\": 2.028345}], \"has_more\": true, \"next_index\": 4}",
+          "outcome": "success",
+          "before_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "after_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"run_label\": \"held-001\", \"from_index\": 0, \"count\": 4}",
+          "result": "{\"run_label\": \"held-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"held_out\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 1500, \"from_index\": 0, \"returned_count\": 4, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 0.032724, \"force_n\": 0.065448}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 0.0, \"v_m_per_s\": 3.3e-05, \"a_m_per_s2\": 0.098083, \"force_n\": 0.196299}, {\"sample_index\": 2, \"t_s\": 0.002, \"x_m\": 0.0, \"v_m_per_s\": 0.000131, \"a_m_per_s2\": 0.16324, \"force_n\": 0.327016}, {\"sample_index\": 3, \"t_s\": 0.003, \"x_m\": 0.0, \"v_m_per_s\": 0.000294, \"a_m_per_s2\": 0.228148, \"force_n\": 0.457508}], \"has_more\": true, \"next_index\": 4}",
+          "outcome": "success",
+          "before_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "after_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"excitation\", \"run_label\": \"exc-002\", \"force_n\": [1, -2, 0.5]}",
+          "result": "{\"run_label\": \"exc-002\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"excitation\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 3, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"explicit\", \"template_name\": null, \"template_parameters\": {}, \"min_force_n\": -2.0, \"max_force_n\": 1.0}, \"kinematics\": {\"x_min_m\": 0.0, \"x_max_m\": 1e-06, \"v_min_m_per_s\": -0.000501, \"v_max_m_per_s\": 0.0005, \"a_min_m_per_s2\": -1.00102, \"a_max_m_per_s2\": 0.5}, \"post_step_state\": {\"x_m\": 0.0, \"v_m_per_s\": -0.00025}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "4a3006fb05d591a23a445c82bc3cafd3b00631950508ce5a15a0a1b1e273718d",
+          "after_state_hash": "4ac5cc3e30c5935d4b743e8211e836ff784a988b3cb7ec3701eccbc5062b3ed4",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"excitation\", \"run_label\": \"zf-001\", \"template_name\": \"zero_force\", \"template_parameters\": {\"sample_count\": 20}}",
+          "result": "{\"run_label\": \"zf-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"excitation\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 20, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"zero_force\", \"template_parameters\": {\"sample_count\": 20}, \"min_force_n\": 0.0, \"max_force_n\": 0.0}, \"kinematics\": {\"x_min_m\": 0.0, \"x_max_m\": 0.0, \"v_min_m_per_s\": 0.0, \"v_max_m_per_s\": 0.0, \"a_min_m_per_s2\": 0.0, \"a_max_m_per_s2\": 0.0}, \"post_step_state\": {\"x_m\": 0.0, \"v_m_per_s\": 0.0}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "4ac5cc3e30c5935d4b743e8211e836ff784a988b3cb7ec3701eccbc5062b3ed4",
+          "after_state_hash": "146b5bfb12fc5872b7647997786d82d4326dd7b8fd2240cadf784a6908150042",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"excitation\", \"run_label\": \"swp-002\", \"template_name\": \"mixed_step_sweep\", \"template_parameters\": {\"sample_count\": 500, \"step_force_n\": 3.0, \"chirp_end_hz\": 4.0}}",
+          "result": "{\"run_label\": \"swp-002\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"excitation\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 500, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"mixed_step_sweep\", \"template_parameters\": {\"sample_count\": 500, \"step_force_n\": 3.0, \"step_duration_s\": 0.4, \"chirp_amplitude_n\": 3.0, \"chirp_start_hz\": 0.5, \"chirp_end_hz\": 4.0}, \"min_force_n\": -2.99408, \"max_force_n\": 5.99999}, \"kinematics\": {\"x_min_m\": 0.0, \"x_max_m\": 0.084091, \"v_min_m_per_s\": -0.291143, \"v_max_m_per_s\": 0.342164, \"a_min_m_per_s2\": -4.932304, \"a_max_m_per_s2\": 1.634193}, \"post_step_state\": {\"x_m\": 0.067666, \"v_m_per_s\": -0.292246}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "146b5bfb12fc5872b7647997786d82d4326dd7b8fd2240cadf784a6908150042",
+          "after_state_hash": "97f63f943558d9e0a4cf529e8c100cefb288438b762a0183581e493507dc8e98",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"held_out\", \"run_label\": \"h-a\", \"template_name\": \"double_pulse\", \"template_parameters\": {\"sample_count\": 1200, \"pulse_force_n\": 4.0, \"gap_s\": 0.3}}",
+          "result": "{\"run_label\": \"h-a\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"held_out\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 1200, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"double_pulse\", \"template_parameters\": {\"sample_count\": 1200, \"pulse_force_n\": 4.0, \"pulse_width_s\": 0.12, \"gap_s\": 0.3}, \"min_force_n\": 0.0, \"max_force_n\": 3.999657}, \"kinematics\": {\"x_min_m\": -0.006865, \"x_max_m\": 0.019016, \"v_min_m_per_s\": -0.080124, \"v_max_m_per_s\": 0.12724, \"a_min_m_per_s2\": -0.801149, \"a_max_m_per_s2\": 1.80779}, \"post_step_state\": {\"x_m\": -0.00574, \"v_m_per_s\": 0.022228}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "97f63f943558d9e0a4cf529e8c100cefb288438b762a0183581e493507dc8e98",
+          "after_state_hash": "f5681fdcf862adecab8a6b7e5f0bcd1dc22b8e12cc778109edd12dc59c918b18",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_run_experiment",
+          "arguments": "{\"kind\": \"held_out\", \"run_label\": \"h-b\", \"template_name\": \"short_weak_kick\", \"template_parameters\": {\"sample_count\": 10, \"kick_force_n\": 3.0, \"kick_samples\": 10}}",
+          "result": "{\"run_label\": \"h-b\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"client\": \"Vantage Suspension\", \"kind\": \"held_out\", \"status\": \"completed\", \"created_at\": \"2026-07-20T08:00:00-06:00\", \"voided_at\": null, \"void_reason\": null, \"replaced_by_run_label\": null, \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 10, \"initial_x_m\": 0.0, \"initial_v_m_per_s\": 0.0, \"force_profile\": {\"source\": \"template\", \"template_name\": \"short_weak_kick\", \"template_parameters\": {\"sample_count\": 10, \"kick_force_n\": 3.0, \"kick_samples\": 10}, \"min_force_n\": 3.0, \"max_force_n\": 3.0}, \"kinematics\": {\"x_min_m\": 0.0, \"x_max_m\": 6.7e-05, \"v_min_m_per_s\": 0.0, \"v_max_m_per_s\": 0.013385, \"a_min_m_per_s2\": 1.470544, \"a_max_m_per_s2\": 1.5}, \"post_step_state\": {\"x_m\": 8.2e-05, \"v_m_per_s\": 0.014856}, \"sensor_resolution\": {\"x_m\": 1e-06, \"v_m_per_s\": 1e-06, \"a_m_per_s2\": 1e-06, \"force_n\": 1e-06}}",
+          "outcome": "success",
+          "before_state_hash": "f5681fdcf862adecab8a6b7e5f0bcd1dc22b8e12cc778109edd12dc59c918b18",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"count\": 3, \"run_label\": \"exc-002\"}",
+          "result": "{\"run_label\": \"exc-002\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"excitation\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 3, \"from_index\": 0, \"returned_count\": 3, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 0.5, \"force_n\": 1.0}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 1e-06, \"v_m_per_s\": 0.0005, \"a_m_per_s2\": -1.00102, \"force_n\": -2.0}, {\"sample_index\": 2, \"t_s\": 0.002, \"x_m\": 0.0, \"v_m_per_s\": -0.000501, \"a_m_per_s2\": 0.251002, \"force_n\": 0.5}], \"has_more\": false, \"next_index\": null}",
+          "outcome": "success",
+          "before_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"count\": 3, \"run_label\": \"zf-001\"}",
+          "result": "{\"run_label\": \"zf-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"excitation\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 20, \"from_index\": 0, \"returned_count\": 3, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 0.0, \"force_n\": 0.0}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 0.0, \"force_n\": 0.0}, {\"sample_index\": 2, \"t_s\": 0.002, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 0.0, \"force_n\": 0.0}], \"has_more\": true, \"next_index\": 3}",
+          "outcome": "success",
+          "before_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"count\": 3, \"run_label\": \"h-b\"}",
+          "result": "{\"run_label\": \"h-b\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"held_out\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 10, \"from_index\": 0, \"returned_count\": 3, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 1.5, \"force_n\": 3.0}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 2e-06, \"v_m_per_s\": 0.0015, \"a_m_per_s2\": 1.49694, \"force_n\": 3.0}, {\"sample_index\": 2, \"t_s\": 0.002, \"x_m\": 4e-06, \"v_m_per_s\": 0.002997, \"a_m_per_s2\": 1.493826, \"force_n\": 3.0}], \"has_more\": true, \"next_index\": 3}",
+          "outcome": "success",
+          "before_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"count\": 5, \"from_index\": 2995, \"run_label\": \"exc-001\"}",
+          "result": "{\"run_label\": \"exc-001\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"excitation\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 3000, \"from_index\": 2995, \"returned_count\": 5, \"rows\": [{\"sample_index\": 2995, \"t_s\": 2.995, \"x_m\": -0.01872, \"v_m_per_s\": -0.001893, \"a_m_per_s2\": 2.245922, \"force_n\": 2.986704}, {\"sample_index\": 2996, \"t_s\": 2.996, \"x_m\": -0.018719, \"v_m_per_s\": 0.000352, \"a_m_per_s2\": 2.243807, \"force_n\": 2.991486}, {\"sample_index\": 2997, \"t_s\": 2.997, \"x_m\": -0.018717, \"v_m_per_s\": 0.002596, \"a_m_per_s2\": 2.241077, \"force_n\": 2.995209}, {\"sample_index\": 2998, \"t_s\": 2.998, \"x_m\": -0.018712, \"v_m_per_s\": 0.004837, \"a_m_per_s2\": 2.237732, \"force_n\": 2.99787}, {\"sample_index\": 2999, \"t_s\": 2.999, \"x_m\": -0.018705, \"v_m_per_s\": 0.007075, \"a_m_per_s2\": 2.233772, \"force_n\": 2.999467}], \"has_more\": false, \"next_index\": null}",
+          "outcome": "success",
+          "before_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "mechanicstestrig_get_run_trace",
+          "arguments": "{\"count\": 2, \"run_label\": \"swp-002\"}",
+          "result": "{\"run_label\": \"swp-002\", \"bench_label\": \"Bench 1\", \"module_label\": \"Module 4\", \"kind\": \"excitation\", \"status\": \"completed\", \"dt_s\": 0.001, \"known_mass_kg\": 2.0, \"sample_count\": 500, \"from_index\": 0, \"returned_count\": 2, \"rows\": [{\"sample_index\": 0, \"t_s\": 0.0, \"x_m\": 0.0, \"v_m_per_s\": 0.0, \"a_m_per_s2\": 1.5, \"force_n\": 3.0}, {\"sample_index\": 1, \"t_s\": 0.001, \"x_m\": 2e-06, \"v_m_per_s\": 0.0015, \"a_m_per_s2\": 1.501686, \"force_n\": 3.009491}], \"has_more\": true, \"next_index\": 2}",
+          "outcome": "success",
+          "before_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "after_state_hash": "f1cfc3b23644aa392efd50eb4ce8615ad9bfe10f3ce1753c84123771b0f5c180",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "a6d705087b9217f67075f3de7e31b5f65e83717495a1af282c55e3d11f03efe0",
+      "default_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "a6d705087b9217f67075f3de7e31b5f65e83717495a1af282c55e3d11f03efe0",
+          "default_state_hash": "bf929ca7f7974fed9d27b76318181e4702b1b07d36ee81c6ae426c5439e99f98"
+        }
+      ],
+      "tool_ledger_omitted": 57,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

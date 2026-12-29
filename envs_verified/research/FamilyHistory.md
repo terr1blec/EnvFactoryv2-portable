@@ -1,0 +1,116 @@
+1. **Direction**
+FamilyHistory: a dated, append-only event archive for one client household, where durable restrictions, amendments, revocations and one-trip exceptions are recorded once, searched by household/member/category/date window, and reported as ACTIVE, SUPERSEDED or EXPIRED as of a stated instant. It fills the "what is in force, and since when" gap between member identity (FamilyProfiles), the capped preference text (FamilyNotes) and the trip verdict (FamilyItinerary) — it is the only member that can say a 2025 curfew exception has expired while the 2023 sleeping-room restriction is still in force.
+
+2. **Overview**
+The operator is the desk's trip historian at Marigold & Vine Personal Concierge (fictional, Ann Arbor, Michigan; America/Detroit; USD). Two connected workflows run entirely inside this environment: (a) *archive maintenance* — record a dated restriction/amendment/revocation/exception against a household and member keys, then supersede or revoke it when the family changes its mind, with the mistaken-identity correction path; (b) *current-facts retrieval* — search a date window (e.g., 2023-01-01 → 2026-08-29, or the stay 2026-08-22 → 2026-08-29) and read the ACTIVE set that FamilyNotes compresses into text and FamilyItinerary checks the draft against. Scope is one household's archive plus the closed shared code sets; excluded are member identity resolution (FamilyProfiles owns it), preference text and its 2,800-code-point cap (FamilyNotes), and itinerary items/verdicts (FamilyItinerary). FamilyHistory holds no book revision, no itinerary item and no name-matching authority.
+
+**Source basis and limitation.** The shared status vocabulary (ACTIVE/SUPERSEDED/EXPIRED), the five fact categories and the record kinds are *supplied contract*, not vendor API facts. The closest public contracts that genuinely document this behaviour are the **Google Calendar API v3 Events resource and `events.list`** (dated event records with a `status` enum, RFC 3339 time-window filters, recurrence exceptions via `recurringEventId`/`originalStartTime`, `sequence`, free-text and extended-property filtering, page tokens) and **RFC 5545 (iCalendar)** with **RFC 5546 (iTIP)** for the semantics of `SEQUENCE`, `RECURRENCE-ID` overrides, `UNTIL`/`EXDATE` bounded recurrences, `STATUS` and `CANCEL` as the way an occurrence or an entire series stops being in force. This run had no browsing tools, so the facts below are from knowledge of that public documentation, and anything not documented there is labelled as a simulation adaptation. No vendor product is being reproduced; the archive's own resource shape, ID allocation and status derivation are local design.
+
+3. **Entities**
+
+**Event record (the archive's only business record; append-only).** Verified-in-brief fields kept with their meanings, types and constraints:
+- `event_ref` — business reference for the recorded entry, the value other members cite and the itinerary pins. Stable across sessions and systems; distinct from any local row id (Draft allocates format). Google Calendar's `id` + `iCalUID` pairing is the analogous documented pattern (a local id plus a globally unique UID for cross-system citation).
+- `household_ref` — `"ELL-HH-014"`. Required, exact match; the archive never mixes households in one record.
+- `member_keys` — array of member keys supplied by FamilyProfiles; empty/omitted means household-wide. **History stores keys verbatim and never resolves a name**, per the ecosystem rule that only FamilyProfiles disambiguates "Robert" or "Kate" by birth date. A non-authoritative `member_label_snapshot` (e.g., `"Robert 'Rob' Ellison Jr."`) may be stored for human readback only; it never authorises a match.
+- `category` — closed shared set: `ROOM`, `DIET`, `SCHEDULE`, `ACTIVITY`, `TRANSFER`.
+- `event_type` — local catalogue of the four kinds the responsibility names: `RESTRICTION` (durable), `AMENDMENT`, `REVOCATION`, `EXCEPTION` (one-trip, always expiring). This is a local model, not a shared code set.
+- `statement` — the recorded text of what was true ("first-floor sleeping room, no stairs after 20:00"). No length cap applies here; the 2,800-code-point cap is a **FamilyNotes** rule and must not be imported.
+- `effective_from` — date (America/Detroit) from which the entry speaks; required. `effective_until` — nullable date; null means durable/open-ended. For recurring intra-day constraints ("no stairs after 20:00") the clock time lives in `statement`; the archive does not model per-day instances.
+- `occurrence_start` / `occurrence_end` — nullable datetimes (RFC 3339 with `-04:00` offset, as Google Calendar requires for `start.dateTime`) describing the actual occurrence of a one-trip exception (e.g., 2025-07-04 evening fireworks). Analogue: a `RECURRENCE-ID` override identifying the single instance a change applies to.
+- `expires_at` — nullable instant; **required when `event_type = EXCEPTION`**. The 2025 curfew exception carries `2025-09-01`. Rationale modelled on RFC 5545's `UNTIL`, which makes a bounded occurrence set stop rather than silently repeat.
+- `trip_scope_booking_ref` — nullable business reference (e.g., `"CHL-2026-0822"`); set for stay-scoped amendments and one-trip exceptions, null for household-durable facts.
+- `supersedes_event_ref` — nullable; set only when the new record **replaces** the earlier one (that earlier record becomes SUPERSEDED). `amends_event_ref` — nullable; set when the new record **extends** an earlier one without replacing it (both stay ACTIVE). `superseded_by_event_ref` — nullable back-link, maintained by the archive, never by the caller.
+- `recorded_at` — instant (timestamp with offset; display in EDT) and `recorded_by`; local audit metadata, not part of anything a peer consumes.
+- `status` — `ACTIVE` | `SUPERSEDED` | `EXPIRED`, closed shared set. **Derived, not stored free-form** (rule in §5).
+
+**Supersession chain (read view, not a separate record).** For any record, the archive can return the ordered chain: the predecessor(s) it amends/replaces, the successor that superseded it, and every later amendment in the chain. Google Calendar's `sequence` (monotonically increasing revision number) and `recurringEventId`/`originalStartTime` (link from an exception back to the series it modifies) are the documented analogues that justify modelling history as linked revisions instead of edits.
+
+**Current-facts set (read view).** The output the two peer members consume: the household reference, the `as_of` instant, the ACTIVE entries only, plus counts/refs of entries withheld as SUPERSEDED or EXPIRED so the reader can see what was deliberately excluded. It is a projection, not a stored record; FamilyHistory does not version it and does not attach a preference-book revision to it.
+
+4. **Tools** (capabilities and preconditions; local names/signatures/envelopes left to Draft)
+
+- **Search dated events** — filters: `household_ref` (required), optional `member_key`, optional `category` (closed set), `window_start`/`window_end` dates in America/Detroit, optional `include_statuses` (default all three, so history stays readable), pagination. Returns matching records with derived status at `as_of` (default `current_time`) and a next-page token. Grounding: Google Calendar `events.list` documents `timeMin`/`timeMax` as RFC 3339 bounds on the event's *end* and *start* respectively — i.e. an overlap test, not a point-in-window test — plus `q` free-text search, `privateExtendedProperty=key=value` filtering and `maxResults`/`pageToken`/`nextPageToken` pagination. Adaptation: the window here is a service date range, and ordering is by `effective_from`/`occurrence_start` then `recorded_at`, stable across pages.
+  *Refusals:* `window_start > window_end` (Google documents `timeMin` must be smaller than `timeMax`, otherwise 400 Bad Request); unknown household reference (404-style not-found, not an empty list); unknown member key or category (400-style invalid value); mutating or malformed date strings.
+- **Get one event** — by `event_ref`; returns the full record with its supersession/amendment chain and the refs of entries it withdrew. Refusal: unknown `event_ref` → not-found; a superseded or expired ref is still retrievable (history is readable) — only a never-recorded ref is not.
+- **Read current facts** — `household_ref` plus optional `member_key`, `category`, trip window and explicit `as_of`. Returns ACTIVE entries in force for that scope, and the withheld refs with their SUPERSEDED/EXPIRED tags. This is the operation the preference-book editor uses before every write and the coordinator uses before a verification; it is the only sanctioned "what is in force" answer. Refusal: an `as_of` earlier than the household's first recorded event returns an empty active set rather than an error; an `as_of` in the future is allowed (it makes expiry deterministic and testable, e.g. 2027-01-01 shows the same EXPIRED 2025 exception).
+- **Record event** — appends a RESTRICTION, AMENDMENT, REVOCATION or EXCEPTION. Required: household ref, category from the closed set, event type, statement, `effective_from`, and (for AMENDMENT) `amends_event_ref` or `supersedes_event_ref`; (for REVOCATION) the target `event_ref`; (for EXCEPTION) trip scope, occurrence window **and** `expires_at`. Effects: one new immutable record; predecessor status re-derives immediately; nothing is edited or deleted. Grounding: Google Calendar `events.insert` appends a resource and `status`/`sequence` distinguish a live, tentative/cancelled and revised event; RFC 5546 `CANCEL` and `SEQUENCE` are how a previously published commitment is withdrawn or replaced without rewriting it.
+  *Refusals (atomic — no record written, no predecessor touched):* EXCEPTION without `expires_at` or without a trip/occurrence scope (this is the guard that stops a one-trip curfew from becoming a standing rule); REVOCATION or REPLACE-amendment whose target is not ACTIVE at `recorded_at` (already SUPERSEDED or EXPIRED — analogue of acting on a cancelled series); `effective_from` earlier than the target's `effective_from` for an amendment (no silently retroactive rewrites); category outside `ROOM|DIET|SCHEDULE|ACTIVITY|TRANSFER`; malformed recording timestamp; `recorded_at` earlier than the predecessor's `recorded_at`; a caller trying to set `status` or `superseded_by_event_ref` directly.
+- **Amend event** — records an AMENDMENT plus its relation to the predecessor in one atomic write, with an explicit mode: *extend* (predecessor stays ACTIVE, both are in force — the 2026-04-12 whole-stay extension of the 2023 first-floor restriction) or *replace* (predecessor becomes SUPERSEDED). Same refusals as Record event; additionally refuses when the predecessor's household differs from the amendment's, and refuses an extend-amendment that would only restate the predecessor's own effective span (duplicate, no-op).
+- **Revoke event** — records a REVOCATION as a new ACTIVE record and flips the target to SUPERSEDED with `superseded_by_event_ref` set (the 2026-06-02 revocation of the old Sandpiper Cottage preference). Refusal: target already SUPERSEDED/EXPIRED; target in another household; revocation dated before the target's `effective_from`.
+- **Correct mistaken record** — atomic two-part write for the ecosystem's named failure mode (a 2026 bed amendment filed against the wrong Robert, or a fact dated to the wrong stay): records the corrected entry and the REVOCATION of the wrong one in a single commit, so the archive never has a window in which both are ACTIVE and no window in which the fact is silently absent. Refuses if either half fails. *Draft may instead compose Revoke event + Record event and drop this operation; keeping both without atomicity would be a redundant alias.*
+- **No expiry-sweep tool.** EXPIRED is derived from `expires_at` against the read instant (§5), so there is no job to run and no clock drift to reconcile; a sweep tool would be redundant with Read current facts.
+
+That is seven capabilities; the ecosystem budget is eight, and Draft should merge Correct mistaken record or Revoke event if it wants a smaller surface. No CRUD delete, no bulk import, no cross-household listing, no name search.
+
+5. **State & Rules**
+
+**Status derivation (single rule, evaluated at read time; nothing stores a hand-set status).** In order: (1) if `superseded_by_event_ref` is set → `SUPERSEDED`; (2) else if `expires_at` is set and `as_of >= expires_at` → `EXPIRED`; (3) else → `ACTIVE`. Precedence matters: a superseded record is reported SUPERSEDED even after its expiry date passes, because the family withdrew it, not because time ran out. Boundary choice (expiry inclusive at `expires_at`) and date-vs-instant granularity for `expires_at` are local design; either way the 2025-09-01 curfew expiry is long past at `2026-07-20T14:00:00Z`, so the shared outcome is unaffected. **EXPIRED entries and SUPERSEDED entries always remain readable** — "not in force" ≠ "deleted"; this mirrors an event log where a cancelled event is retained and merely reported with a non-confirmed status.
+
+**In-force test for a window** (used by Read current facts and by the search's status filter): an ACTIVE record is in force for `[window_start, window_end]` when `effective_from <= window_end` and (`effective_until` is null or `effective_until >= window_start`); for EXCEPTION records the test uses `occurrence_start`/`occurrence_end` in place of the effective span. Overlap, not containment — the same framing Google Calendar documents for `timeMin`/`timeMax` (bounds on end and start respectively). Consequence that matters for the peers: the durable 2023 first-floor restriction (no `effective_until`) surfaces for the 2026 stay window, while the 2025-07-04 fireworks exception would not be in force for that stay even if it were somehow still ACTIVE — its occurrence is outside the window **and** it is EXPIRED.
+
+**Amendment vs replacement.** An "extend" amendment is additive and does not retire the record it extends; a "replace" amendment and a revocation set the predecessor's `superseded_by_event_ref`. Two ACTIVE records on the same category and member is therefore normal and legal (durable restriction + stay-scoped extension), which is why the peers receive a *set* of ACTIVE refs, not a single "the rule".
+
+**One-trip exceptions expire by construction.** An EXCEPTION must carry an occurrence window, a trip scope and an `expires_at`. Once `as_of` reaches `expires_at` the archive reports it EXPIRED with its original expiry date intact (shared outcome: the 2025 curfew exception stays EXPIRED with expiry 2025-09-01). There is no "renew exception" operation; a new trip's exception is a new record with its own trip scope and expiry.
+
+**Immutability and correction.** No operation edits or deletes a recorded entry. Every consequential decision (this restriction is in force, this exception has lapsed, this preference is revoked) is authorised by a recorded event with `event_ref`, a date scope and a status derivable at any later instant — the audit property the requirement calls "records what was true and when". Mistakes (wrong member key, wrong household, wrong effective date, wrong trip scope) are corrected by supersede-and-replace; because a replacement that only fixes a *label* would still leave a false predecessor ACTIVE, the correction path must revoke the wrong record as well. Unsent drafts never exist here: a record either commits whole or is absent.
+
+**Identity.** FamilyHistory does not resolve names and cannot check household membership — it has no access to FamilyProfiles' records (ecosystem rule: no blanket cross-member access). It validates reference *shape* and stores the member keys it was given; a caller's assertion that "Robert" is a particular key is accepted at write time and can only be contradicted later by a recorded correction. Consequence for the plan: do not build a rule that lets history infer identity from `member_label_snapshot`.
+
+**Corrections cannot contradict known predecessors.** `recorded_at` must be ≥ the predecessor's `recorded_at`; a REVOCATION must follow the entry it revokes in archive time; an amendment may not start earlier than the entry it extends. The archive refuses rather than back-dating silently. The itinerary-side consequence of a status change (verdict staleness when the supplied event set changes) belongs to FamilyItinerary, not here.
+
+**Cross-member handoff, stated once.** Downstream consumers cite `event_ref` values plus the status they were served at a stated `as_of`; FamilyNotes uses ACTIVE refs only and decides which paragraphs give way, and FamilyItinerary pins the refs and statuses it was checked against. FamilyHistory never sees or sets a preference-book revision and never marks anything publishable — it has no write path into either peer.
+
+**Consistency.** All derivations use the environment's `current_time`, default `2026-07-20T14:00:00+00:00`; reads are side-effect free, so a later session with no prior dialogue gets byte-identical statuses for the seeded records. Recorded instants are stored with offset and rendered in America/Detroit (the desk's EDT, UTC-4); the shared instant is 10:00 EDT on 2026-07-20.
+
+6. **Reference Data**
+
+*Closed shared code sets (must exist in full, used by FamilyNotes and FamilyItinerary too):* categories `ROOM`, `DIET`, `SCHEDULE`, `ACTIVITY`, `TRANSFER`; statuses `ACTIVE`, `SUPERSEDED`, `EXPIRED`. *Local catalogue:* event types `RESTRICTION`, `AMENDMENT`, `REVOCATION`, `EXCEPTION`. *Fixed references:* household `ELL-HH-014`; trip booking `CHL-2026-0822` (stay 2026-08-22 → 2026-08-29, 7 nights); time zone `America/Detroit`; member keys allocated by FamilyProfiles for the four Ellison members (Draft fixes the values — history only mirrors them).
+
+*Opening archive (all `recorded_at` before 2026-07-20T14:00:00Z; statuses are the ones the archive must report at the opening instant):*
+
+| ref/kind | category | member scope | dates | status at opening |
+|---|---|---|---|---|
+| RESTRICTION, 2023-06-14 | ROOM | Kathleen Ellison | effective_from 2023-06-14, no end — first-floor sleeping room, no stairs after 20:00 | ACTIVE |
+| AMENDMENT, 2026-04-12 | ROOM | Kathleen Ellison | extends the 2023 restriction to the whole stay; trip scope CHL-2026-0822 | ACTIVE (predecessor stays ACTIVE) |
+| AMENDMENT, 2026-05-30 | ROOM | Robert "Rob" Ellison Jr. | own bed instead of sharing with Kate | ACTIVE |
+| REVOCATION, 2026-06-02 | (of the old Sandpiper Cottage preference) | household | withdraws the Sandpiper preference | ACTIVE; the Sandpiper preference reports SUPERSEDED |
+| EXCEPTION, 2025 fireworks night | SCHEDULE | both children | occurrence 2025-07-04 evening, one trip, expires 2025-09-01 — 22:30 curfew | EXPIRED |
+| dated family commitment, 2026-08-25 | SCHEDULE | household | inside the stay window; blocks the sunset cruise departure | ACTIVE |
+
+The last row is **not enumerated in the shared opening facts but is required by the workflow**: the itinerary step's SCHEDULE finding on 2026-08-25 can only exist if the archive is the household's calendar of commitments (the guide states the coordinator "holds no calendar of family commitments of its own"). Draft must seed one ACTIVE 2026-08-25 SCHEDULE record whose time window overlaps the cruise departure; its subject, exact times and statement are Draft's scenario choice, and they are illustrative, not a fixed fact. The 2025 travelogue entry the book drops is preference text, not an archive event — do not invent an event for it unless a revocation/supersession link needs one. Whether the 2026-05-30 bed amendment supersedes an earlier sharing record is Draft's seed decision; if it does, that earlier record must report SUPERSEDED.
+
+7. **Response Examples**
+
+**Documented source shape — Google Calendar API v3 `events.list`** (verified from the public Events reference; shown only to fix real field semantics that the local read model mimics). Consequential details: `status` is a closed enum `confirmed|tentative|cancelled` (no "superseded"/"expired" — that mapping is a simulation adaptation); `start`/`end` are objects that carry **either** `dateTime` (RFC 3339 with mandatory offset) **or** `date` (all-day, `yyyy-mm-dd`) — never both; `recurringEventId` + `originalStartTime` appear only on an exception instance; `sequence` is an integer revision counter; `extendedProperties.private` is a string→string map; listing returns `kind: "calendar#events"`, `items[]`, optional `nextPageToken` and `nextSyncToken`; `events.get` returns the bare `calendar#event` resource.
+
+```json
+{
+  "kind": "calendar#events",
+  "summary": "Ellison household",
+  "timeZone": "America/Detroit",
+  "updated": "2026-07-20T09:12:04.000Z",
+  "nextPageToken": "Cg0I...",
+  "items": [
+    {
+      "kind": "calendar#event",
+      "id": "evt_local_9f21",
+      "status": "cancelled",
+      "summary": "Fireworks night curfew 22:30",
+      "start": { "dateTime": "2025-07-04T20:00:00-04:00", "timeZone": "America/Detroit" },
+      "end":   { "dateTime": "2025-07-04T23:30:00-04:00", "timeZone": "America/Detroit" },
+      "recurringEventId": "evt_local_9a00",
+      "originalStartTime": { "dateTime": "2025-07-04T20:00:00-04:00", "timeZone": "America/Detroit" },
+      "sequence": 1,
+      "created": "2025-06-28T15:02:11.000Z",
+      "updated": "2025-09-01T04:00:03.000Z",
+      "extendedProperties": { "private": { "household": "ELL-HH-014", "category": "SCHEDULE" } }
+    }
+  ]
+}
+```
+
+**Documented error/parameter facts worth keeping:** `timeMin` must be smaller than `timeMax` (else 400 Bad Request); unknown or inaccessible resource → 404; an invalidated delta token → 410 Gone. These are cited as source behaviour only.
+
+**Local archive shapes are unverified.** No public contract defines this environment's record, list, pagination or error envelopes, its `ACTIVE/SUPERSEDED/EXPIRED` derivation, or an `as_of`-parameterised "current facts" read. Draft owns those envelopes and should carry the established business fields from §3/§5 (`event_ref`, `household_ref`, `member_keys`, `category`, `event_type`, `statement`, `effective_from`/`effective_until`, `occurrence_*`, `expires_at`, `trip_scope_booking_ref`, relation refs, derived `status`) plus used/withheld counts, and should model refusals as whole-write rejections with a machine-readable reason (invalid-window, unknown-reference, target-not-active, exception-without-expiry, retroactive-date, immutable-field). Do not present any of that as a vendor endpoint.
+
+**Sources relied on:** Google Calendar API v3 Events resource, `events.list` and `events.get` reference documentation; RFC 5545 §3.6.1 (VEVENT), §3.8.1.3 (`STATUS`), §3.8.4.1 (`RECURRENCE-ID` / overrides), §3.8.5.3 (`RRULE` `UNTIL`) and `EXDATE`; RFC 5546 (iTIP `SEQUENCE`/`CANCEL` for replacing and withdrawing published commitments); RFC 3339 (date-time with offset). Accessed from model knowledge without browsing in this run; specifics beyond the fields named above are not asserted.

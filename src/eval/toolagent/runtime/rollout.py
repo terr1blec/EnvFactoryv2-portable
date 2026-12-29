@@ -23,6 +23,8 @@ async def rollout(task, model, runtime, manager, sample_index, path, model_backe
               'requested_model': model['model'], 'steps': [], 'final_reply': '',
               'final_state': copy.deepcopy(task['initial_state']), 'termination_reason': None,
               'usage': {}, 'num_tool_calls': 0, 'num_rejected_calls': 0}
+    if task.get('tool_protocol'):
+        result['tool_protocol'] = task['tool_protocol']
     write(path, result)
     client = model_backend
     phase = "runtime_error"
@@ -82,7 +84,7 @@ async def rollout(task, model, runtime, manager, sample_index, path, model_backe
                     await execution
                     raise
             step['execution_events'] = events
-            result['num_tool_calls'] += len(events)
+            result['num_tool_calls'] += len(calls) if task.get('tool_protocol') == 'hierarchical' else len(events)
             limit = runtime['max_tool_response_length']
             observations = [(_truncate(r, limit, runtime['truncate_side']) if limit else r) or '' for r in raw_results]
             step['tool_results'] = [{'name': calls[i].name if i < len(calls) else None,

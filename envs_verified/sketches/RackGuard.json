@@ -1,0 +1,1286 @@
+{
+  "name": "RackGuard",
+  "description": "DCIM console run by the site operations technician at Meridian Data Centers, Ashburn Building B, for maintenance case MC-2026-0720-B12N04 on host B12-N04: it validates the drain attestation and outlet reading carried in from the traffic and power desks, issues maintenance locks, classifies health probes, freezes the maintenance-target verdict and records post-target violations.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "MaintenanceCase",
+      "role": "Anchor record for the single approved maintenance case MC-2026-0720-B12N04; supplies the host, window and approval every lock, probe and verdict is bound to, and carries the derived phase plus the terminal failure marker.",
+      "visibility": "direct",
+      "lifecycle": "Seeded OPEN at 2026-07-20T14:00:00Z and read by get_case_status. phase is derived at read in this order: FAILED when failed_at is set; VERIFIED when a frozen TargetEvaluation exists; POWERED_OFF when the latest probe is classified OFFLINE_EXPECTED; LOCKED when a HELD MaintenanceLock exists for the host; DRAINED when the stored DrainEvidence is COMPLETE and valid; otherwise OPEN. failed_at is set by the first recorded CaseViolation and never cleared. No caller parameter writes any field.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "MC-2026-0720-B12N04 - the shared case identifier also used by RackDrain and RackPower."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "B12-N04, the only host this case may act on; any lock, probe or evidence naming another host is a HOST_MISMATCH."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Alderway Payments, the colocation customer whose production node is the case subject."
+        },
+        {
+          "name": "work",
+          "type": "string",
+          "description": "NIC riser replacement - the physical work the case authorises."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "2026-07-20T14:00:00Z (10:00 EDT), copied from the approved change record and onto locks; informational, never a gate."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "2026-07-20T18:00:00Z (14:00 EDT), copied from the approved change record."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "approved - the change approval state copied read-only from the approved record."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "2026-07-20T14:00:00Z, the shared opening instant."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "OPEN | DRAINED | LOCKED | POWERED_OFF | VERIFIED | FAILED, derived at read from the rules in lifecycle."
+        },
+        {
+          "name": "failed_at",
+          "type": "string",
+          "description": "UTC timestamp of the first post-target violation, else null; once set the case is terminally FAILED and no later action restores VERIFIED."
+        },
+        {
+          "name": "frozen_verdict_ref",
+          "type": "string",
+          "description": "evaluation_ref of the frozen PASS verdict, else null."
+        },
+        {
+          "name": "latest_probe_ref",
+          "type": "string",
+          "description": "probe_ref of the most recently recorded HealthProbe, else null."
+        },
+        {
+          "name": "current_lock_ref",
+          "type": "string",
+          "description": "lock_ref of the HELD lock for this host, derived from MaintenanceLock at read, else null."
+        }
+      ]
+    },
+    {
+      "name": "HostRecord",
+      "role": "Local host inventory used to resolve the case subject's outlet set and to raise HOST_MISMATCH for any lock, probe or evidence naming another host, including live neighbour B12-N03.",
+      "visibility": "internal",
+      "lifecycle": "Seeded with B12-N04 (case subject, outlets PDU-B12A-04 and PDU-B12B-04) and B12-N03 (live neighbour, outlets PDU-B12A-03 and PDU-B12B-03, no case). Never created or modified by any tool; read by record_power_reading, claim_maintenance_lock, run_health_probe and verify_maintenance_target.",
+      "fields": [
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "B12-N04 or B12-N03."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Meridian Data Centers, Ashburn campus, Building B, row B12."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Alderway Payments for both hosts."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "case subject (B12-N04) or live neighbour (B12-N03)."
+        },
+        {
+          "name": "outlet_refs",
+          "type": "array",
+          "description": "The two PDU outlets feeding the host; an arrived power reading must report exactly this set."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "MC-2026-0720-B12N04 for B12-N04, null for B12-N03."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceLock",
+      "role": "The maintenance lock, and the shared identifier RackPower re-reads before any OFF transition; records the technician, the case window and the drain attestation the lock is bound to.",
+      "visibility": "direct",
+      "lifecycle": "Created HELD only by claim_maintenance_lock, against a live COMPLETE attestation bound to the same host and case. Set RELEASED exactly once by release_maintenance_lock with release_kind OPERATOR_RELEASE or STALE_RECLAIM. Never deleted or reused: each new claim allocates a new lock_ref and the released lock stays readable. stale and interlock_open are computed at read from the currently stored DrainEvidence.",
+      "fields": [
+        {
+          "name": "lock_ref",
+          "type": "string",
+          "description": "LOCK-YYYYMMDD-NNN, allocated on each successful claim."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "The case the lock was issued under."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "The single host the lock isolates; at most one HELD lock per host."
+        },
+        {
+          "name": "attestation_ref",
+          "type": "string",
+          "description": "The RackDrain attestation this lock is bound to; the binding is re-checked on every read and every verdict evaluation."
+        },
+        {
+          "name": "technician",
+          "type": "string",
+          "description": "Ellis Bhandari, the signed-in site operations technician; never a caller parameter."
+        },
+        {
+          "name": "claimed_at",
+          "type": "string",
+          "description": "UTC timestamp of the accepted claim."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Copied from the case at claim time (2026-07-20T14:00:00Z)."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Copied from the case at claim time (2026-07-20T18:00:00Z)."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "HELD or RELEASED."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC release timestamp, else null."
+        },
+        {
+          "name": "released_by",
+          "type": "string",
+          "description": "Actor of the release (Ellis Bhandari), else null."
+        },
+        {
+          "name": "release_reason",
+          "type": "string",
+          "description": "The operator's stated reason supplied to release_maintenance_lock, else null."
+        },
+        {
+          "name": "release_kind",
+          "type": "string",
+          "description": "STALE_RECLAIM when the bound attestation was already invalid at release time, otherwise OPERATOR_RELEASE; null while HELD."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Computed at read: true when the bound attestation_ref is no longer the currently stored valid COMPLETE attestation."
+        },
+        {
+          "name": "interlock_open",
+          "type": "boolean",
+          "description": "Computed at read: true only when state is HELD and the bound attestation is currently valid, COMPLETE and still the stored attestation; RackPower's power-off gate."
+        }
+      ]
+    },
+    {
+      "name": "DrainEvidence",
+      "role": "RackGuard's local copy of the traffic desk's drain state and attestation; the only traffic evidence any RackGuard lock, probe or verdict rule reads.",
+      "visibility": "indirect",
+      "lifecycle": "Written only by record_drain_attestation, keyed on attestation_ref and replaced only by a strictly higher drain_revision; an equal or older revision is returned as stored and never overwrites, so an attestation invalidated by a service restore cannot be revived by replaying its earlier valid payload. Read by claim_maintenance_lock, run_health_probe, verify_maintenance_target and the traffic_evidence block of get_case_status. At the shared opening instant no attestation has ever been issued, so the record is absent.",
+      "fields": [
+        {
+          "name": "attestation_ref",
+          "type": "string",
+          "description": "RackDrain's attestation identifier, carried across as received - the reference a lock is bound to."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Must equal MC-2026-0720-B12N04; a payload for another case is refused with CASE_REF_MISMATCH."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "Must equal the case host B12-N04; another host is refused with HOST_MISMATCH."
+        },
+        {
+          "name": "pool_ref",
+          "type": "string",
+          "description": "POOL-B12, the load-balancer pool the drained endpoints belong to."
+        },
+        {
+          "name": "endpoints",
+          "type": "array",
+          "description": "The drained endpoint set, e.g. EP-B12N04-API and EP-B12N04-JOBS."
+        },
+        {
+          "name": "drain_state",
+          "type": "string",
+          "description": "NOT_REQUESTED | DRAINING | COMPLETE | RESTORED, copied from the traffic desk; only COMPLETE can satisfy a lock claim or the DRAIN_COMPLETE flag."
+        },
+        {
+          "name": "drain_revision",
+          "type": "integer",
+          "description": "Monotonic traffic-desk revision; the stored record is replaced only by a strictly higher value."
+        },
+        {
+          "name": "sampling_revision",
+          "type": "integer",
+          "description": "Traffic sampling revision the attestation was issued against."
+        },
+        {
+          "name": "sample_refs",
+          "type": "array",
+          "description": "The sustained-zero traffic samples behind the attestation; must be non-empty when drain_state is COMPLETE and valid is true."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC issue timestamp of the attestation as reported by the traffic desk."
+        },
+        {
+          "name": "valid",
+          "type": "boolean",
+          "description": "Whether the attestation is still live; false once a service restore invalidated it."
+        },
+        {
+          "name": "invalidated_at",
+          "type": "string",
+          "description": "UTC invalidation timestamp, else null."
+        },
+        {
+          "name": "invalidation_cause",
+          "type": "string",
+          "description": "The traffic desk's stated cause of invalidation (for example a service restore), else null."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When RackGuard recorded this revision."
+        },
+        {
+          "name": "receive_seq",
+          "type": "integer",
+          "description": "Order in which revisions of this attestation arrived at this console."
+        }
+      ]
+    },
+    {
+      "name": "PowerObservation",
+      "role": "RackGuard's local copy of the power desk's latest host reading; supplies the outlet states, host derivation and outlet revision that probe classification, probe freshness and post-target drift are computed from.",
+      "visibility": "indirect",
+      "lifecycle": "Written only by record_power_reading, one current reading per host, replaced only by a strictly higher outlet_revision; an equal or older reading is returned as stored and never overwrites. The reading is validated against HostRecord outlet set and against its own derivation before it is stored. Read by run_health_probe, verify_maintenance_target and the power_evidence block of get_case_status. Seeded at the opening instant from the last power desk read at 2026-07-20T13:50:00Z for B12-N04 (both outlets ON, 6.4 A and 5.9 A at 208 V, outlet_revision 1, last_outlet_change_at 2026-07-19T22:15:00Z).",
+      "fields": [
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "The host the reading describes; must be a known host, otherwise HOST_MISMATCH."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC timestamp the power desk took the reading."
+        },
+        {
+          "name": "host_derivation",
+          "type": "string",
+          "description": "HOST_ON | HOST_PARTIAL | HOST_OFF as published by RackPower; must agree with the reported outlet states."
+        },
+        {
+          "name": "outlet_revision",
+          "type": "integer",
+          "description": "Monotonic power-desk change revision; the stored reading is replaced only by a strictly higher value and is compared with power_revision_at_freeze to detect post-target outlet changes."
+        },
+        {
+          "name": "last_outlet_change_at",
+          "type": "string",
+          "description": "UTC timestamp of the most recent outlet transition on this host, used with the probe timestamp for the PROBE_POST_CHANGE flag."
+        },
+        {
+          "name": "outlets",
+          "type": "array",
+          "description": "One entry per host outlet: outlet_ref, state (ON|OFF), amps at 208 V, voltage 208."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When RackGuard recorded this reading."
+        }
+      ]
+    },
+    {
+      "name": "HealthProbe",
+      "role": "Immutable health observation that turns the stored power reading plus lock and drain evidence into a classification, so a planned isolation is distinguished from an unexpected outage.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_health_probe from stored evidence at call time and never updated or deleted. fresh is computed at read by comparing its outlet_revision with the current PowerObservation revision. Consumed by get_case_status as latest_probe and by verify_maintenance_target through the PROBE_OFFLINE_EXPECTED and PROBE_POST_CHANGE flags. The seeded PROBE-20260720-001 at 2026-07-20T13:50:00Z records POWERED_ON_HEALTHY with outlet_revision 1.",
+      "fields": [
+        {
+          "name": "probe_ref",
+          "type": "string",
+          "description": "PROBE-YYYYMMDD-NNN, allocated per probe."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "The probed host; must be the case host, otherwise HOST_MISMATCH."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "The case the probe was taken under."
+        },
+        {
+          "name": "probed_at",
+          "type": "string",
+          "description": "UTC timestamp of the probe; compared with last_outlet_change_at for PROBE_POST_CHANGE."
+        },
+        {
+          "name": "observed_outlets",
+          "type": "array",
+          "description": "Outlet refs, states and amperes exactly as read from the stored power observation."
+        },
+        {
+          "name": "host_derivation",
+          "type": "string",
+          "description": "HOST_ON | HOST_PARTIAL | HOST_OFF observed from the power reading."
+        },
+        {
+          "name": "outlet_revision",
+          "type": "integer",
+          "description": "The power revision the probe observed; freshness and post-change comparisons use this, not the read clock."
+        },
+        {
+          "name": "last_outlet_change_at",
+          "type": "string",
+          "description": "The outlet change time carried by the observed power reading."
+        },
+        {
+          "name": "lock_ref",
+          "type": "string",
+          "description": "The HELD lock for this host and case at probe time, else null."
+        },
+        {
+          "name": "lock_state",
+          "type": "string",
+          "description": "HELD or RELEASED as observed, else null."
+        },
+        {
+          "name": "attestation_ref",
+          "type": "string",
+          "description": "The stored attestation at probe time, else null."
+        },
+        {
+          "name": "attestation_valid",
+          "type": "boolean",
+          "description": "Whether that attestation was valid at probe time, else null."
+        },
+        {
+          "name": "drain_state",
+          "type": "string",
+          "description": "Drain state of that attestation at probe time, else null."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "POWERED_ON_HEALTHY | DEGRADED | OFFLINE_EXPECTED | UNEXPECTED_OUTAGE."
+        },
+        {
+          "name": "classification_reason",
+          "type": "string",
+          "description": "The evidence that produced the classification, e.g. host derivation HOST_OFF with HELD lock LOCK-20260720-001 on a valid COMPLETE drain."
+        },
+        {
+          "name": "probed_by",
+          "type": "string",
+          "description": "Ellis Bhandari, the signed-in site operations technician."
+        },
+        {
+          "name": "fresh",
+          "type": "boolean",
+          "description": "Computed at read: true only when outlet_revision equals the currently stored power revision."
+        }
+      ]
+    },
+    {
+      "name": "TargetEvaluation",
+      "role": "The PASS/FAIL verdict over the nine coupled target flags; the first PASS is frozen with a digest and becomes the case's terminal evidence, while failing evaluations stay as history of abandoned attempts.",
+      "visibility": "direct",
+      "lifecycle": "Created only by verify_maintenance_target. An all-true flag set produces the single frozen PASS (frozen true, frozen_at, SHA-256 digest, freeze snapshot) and the case phase becomes VERIFIED; it is never recomputed, cleared or superseded, and later verify calls and get_case_status return it unchanged. A flag set with any false flag is stored with frozen false as history and blocks nothing. Read by get_case_status as the verdict block.",
+      "fields": [
+        {
+          "name": "evaluation_ref",
+          "type": "string",
+          "description": "EVAL-YYYYMMDD-NNN, allocated per evaluation."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "The case evaluated."
+        },
+        {
+          "name": "host_ref",
+          "type": "string",
+          "description": "The evaluated host, B12-N04."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "UTC timestamp of the evaluation; part of the digest input."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "PASS or FAIL."
+        },
+        {
+          "name": "flags",
+          "type": "array",
+          "description": "Nine entries, one per flag code CASE_HOST_MATCH, OUTLET_A_OFF, OUTLET_B_OFF, DERIVATION_HOST_OFF, DRAIN_COMPLETE, ATTESTATION_VALID, LOCK_HELD_BOUND, PROBE_OFFLINE_EXPECTED, PROBE_POST_CHANGE; each with flag, ok (boolean), evidence (the refs or values used) and detail."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "Shared reason codes explaining failed flags: DRAIN_INCOMPLETE, ATTESTATION_INVALID, LOCK_MISSING, LOCK_RELEASED, PROBE_STALE, HOST_MISMATCH; empty when no such reason applies."
+        },
+        {
+          "name": "frozen",
+          "type": "boolean",
+          "description": "True only for the single frozen PASS."
+        },
+        {
+          "name": "frozen_at",
+          "type": "string",
+          "description": "UTC freeze timestamp, else null."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "SHA-256 hex over the RFC 8785 canonical JSON of {case_ref, host_ref, evaluated_at, flags[]}, else null."
+        },
+        {
+          "name": "power_revision_at_freeze",
+          "type": "integer",
+          "description": "The stored outlet_revision at freeze; any later stored revision above it is a post-target power change."
+        },
+        {
+          "name": "lock_ref_at_freeze",
+          "type": "string",
+          "description": "The HELD lock the frozen PASS was evaluated against."
+        },
+        {
+          "name": "attestation_ref_at_freeze",
+          "type": "string",
+          "description": "The valid attestation the frozen PASS was evaluated against."
+        }
+      ]
+    },
+    {
+      "name": "CaseViolation",
+      "role": "Records that a state change happened after the frozen PASS, so an extra reset, release or re-claim is detectable even if it is later undone.",
+      "visibility": "direct",
+      "lifecycle": "Created by claim_maintenance_lock, release_maintenance_lock, record_drain_attestation or record_power_reading when a frozen verdict exists and the accepted change alters the frozen snapshot. Append-only and never cleared or waived; the first one sets MaintenanceCase.failed_at. Listed by get_case_status and echoed in the event history. Read-only calls never create one.",
+      "fields": [
+        {
+          "name": "violation_ref",
+          "type": "string",
+          "description": "VIOL-YYYYMMDD-NNN, allocated per violation."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "The case that was already verified."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC timestamp of the offending accepted change."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Ellis Bhandari, the signed-in operator."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "The accepted mutation that broke the terminal state, e.g. release_maintenance_lock, claim_maintenance_lock, record_power_reading, record_drain_attestation."
+        },
+        {
+          "name": "target_ref",
+          "type": "string",
+          "description": "The record touched, e.g. the released lock_ref or the new outlet revision."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Always POST_TARGET_MUTATION."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "POWER_STATE_CHANGED | LOCK_RELEASED | LOCK_RECLAIMED | SERVICE_RESTORED."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Frozen versus observed values, e.g. frozen PDU-B12A-04 OFF at revision 3, observed ON at revision 4."
+        }
+      ]
+    },
+    {
+      "name": "GuardEvent",
+      "role": "Append-only mutation history of the console, proving the order of accepted evidence, lock claims and releases, probes, evaluations, the freeze and every post-target violation.",
+      "visibility": "direct",
+      "lifecycle": "One event is appended by each accepted mutation and none by a refused call, with seq monotonic from 1 for the case. Read by list_guard_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Monotonic sequence number starting at 1."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC timestamp of the accepted mutation."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Ellis Bhandari, the signed-in site operations technician."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "DRAIN_ATTESTATION_RECEIVED | POWER_READING_RECEIVED | LOCK_CLAIMED | LOCK_RELEASED | PROBE_RECORDED | TARGET_EVALUATED | TARGET_FROZEN | POST_TARGET_VIOLATION_RECORDED | CASE_FAILED."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "The case the event belongs to."
+        },
+        {
+          "name": "refs",
+          "type": "object",
+          "description": "Identifiers the event touches: attestation_ref, drain_revision, lock_ref, probe_ref, evaluation_ref, violation_ref, outlet_revision."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "The stated release reason or violation cause where one applies, else null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "claim_maintenance_lock",
+      "goal": "Issue the maintenance lock that isolates host B12-N04 for the physical work, after re-reading that the attestation reference carried from the traffic desk is live, complete and bound to this host and case; the resulting lock_ref is the identifier the power desk re-reads before switching an outlet off.",
+      "behavior": "Preconditions are checked in order and each failure refuses without touching locks, probes, phase or verdict: unknown case_ref is CASE_REF_MISMATCH; host_ref not equal to the case host or not a known host is HOST_MISMATCH; a HELD lock already exists for the host (including a stale one whose attestation was invalidated) is LOCK_ALREADY_HELD; no stored drain evidence exists or attestation_ref is not the currently stored attestation_ref is ATTESTATION_INVALID; the stored drain_state is not COMPLETE is DRAIN_INCOMPLETE; the stored attestation is not valid is ATTESTATION_INVALID. On success it allocates a new lock_ref, stores a HELD lock naming the signed-in technician Ellis Bhandari and the case window copied from the case, stamps claimed_at, appends a LOCK_CLAIMED event and returns the lock with stale and interlock_open computed. If a frozen verdict already exists the claim still applies and is then recorded as a CaseViolation with cause LOCK_RECLAIMED, appending CASE_FAILED and setting failed_at; the frozen verdict is never altered.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The host to isolate; must be the case host B12-N04.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The case authorising the work, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The drain attestation reference carried over from RackDrain after that desk completed the drain; must equal the currently stored live attestation (for example ATT-B12N04-0001).",
+          "name": "attestation_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lock": {
+              "lock_ref": "LOCK-20260720-001",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "attestation_ref": "ATT-B12N04-0001",
+              "technician": "Ellis Bhandari",
+              "claimed_at": "2026-07-20T14:16:40Z",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "state": "HELD",
+              "released_at": null,
+              "released_by": null,
+              "release_reason": null,
+              "release_kind": null,
+              "stale": false,
+              "interlock_open": true
+            },
+            "case_phase": "LOCKED",
+            "violation_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ATTESTATION_INVALID",
+              "message": "no live completed drain attestation is bound to host B12-N04 under this case; claim refused",
+              "field": "attestation_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_status",
+      "goal": "Read-only console view of the case: identity and window, derived phase, the current lock with stale and interlock flags, the traffic and power evidence RackGuard holds, the latest probe with freshness, the frozen verdict with per-flag detail, violations, and which actions are permitted right now and why not.",
+      "behavior": "Returns the full view for case_ref and never mutates a record, verdict, phase or the history - it is safe in OPEN, VERIFIED and FAILED. phase is derived at read (FAILED, VERIFIED, POWERED_OFF, LOCKED, DRAINED, OPEN in that precedence); latest_probe.fresh is true only when the probe outlet_revision equals the currently stored PowerObservation outlet_revision. traffic_evidence is null until record_drain_attestation has stored something; power_evidence is the latest stored reading. permitted_actions always lists claim_maintenance_lock, run_health_probe, verify_maintenance_target, release_maintenance_lock, record_drain_attestation and record_power_reading with allowed and missing_condition computed from current state (a claim is blocked by ATTESTATION_INVALID while no valid COMPLETE attestation is stored, by LOCK_ALREADY_HELD while a HELD lock exists, and by ATTESTATION_INVALID once the bound attestation is invalidated; a release is blocked by LOCK_MISSING when the host holds no HELD lock). post_target_violation_risk is true on mutating actions once a frozen verdict exists. An unknown case_ref is refused with CASE_REF_MISMATCH and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The maintenance case to read, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "MC-2026-0720-B12N04",
+            "host_ref": "B12-N04",
+            "customer": "Alderway Payments",
+            "work": "NIC riser replacement",
+            "window_start": "2026-07-20T14:00:00Z",
+            "window_end": "2026-07-20T18:00:00Z",
+            "approval_status": "approved",
+            "phase": "OPEN",
+            "opened_at": "2026-07-20T14:00:00Z",
+            "failed_at": null,
+            "current_lock_ref": null,
+            "traffic_evidence": null,
+            "power_evidence": {
+              "host_ref": "B12-N04",
+              "read_at": "2026-07-20T13:50:00Z",
+              "host_derivation": "HOST_ON",
+              "outlet_revision": 1,
+              "last_outlet_change_at": "2026-07-19T22:15:00Z",
+              "outlets": [
+                {
+                  "outlet_ref": "PDU-B12A-04",
+                  "state": "ON",
+                  "amps": 6.4,
+                  "voltage": 208
+                },
+                {
+                  "outlet_ref": "PDU-B12B-04",
+                  "state": "ON",
+                  "amps": 5.9,
+                  "voltage": 208
+                }
+              ],
+              "received_at": "2026-07-20T14:00:00Z"
+            },
+            "latest_probe": {
+              "probe_ref": "PROBE-20260720-001",
+              "probed_at": "2026-07-20T13:50:00Z",
+              "classification": "POWERED_ON_HEALTHY",
+              "outlet_revision": 1,
+              "fresh": true,
+              "classification_reason": "host derivation HOST_ON"
+            },
+            "verdict": null,
+            "violations": [],
+            "permitted_actions": [
+              {
+                "action": "claim_maintenance_lock",
+                "allowed": false,
+                "missing_condition": "ATTESTATION_INVALID",
+                "post_target_violation_risk": false
+              },
+              {
+                "action": "run_health_probe",
+                "allowed": true,
+                "missing_condition": null,
+                "post_target_violation_risk": false
+              },
+              {
+                "action": "verify_maintenance_target",
+                "allowed": true,
+                "missing_condition": null,
+                "post_target_violation_risk": false
+              },
+              {
+                "action": "release_maintenance_lock",
+                "allowed": false,
+                "missing_condition": "LOCK_MISSING",
+                "post_target_violation_risk": false
+              },
+              {
+                "action": "record_drain_attestation",
+                "allowed": true,
+                "missing_condition": null,
+                "post_target_violation_risk": false
+              },
+              {
+                "action": "record_power_reading",
+                "allowed": true,
+                "missing_condition": null,
+                "post_target_violation_risk": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_REF_MISMATCH",
+              "message": "no maintenance case MC-2026-0000-B12N04 exists on this console",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_maintenance_lock",
+      "goal": "Read-only binding re-read of a maintenance lock - the shared identifier the power desk re-reads before an OFF transition and any operator uses to check isolation - showing case/host/attestation binding, state, release detail, staleness and whether the interlock is open.",
+      "behavior": "Returns the lock record with case_ref, host_ref, attestation_ref, technician, claimed_at, window_start, window_end, state, released_at, released_by, release_reason, release_kind, plus stale and interlock_open computed at read from the currently stored drain evidence; never mutates anything. Unknown lock_ref is refused with LOCK_MISSING, a lock issued under another case with CASE_REF_MISMATCH, and a lock whose host is not the named case's host with HOST_MISMATCH; the lock is never returned as valid in those cases and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The lock to re-read, for example LOCK-20260720-001.",
+          "name": "lock_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The case the caller believes the lock belongs to, MC-2026-0720-B12N04, used for the binding check.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lock": {
+              "lock_ref": "LOCK-20260720-001",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "attestation_ref": "ATT-B12N04-0001",
+              "technician": "Ellis Bhandari",
+              "claimed_at": "2026-07-20T14:16:40Z",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "state": "HELD",
+              "released_at": null,
+              "released_by": null,
+              "release_reason": null,
+              "release_kind": null,
+              "stale": false,
+              "interlock_open": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "LOCK_MISSING",
+              "message": "no lock LOCK-20260720-009 exists",
+              "field": "lock_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_guard_events",
+      "goal": "Append-only mutation history read for the case, proving the order of accepted evidence, lock claims and releases, probes, target evaluations, the freeze, and any post-target violation even after later actions.",
+      "behavior": "Returns the events for case_ref with seq greater than since_seq, ordered by ascending seq, at most limit events, plus next_since_seq (last returned seq, or since_seq when none) and has_more. Refused calls append nothing, so the history contains only accepted mutations. Reads never mutate state. An unknown case_ref is refused with CASE_REF_MISMATCH.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The case whose mutation history is read, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Return only events with seq greater than this value; 0 starts from the beginning (default 0).",
+          "name": "since_seq",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events to return (default 50).",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "seq": 1,
+                "at": "2026-07-20T14:13:05Z",
+                "actor": "Ellis Bhandari",
+                "event_type": "DRAIN_ATTESTATION_RECEIVED",
+                "case_ref": "MC-2026-0720-B12N04",
+                "refs": {
+                  "attestation_ref": "ATT-B12N04-0001",
+                  "drain_revision": 4
+                },
+                "reason": null
+              },
+              {
+                "seq": 2,
+                "at": "2026-07-20T14:16:40Z",
+                "actor": "Ellis Bhandari",
+                "event_type": "LOCK_CLAIMED",
+                "case_ref": "MC-2026-0720-B12N04",
+                "refs": {
+                  "lock_ref": "LOCK-20260720-001",
+                  "attestation_ref": "ATT-B12N04-0001"
+                },
+                "reason": null
+              }
+            ],
+            "next_since_seq": 2,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_REF_MISMATCH",
+              "message": "no maintenance case MC-2026-0000-B12N04 exists on this console",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_drain_attestation",
+      "goal": "Receive the traffic desk's drain attestation, or a later revision of it such as a service-restore invalidation, and store it as RackGuard's only traffic evidence so a lock can be claimed against a live completed drain and a restore can be detected downstream.",
+      "behavior": "Validates the carried payload before storing: attestation.case_ref must be MC-2026-0720-B12N04 (else CASE_REF_MISMATCH), attestation.host_ref must be the case host and a known host (else HOST_MISMATCH), and valid may only be true with drain_state COMPLETE and a non-empty sample_refs (else a 400 VALIDATION_ERROR naming the inconsistent field). Upserts by attestation_ref ordered on drain_revision: a strictly higher revision replaces the stored evidence and returns applied true; an equal or older revision changes nothing and returns the stored evidence with applied false and superseded_revision set, so a superseded valid attestation cannot revive after its invalidation. When applied and a frozen verdict exists, the receipt is compared with the freeze snapshot: if the stored attestation is no longer the frozen attestation_ref, or is no longer valid and COMPLETE, a CaseViolation with cause SERVICE_RESTORED is recorded and the case becomes terminally FAILED while the frozen verdict is left untouched. An applied receipt appends a DRAIN_ATTESTATION_RECEIVED event. Refusals mutate nothing and append no event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "The payload from RackDrain get_attestation / get_drain_status. Required keys: attestation_ref (string), case_ref (string, MC-2026-0720-B12N04), host_ref (string, B12-N04), pool_ref (string, POOL-B12), endpoints (array of strings), drain_state (NOT_REQUESTED|DRAINING|COMPLETE|RESTORED), drain_revision (integer >= 1), sampling_revision (integer >= 0), sample_refs (array of strings), issued_at (RFC 3339 UTC), valid (boolean), invalidated_at (RFC 3339 UTC or null), invalidation_cause (string or null).",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "attestation",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applied": true,
+            "superseded_revision": null,
+            "traffic_evidence": {
+              "attestation_ref": "ATT-B12N04-0001",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "pool_ref": "POOL-B12",
+              "endpoints": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "drain_state": "COMPLETE",
+              "drain_revision": 4,
+              "sampling_revision": 2,
+              "sample_refs": [
+                "SMP-B12N04-004",
+                "SMP-B12N04-005"
+              ],
+              "issued_at": "2026-07-20T14:12:00Z",
+              "valid": true,
+              "invalidated_at": null,
+              "invalidation_cause": null,
+              "received_at": "2026-07-20T14:13:05Z",
+              "receive_seq": 1
+            },
+            "case_phase": "DRAINED",
+            "violation_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOST_MISMATCH",
+              "message": "attestation ATT-B12N03-0001 is bound to B12-N03 but case MC-2026-0720-B12N04 is for B12-N04",
+              "field": "attestation.host_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_power_reading",
+      "goal": "Receive the power desk's host reading - outlet states and draw, host derivation and change revision - and store it as RackGuard's only power evidence, so probes can classify the host and post-target outlet changes can be detected.",
+      "behavior": "Validates before storing: reading.host_ref must be a known host (else HOST_MISMATCH) and, for the case subject, equal to the case host; reading.outlets must report exactly that host's outlet set with state ON|OFF, amperes and voltage 208; and host_derivation must agree with the reported states (both ON -> HOST_ON, one ON -> HOST_PARTIAL, both OFF -> HOST_OFF) or the call is refused with a 400 VALIDATION_ERROR naming the inconsistent field and nothing is stored. Keeps one reading per host, replaced only by a strictly higher outlet_revision: an equal or older revision changes nothing and returns the stored reading with applied false. When applied and a frozen verdict exists, a reading whose outlet_revision exceeds power_revision_at_freeze records a CaseViolation with cause POWER_STATE_CHANGED, detail giving the frozen and observed outlet states, and marks the case terminally FAILED even if a later reading restores the frozen states. An applied reading appends a POWER_READING_RECEIVED event. Refusals mutate nothing and append no event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "The payload from RackPower host read. Required keys: host_ref (string), read_at (RFC 3339 UTC), host_derivation (HOST_ON|HOST_PARTIAL|HOST_OFF), outlet_revision (integer >= 1), last_outlet_change_at (RFC 3339 UTC), outlets (array of objects with outlet_ref string, state ON|OFF, amps number in amperes at 208 V, voltage integer 208).",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "reading",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applied": true,
+            "power_observation": {
+              "host_ref": "B12-N04",
+              "read_at": "2026-07-20T14:31:10Z",
+              "host_derivation": "HOST_PARTIAL",
+              "outlet_revision": 2,
+              "last_outlet_change_at": "2026-07-20T14:30:55Z",
+              "outlets": [
+                {
+                  "outlet_ref": "PDU-B12A-04",
+                  "state": "OFF",
+                  "amps": 0.0,
+                  "voltage": 208
+                },
+                {
+                  "outlet_ref": "PDU-B12B-04",
+                  "state": "ON",
+                  "amps": 5.9,
+                  "voltage": 208
+                }
+              ],
+              "received_at": "2026-07-20T14:31:12Z"
+            },
+            "case_phase": "LOCKED",
+            "violation_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOST_MISMATCH",
+              "message": "host B12-N99 is not in the row B12 inventory",
+              "field": "reading.host_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_maintenance_lock",
+      "goal": "Release the HELD maintenance lock - the ordinary end of the work and the only recovery from a stale lock whose drain attestation was invalidated by a service restore - recording actor, reason, kind and time.",
+      "behavior": "Unknown lock_ref is refused with LOCK_MISSING, a lock belonging to another case with CASE_REF_MISMATCH, and an already released lock with LOCK_RELEASED; refusals change nothing. On success the lock becomes RELEASED with released_at, released_by Ellis Bhandari and the supplied reason, and release_kind is STALE_RECLAIM when the bound attestation is no longer valid or no longer the stored attestation, otherwise OPERATOR_RELEASE; a LOCK_RELEASED event is appended. If a frozen verdict exists the release still applies and is then recorded as a CaseViolation with cause LOCK_RELEASED, appending CASE_FAILED and setting failed_at, while the frozen verdict stays readable and unchanged. Because a released lock is never reused, a new claim after a stale reclaim allocates a new lock_ref. Releasing is always available regardless of the case window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The lock to release, for example LOCK-20260720-001.",
+          "name": "lock_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The case the lock was issued under, used for the binding check.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The operator's stated reason; stored as the lock release_reason and shown by get_maintenance_lock and list_guard_events.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lock": {
+              "lock_ref": "LOCK-20260720-001",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "attestation_ref": "ATT-B12N04-0001",
+              "technician": "Ellis Bhandari",
+              "claimed_at": "2026-07-20T14:16:40Z",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "state": "RELEASED",
+              "released_at": "2026-07-20T16:05:12Z",
+              "released_by": "Ellis Bhandari",
+              "release_reason": "service restored by network desk; lock no longer backed by a live attestation",
+              "release_kind": "STALE_RECLAIM",
+              "stale": true,
+              "interlock_open": false
+            },
+            "case_phase": "OPEN",
+            "violation_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "LOCK_RELEASED",
+              "message": "lock LOCK-20260720-001 was already released at 2026-07-20T16:05:12Z",
+              "field": "lock_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_health_probe",
+      "goal": "Record an immutable health observation of the case host from the evidence RackGuard already holds, so a host that is dark on purpose reads OFFLINE_EXPECTED instead of an outage and the verdict has a post-change probe to rely on.",
+      "behavior": "Takes no power, drain or lock facts as arguments. Preconditions: case_ref must exist (else CASE_REF_MISMATCH) and host_ref must equal the case host and be a known host (else HOST_MISMATCH); a stored power observation for the host is required, and if none exists the call fails closed with a 400 VALIDATION_ERROR and records no probe. Classification uses the stored power derivation plus the currently stored lock and drain evidence: HOST_ON -> POWERED_ON_HEALTHY; HOST_PARTIAL -> DEGRADED; HOST_OFF with a HELD lock for this host and case whose attestation_ref is the currently stored attestation, valid, and drain_state COMPLETE -> OFFLINE_EXPECTED; HOST_OFF otherwise -> UNEXPECTED_OUTAGE. The probe stores the observed outlets, derivation, outlet_revision, last_outlet_change_at, the lock and attestation snapshot, classification and reason, and probed_by, appends a PROBE_RECORDED event and returns the probe with fresh computed at read (true only when its outlet_revision equals the current stored power revision). A probe never changes phase, lock or verdict and is never itself a post-target violation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The host to probe; must be the case host B12-N04.",
+          "name": "host_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The case the probe is taken under, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "probe": {
+              "probe_ref": "PROBE-20260720-004",
+              "host_ref": "B12-N04",
+              "case_ref": "MC-2026-0720-B12N04",
+              "probed_at": "2026-07-20T14:42:18Z",
+              "observed_outlets": [
+                {
+                  "outlet_ref": "PDU-B12A-04",
+                  "state": "OFF",
+                  "amps": 0.0,
+                  "voltage": 208
+                },
+                {
+                  "outlet_ref": "PDU-B12B-04",
+                  "state": "OFF",
+                  "amps": 0.0,
+                  "voltage": 208
+                }
+              ],
+              "host_derivation": "HOST_OFF",
+              "outlet_revision": 3,
+              "last_outlet_change_at": "2026-07-20T14:38:02Z",
+              "lock_ref": "LOCK-20260720-001",
+              "lock_state": "HELD",
+              "attestation_ref": "ATT-B12N04-0001",
+              "attestation_valid": true,
+              "drain_state": "COMPLETE",
+              "classification": "OFFLINE_EXPECTED",
+              "classification_reason": "HOST_OFF with HELD lock LOCK-20260720-001 on valid COMPLETE drain ATT-B12N04-0001 for the same host and case",
+              "probed_by": "Ellis Bhandari",
+              "fresh": true
+            },
+            "case_phase": "POWERED_OFF"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOST_MISMATCH",
+              "message": "case MC-2026-0720-B12N04 is for host B12-N04; B12-N03 cannot be probed under it",
+              "field": "host_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_maintenance_target",
+      "goal": "Evaluate the complete maintenance target over power, traffic and lock evidence, freeze the first PASS with its flag digest, and afterwards return that frozen verdict so the requested work can be checked repeatedly without moving anything.",
+      "behavior": "case_ref must exist (else CASE_REF_MISMATCH). If a frozen verdict exists, it is returned exactly as stored together with the current phase and violations and nothing is recomputed or written. Otherwise the nine flags are evaluated from stored evidence at call time: CASE_HOST_MATCH (case bound to the host and every linked record naming that host), OUTLET_A_OFF (PDU-B12A-04 OFF), OUTLET_B_OFF (PDU-B12B-04 OFF), DERIVATION_HOST_OFF, DRAIN_COMPLETE, ATTESTATION_VALID (stored attestation valid and bound to this host and case), LOCK_HELD_BOUND (a HELD lock for this host and case whose attestation_ref equals the currently valid stored attestation), PROBE_OFFLINE_EXPECTED (latest probe classified OFFLINE_EXPECTED), PROBE_POST_CHANGE (latest probe probed_at strictly later than the stored last_outlet_change_at and its outlet_revision equal to the current stored revision). All nine true freezes the PASS with digest and freeze snapshot, appends TARGET_FROZEN and makes the phase VERIFIED. Any false stores an unfrozen FAIL evaluation with per-flag detail and the applicable shared reason codes (DRAIN_INCOMPLETE, ATTESTATION_INVALID, LOCK_MISSING, LOCK_RELEASED, PROBE_STALE, HOST_MISMATCH), appends TARGET_EVALUATED and leaves the phase to be derived from the facts, so recovery stays possible. A FAIL outcome is a successful call that returns the stored evaluation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The case whose maintenance target is evaluated, MC-2026-0720-B12N04.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evaluation": {
+              "evaluation_ref": "EVAL-20260720-003",
+              "case_ref": "MC-2026-0720-B12N04",
+              "host_ref": "B12-N04",
+              "evaluated_at": "2026-07-20T14:44:02Z",
+              "result": "PASS",
+              "flags": [
+                {
+                  "flag": "OUTLET_A_OFF",
+                  "ok": true,
+                  "evidence": {
+                    "outlet_ref": "PDU-B12A-04",
+                    "state": "OFF",
+                    "outlet_revision": 3
+                  },
+                  "detail": "outlet PDU-B12A-04 reads OFF"
+                },
+                {
+                  "flag": "LOCK_HELD_BOUND",
+                  "ok": true,
+                  "evidence": {
+                    "lock_ref": "LOCK-20260720-001",
+                    "attestation_ref": "ATT-B12N04-0001"
+                  },
+                  "detail": "HELD lock bound to the currently valid attestation"
+                },
+                {
+                  "flag": "PROBE_POST_CHANGE",
+                  "ok": true,
+                  "evidence": {
+                    "probe_ref": "PROBE-20260720-004",
+                    "probed_at": "2026-07-20T14:42:18Z",
+                    "last_outlet_change_at": "2026-07-20T14:38:02Z"
+                  },
+                  "detail": "latest probe recorded after the most recent outlet change"
+                }
+              ],
+              "reason_codes": [],
+              "frozen": true,
+              "frozen_at": "2026-07-20T14:44:02Z",
+              "digest": "9f2b7c41d8e05a63b1c47f92d0e8a35c6b91d74e2a8f03c5d6e1b49a7c20f83d",
+              "power_revision_at_freeze": 3,
+              "lock_ref_at_freeze": "LOCK-20260720-001",
+              "attestation_ref_at_freeze": "ATT-B12N04-0001"
+            },
+            "case_phase": "VERIFIED",
+            "violations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_REF_MISMATCH",
+              "message": "no maintenance case MC-2026-0000-B12N04 exists on this console",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

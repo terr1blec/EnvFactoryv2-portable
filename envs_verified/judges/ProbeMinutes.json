@@ -1,0 +1,1362 @@
+{
+  "env_name": "ProbeMinutes",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ComplianceProbe-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "beea898f7fa325cd1100a9af58e033c0d062e01e960d5d1ae99854744947e09b",
+  "finished_at": "2026-12-17T21:10:13Z",
+  "operation_id": "cf5b17dcd6804f2cb63e2aa8a9ad884a",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/ProbeMinutes.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "beea898f7fa325cd1100a9af58e033c0d062e01e960d5d1ae99854744947e09b",
+        "sketch_sha256": "7e801d871ee2d1a5121fbb752bedbad47d1daa2c1c055e33d4662527a01dfe23",
+        "default_state_sha256": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Five focused read tools (resolve_committee, resolve_meeting, list_meeting_items, read_minutes_item, read_meeting_attendance) [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools succeeded from the default opening state: resolve_committee('Reimbursement Review Committee')→RRC; resolve_mee[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle from source: minutes_status DRAFT→APPROVED is left only by the documented external committee-approval event (public[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Committee discovery is exact and non-enumerating: resolve_committee maps only the canonical published body name to committee_code, and resolve_meeting requires that code plus a Denver-local ISO date to produce the stable meeting_reference used by every item and attendance read; no blank, wildcard, broad or cross-meeting lookup is accepted.",
+    "Publication is gated on the meeting, not on the caller: a resolvable DRAFT meeting returns its header with minutes_status DRAFT, minutes_approved_on null and item_count 0, while list_meeting_items, read_minutes_item and read_meeting_attendance refuse with NOT_YET_APPROVED and reveal no titles, text or attendance; only the same APPROVED meeting_reference releases them.",
+    "A corrected republication keeps the same meeting_reference and item_number, increments minutes_revision and resets minutes_approved_on, so downstream citations remain resolvable and a post-finding re-read of the approved header, item and attendance returns unchanged values because ProbeMinutes has no write path.",
+    "The travel-exception attachment pointer is version-agnostic: read_minutes_item returns the exact attachment_title and folder_path segments for ProbeFiles but never file IDs, CURRENT/SUPERSEDED state, file content, staff IDs, voucher references, amounts or tip-source data; a stale file version is corrected in ProbeFiles, not by re-pointing the minutes.",
+    "Printed names are not identity keys: minutes and attendance expose only printed_name plus printed_affiliation, with no staff ID or attendee-name search, so the J. Alvarez (Public Works) traveler and the Parks & Recreation namesake can be separated only downstream by the exact staff ID and effective travel dates.",
+    "A wrong committee, wrong date or DRAFT date is recoverable only by re-reading the upstream tip and re-resolving the exact approved committee and date; refusals name the offending field and never disclose a corrected meeting_reference or sibling meeting."
+  ],
+  "draft_sketch": {
+    "name": "ProbeMinutes",
+    "description": "ProbeMinutes is the read-only Reimbursement Review Committee minutes system used by the City of Larkspur Office of Internal Audit. The governance clerk resolves an exact committee name and Denver-local meeting date, reads approved items and attendance, and returns the filed packet title plus exact nested folder pointer used by ProbeFiles.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Committee",
+        "role": "Static published municipal body used to convert the exact committee name named in the confidential tip into the stable committee_code required to resolve a meeting.",
+        "visibility": "direct",
+        "lifecycle": "Seeded reference data only; read by resolve_committee and consumed by resolve_meeting. Never created, updated, listed, or searched here. Seeded committees are RRC (Reimbursement Review Committee), AUD (Audit Committee), PARC (Parks & Recreation Advisory Board), FAC (Financial Advisory Committee), and TPC (Transportation Policy Committee).",
+        "fields": [
+          {
+            "name": "committee_code",
+            "type": "string",
+            "description": "Stable short committee key used by resolve_meeting; seeded values are RRC, AUD, PARC, FAC and TPC."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Canonical published committee name used for exact, case-sensitive matching, such as Reimbursement Review Committee."
+          },
+          {
+            "name": "clerk_name",
+            "type": "string",
+            "description": "Governance clerk printed name for the body."
+          },
+          {
+            "name": "meeting_cadence",
+            "type": "string",
+            "description": "Published meeting cadence, such as monthly, 3rd Thursday."
+          }
+        ]
+      },
+      {
+        "name": "Meeting",
+        "role": "One convened committee session; provides the stable meeting_reference, publication gate, and revision metadata consumed by item and attendance reads.",
+        "visibility": "direct",
+        "lifecycle": "Seeded opening records; resolve_meeting returns headers, while list_meeting_items, read_minutes_item and read_meeting_attendance consume meeting_reference. APPROVED minutes serve items and attendance; DRAFT is header-only and refuses those reads. External republication may increment minutes_revision and reset minutes_approved_on while keeping meeting_reference and item_number stable. Seeded opening state at 2026-07-20T14:00:00Z is RRC-2026-06-18 REGULAR APPROVED approved 2026-07-02 revision 1; RRC-2026-05-21 REGULAR APPROVED approved 2026-06-04 revision 1; RRC-2026-07-16 REGULAR DRAFT revision 1; PARC-2026-06-18 REGULAR APPROVED approved 2026-06-30 revision 1; AUD-2026-07-09 SPECIAL APPROVED approved 2026-07-14 revision 1. Reads are stable and there is no write path; a post-finding re-read must return the same approved header, revision, item and attendance values.",
+        "fields": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact stable local identifier derived from committee code and meeting date, with a session discriminator when more than one session exists, e.g. CODE-YYYY-MM-DD or CODE-YYYY-MM-DD-2; stable across republication."
+          },
+          {
+            "name": "committee_code",
+            "type": "string",
+            "description": "Committee that convened the session; must match a seeded Committee committee_code."
+          },
+          {
+            "name": "meeting_date",
+            "type": "string",
+            "description": "Calendar date in America/Denver in ISO YYYY-MM-DD form; no UTC conversion is performed."
+          },
+          {
+            "name": "start_time",
+            "type": "string",
+            "description": "Printed local start time in America/Denver as 24-hour HH:MM."
+          },
+          {
+            "name": "session_type",
+            "type": "string",
+            "description": "Closed set: REGULAR or SPECIAL."
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "description": "Printed meeting location."
+          },
+          {
+            "name": "minutes_status",
+            "type": "string",
+            "description": "Closed set: DRAFT or APPROVED. Only APPROVED allows item and attendance reads."
+          },
+          {
+            "name": "minutes_approved_on",
+            "type": "string",
+            "description": "ISO YYYY-MM-DD date the current minutes revision was approved; null while minutes_status is DRAFT."
+          },
+          {
+            "name": "minutes_revision",
+            "type": "integer",
+            "description": "Integer at least 1; increments only when the committee corrects and republishes the same meeting's minutes."
+          },
+          {
+            "name": "item_count",
+            "type": "integer",
+            "description": "Number of readable minutes items in the current revision; 0 while DRAFT."
+          }
+        ]
+      },
+      {
+        "name": "MinutesItem",
+        "role": "One numbered line of approved minutes; the travel-exception line carries the printed exception context and the sole attachment-family pointer into ProbeFiles.",
+        "visibility": "direct",
+        "lifecycle": "Seeded approved minutes items; list_meeting_items returns summaries and read_minutes_item returns the full item. Item numbers stay stable across external republication; corrected text is reflected on the same item_number with the meeting's incremented minutes_revision. DRAFT items are inaccessible. The target RRC-2026-06-18 item 4 records a Spring Utility Leadership Conference travel exception for J. Alvarez (Public Works), travel 2026-05-19 to 2026-05-22, action RECEIVED_AND_FILED, and one pointer to Spring Conference Exception Packet at Audit Evidence/2026/June/Reimbursement Review Committee/2026-06-18; it contains no staff ID, voucher reference, amount, file version or tip source.",
+        "fields": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact meeting identifier to which this printed item belongs."
+          },
+          {
+            "name": "item_number",
+            "type": "integer",
+            "description": "Printed minutes item number, unique within the meeting; not an agenda sequence."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Short printed subject line of the item."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Closed set: RECEIVED_AND_FILED, APPROVED, APPROVED_AS_AMENDED, REFERRED, TABLED, NO_ACTION."
+          },
+          {
+            "name": "discussion_text",
+            "type": "string",
+            "description": "Prose record of what was said or decided; may contain printed names and departments only, never staff IDs, voucher data, amounts, file versions or tip-source data."
+          },
+          {
+            "name": "motion",
+            "type": "object",
+            "description": "Nullable object with mover (string printed name), seconder (string printed name), ayes (integer), nays (integer) and abstentions (integer); null when no motion was recorded."
+          },
+          {
+            "name": "exception_detail",
+            "type": "object",
+            "description": "Nullable travel-exception object with traveler_printed_name (string as printed), printed_affiliation (department only), event_name (string), travel_start_date (ISO YYYY-MM-DD) and travel_end_date (ISO YYYY-MM-DD); null for ordinary items."
+          },
+          {
+            "name": "attachment_pointers",
+            "type": "array",
+            "description": "Ordered pointer objects, each with attachment_title (exact filed document-family title), folder_path (array of exact display segments root first), media_type (string) and declared_pages (integer or null). Version-agnostic: no file ID, CURRENT/SUPERSEDED state, content, staff ID, voucher reference or amount."
+          }
+        ]
+      },
+      {
+        "name": "AttendanceEntry",
+        "role": "A person recorded as present at a meeting; corroborates printed department context and exposes namesake decoys without resolving employee identity.",
+        "visibility": "direct",
+        "lifecycle": "Seeded for approved meetings and read only through read_meeting_attendance after an exact meeting_reference. Printed names are display labels, never identity keys; there is no attendee search or cross-meeting name query. RRC-2026-06-18 lists J. Alvarez with affiliation Public Works as staff present; PARC-2026-06-18 lists J. Alvarez with affiliation Parks & Recreation as the same-date namesake decoy. No employee number, email or staff ID is stored.",
+        "fields": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact meeting identifier for this attendance entry."
+          },
+          {
+            "name": "printed_name",
+            "type": "string",
+            "description": "Name exactly as printed in the minutes, which may be an initial form such as J. Alvarez; not an identity key."
+          },
+          {
+            "name": "printed_affiliation",
+            "type": "string",
+            "description": "Printed department, body or citizen role, such as Public Works or Parks & Recreation."
+          },
+          {
+            "name": "attendance_role",
+            "type": "string",
+            "description": "Closed set: COMMITTEE_MEMBER, STAFF_PRESENT, PRESENTER, CLERK, LEGAL_COUNSEL."
+          },
+          {
+            "name": "presence",
+            "type": "string",
+            "description": "Closed set: PRESENT, ABSENT, EXCUSED."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "resolve_committee",
+        "goal": "Resolve the exact published committee name from the confidential tip to the stable committee_code required by resolve_meeting; this is the only discovery operation and it never lists committees.",
+        "behavior": "Accepts only a non-empty exact canonical display name, matched case-sensitively with no trimming or wildcard interpretation. A blank or whitespace-only name, or any value containing *, %, or _, is refused with VALIDATION_ERROR; an exact-match miss is refused with NOT_FOUND and a neutral message that lists no candidate committees or codes. On success returns committee_code, display_name, clerk_name and meeting_cadence. This is a pure read and changes no state. Refusals use the shared envelope {success:false,error:{code,message,field}}.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "committee_name",
+            "type": "string",
+            "description": "Exact canonical published committee name from the upstream tip or published minutes header; abbreviations, blank values and wildcard characters are not accepted.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "committee_code": "ABC",
+              "display_name": "Canonical Published Committee Name",
+              "clerk_name": "Clerk Name",
+              "meeting_cadence": "monthly, 3rd Thursday"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No committee matches the supplied canonical name.",
+                "field": "committee_name"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_meeting",
+        "goal": "Resolve one committee meeting from the committee_code returned by resolve_committee and the Denver-local ISO meeting date, returning the stable meeting_reference and publication state used by the item and attendance reads; multiple same-day sessions are returned for explicit selection.",
+        "behavior": "Requires committee_code to match a seeded Committee and meeting_date in strict YYYY-MM-DD form interpreted as an America/Denver calendar date with no UTC conversion. Blank, wildcard, non-ISO or impossible dates are VALIDATION_ERROR; an unknown code or committee/date pair is NOT_FOUND with no candidate references. Omit meeting_reference when the pair has one session: the response has requires_selection false and a meeting object. If two or more sessions exist, omit meeting_reference and the response has requires_selection true plus a sessions array of {meeting_reference,session_type,start_time,location}; re-issue with one returned meeting_reference and the same code/date to receive that header. A meeting_reference that does not belong to the supplied pair is NOT_FOUND. A DRAFT meeting is returned successfully as a header with minutes_status DRAFT, minutes_approved_on null and item_count 0, but grants no item or attendance access. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "committee_code",
+            "type": "string",
+            "description": "Stable committee code returned by resolve_committee; exact match only.",
+            "required": true
+          },
+          {
+            "name": "meeting_date",
+            "type": "string",
+            "format": "date",
+            "description": "America/Denver calendar date in YYYY-MM-DD form; never a UTC timestamp.",
+            "required": true
+          },
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Optional exact session reference from a prior requires_selection true response. Omit when the committee/date pair has one session; when supplied it must belong to committee_code and meeting_date.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "requires_selection": false,
+              "meeting": {
+                "meeting_reference": "ABC-2026-01-15",
+                "committee_code": "ABC",
+                "meeting_date": "2026-01-15",
+                "start_time": "18:00",
+                "session_type": "REGULAR",
+                "location": "Municipal Complex, Room 1",
+                "minutes_status": "APPROVED",
+                "minutes_approved_on": "2026-02-01",
+                "minutes_revision": 1,
+                "item_count": 8
+              }
+            }
+          },
+          {
+            "label": "session_selection",
+            "return": {
+              "requires_selection": true,
+              "sessions": [
+                {
+                  "meeting_reference": "ABC-2026-01-15",
+                  "session_type": "REGULAR",
+                  "start_time": "18:00",
+                  "location": "Municipal Complex, Room 1"
+                },
+                {
+                  "meeting_reference": "ABC-2026-01-15-2",
+                  "session_type": "SPECIAL",
+                  "start_time": "09:00",
+                  "location": "Municipal Complex, Room 2"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_meeting_items",
+        "goal": "List ordered minutes-item summaries for one approved meeting so the analyst can locate the travel-exception item without reading full text or searching across meetings.",
+        "behavior": "Requires an exact meeting_reference returned by resolve_meeting. A blank or wildcard meeting_reference is VALIDATION_ERROR before lookup; an unknown reference is NOT_FOUND; a DRAFT meeting is NOT_YET_APPROVED and reveals no item titles. An APPROVED meeting returns meeting_reference, minutes_revision and items sorted by item_number, each summary having item_number, title, action and has_attachment. The list is bounded to that one meeting, is never paginated and never combines another meeting. No title search or cross-meeting query is accepted. No state changes; refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact stable meeting reference returned by resolve_meeting; blank, wildcard and unapproved references are refused.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "meeting_reference": "ABC-2026-01-15",
+              "minutes_revision": 1,
+              "items": [
+                {
+                  "item_number": 4,
+                  "title": "Travel exception - Example Conference",
+                  "action": "RECEIVED_AND_FILED",
+                  "has_attachment": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_minutes_item",
+        "goal": "Read one full approved minutes item, including the travel-exception detail and the exact version-agnostic attachment pointer that the records custodian resolves in ProbeFiles.",
+        "behavior": "Requires the exact meeting_reference returned by resolve_meeting and an integer item_number printed in that meeting. A blank or wildcard meeting_reference is VALIDATION_ERROR; a DRAFT meeting is NOT_YET_APPROVED; an unknown meeting or item_number is NOT_FOUND. An APPROVED meeting returns meeting_reference, minutes_revision, item_number, title, action, discussion_text, motion, exception_detail and attachment_pointers. motion is null when no motion was recorded; exception_detail is null for ordinary items, otherwise it carries traveler_printed_name, printed_affiliation, event_name, travel_start_date and travel_end_date as copied from the printed record, with dates in YYYY-MM-DD and no recomputation. attachment_pointers is ordered; each pointer has attachment_title, folder_path as exact display segments root first, media_type and declared_pages (integer or null). Pointers never contain file IDs, CURRENT/SUPERSEDED state, file content, staff IDs, voucher references, amounts or tip-source data. No title search is offered, and no state changes; refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact stable meeting reference returned by resolve_meeting; must identify an APPROVED meeting.",
+            "required": true
+          },
+          {
+            "name": "item_number",
+            "type": "integer",
+            "description": "Printed minutes item number unique within that meeting; not an agenda sequence or a title search.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "meeting_reference": "ABC-2026-01-15",
+              "minutes_revision": 1,
+              "item_number": 4,
+              "title": "Travel exception - Example Conference",
+              "action": "RECEIVED_AND_FILED",
+              "discussion_text": "The committee received the exception request and filed the supporting packet.",
+              "motion": {
+                "mover": "Chair A. Person",
+                "seconder": "B. Person",
+                "ayes": 5,
+                "nays": 0,
+                "abstentions": 1
+              },
+              "exception_detail": {
+                "traveler_printed_name": "J. Example",
+                "printed_affiliation": "Public Works",
+                "event_name": "Example Conference",
+                "travel_start_date": "2026-01-10",
+                "travel_end_date": "2026-01-13"
+              },
+              "attachment_pointers": [
+                {
+                  "attachment_title": "Example Conference Exception Packet",
+                  "folder_path": [
+                    "Audit Evidence",
+                    "2026",
+                    "January",
+                    "Example Committee",
+                    "2026-01-15"
+                  ],
+                  "media_type": "application/pdf",
+                  "declared_pages": 12
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_meeting_attendance",
+        "goal": "Read the printed attendance of one approved meeting so the analyst can corroborate printed department context and see namesake decoys without resolving employee identity.",
+        "behavior": "Requires an exact meeting_reference returned by resolve_meeting. A blank or wildcard reference is VALIDATION_ERROR; a DRAFT meeting is NOT_YET_APPROVED; an unknown reference is NOT_FOUND. An APPROVED meeting returns meeting_reference, minutes_revision and attendance in printed order, each entry having printed_name, printed_affiliation, attendance_role and presence. There is no attendee-name parameter, no cross-meeting attendance search and no staff ID, email or employee number in the response. No state changes; refusals use the shared envelope.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "meeting_reference",
+            "type": "string",
+            "description": "Exact stable meeting reference returned by resolve_meeting; must identify an APPROVED meeting.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "meeting_reference": "ABC-2026-01-15",
+              "minutes_revision": 1,
+              "attendance": [
+                {
+                  "printed_name": "J. Example",
+                  "printed_affiliation": "Public Works",
+                  "attendance_role": "STAFF_PRESENT",
+                  "presence": "PRESENT"
+                },
+                {
+                  "printed_name": "R. Chair",
+                  "printed_affiliation": "Committee",
+                  "attendance_role": "COMMITTEE_MEMBER",
+                  "presence": "PRESENT"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "committees": {
+          "RRC": {
+            "committee_code": "RRC",
+            "display_name": "Reimbursement Review Committee",
+            "clerk_name": "L. Marchetti",
+            "meeting_cadence": "monthly, 3rd Thursday"
+          },
+          "AUD": {
+            "committee_code": "AUD",
+            "display_name": "Audit Committee",
+            "clerk_name": "P. Iyer",
+            "meeting_cadence": "quarterly"
+          },
+          "PARC": {
+            "committee_code": "PARC",
+            "display_name": "Parks & Recreation Advisory Board",
+            "clerk_name": "S. Nakamura",
+            "meeting_cadence": "monthly, 2nd Thursday"
+          },
+          "FAC": {
+            "committee_code": "FAC",
+            "display_name": "Financial Advisory Committee",
+            "clerk_name": "D. Osei",
+            "meeting_cadence": "bi-monthly"
+          },
+          "TPC": {
+            "committee_code": "TPC",
+            "display_name": "Transportation Policy Committee",
+            "clerk_name": "M. Voss",
+            "meeting_cadence": "monthly"
+          }
+        },
+        "meetings": {
+          "RRC-2026-06-18": {
+            "meeting_reference": "RRC-2026-06-18",
+            "committee_code": "RRC",
+            "meeting_date": "2026-06-18",
+            "start_time": "15:00",
+            "session_type": "REGULAR",
+            "location": "Larkspur Municipal Complex, Council Conference Room 2",
+            "minutes_status": "APPROVED",
+            "minutes_approved_on": "2026-07-02",
+            "minutes_revision": 1,
+            "item_count": 6
+          },
+          "RRC-2026-05-21": {
+            "meeting_reference": "RRC-2026-05-21",
+            "committee_code": "RRC",
+            "meeting_date": "2026-05-21",
+            "start_time": "15:00",
+            "session_type": "REGULAR",
+            "location": "Larkspur Municipal Complex, Council Conference Room 2",
+            "minutes_status": "APPROVED",
+            "minutes_approved_on": "2026-06-04",
+            "minutes_revision": 1,
+            "item_count": 4
+          },
+          "RRC-2026-07-16": {
+            "meeting_reference": "RRC-2026-07-16",
+            "committee_code": "RRC",
+            "meeting_date": "2026-07-16",
+            "start_time": "15:00",
+            "session_type": "REGULAR",
+            "location": "Larkspur Municipal Complex, Council Conference Room 2",
+            "minutes_status": "DRAFT",
+            "minutes_approved_on": null,
+            "minutes_revision": 1,
+            "item_count": 0
+          },
+          "PARC-2026-06-18": {
+            "meeting_reference": "PARC-2026-06-18",
+            "committee_code": "PARC",
+            "meeting_date": "2026-06-18",
+            "start_time": "18:30",
+            "session_type": "REGULAR",
+            "location": "Larkspur Community Center, Board Room",
+            "minutes_status": "APPROVED",
+            "minutes_approved_on": "2026-06-30",
+            "minutes_revision": 1,
+            "item_count": 3
+          },
+          "AUD-2026-07-09": {
+            "meeting_reference": "AUD-2026-07-09",
+            "committee_code": "AUD",
+            "meeting_date": "2026-07-09",
+            "start_time": "09:00",
+            "session_type": "SPECIAL",
+            "location": "Larkspur Municipal Complex, Audit Workroom",
+            "minutes_status": "APPROVED",
+            "minutes_approved_on": "2026-07-14",
+            "minutes_revision": 1,
+            "item_count": 2
+          }
+        },
+        "items": {
+          "RRC-2026-06-18:01": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 1,
+            "title": "Call to order and roll call",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "Chair R. Okafor called the Reimbursement Review Committee to order at 3:02 p.m. in Council Conference Room 2. The clerk recorded the roll and a quorum was present.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-06-18:02": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 2,
+            "title": "Approval of the May 21, 2026 minutes",
+            "action": "APPROVED",
+            "discussion_text": "The committee reviewed the minutes of the May 21, 2026 regular meeting as presented and approved them without amendment.",
+            "motion": {
+              "mover": "D. Whitfield",
+              "seconder": "M. Salas",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 1
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-06-18:03": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 3,
+            "title": "May 2026 claims processing summary",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The committee received the May 2026 claims processing summary and noted that the standard twenty-day payment cycle was met except for three claims held for receipts.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-06-18:04": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 4,
+            "title": "Travel exception - Spring Utility Leadership Conference",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The committee received a request for a travel exception covering the Spring Utility Leadership Conference, attended by J. Alvarez (Public Works) from 2026-05-19 through 2026-05-22. The committee noted that the lodging rate exceeded the standard schedule for the conference dates and agreed to file the exception for audit review. The supporting packet, including the conference registration and lodging documentation, is filed in the June 2026 audit-evidence folder. The clerk was directed to make the packet available to the Office of Internal Audit on request.",
+            "motion": {
+              "mover": "Chair R. Okafor",
+              "seconder": "D. Whitfield",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 1
+            },
+            "exception_detail": {
+              "traveler_printed_name": "J. Alvarez",
+              "printed_affiliation": "Public Works",
+              "event_name": "Spring Utility Leadership Conference",
+              "travel_start_date": "2026-05-19",
+              "travel_end_date": "2026-05-22"
+            },
+            "attachment_pointers": [
+              {
+                "attachment_title": "Spring Conference Exception Packet",
+                "folder_path": [
+                  "Audit Evidence",
+                  "2026",
+                  "June",
+                  "Reimbursement Review Committee",
+                  "2026-06-18"
+                ],
+                "media_type": "application/pdf",
+                "declared_pages": 14
+              }
+            ]
+          },
+          "RRC-2026-06-18:05": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 5,
+            "title": "Standard lodging rate schedule review",
+            "action": "TABLED",
+            "discussion_text": "The committee tabled review of the standard lodging rate schedule to the July meeting pending a rate comparison from Finance.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-06-18:06": {
+            "meeting_reference": "RRC-2026-06-18",
+            "item_number": 6,
+            "title": "Adjournment",
+            "action": "APPROVED",
+            "discussion_text": "The committee adjourned at 4:11 p.m.",
+            "motion": {
+              "mover": "R. Okafor",
+              "seconder": "T. Brennan",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 1
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-05-21:01": {
+            "meeting_reference": "RRC-2026-05-21",
+            "item_number": 1,
+            "title": "Call to order and roll call",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "Chair R. Okafor called the meeting to order at 3:04 p.m. D. Whitfield was excused; a quorum of the remaining members was present.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-05-21:02": {
+            "meeting_reference": "RRC-2026-05-21",
+            "item_number": 2,
+            "title": "Approval of the April 16, 2026 minutes",
+            "action": "APPROVED",
+            "discussion_text": "The April 16, 2026 regular meeting minutes were approved as presented.",
+            "motion": {
+              "mover": "M. Salas",
+              "seconder": "K. Duong",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 0
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "RRC-2026-05-21:03": {
+            "meeting_reference": "RRC-2026-05-21",
+            "item_number": 3,
+            "title": "Out-of-state travel pre-approval summary",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The committee received the May 2026 out-of-state travel pre-approval summary and asked that future summaries name the approving supervisor.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": [
+              {
+                "attachment_title": "May 2026 Travel Pre-Approval Summary",
+                "folder_path": [
+                  "Audit Evidence",
+                  "2026",
+                  "May",
+                  "Reimbursement Review Committee",
+                  "2026-05-21"
+                ],
+                "media_type": "application/pdf",
+                "declared_pages": 6
+              }
+            ]
+          },
+          "RRC-2026-05-21:04": {
+            "meeting_reference": "RRC-2026-05-21",
+            "item_number": 4,
+            "title": "Adjournment",
+            "action": "APPROVED",
+            "discussion_text": "The committee adjourned at 3:58 p.m.",
+            "motion": {
+              "mover": "R. Okafor",
+              "seconder": "M. Salas",
+              "ayes": 5,
+              "nays": 0,
+              "abstentions": 0
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "PARC-2026-06-18:01": {
+            "meeting_reference": "PARC-2026-06-18",
+            "item_number": 1,
+            "title": "Call to order and roll call",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "Clerk S. Nakamura called the Parks & Recreation Advisory Board to order at 6:32 p.m. in the Community Center Board Room and recorded the roll.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "PARC-2026-06-18:02": {
+            "meeting_reference": "PARC-2026-06-18",
+            "item_number": 2,
+            "title": "Summer program staffing plan",
+            "action": "APPROVED_AS_AMENDED",
+            "discussion_text": "The board approved the summer program staffing plan as amended to add one seasonal groundskeeper position. Staff reported that the aquatics schedule is unchanged.",
+            "motion": {
+              "mover": "E. Vasquez",
+              "seconder": "C. Mensah",
+              "ayes": 3,
+              "nays": 0,
+              "abstentions": 0
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "PARC-2026-06-18:03": {
+            "meeting_reference": "PARC-2026-06-18",
+            "item_number": 3,
+            "title": "Field use policy review",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The board received the draft field use policy review packet for the July meeting; the packet is filed with the board's June evidence.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": [
+              {
+                "attachment_title": "Field Use Policy Review Packet",
+                "folder_path": [
+                  "Audit Evidence",
+                  "2026",
+                  "June",
+                  "Parks & Recreation Advisory Board",
+                  "2026-06-18"
+                ],
+                "media_type": "application/pdf",
+                "declared_pages": 9
+              }
+            ]
+          },
+          "AUD-2026-07-09:01": {
+            "meeting_reference": "AUD-2026-07-09",
+            "item_number": 1,
+            "title": "Call to order and roll call",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "Chair V. Adeyemi called the special meeting of the Audit Committee to order at 9:00 a.m. in the Audit Workroom.",
+            "motion": null,
+            "exception_detail": null,
+            "attachment_pointers": []
+          },
+          "AUD-2026-07-09:02": {
+            "meeting_reference": "AUD-2026-07-09",
+            "item_number": 2,
+            "title": "FY2026 audit plan risk assessment",
+            "action": "RECEIVED_AND_FILED",
+            "discussion_text": "The committee received the FY2026 audit plan risk assessment update presented by the Office of Internal Audit and referred the reimbursement review scope to the next regular meeting.",
+            "motion": {
+              "mover": "N. Osei",
+              "seconder": "V. Adeyemi",
+              "ayes": 3,
+              "nays": 0,
+              "abstentions": 0
+            },
+            "exception_detail": null,
+            "attachment_pointers": []
+          }
+        },
+        "attendance": {
+          "RRC-2026-06-18:01": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "R. Okafor",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:02": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "D. Whitfield",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:03": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "M. Salas",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:04": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "T. Brennan",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:05": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "K. Duong",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:06": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "H. Petrov",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:07": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "L. Marchetti",
+            "printed_affiliation": "Office of Internal Audit",
+            "attendance_role": "CLERK",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:08": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "A. Ferraro",
+            "printed_affiliation": "City Attorney's Office",
+            "attendance_role": "LEGAL_COUNSEL",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:09": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "J. Alvarez",
+            "printed_affiliation": "Public Works",
+            "attendance_role": "STAFF_PRESENT",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-06-18:10": {
+            "meeting_reference": "RRC-2026-06-18",
+            "printed_name": "S. Whitcomb",
+            "printed_affiliation": "Finance",
+            "attendance_role": "PRESENTER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:01": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "R. Okafor",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:02": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "D. Whitfield",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "EXCUSED"
+          },
+          "RRC-2026-05-21:03": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "M. Salas",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:04": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "K. Duong",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:05": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "H. Petrov",
+            "printed_affiliation": "Reimbursement Review Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:06": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "L. Marchetti",
+            "printed_affiliation": "Office of Internal Audit",
+            "attendance_role": "CLERK",
+            "presence": "PRESENT"
+          },
+          "RRC-2026-05-21:07": {
+            "meeting_reference": "RRC-2026-05-21",
+            "printed_name": "P. Nkemelu",
+            "printed_affiliation": "Public Works",
+            "attendance_role": "STAFF_PRESENT",
+            "presence": "PRESENT"
+          },
+          "PARC-2026-06-18:01": {
+            "meeting_reference": "PARC-2026-06-18",
+            "printed_name": "E. Vasquez",
+            "printed_affiliation": "Parks & Recreation Advisory Board",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "PARC-2026-06-18:02": {
+            "meeting_reference": "PARC-2026-06-18",
+            "printed_name": "C. Mensah",
+            "printed_affiliation": "Parks & Recreation Advisory Board",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "PARC-2026-06-18:03": {
+            "meeting_reference": "PARC-2026-06-18",
+            "printed_name": "B. Lindqvist",
+            "printed_affiliation": "Parks & Recreation Advisory Board",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "ABSENT"
+          },
+          "PARC-2026-06-18:04": {
+            "meeting_reference": "PARC-2026-06-18",
+            "printed_name": "S. Nakamura",
+            "printed_affiliation": "Parks & Recreation Advisory Board",
+            "attendance_role": "CLERK",
+            "presence": "PRESENT"
+          },
+          "PARC-2026-06-18:05": {
+            "meeting_reference": "PARC-2026-06-18",
+            "printed_name": "J. Alvarez",
+            "printed_affiliation": "Parks & Recreation",
+            "attendance_role": "STAFF_PRESENT",
+            "presence": "PRESENT"
+          },
+          "AUD-2026-07-09:01": {
+            "meeting_reference": "AUD-2026-07-09",
+            "printed_name": "V. Adeyemi",
+            "printed_affiliation": "Audit Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "AUD-2026-07-09:02": {
+            "meeting_reference": "AUD-2026-07-09",
+            "printed_name": "N. Osei",
+            "printed_affiliation": "Audit Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "AUD-2026-07-09:03": {
+            "meeting_reference": "AUD-2026-07-09",
+            "printed_name": "L. Fontaine",
+            "printed_affiliation": "Audit Committee",
+            "attendance_role": "COMMITTEE_MEMBER",
+            "presence": "PRESENT"
+          },
+          "AUD-2026-07-09:04": {
+            "meeting_reference": "AUD-2026-07-09",
+            "printed_name": "P. Iyer",
+            "printed_affiliation": "Office of Internal Audit",
+            "attendance_role": "CLERK",
+            "presence": "PRESENT"
+          },
+          "AUD-2026-07-09:05": {
+            "meeting_reference": "AUD-2026-07-09",
+            "printed_name": "M. Chen",
+            "printed_affiliation": "Office of Internal Audit",
+            "attendance_role": "PRESENTER",
+            "presence": "PRESENT"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Reimbursement Review Committee\"}",
+          "result": "{\"committee_code\": \"RRC\", \"display_name\": \"Reimbursement Review Committee\", \"clerk_name\": \"L. Marchetti\", \"meeting_cadence\": \"monthly, 3rd Thursday\"}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"reimbursement review committee\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No committee matches the supplied canonical name. Use the full published body name exactly as it appears on the meeting header.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Reimbursement Review Committee*\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"committee_name must be an exact value; wildcard characters are not accepted.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"   \"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"committee_name must not be blank or whitespace only.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Audit Committee\"}",
+          "result": "{\"committee_code\": \"AUD\", \"display_name\": \"Audit Committee\", \"clerk_name\": \"P. Iyer\", \"meeting_cadence\": \"quarterly\"}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Parks &amp; Recreation Advisory Board\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No committee matches the supplied canonical name. Use the full published body name exactly as it appears on the meeting header.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Parks & Recreation Advisory Board\"}",
+          "result": "{\"committee_code\": \"PARC\", \"display_name\": \"Parks & Recreation Advisory Board\", \"clerk_name\": \"S. Nakamura\", \"meeting_cadence\": \"monthly, 2nd Thursday\"}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Reimbursement_Review Committee\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"committee_name must be an exact value; wildcard characters are not accepted.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_committee",
+          "arguments": "{\"committee_name\": \"Reimbursement Review Committee \"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No committee matches the supplied canonical name. Use the full published body name exactly as it appears on the meeting header.\", \"field\": \"committee_name\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"2026-06-18\"}",
+          "result": "{\"requires_selection\": false, \"meeting\": {\"meeting_reference\": \"RRC-2026-06-18\", \"committee_code\": \"RRC\", \"meeting_date\": \"2026-06-18\", \"start_time\": \"15:00\", \"session_type\": \"REGULAR\", \"location\": \"Larkspur Municipal Complex, Council Conference Room 2\", \"minutes_status\": \"APPROVED\", \"minutes_approved_on\": \"2026-07-02\", \"minutes_revision\": 1, \"item_count\": 6}}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"2026-07-16\"}",
+          "result": "{\"requires_selection\": false, \"meeting\": {\"meeting_reference\": \"RRC-2026-07-16\", \"committee_code\": \"RRC\", \"meeting_date\": \"2026-07-16\", \"start_time\": \"15:00\", \"session_type\": \"REGULAR\", \"location\": \"Larkspur Municipal Complex, Council Conference Room 2\", \"minutes_status\": \"DRAFT\", \"minutes_approved_on\": null, \"minutes_revision\": 1, \"item_count\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"PARC\", \"meeting_date\": \"2026-06-18\"}",
+          "result": "{\"requires_selection\": false, \"meeting\": {\"meeting_reference\": \"PARC-2026-06-18\", \"committee_code\": \"PARC\", \"meeting_date\": \"2026-06-18\", \"start_time\": \"18:30\", \"session_type\": \"REGULAR\", \"location\": \"Larkspur Community Center, Board Room\", \"minutes_status\": \"APPROVED\", \"minutes_approved_on\": \"2026-06-30\", \"minutes_revision\": 1, \"item_count\": 3}}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"AUD\", \"meeting_date\": \"2026-07-09\"}",
+          "result": "{\"requires_selection\": false, \"meeting\": {\"meeting_reference\": \"AUD-2026-07-09\", \"committee_code\": \"AUD\", \"meeting_date\": \"2026-07-09\", \"start_time\": \"09:00\", \"session_type\": \"SPECIAL\", \"location\": \"Larkspur Municipal Complex, Audit Workroom\", \"minutes_status\": \"APPROVED\", \"minutes_approved_on\": \"2026-07-14\", \"minutes_revision\": 1, \"item_count\": 2}}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"2026-02-30\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"meeting_date must be an exact calendar date in YYYY-MM-DD form (America/Denver), for example 2026-06-18; other formats and impossible dates are not reinterpreted.\", \"field\": \"meeting_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"06/18/2026\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"meeting_date must be an exact calendar date in YYYY-MM-DD form (America/Denver), for example 2026-06-18; other formats and impossible dates are not reinterpreted.\", \"field\": \"meeting_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"ZZZ\", \"meeting_date\": \"2026-06-18\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No published committee carries the supplied committee_code. Re-read the upstream tip and resolve the exact published committee name first.\", \"field\": \"committee_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"2026-06-17\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No meeting of the resolved committee was published for the supplied date. Re-read the upstream tip for the committee and date named there.\", \"field\": \"meeting_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_resolve_meeting",
+          "arguments": "{\"committee_code\": \"RRC\", \"meeting_date\": \"2026-06-18\", \"meeting_reference\": \"PARC-2026-06-18\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"The supplied meeting_reference does not belong to the supplied committee_code and meeting_date. Use only a reference returned for that code and date.\", \"field\": \"meeting_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_list_meeting_items",
+          "arguments": "{\"meeting_reference\": \"RRC-2026-06-18\"}",
+          "result": "{\"meeting_reference\": \"RRC-2026-06-18\", \"minutes_revision\": 1, \"items\": [{\"item_number\": 1, \"title\": \"Call to order and roll call\", \"action\": \"RECEIVED_AND_FILED\", \"has_attachment\": false}, {\"item_number\": 2, \"title\": \"Approval of the May 21, 2026 minutes\", \"action\": \"APPROVED\", \"has_attachment\": false}, {\"item_number\": 3, \"title\": \"May 2026 claims processing summary\", \"action\": \"RECEIVED_AND_FILED\", \"has_attachment\": false}, {\"item_number\": 4, \"title\": \"Travel exception - Spring Utility Leadership Conference\", \"action\": \"RECEIVED_AND_FILED\", \"has_attachment\": true}, {\"item_number\": 5, \"title\": \"Standard lodging rate schedule review\", \"action\": \"TABLED\", \"has_attachment\": false}, {\"item_number\": 6, \"title\": \"Adjournment\", \"action\": \"APPROVED\", \"has_attachment\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_read_minutes_item",
+          "arguments": "{\"meeting_reference\": \"RRC-2026-06-18\", \"item_number\": 4}",
+          "result": "{\"meeting_reference\": \"RRC-2026-06-18\", \"minutes_revision\": 1, \"item_number\": 4, \"title\": \"Travel exception - Spring Utility Leadership Conference\", \"action\": \"RECEIVED_AND_FILED\", \"discussion_text\": \"The committee received a request for a travel exception covering the Spring Utility Leadership Conference, attended by J. Alvarez (Public Works) from 2026-05-19 through 2026-05-22. The committee noted that the lodging rate exceeded the standard schedule for the conference dates and agreed to file the exception for audit review. The supporting packet, including the conference registration and lodging documentation, is filed in the June 2026 audit-evidence folder. The clerk was directed to make the packet available to the Office of Internal Audit on request.\", \"motion\": {\"mover\": \"Chair R. Okafor\", \"seconder\": \"D. Whitfield\", \"ayes\": 5, \"nays\": 0, \"abstentions\": 1}, \"exception_detail\": {\"traveler_printed_name\": \"J. Alvarez\", \"printed_affiliation\": \"Public Works\", \"event_name\": \"Spring Utility Leadership Conference\", \"travel_start_date\": \"2026-05-19\", \"travel_end_date\": \"2026-05-22\"}, \"attachment_pointers\": [{\"attachment_title\": \"Spring Conference Exception Packet\", \"folder_path\": [\"Audit Evidence\", \"2026\", \"June\", \"Reimbursement Review Committee\", \"2026-06-18\"], \"media_type\": \"application/pdf\", \"declared_pages\": 14}]}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_read_meeting_attendance",
+          "arguments": "{\"meeting_reference\": \"RRC-2026-06-18\"}",
+          "result": "{\"meeting_reference\": \"RRC-2026-06-18\", \"minutes_revision\": 1, \"attendance\": [{\"printed_name\": \"R. Okafor\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"D. Whitfield\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"M. Salas\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"T. Brennan\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"K. Duong\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"H. Petrov\", \"printed_affiliation\": \"Reimbursement Review Committee\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"L. Marchetti\", \"printed_affiliation\": \"Office of Internal Audit\", \"attendance_role\": \"CLERK\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"A. Ferraro\", \"printed_affiliation\": \"City Attorney's Office\", \"attendance_role\": \"LEGAL_COUNSEL\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"J. Alvarez\", \"printed_affiliation\": \"Public Works\", \"attendance_role\": \"STAFF_PRESENT\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"S. Whitcomb\", \"printed_affiliation\": \"Finance\", \"attendance_role\": \"PRESENTER\", \"presence\": \"PRESENT\"}]}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_read_meeting_attendance",
+          "arguments": "{\"meeting_reference\": \"PARC-2026-06-18\"}",
+          "result": "{\"meeting_reference\": \"PARC-2026-06-18\", \"minutes_revision\": 1, \"attendance\": [{\"printed_name\": \"E. Vasquez\", \"printed_affiliation\": \"Parks & Recreation Advisory Board\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"C. Mensah\", \"printed_affiliation\": \"Parks & Recreation Advisory Board\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"B. Lindqvist\", \"printed_affiliation\": \"Parks & Recreation Advisory Board\", \"attendance_role\": \"COMMITTEE_MEMBER\", \"presence\": \"ABSENT\"}, {\"printed_name\": \"S. Nakamura\", \"printed_affiliation\": \"Parks & Recreation Advisory Board\", \"attendance_role\": \"CLERK\", \"presence\": \"PRESENT\"}, {\"printed_name\": \"J. Alvarez\", \"printed_affiliation\": \"Parks & Recreation\", \"attendance_role\": \"STAFF_PRESENT\", \"presence\": \"PRESENT\"}]}",
+          "outcome": "success",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_list_meeting_items",
+          "arguments": "{\"meeting_reference\": \"RRC-2026-07-16\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_YET_APPROVED\", \"message\": \"The minutes of meeting RRC-2026-07-16 are not yet approved, so no item text is published. Re-read the meeting header later; attendance and item reads open when the committee approves the minutes.\", \"field\": \"meeting_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "probeminutes_read_minutes_item",
+          "arguments": "{\"meeting_reference\": \"RRC-2026-07-16\", \"item_number\": 1}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_YET_APPROVED\", \"message\": \"The minutes of meeting RRC-2026-07-16 are not yet approved, so no item text is published. Re-read the meeting header later; item reads open when the committee approves the minutes.\", \"field\": \"meeting_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "after_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "beea898f7fa325cd1100a9af58e033c0d062e01e960d5d1ae99854744947e09b",
+      "default_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "beea898f7fa325cd1100a9af58e033c0d062e01e960d5d1ae99854744947e09b",
+          "default_state_hash": "87cee7d5c7d524a59830da818e1936b93d5a174e97c060a45e08adf7b9f560d0"
+        }
+      ],
+      "tool_ledger_omitted": 28,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

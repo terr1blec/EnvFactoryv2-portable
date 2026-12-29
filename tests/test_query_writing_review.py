@@ -43,137 +43,73 @@ def _contract(request=CITY_REQUEST, env="CityNewsroom", rows=None):
                         "sources": [{"kind": "request", "quote": request}]}],
         "allowed_variation": "Any supported public-tool route to the same requested outcome",
     }}}
-    payload = {
-        "checks": [{"check_id": "finish", "verdict": "ok", "problem": ""}],
-        "levers": [{"lever": lever["lever"], "leak": ""} for lever in spec.levers],
-        "clauses": [{"sentence": index, "kind": "obligation",
-                     "assertions": {"finish": {"statuses": fields}}, "mandatory_fields": {}, "answer_fields": {},
-                     "reply_obligations": [],
-                     "why": "The frozen assertion compares the requested record identities and final statuses",
-                     "problem": "", "violation": ""}
-                    for index, _ in enumerate(request_sentences(request), 1)],
-        "query_writing": {"decisions": [], "omissions": []},
-    }
-    payload["value_grounding"] = [
-        {"check_id": "finish", "assertion_id": "statuses", "row": index, "field": field,
-         "classification": "unique_derivation", "sources": [0], "alternatives": [],
-         "reason": "The supplied semantic judgment finds this value uniquely authorized by the user's choice."}
-        for index, row in enumerate(rows) for field in row
-    ]
+    payload = {"checks": [{"check_id": "finish", "verdict": "ok", "problem": ""}], "request_gaps": []}
     return spec, evidence, payload
 
 
 def _parse_tagged(payload, spec, request, evidence):
     parsed = parse_structured_output(f"<review>{json.dumps(payload)}</review>")
-    return parse_review(parsed["review"], spec, request, evidence, require_query_writing=True)
+    return parse_review(parsed["review"], spec, request, evidence)
 
 
 def test_citynewsroom_premature_statuses_route_model_finding_to_propose():
     spec, evidence, payload = _contract()
     quote = "the primary story approved and the other stories returned"
-    payload["query_writing"]["decisions"] = [{
-        "quote": quote, "judgment": "solver_conclusion",
-        "reason": "The review outcome belongs to the solver after reading the stories and public editorial criteria.",
-    }]
+    payload["request_gaps"] = [{"quote": quote, "kind": "premature_solution", "owner": "propose",
+                                "problem": "Public editorial criteria, not the request, must select the outcome."}]
     result = _parse_tagged(payload, spec, CITY_REQUEST, evidence)
     assert not result["accepted"]
     assert [(item["owner"], item["check_id"], item["category"]) for item in result["feedback"]] == [
-        ("propose", "task", "decisions")
-    ]
+        ("propose", "task", "premature_solution")]
     assert result["feedback"][0]["quote"] == quote
-    assert "solver must derive" in result["feedback"][0]["suggestion"]
     assert result["items"] == payload
 
 
 def test_hiringoffice_own_withdrawal_is_a_genuine_user_decision():
-    spec, evidence, payload = _contract(
-        HIRING_REQUEST, "HiringOffice", [{"applicant": "self", "status": "withdrawn"}]
-    )
-    payload["query_writing"]["decisions"] = [{
-        "quote": "Withdraw my own application", "judgment": "user_decision",
-        "reason": "The applicant chooses to withdraw their own application; no eligibility decision is delegated.",
-    }]
+    spec, evidence, payload = _contract(HIRING_REQUEST, "HiringOffice", [{"applicant": "self", "status": "withdrawn"}])
     assert _parse_tagged(payload, spec, HIRING_REQUEST, evidence)["accepted"]
 
 
-def test_parser_routes_model_judgment_not_status_keywords():
-    spec, evidence, payload = _contract()
-    item = {"quote": "primary story approved", "judgment": "user_decision",
-            "reason": "In this supplied judgment, the user has authority and explicitly chooses the outcome."}
-    payload["query_writing"]["decisions"] = [item]
-    assert _parse_tagged(payload, spec, CITY_REQUEST, evidence)["accepted"]
-    item.update(judgment="solver_conclusion", reason="The supplied model instead judges this to be solver-owned.")
-    assert not _parse_tagged(payload, spec, CITY_REQUEST, evidence)["accepted"]
-
-
-@pytest.mark.parametrize("basis,required_information,accepted", [
-    ("ordinary_business_default", "query_and_public", True),
-    ("public_fact", "query_and_public", True),
-    ("hidden_rule", "query_and_public", False),
-    ("unsupported", "query_and_public", False),
-    ("ordinary_business_default", "missing", False),
-    ("public_fact", "missing", False),
-    ("hidden_rule", "missing", False),
-])
-def test_omitted_preservation_requires_allowed_basis_and_public_task_information(
-    basis, required_information, accepted,
-):
+def test_missing_public_authority_routes_per_check_finding():
     request = "Complete the CityNewsroom review batch."
     spec, evidence, payload = _contract(request)
-    payload["query_writing"]["omissions"] = [{
-        "quote": "Complete the CityNewsroom review batch", "basis": basis,
-        "required_information": required_information,
-        "reason": "Model assessment of whether unrelated stories remain untouched and the task is publicly solvable.",
-    }]
+    payload["checks"][0].update(verdict="propose", problem="No public policy supports the frozen approval threshold.")
     result = _parse_tagged(payload, spec, request, evidence)
-    assert result["accepted"] is accepted
-    if not accepted:
-        assert result["feedback"][0]["owner"] == "propose"
-        assert "never hidden rules" in result["feedback"][0]["suggestion"]
-        assert "query plus publicly discoverable" in result["feedback"][0]["suggestion"]
+    assert not result["accepted"] and result["feedback"][0]["check_id"] == "finish"
+    assert result["feedback"][0]["owner"] == "propose"
 
 
-@pytest.mark.parametrize("category,item", [
-    ("decisions", {"quote": "primary story approved", "judgment": "solver_conclusion", "reason": "Model rationale"}),
-    ("decisions", {"quote": "primary story approved", "judgment": "user_decision", "reason": "Model rationale"}),
-    ("omissions", {"quote": "CityNewsroom review batch", "basis": "public_fact",
-                   "required_information": "query_and_public", "reason": "Model rationale"}),
-])
-@pytest.mark.parametrize("bad_quote", ["", "PRIMARY STORY APPROVED", "primary story ... approved", "invented record"])
-def test_every_judgment_requires_a_literal_quote_even_when_nonblocking(category, item, bad_quote):
+@pytest.mark.parametrize("quote,valid", [("", False), ("PRIMARY STORY APPROVED", True),
+                                         ("primary story ... approved", True), ("invented record", False)])
+def test_gap_quotes_follow_shared_quote_convention(quote, valid):
     spec, evidence, payload = _contract()
-    payload["query_writing"][category] = [{**item, "quote": bad_quote}]
+    payload["request_gaps"] = [{"quote": quote, "kind": "premature_solution", "owner": "propose", "problem": "Leak"}]
+    if valid:
+        assert not _parse_tagged(payload, spec, CITY_REQUEST, evidence)["accepted"]
+    else:
+        with pytest.raises(ModelOutputValidationError):
+            _parse_tagged(payload, spec, CITY_REQUEST, evidence)
+
+
+@pytest.mark.parametrize("gaps", [None, {}, [{}], [{"quote": "primary story", "kind": "maybe", "owner": "propose", "problem": "Gap"}],
+    [{"quote": "primary story", "kind": "ungraded_ask", "owner": "other", "problem": "Gap"}],
+    [{"quote": "primary story", "kind": "ungraded_ask", "owner": "propose", "problem": " "}]])
+def test_malformed_gap_schema_retries_instead_of_rejecting_candidate(gaps):
+    spec, evidence, payload = _contract()
+    payload["request_gaps"] = gaps
     with pytest.raises(ModelOutputValidationError):
         _parse_tagged(payload, spec, CITY_REQUEST, evidence)
 
 
-@pytest.mark.parametrize("writing", [
-    None, [], {}, {"decisions": [], "omissions": [], "accepted": True},
-    {"decisions": {}, "omissions": []},
-    {"decisions": [{"quote": "primary story", "judgment": "maybe", "reason": "Model rationale"}], "omissions": []},
-    {"decisions": [{"quote": "primary story", "judgment": "user_decision", "reason": " "}], "omissions": []},
-    {"decisions": [{"quote": "primary story", "judgment": "user_decision", "reason": 42}], "omissions": []},
-    {"decisions": [{"quote": "primary story", "judgment": "user_decision"}], "omissions": []},
-    {"decisions": [], "omissions": [{"quote": "primary story", "basis": "public_fact",
-                                      "required_information": "query_only", "reason": "Model rationale"}]},
-])
-def test_malformed_structured_reviews_retry_instead_of_rejecting_candidate(writing):
+def test_retired_ledgers_are_not_required_or_accepted():
     spec, evidence, payload = _contract()
-    payload["query_writing"] = writing
-    with pytest.raises(ModelOutputValidationError):
-        _parse_tagged(payload, spec, CITY_REQUEST, evidence)
+    assert _parse_tagged(payload, spec, CITY_REQUEST, evidence)["accepted"]
+    for key in ("clauses", "levers", "value_grounding", "query_writing"):
+        with pytest.raises(ModelOutputValidationError, match="exactly checks and request_gaps"):
+            _parse_tagged({**payload, key: []}, spec, CITY_REQUEST, evidence)
 
 
-def test_legacy_review_parser_shape_is_preserved_but_new_review_requires_structure():
-    spec, evidence, payload = _contract()
-    del payload["query_writing"]
-    result = parse_review(payload, spec, CITY_REQUEST, evidence)
-    assert result == {"accepted": True, "feedback": [], "items": payload}
-    with pytest.raises(ModelOutputValidationError, match="New reviews require structured"):
-        _parse_tagged(payload, spec, CITY_REQUEST, evidence)
-
-
-@pytest.mark.parametrize("missing", ["query_writing", "value_grounding"])
+@pytest.mark.parametrize("missing", ["checks", "request_gaps"])
 def test_runtime_requires_structure_even_when_legacy_checks_are_clean(missing):
     spec, evidence, payload = _contract()
     omitted = payload.pop(missing)
@@ -187,7 +123,7 @@ def test_runtime_requires_structure_even_when_legacy_checks_are_clean(missing):
         review_agent=SimpleNamespace(name="ReviewAgent"),
         _run_stage=AsyncMock(return_value={"review": payload}),
     )
-    with pytest.raises(ModelOutputValidationError, match="New reviews require structured"):
+    with pytest.raises(ModelOutputValidationError, match="exactly checks and request_gaps"):
         asyncio.run(review.__wrapped__(gen, context, task, sub_id="review"))
     payload[missing] = omitted
     assert asyncio.run(review.__wrapped__(gen, context, task, sub_id="review"))["accepted"]
@@ -195,7 +131,7 @@ def test_runtime_requires_structure_even_when_legacy_checks_are_clean(missing):
 
 def test_runtime_retries_legacy_response_with_a_fresh_session_before_accepting_structure():
     spec, evidence, payload = _contract()
-    legacy = {key: value for key, value in payload.items() if key != "query_writing"}
+    legacy = {**payload, "clauses": []}
     task = Task(query=CITY_REQUEST, spec=spec, reference=Attempt(),
                 construction={"evidence": evidence, "tool_calls": []})
     context = SimpleNamespace(id="writing-review-retry", turns=[], current_turn=SimpleNamespace(init_state={}))

@@ -1,0 +1,32 @@
+# SupportPulse
+
+The weekly quality-and-satisfaction review for Kestrel Outfitters' Retail Support queue.
+
+## Workflow
+
+Dana Whitfield is the support operations analyst at Kestrel Outfitters, an outdoor-gear retailer whose support desk sits in Denver, Colorado (America/Denver, USD). She has to publish the Week 28 quality-and-satisfaction summary for the Retail Support queue before the Monday team review at 10:00 on 2026-07-20. At the start, ticket history lives only in PulseTickets, QA scores and satisfaction answers live only in the Week 28 block of the PulseScoreGrid workbook, and nothing has been sent from PulseMail or posted in PulseChannel. The case she traces end to end is ticket KO-51842, Retail Support, agent Marisol Vega, closed 2026-07-09T16:42:00Z.
+
+1. **Establish the eligible set in PulseTickets.** Dana lists the tickets for queue RTL-SUPPORT whose closure falls between 2026-07-06T00:00:00 and 2026-07-12T23:59:59 America/Denver, and reads each ticket's status and reopen events. The shared eligibility rule: a case counts only if PulseTickets shows it closed, its closure is inside the window, and no reopen event follows that closure. Pending and cancelled cases never count, and only PulseTickets can say a case is cancelled; a status word in the spreadsheet or a line in the mailbox is not authoritative. What she learns is the eligible ticket IDs with their agents and closure times.
+
+2. **Join tickets to score cells in PulseScoreGrid.** Using those ticket IDs, Dana reads rectangular ranges of the Week 28 block (ticket ID, agent, QA score, survey answer) and matches on ticket ID, never on agent name, because the block also holds rows for a same-name agent in another queue and for pending and cancelled cases. She records two quality facts for the pack: one eligible closed case has a blank survey cell, meaning no response, so it stays in the eligible count but leaves the satisfaction denominator; and at least one eligible row carries a genuine QA score of 0, which is a real score and must stay in the QA average. She does not overwrite raw score or survey cells.
+
+3. **Write the summary block in PulseScoreGrid.** Dana computes the shared figures (eligible closed cases, cases with a survey answer, cases with a QA score, the CSAT 1-5 average and the QA 0-100 average, each rounded to one decimal half-up) and writes them into the designated summary cells with one rectangular write. The write returns HTTP 200 even when the range lands on the wrong unlocked row or the values are wrong, and nothing is autocorrected. She reads the changed cells back: the values must sit in the summary block, and locked regions such as the header row and the earlier weeks must be unchanged.
+
+4. **Send the review email through PulseMail.** Dana composes the Week 28 Retail Support review to the quality lead and the support manager, naming the queue, the date window, the same three denominators and two averages, plus the exception notes (one missing survey, one genuine zero). Sending succeeds with 200 even for a wrong or mistyped recipient or a body that omits a figure, so she reads the sent copy back (recipients, subject, body, sent time) and checks it against the summary cells. If a draft went to the wrong address or dropped the eligibility count, the 200 is not success: she sends a corrected message and states which message is authoritative.
+
+5. **Post the same figures in PulseChannel.** Dana posts identical numbers to #support-quality with the same week label, denominators and rounding, then reads the post back by text, author and timestamp. This is where the team sees the review as done.
+
+6. **Verify across systems.** She re-reads PulseTickets eligibility, the summary cells, the sent mailbox copy and the channel post. The work is complete when the eligible count agrees in all three, the surveyed and QA denominators agree, both averages match at one decimal, protected cells and the pending, cancelled and reopened rows are unchanged, and PulseTickets still shows KO-51842 as closed with no reopen event.
+
+## Member cooperation
+
+- **PulseTickets -> PulseScoreGrid.** The handoff happens once Dana holds the eligible ticket IDs; the recipient reads the Week 28 score rows by ticket ID and can therefore separate eligible closed cases from pending, cancelled, reopened and same-name decoy rows. Ticket identity and cancellation authority stay in PulseTickets.
+- **PulseTickets -> PulseMail.** The exception notes (which closed case lacks a survey, which case was reopened) come only from PulseTickets; the email may describe them but cannot re-derive them from the spreadsheet.
+- **PulseScoreGrid -> PulseMail.** Only after the summary cells are written and read back does the email take its figures, and the email must reproduce the same denominators and the same rounding. A different denominator in the email is a defect, not a second opinion.
+- **PulseScoreGrid -> PulseChannel.** The channel post takes the same figures from the same cells; the quality lead may later correct a disputed QA score in PulseScoreGrid, and the support manager, not the analyst, decides whether a corrected post supersedes an earlier one.
+- Each member designs its own tools, argument names and response layout. The only shared vocabulary is the ticket ID, the queue code RTL-SUPPORT, the Week 28 closure window, the status words closed, pending, cancelled and reopened, the QA 0-100 scale, the CSAT 1-5 scale with blank meaning no response, and one-decimal half-up rounding.
+
+## Observable outcomes
+
+- **Completed workflow.** Through public reads an operator can see summary cells that now carry counts and averages where they were blank, a sent mailbox message addressed to the two named roles with those same figures, and a #support-quality post with the same numbers timestamped after the email. None of that existed at the start, and the three views agree on the eligible count and both denominators.
+- **Alternate path.** If PulseTickets records a reopen event on KO-51842 after its closure (a customer reply returns the case to the queue), that case is no longer eligible: the eligible count, the surveyed and QA denominators and both averages all change, the summary cells must be rewritten, and the already-sent email and post now carry a stale denominator. The operator should then see a follow-up email and a correction post in #support-quality stating the reduced eligible count, with the sheet, mail and channel agreeing on the new figures while the reopened case keeps its original score row.

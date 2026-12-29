@@ -1,0 +1,942 @@
+{
+  "name": "AdvisorTags",
+  "description": "Synonym and taxonomy desk of WealthAdvisorMemo at Fernwell Partners: steward Mei Tran maps the client's own words - nicotine, loan against, rainy day reserve - to canonical tags and indexes the restriction entries, session records and summary revisions those tags point at, returning wording, dates, session reference and observed owner status but never a limit value.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "CanonicalTag",
+      "role": "Stable vocabulary item that a client paraphrase resolves to; the join between the synonym dictionary and the pointer index. It names a topic and a scope but never a limit value, unit, holding, verdict or capacity count.",
+      "visibility": "direct",
+      "lifecycle": "Created only by the opening fixtures: six Okonkwo tags - single_issuer_cap (scope each_account), sector_cap_utilities (household), liquidity_floor (each_account), leveraged_borrowing (acct.okonkwo.ira) and excluded_issuers (household) as kind restriction, plus trim_commitment (acct.okonkwo.ira) as kind commitment. No public tool creates or edits a tag. Read by list_tag_catalog, used as the target of add_synonym and index_owner_record, and echoed by resolve_paraphrase and search_index.",
+      "fields": [
+        {
+          "name": "tag_ref",
+          "type": "string",
+          "description": "Local stable identifier in the form tag.<household>.<key>, e.g. tag.okonkwo.leveraged_borrowing; never sent to a peer as if it were a peer ID"
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Peer-owned household handle this tag is scoped to; hh.okonkwo in the opening fixtures"
+        },
+        {
+          "name": "canonical_key",
+          "type": "string",
+          "description": "For restriction tags exactly one of single_issuer_cap, sector_cap_utilities, liquidity_floor, leveraged_borrowing, excluded_issuers; for non-restriction tags a local topic label such as trim_commitment"
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "restriction, commitment or memo_topic"
+        },
+        {
+          "name": "account_scope",
+          "type": "string",
+          "description": "household (applies household-wide), each_account (applies to each account separately, never summed) or a peer account_id such as acct.okonkwo.ira; carried verbatim into every result and never widened"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human label the steward shows in the catalog, e.g. No borrowing against the traditional IRA"
+        }
+      ]
+    },
+    {
+      "name": "SynonymTerm",
+      "role": "One dictionary row mapping a way the client or an advisor actually talks to a canonical tag. This is the synonym backend: it is matched by phrase, never by record lookup, and it carries no authoritative value.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with the Okonkwo phrasings: tobacco, smoking, nicotine and sin stocks (one_way, entry_hint tobacco and nicotine producers) and Northvale plus defense names (one_way, entry_hint Northvale Defense Systems) to tag.okonkwo.excluded_issuers; margin, leverage, borrow and loan against (equivalent) to tag.okonkwo.leveraged_borrowing; cash cushion, rainy day reserve and emergency money (one_way) to tag.okonkwo.liquidity_floor; concentration, too much in one stock and single stock (one_way) to tag.okonkwo.single_issuer_cap; utilities and power companies (one_way) to tag.okonkwo.sector_cap_utilities. Added or corrected only through add_synonym, which supersedes a wrong row instead of deleting it; matched by resolve_paraphrase and listed by list_tag_catalog.",
+      "fields": [
+        {
+          "name": "term_ref",
+          "type": "string",
+          "description": "Local stable identifier of the dictionary row, quoted by add_synonym when a later row supersedes it"
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Household the phrasing belongs to; a term in one household never matches another household's phrase"
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "The phrasing exactly as heard, original casing preserved, 1 to 4 whitespace-separated tokens"
+        },
+        {
+          "name": "normalized_term",
+          "type": "string",
+          "description": "Derived normalization: Unicode NFC, casefold, whitespace collapse, trailing punctuation strip and light inflection folding (plural -s, -ed, -ing), so seeded borrow also matches borrowed against"
+        },
+        {
+          "name": "tag_ref",
+          "type": "string",
+          "description": "The CanonicalTag this phrasing resolves to; at most one current tag per term"
+        },
+        {
+          "name": "match_type",
+          "type": "string",
+          "description": "equivalent (bidirectional display and matching), one_way (caller input resolves to the tag only, the tag is never renamed) or abbreviation"
+        },
+        {
+          "name": "entry_hint",
+          "type": "string",
+          "description": "Nullable free-text disambiguation of which entry under a shared key is meant (tobacco and nicotine producers versus Northvale Defense Systems both live under excluded_issuers); a hint only, never a status"
+        },
+        {
+          "name": "source_note",
+          "type": "string",
+          "description": "Where the phrasing came from, e.g. client phrasing heard on the 2026-07-20 call"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current or superseded; superseded rows stay readable as history and never match a resolution"
+        },
+        {
+          "name": "supersedes_term_ref",
+          "type": "string",
+          "description": "Nullable reference to the earlier row this correction replaced"
+        },
+        {
+          "name": "superseded_by_term_ref",
+          "type": "string",
+          "description": "Nullable reference set on the old row when a correction supersedes it"
+        }
+      ]
+    },
+    {
+      "name": "TagIndexEntry",
+      "role": "Pointer row linking one tag to one record owned by another desk (AdvisorLimits restriction entry, AdvisorDigest summary revision or AdvisorSessions meeting record). It carries the original wording, the recorded date, the session reference and the owner's observed status. This is the index backend.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with nine pointers: leveraged_borrowing in acct.okonkwo.ira recorded 2025-08-05 active; excluded_issuers tobacco recorded 2025-11-12 active; excluded_issuers Northvale Defense Systems revoked as of 2026-07-08 and held in state history; single_issuer_cap recorded 2025-09-30 superseded 2026-04-14 with replacement_pointer_ref ptr.okonkwo.limits.sic.20260414; single_issuer_cap recorded 2026-04-14 active; single_issuer_cap exception recorded 2026-06-18 with owner_reported_window_end 2026-09-30; sector_cap_utilities recorded 2026-05-02 active; an AdvisorDigest revision-r2 wording entry saying Northvale is still excluded, current at opening and retired once the rewritten summary is accepted. Created or atomically replaced by index_owner_record, re-statused by record_owner_status, moved to history by retire_superseded_wording, and read by get_index_entry, search_index and resolve_paraphrase.",
+      "fields": [
+        {
+          "name": "pointer_ref",
+          "type": "string",
+          "description": "Local stable identifier of the pointer, e.g. ptr.okonkwo.limits.sic.exc.20260618, quoted by operators and by replacement_pointer_ref"
+        },
+        {
+          "name": "household_id",
+          "type": "string",
+          "description": "Household the pointer belongs to; retirement and status writes never cross households"
+        },
+        {
+          "name": "tag_ref",
+          "type": "string",
+          "description": "CanonicalTag this pointer answers for"
+        },
+        {
+          "name": "owner_system",
+          "type": "string",
+          "description": "Closed set AdvisorLimits, AdvisorDigest or AdvisorSessions - the desk that owns the referenced record and its value"
+        },
+        {
+          "name": "owner_record_ref",
+          "type": "string",
+          "description": "The owner's own handle carried verbatim: an AdvisorLimits entry_id, an AdvisorDigest revision_id or an AdvisorSessions session handle; a reference, not a foreign key"
+        },
+        {
+          "name": "source_wording",
+          "type": "string",
+          "description": "The original wording as recorded by the owner (client phrasing, session decision or indexed summary sentence). Free text; it may quote a figure as agreed wording but there is no numeric value or unit field anywhere"
+        },
+        {
+          "name": "recorded_date",
+          "type": "string",
+          "description": "ISO date the owner recorded the wording or decision; as-of reads omit entries recorded after the requested date"
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Nullable opaque peer session handle naming the meeting where it was agreed"
+        },
+        {
+          "name": "authorizing_reference",
+          "type": "string",
+          "description": "The accepted revision id, session reference or decision reference that justified indexing this pointer; a refused summary draft has no accepted revision and therefore no pointer"
+        },
+        {
+          "name": "owner_reported_window_end",
+          "type": "string",
+          "description": "Nullable ISO date the owner reported as the end of an exception window (2026-09-30 for the IRA 11% exception); inclusive, presentation only, and never extended here"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current or history; an index-side placement independent of the owner's status, so a revoked entry can stay current until re-statused and a replaced entry always moves to history"
+        },
+        {
+          "name": "status_observations",
+          "type": "array",
+          "description": "Append-only observations in the order reported, each an object with status (active, exception, revoked or superseded), observed_as_of (ISO date), note (nullable) and replacement_pointer_ref (nullable); the last element supplies the current owner_reported_status and as-of reads use the latest observation dated on or before the requested date"
+        },
+        {
+          "name": "replacement_pointer_ref",
+          "type": "string",
+          "description": "Nullable pointer that replaced this one, set when the owner superseded it (the 25% utilities pointer points at the 2026-07-21 20% pointer)"
+        },
+        {
+          "name": "supersedes_pointer_ref",
+          "type": "string",
+          "description": "Nullable pointer this one replaced, set atomically on the replacement so the chain is readable in both directions"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_synonym",
+      "goal": "Record a phrasing the client or an advisor actually used (nicotine, borrowed against, rainy day reserve) against a tag, or correct a wrong mapping, without touching any restriction register. The new row is what resolve_paraphrase matches on the next call.",
+      "behavior": "Preconditions: household_id must be indexed (unknown_household), tag_ref must exist in that household (unknown_tag), term must be 1 to 4 tokens after normalization and not blank (invalid_term), match_type must be equivalent, one_way or abbreviation (invalid_match_type) and source_note must state where the phrasing came from (missing_source_note). A term already current on the same tag with the same match_type and entry_hint is idempotent: the existing row is returned with created false and nothing is written. A term current on a different tag, or with a different match_type, is refused with conflicting_synonym unless supersedes_term_ref names that existing row. Correcting through supersedes_term_ref keeps the old row readable as state superseded, sets its superseded_by_term_ref and the new row's supersedes_term_ref in one operation, with no interval in which both rows match. On success the row is stored current with term verbatim in original casing, normalized_term derived, tag_ref, match_type, entry_hint (nullable, disambiguates entries under a shared key such as excluded_issuers) and source_note, and it is matchable immediately. Nothing numeric, no owner status and no owner record is ever written here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo`.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Phrasing verbatim as heard, original casing kept, 1 to 5 whitespace-separated words, e.g. `borrowed against`.",
+          "name": "term",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target tag handle from list_tag_catalog, e.g. `tag.okonkwo.leveraged_borrowing`.",
+          "name": "tag_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`equivalent` (bidirectional semantics), `one_way` (caller input resolves to the tag only) or `abbreviation`.",
+          "enum": [
+            "equivalent",
+            "one_way",
+            "abbreviation"
+          ],
+          "name": "match_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Where the phrasing came from, e.g. `client phrasing heard on the 2026-07-20 call`.",
+          "name": "source_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text hint naming which entry under a shared key is meant, e.g. `Northvale Defense Systems`; a hint, never a status.",
+          "nullable": true,
+          "name": "entry_hint",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "term_ref of an existing row this addition corrects; that row is kept as superseded history instead of being deleted.",
+          "nullable": true,
+          "name": "supersedes_term_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "term_ref": "trm.okonkwo.0007",
+            "household_id": "hh.okonkwo",
+            "term": "borrowed against",
+            "normalized_term": "borrow against",
+            "tag_ref": "tag.okonkwo.leveraged_borrowing",
+            "match_type": "equivalent",
+            "entry_hint": null,
+            "source_note": "client phrasing heard on the 2026-07-20 call",
+            "state": "current",
+            "supersedes_term_ref": null,
+            "superseded_by_term_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflicting_synonym",
+              "message": "term sin stocks is already current on tag.okonkwo.excluded_issuers as one_way; supply supersedes_term_ref to correct it",
+              "field": "term"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_index_entry",
+      "goal": "Read one pointer in full after a resolution - its wording, dates, session reference, the owner record to follow into AdvisorLimits or AdvisorSessions, the full observation trail and the replacement chain - so an advisor can tell a live constraint from one that was revoked or superseded.",
+      "behavior": "Read-only. pointer_ref must exist, otherwise the call is refused with unknown_pointer and changes nothing. as_of_date defaults to the local date of current_time (2026-07-20 at opening); a later date is answered with projected true and records nothing, and a named entry is still returned rather than hidden. Returns the whole entry: pointer_ref, household_id, tag_ref, canonical_key, account_scope, owner_system, owner_record_ref, source_wording, recorded_date, session_reference, authorizing_reference, owner_reported_window_end, window_expired (derived only, the stored window is unchanged), state, replacement_pointer_ref, supersedes_pointer_ref, status_observations (every observation in order, each with status, observed_as_of, note and replacement_pointer_ref), owner_reported_status and status_observed_as_of taken from the latest observation dated on or before as_of_date, status_as_of_date, and requires_owner_read true. When no observation is dated on or before as_of_date the status is unobserved and the entry is not presented as active. No value, unit or verdict is returned; the caller follows owner_record_ref into the owning desk for that.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pointer handle from resolve_paraphrase, search_index or a replacement pointer.",
+          "name": "pointer_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO `YYYY-MM-DD` whose status is wanted; defaults to the current local date and a later date is answered with `projected` true without recording anything.",
+          "format": "date",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pointer_ref": "ptr.okonkwo.limits.sic.exc.20260618",
+            "household_id": "hh.okonkwo",
+            "tag_ref": "tag.okonkwo.single_issuer_cap",
+            "canonical_key": "single_issuer_cap",
+            "account_scope": "acct.okonkwo.ira",
+            "owner_system": "AdvisorLimits",
+            "owner_record_ref": "lim.okonkwo.sic.exc.20260618",
+            "source_wording": "11% single-issuer exception for the traditional IRA only",
+            "recorded_date": "2026-06-18",
+            "session_reference": "sess.okonkwo.2026-06-18",
+            "authorizing_reference": "sess.okonkwo.2026-06-18",
+            "owner_reported_window_end": "2026-09-30",
+            "window_expired": false,
+            "state": "current",
+            "replacement_pointer_ref": null,
+            "supersedes_pointer_ref": null,
+            "status_observations": [
+              {
+                "status": "exception",
+                "observed_as_of": "2026-06-18",
+                "note": null,
+                "replacement_pointer_ref": null
+              }
+            ],
+            "owner_reported_status": "exception",
+            "status_observed_as_of": "2026-06-18",
+            "status_as_of_date": "2026-06-18",
+            "as_of_date": "2026-07-20",
+            "projected": false,
+            "requires_owner_read": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_pointer",
+              "message": "pointer ptr.okonkwo.missing is not held by this desk",
+              "field": "pointer_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "index_owner_record",
+      "goal": "Make a record owned by another desk reachable by tag: the 2026-07-21 durable 20% sector amendment from AdvisorLimits, the session decisions and trim commitment from AdvisorSessions, and the accepted summary wording from AdvisorDigest. Also the atomic replacement path that moves a superseded pointer to history.",
+      "behavior": "Preconditions and refusals (nothing is written on any refusal): household_id must be indexed (unknown_household) and tag_ref must already exist in it, because this tool never creates a tag (unknown_tag); owner_system must be AdvisorLimits, AdvisorDigest or AdvisorSessions (invalid_owner_system); owner_record_ref and source_wording must be non-blank (missing_owner_record_ref, missing_source_wording); owner_reported_status must be active, exception, revoked or superseded (invalid_status); authorizing_reference must name the accepted revision id, session reference or decision reference (missing_authorizing_evidence) and is never inferred; recorded_date must not be later than the local date of current_time (future_recorded_date); status_observed_as_of must not precede recorded_date (observation_precedes_recorded_date); owner_reported_window_end must not precede recorded_date and is only set on exception entries (invalid_window). Identity is (household_id, tag_ref, owner_system, owner_record_ref, recorded_date): an identical repeat returns the existing entry with created false and writes nothing, while the same identity with a different payload is refused with immutable_pointer_conflict unless replaces_pointer_ref is supplied. With replaces_pointer_ref the named pointer must be a current entry of the same household and tag (invalid_replacement_pointer) and the swap is atomic: the replacement becomes current, the old entry moves to state history with a superseded observation dated status_observed_as_of and its replacement_pointer_ref set, so the two are never both active. On success the entry is stored with pointer_ref, every supplied field, authorizing_reference, state current, supersedes_pointer_ref when replacing, and one status observation, and is immediately readable through get_index_entry, search_index and resolve_paraphrase. No limit value, unit, verdict or capacity count is accepted or produced; source_wording may quote a figure only as the owner's agreed wording.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo`.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing tag handle the record answers for, from list_tag_catalog.",
+          "name": "tag_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Owning desk: `AdvisorLimits`, `AdvisorDigest` or `AdvisorSessions`.",
+          "enum": [
+            "AdvisorLimits",
+            "AdvisorDigest",
+            "AdvisorSessions"
+          ],
+          "name": "owner_system",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The owner's own handle verbatim: an AdvisorLimits entry_id, an AdvisorDigest revision_id or an AdvisorSessions session handle.",
+          "name": "owner_record_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Original wording as recorded by the owner (session decision, client phrasing or indexed summary sentence); free text, and no numeric value field exists on the entry.",
+          "name": "source_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO `YYYY-MM-DD` the owner recorded it, e.g. `2026-07-21`; not later than the current local date.",
+          "format": "date",
+          "name": "recorded_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`active`, `exception`, `revoked` or `superseded` as the owner reports it.",
+          "enum": [
+            "active",
+            "exception",
+            "revoked",
+            "superseded"
+          ],
+          "name": "owner_reported_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO `YYYY-MM-DD` this desk was told that status; must not precede `recorded_date`.",
+          "format": "date",
+          "name": "status_observed_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accepted revision id, session reference or decision reference behind the record; required and never inferred.",
+          "name": "authorizing_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque session handle naming the meeting where it was agreed.",
+          "nullable": true,
+          "name": "session_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive ISO date an exception ends, e.g. `2026-09-30`; only on `exception` entries and never extended from this desk.",
+          "format": "date",
+          "nullable": true,
+          "name": "owner_reported_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "pointer_ref of the current entry this record replaces; the old entry moves to history in the same operation.",
+          "nullable": true,
+          "name": "replaces_pointer_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "pointer_ref": "ptr.okonkwo.limits.sector.20260721",
+            "household_id": "hh.okonkwo",
+            "tag_ref": "tag.okonkwo.sector_cap_utilities",
+            "account_scope": "household",
+            "owner_system": "AdvisorLimits",
+            "owner_record_ref": "lim.okonkwo.sector.20260721",
+            "source_wording": "utilities sector cap 20% household-wide, effective 2026-07-21",
+            "recorded_date": "2026-07-21",
+            "session_reference": "sess.okonkwo.2026-07-21",
+            "authorizing_reference": "sess.okonkwo.2026-07-21",
+            "owner_reported_status": "active",
+            "status_observed_as_of": "2026-07-21",
+            "owner_reported_window_end": null,
+            "state": "current",
+            "replacement_pointer_ref": null,
+            "supersedes_pointer_ref": "ptr.okonkwo.limits.sector.20260502",
+            "requires_owner_read": true,
+            "replaced_pointer": {
+              "pointer_ref": "ptr.okonkwo.limits.sector.20260502",
+              "state": "history",
+              "owner_reported_status": "superseded",
+              "status_observed_as_of": "2026-07-21"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "immutable_pointer_conflict",
+              "message": "a pointer already exists for AdvisorLimits lim.okonkwo.sector.20260721 on 2026-07-21 with a different payload; supply replaces_pointer_ref to supersede it",
+              "field": "owner_record_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tag_catalog",
+      "goal": "Cold discovery of every handle the other calls need - tag_ref, canonical_key, account_scope, the phrasings already known and how many pointer entries sit under each tag - so an operator with no prior dialogue can start work. Feeds add_synonym, index_owner_record, search_index and resolve_paraphrase.",
+      "behavior": "Read-only. Requires a household_id this desk has indexed (hh.okonkwo at opening); an unknown household is refused with unknown_household and nothing changes. Returns count and tags sorted by canonical_key ascending, each with tag_ref, canonical_key, kind (restriction, commitment or memo_topic), account_scope, label, synonyms (every dictionary row for the tag: term, match_type, entry_hint, state - superseded rows stay visible as history) and current_entry_count / history_entry_count computed with the same bucket rule search_index uses at the current local date (America/Los_Angeles date of current_time, 2026-07-20 at opening). Every tag is returned with requires_owner_read true; no value, unit, verdict, holding or capacity field is ever returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo` for the Okonkwo household.",
+          "name": "household_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "hh.okonkwo",
+            "count": 6,
+            "tags": [
+              {
+                "tag_ref": "tag.okonkwo.leveraged_borrowing",
+                "canonical_key": "leveraged_borrowing",
+                "kind": "restriction",
+                "account_scope": "acct.okonkwo.ira",
+                "label": "No borrowing against the traditional IRA",
+                "synonyms": [
+                  {
+                    "term": "loan against",
+                    "match_type": "equivalent",
+                    "entry_hint": null,
+                    "state": "current"
+                  }
+                ],
+                "current_entry_count": 1,
+                "history_entry_count": 0,
+                "requires_owner_read": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_household",
+              "message": "household hh.unknown is not indexed by this desk",
+              "field": "household_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_owner_status",
+      "goal": "Record that the owning desk changed the state of a pointer - the Northvale exclusion revoked on 2026-07-08, the 2026-05-02 25% utilities pointer superseded by the 2026-07-21 amendment - without rewriting the original wording, so revoked and superseded material stops surfacing as active while staying auditable.",
+      "behavior": "Preconditions and refusals, with no state change on any refusal: pointer_ref must exist (unknown_pointer); owner_reported_status must be active, exception, revoked or superseded (invalid_status); status_observed_as_of is required and must not be later than the local date of current_time (future_observation_date), must not precede the entry's recorded_date (observation_precedes_recorded_date) and must not precede the latest observation already held (observation_precedes_prior_observation, equal dates allowed and appended last); authorizing_reference must name the recorded session or decision reference that justifies the change (missing_authorizing_evidence); replacement_pointer_ref, when given, must name a different existing pointer of the same household and tag (invalid_replacement_pointer). On success one observation {status, observed_as_of, note, replacement_pointer_ref} is appended, keeping every earlier observation and the source_wording intact; active or exception sets state current and revoked or superseded sets state history; with replacement_pointer_ref the old entry's replacement_pointer_ref and the replacement entry's supersedes_pointer_ref are written together so exactly one of the two is current. An exception window end is never set or extended here - owner_reported_window_end only comes from index_owner_record - so re-status cannot invent or prolong a lapse. Returns the updated entry with its full observation trail, and the change is immediately visible to get_index_entry, search_index and resolve_paraphrase. The status is the owner's reported status and is never this desk's verdict on the constraint.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pointer whose owner reported a change, e.g. `ptr.okonkwo.limits.excl.northvale`.",
+          "name": "pointer_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`active`, `exception`, `revoked` or `superseded` as the owner reports it.",
+          "enum": [
+            "active",
+            "exception",
+            "revoked",
+            "superseded"
+          ],
+          "name": "owner_reported_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO `YYYY-MM-DD` the owner reported it, e.g. `2026-07-08`; not in the future, not before the entry's `recorded_date` and not before the latest observation held.",
+          "format": "date",
+          "name": "status_observed_as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded session or decision reference that justifies the change.",
+          "name": "authorizing_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note kept with the observation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pointer that now governs instead; it must be a current entry of the same tag recorded on or after this pointer's `recorded_date`, and the link may not close a replacement cycle. Both chain links are then set.",
+          "nullable": true,
+          "name": "replacement_pointer_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to drop a stale `replacement_pointer_ref` and its counterpart backlink, keeping every observation; supply no `replacement_pointer_ref` with it.",
+          "name": "clear_replacement_link",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pointer_ref": "ptr.okonkwo.limits.sector.20260502",
+            "household_id": "hh.okonkwo",
+            "tag_ref": "tag.okonkwo.sector_cap_utilities",
+            "owner_system": "AdvisorLimits",
+            "owner_record_ref": "lim.okonkwo.sector.20260502",
+            "source_wording": "utilities sector cap 25% household-wide",
+            "recorded_date": "2026-05-02",
+            "session_reference": "sess.okonkwo.2026-05-02",
+            "state": "history",
+            "owner_reported_status": "superseded",
+            "status_observed_as_of": "2026-07-21",
+            "owner_reported_window_end": null,
+            "window_expired": false,
+            "replacement_pointer_ref": "ptr.okonkwo.limits.sector.20260721",
+            "supersedes_pointer_ref": null,
+            "status_observations": [
+              {
+                "status": "active",
+                "observed_as_of": "2026-05-02",
+                "note": null,
+                "replacement_pointer_ref": null
+              },
+              {
+                "status": "superseded",
+                "observed_as_of": "2026-07-21",
+                "note": "replaced by the 20% household cap agreed at the 2026-07-21 session",
+                "replacement_pointer_ref": "ptr.okonkwo.limits.sector.20260721"
+              }
+            ],
+            "requires_owner_read": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "observation_precedes_prior_observation",
+              "message": "status_observed_as_of 2026-04-30 is earlier than the latest observation held for this pointer (2026-05-02)",
+              "field": "status_observed_as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_paraphrase",
+      "goal": "Turn the client's own words (nicotine, nothing borrowed against the retirement account, rainy day reserve) into canonical tags plus the pointer entries that lead into AdvisorLimits, AdvisorSessions or AdvisorDigest, so the restrictions officer and review coordinator know where a constraint lives and how the client phrased it.",
+      "behavior": "Read-only. Normalizes the phrase (Unicode NFC, casefold, whitespace collapse, trailing punctuation strip, light inflection folding so borrowed against matches the seeded term borrow) and runs a greedy longest-phrase match over the household's current dictionary rows, 1 to 4 tokens, ties broken by longest span then earliest position; equivalent and abbreviation rows match caller input in either direction, one_way rows match input only. A blank phrase is refused with invalid_phrase. For each matched tag the index backend is filtered by tag_ref plus as_of_date and include_history. as_of_date defaults to the local date of current_time (2026-07-20 at opening); a later as_of_date is answered with projected true and records nothing. Entries recorded after as_of_date are omitted; an entry's displayed status is the latest status observation dated on or before as_of_date, and an entry with no such observation is shown as unobserved and omitted unless include_history is true; an entry whose owner_reported_window_end falls before as_of_date moves to the history bucket with window_expired true while its stored status is unchanged. Result: match_state matched with matches ranked by longest matched span descending then canonical_key ascending, each holding tag_ref, canonical_key, kind, account_scope, matched_terms and its entries ordered current bucket first (recorded_date descending, pointer_ref ascending) and then history; or match_state no_match with matches empty and up to five nearest dictionary terms as candidates and no pointer at all. A shared key with two live entries such as single_issuer_cap (2026-04-14 durable plus the 2026-06-18 IRA exception) returns both rather than silently choosing one. Every entry row carries wording, dates, owner pointer and requires_owner_read true; no value, unit or verdict is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo`.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wording exactly as heard, e.g. `nothing may be borrowed against the retirement account`.",
+          "name": "phrase",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO `YYYY-MM-DD` whose truth is wanted; defaults to the current local date and a later date is answered with `projected` true without recording anything.",
+          "format": "date",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true also returns revoked, superseded, unobserved and window-expired pointers, flagged with their status, observation date and replacement pointer.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "hh.okonkwo",
+            "phrase": "nothing may be borrowed against the retirement account",
+            "normalized_phrase": "nothing may be borrow against the retirement account",
+            "as_of_date": "2026-07-20",
+            "projected": false,
+            "match_state": "matched",
+            "matches": [
+              {
+                "tag_ref": "tag.okonkwo.leveraged_borrowing",
+                "canonical_key": "leveraged_borrowing",
+                "kind": "restriction",
+                "account_scope": "acct.okonkwo.ira",
+                "matched_terms": [
+                  {
+                    "term": "borrow",
+                    "match_type": "equivalent",
+                    "matched_text": "borrowed against"
+                  }
+                ],
+                "entries": [
+                  {
+                    "pointer_ref": "ptr.okonkwo.limits.lev.ira.20250805",
+                    "owner_system": "AdvisorLimits",
+                    "owner_record_ref": "lim.okonkwo.lev.ira.20250805",
+                    "source_wording": "no borrowing against the traditional IRA",
+                    "recorded_date": "2025-08-05",
+                    "session_reference": "sess.okonkwo.2025-08-05",
+                    "owner_reported_status": "active",
+                    "status_observed_as_of": "2025-08-05",
+                    "owner_reported_window_end": null,
+                    "window_expired": false,
+                    "state": "current",
+                    "requires_owner_read": true
+                  }
+                ]
+              }
+            ],
+            "candidates": []
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "household_id": "hh.okonkwo",
+            "phrase": "gold coins",
+            "normalized_phrase": "gold coin",
+            "as_of_date": "2026-07-20",
+            "projected": false,
+            "match_state": "no_match",
+            "matches": [],
+            "candidates": [
+              {
+                "term": "sin stocks",
+                "tag_ref": "tag.okonkwo.excluded_issuers",
+                "canonical_key": "excluded_issuers"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_superseded_wording",
+      "goal": "On acceptance of the rewritten Okonkwo summary, move the AdvisorDigest pointers whose wording the accepted revision no longer contains to history - the revision-r2 sentence still saying Northvale is excluded - while proving that every pointer not named is untouched, so the tag index stops surfacing superseded wording as active.",
+      "behavior": "Preconditions and refusals, atomic with no partial retirement: household_id must be indexed (unknown_household); accepted_revision_ref and accepted_at must be supplied because retirement is only legal against an accepted revision, never a refused draft (missing_authorizing_evidence); retired_pointer_refs must name at least one pointer (empty_retirement_list, so nothing is retired by omission); any unknown pointer (unknown_pointer), any pointer of another household (pointer_household_mismatch), any pointer whose owner_system is not AdvisorDigest (retire_target_not_digest) or any pointer already in state history (pointer_already_retired) refuses the whole call. accepted_at must not be later than current_time (future_acceptance_date) and its local date must not precede the pointer's recorded_date (acceptance_precedes_recorded_wording). On success each named pointer moves to state history and gains a superseded observation dated on the local date of accepted_at with a note naming the accepted revision; its source_wording, dates and owner_record_ref stay readable. Returns accepted_revision_ref, accepted_at, the retired rows, retired_count and the untouched pointers by reference with untouched_count, which is how unaffected state is checked without re-deriving it. The accepted revision's own new wording is made findable by calling index_owner_record with the new revision id first; retirement only retires.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo`.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdvisorDigest revision_id that was accepted, e.g. `rev.okonkwo.q3.r3`.",
+          "name": "accepted_revision_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offset-aware instant the digest steward accepted it, e.g. `2026-07-21T17:40:00-07:00`; its America/Los_Angeles date is the supersession date.",
+          "format": "date-time",
+          "name": "accepted_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "pointer_ref strings whose wording is absent from the accepted revision; at least one, all this household's AdvisorDigest pointers still current.",
+          "items": {
+            "type": "string"
+          },
+          "name": "retired_pointer_refs",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "hh.okonkwo",
+            "accepted_revision_ref": "rev.okonkwo.q3.r3",
+            "accepted_at": "2026-07-21T17:40:00-07:00",
+            "retired_count": 1,
+            "retired": [
+              {
+                "pointer_ref": "ptr.okonkwo.digest.rev.r2",
+                "state": "history",
+                "owner_system": "AdvisorDigest",
+                "owner_reported_status": "superseded",
+                "status_observed_as_of": "2026-07-21",
+                "source_wording_retained": "Northvale Defense Systems remains an excluded issuer"
+              }
+            ],
+            "untouched_count": 8,
+            "untouched_pointer_refs": [
+              "ptr.okonkwo.limits.lev.ira.20250805",
+              "ptr.okonkwo.limits.excl.tobacco.20251112",
+              "ptr.okonkwo.limits.sic.20260414",
+              "ptr.okonkwo.limits.sic.exc.20260618",
+              "ptr.okonkwo.limits.sector.20260502",
+              "ptr.okonkwo.limits.sector.20260721",
+              "ptr.okonkwo.sessions.20260721.trim",
+              "ptr.okonkwo.digest.rev.r3"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "retire_target_not_digest",
+              "message": "pointer ptr.okonkwo.limits.sector.20260502 is owned by AdvisorLimits and cannot be retired as digest wording",
+              "field": "retired_pointer_refs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_index",
+      "goal": "Retrieve the pointer entries for one known tag or canonical key, active bucket first and history separately, so a steward or a reviewing advisor can list every record that carries a constraint and re-run the same lookup cold. This is the index backend: it never searches free text and has no similarity fallback.",
+      "behavior": "Read-only. Exactly one of tag_ref or canonical_key must be supplied; neither is refused with missing_tag_selector and both together with conflicting_tag_selector. household_id must be indexed and the tag must belong to it, otherwise unknown_household or unknown_tag. Applies the same as-of and bucket rules as resolve_paraphrase: entries recorded after as_of_date (default the local date of current_time, 2026-07-20 at opening) are omitted, status comes from the latest observation dated on or before as_of_date, current-bucket entries whose owner_reported_window_end precedes as_of_date are returned in the history bucket with window_expired true, a later as_of_date sets projected true and records nothing, and include_history false hides revoked, superseded, unobserved and history-state entries. Ordering is current bucket before history, then recorded_date descending, then pointer_ref ascending, so a repeated read reproduces the same list. limit defaults to 20 and must be 1 to 100 (invalid_limit); cursor is the opaque next_cursor of a prior call and an unrecognized one is refused with invalid_cursor. Returns active_count, history_count, entries and next_cursor (string or null). No value, unit, holding, verdict or capacity field is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Indexed peer household handle, `hh.okonkwo`.",
+          "name": "household_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tag handle from list_tag_catalog or a resolution; supply this or `canonical_key`.",
+          "nullable": true,
+          "name": "tag_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shared key or local topic label, e.g. `sector_cap_utilities`; alternative to `tag_ref`.",
+          "nullable": true,
+          "name": "canonical_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO `YYYY-MM-DD` whose truth is wanted; defaults to the current local date and a later date is answered with `projected` true without recording anything.",
+          "format": "date",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true also returns revoked, superseded, unobserved and window-expired pointers.",
+          "name": "include_history",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque `next_cursor` returned by a previous call for the same query.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_id": "hh.okonkwo",
+            "canonical_key": "sector_cap_utilities",
+            "tag_ref": "tag.okonkwo.sector_cap_utilities",
+            "as_of_date": "2026-07-20",
+            "projected": false,
+            "include_history": false,
+            "active_count": 1,
+            "history_count": 0,
+            "entries": [
+              {
+                "pointer_ref": "ptr.okonkwo.limits.sector.20260502",
+                "owner_system": "AdvisorLimits",
+                "owner_record_ref": "lim.okonkwo.sector.20260502",
+                "source_wording": "utilities sector cap 25% household-wide",
+                "recorded_date": "2026-05-02",
+                "session_reference": "sess.okonkwo.2026-05-02",
+                "owner_reported_status": "active",
+                "status_observed_as_of": "2026-05-02",
+                "owner_reported_window_end": null,
+                "window_expired": false,
+                "state": "current",
+                "requires_owner_read": true
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    }
+  ]
+}

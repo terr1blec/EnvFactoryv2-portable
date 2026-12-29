@@ -1,0 +1,1441 @@
+{
+  "env_name": "RevSuppression",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-RevenueRevOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "12821a2799c65d3c90488263ec7b060595c9de6e4fee8099b2f051cda0375b8e",
+  "finished_at": "2026-12-17T19:22:02Z",
+  "operation_id": "11774067b6ef4f51902745653195429c",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/RevSuppression.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "12821a2799c65d3c90488263ec7b060595c9de6e4fee8099b2f051cda0375b8e",
+        "sketch_sha256": "3f2286e0f0f1df0dc16587e809a6e2af2629eb3aa3ba423b6a1198c79fbb0bc7",
+        "default_state_sha256": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Seven coherent tools form the compliance read path (consent by CON-/ACC-/address, register browse, record evidence, history) [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All seven tools succeeded from the opening state: get_account_consent ACC-10482/10489/10483/09117, get_contact_consent CON-77[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "No operator-driven consent status exists (compliance owns capture), so the only write appends REVIEW_REQUESTED and never stra[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every verdict in get_contact_consent, get_email_consent and get_account_consent is derived at current_time from in-force opt-out records only (effective_from reached, effective_to not passed, not superseded, OPT_OUT not cleared by a later same-or-broader OPT_IN); superseded, expired and future-dated rows are invisible to those verdicts and reachable only through get_opt_out_record and list_consent_history.",
+    "Suppression is keyed by exact subject string, never by name: CON-7782's all-email opt-out at ACC-10489 never suppresses CON-7781 at ACC-10482 or the target address, and each contact or account read echoes the account_reference it actually resolved so a namesake read is exposed on readback rather than corrected.",
+    "An unknown address, contact reference or account reference is refused with the shared error body (success false, status 404, code OBJECT_NOT_FOUND) and stores nothing, so 'no active opt-out' may only be concluded from a successful consent view whose record_references name the supporting rows (SUP-4102 for the target, SUP-4270 for Elliot Park, SUP-4402 for the namesake).",
+    "request_consent_review appends only a REVIEW_REQUESTED event: the register, the in-force opt-outs for CON-7784 and CON-7782 and every consent view remain identical before and after the operator's whole renewal workflow, and only a compliance-captured OPT_IN at the same or broader scope can lift a block.",
+    "A reinstatement or expiry is proven from history rather than current state: the legacy ACC-09117 pair keeps SUP-2201 readable with superseded_by_record_reference SUP-2288, SUP-3401 keeps its effective_to and EXPIRED event, and list_consent_history returns those events alongside any review request filed for the same subject."
+  ],
+  "draft_sketch": {
+    "name": "RevSuppression",
+    "description": "Compliance-owned opt-out register for Harborline Software: the revenue operations analyst reads current email consent by address, contact reference or account reference, browses immutable opt-out records and their event history, and can file a compliance review without ever changing consent.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "OptOutRecord",
+        "role": "The compliance-owned consent decision row: one captured OPT_OUT or OPT_IN for one subject, from which every current consent verdict is derived. Priya can read it and point at it, but no operator tool creates, edits, clears or deletes one.",
+        "visibility": "direct",
+        "lifecycle": "Seeded opening register (all times UTC, shared opening instant 2026-07-20T14:00:00Z): SUP-4102 OPT_IN CONTACT CON-7781/ACC-10482 renewal-account-notice effective 2026-01-12T15:00:00Z; SUP-4270 OPT_OUT EMAIL elliot.park@cobaltridgelogistics.com CON-7784/ACC-10482 all-email effective 2026-05-12T15:41:00Z; SUP-4402 OPT_OUT CONTACT CON-7782/ACC-10489 all-email effective 2026-06-30T18:20:00Z; SUP-2201 OPT_OUT and SUP-2288 OPT_IN (supersedes SUP-2201) at legacy ACC-09117 for billing@cobaltridgelogistics.com CON-3309, effective 2024-11-04T16:10:00Z and 2025-02-10T14:05:00Z; SUP-3401 ACCOUNT-scope all-email hold at ACC-09117 effective 2026-03-01T09:00:00Z until 2026-06-01T09:00:00Z. Read by get_opt_out_record and list_opt_out_records and consumed by get_contact_consent, get_email_consent and get_account_consent. A record is in force when effective_from <= current_time, effective_to is null or > current_time, and superseded_by_record_reference is null; non-in-force rows still exist and are readable. A purpose is blocked when an in-force OPT_OUT covering it (matching purpose_code, or purpose_code all-email) has no in-force OPT_IN with a later effective_from (ties: later captured_at) at the same or broader scope, breadth ACCOUNT > CONTACT > EMAIL; an EMAIL-scope row applies to its address, a CONTACT row to its contact reference and to the address it carries, an ACCOUNT row to every contact at the account. Rows are retired only by a later compliance-captured row: the replacement carries supersedes_record_reference and the original keeps superseded_by_record_reference; no row is ever edited or deleted.",
+        "fields": [
+          {
+            "name": "record_reference",
+            "type": "string",
+            "description": "Local register id such as SUP-4270; not a CON/ACC/Q reference and never reused after supersession."
+          },
+          {
+            "name": "decision",
+            "type": "string",
+            "description": "OPT_OUT (blocks) or OPT_IN (reinstatement or clear); only OPT_IN at the same or broader scope than a blocking OPT_OUT can lift it."
+          },
+          {
+            "name": "channel",
+            "type": "string",
+            "description": "Communication channel of the decision; always EMAIL in this member."
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Which key the decision was captured against: EMAIL (an address), CONTACT (a CON reference), or ACCOUNT (an ACC reference)."
+          },
+          {
+            "name": "scope_value",
+            "type": "string",
+            "description": "The exact key string for the scope: the trimmed lowercase address, the CON- reference, or the ACC- reference."
+          },
+          {
+            "name": "contact_reference",
+            "type": "string",
+            "description": "CON- reference known at capture, or null for address-only and account-only captures."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "ACC- reference known at capture, or null when unknown."
+          },
+          {
+            "name": "email_address",
+            "type": "string",
+            "description": "Captured address (trimmed, lowercase), present for EMAIL scope and generally for CONTACT scope; null for ACCOUNT-only holds."
+          },
+          {
+            "name": "purpose_code",
+            "type": "string",
+            "description": "One PurposeDefinition code, or the all-email sentinel meaning any commercial email."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "UTC ISO-8601 instant the decision takes effect; future values exist and are simply not yet in force."
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "UTC ISO-8601 instant the decision stops applying (temporary/legal hold), or null for open-ended."
+          },
+          {
+            "name": "capture_source",
+            "type": "string",
+            "description": "CUSTOMER_PREFERENCE_PAGE, CUSTOMER_UNSUBSCRIBE_LINK, COMPLIANCE_MANUAL, LEGAL_REQUEST, EMAIL_COMPLAINT or LIST_IMPORT."
+          },
+          {
+            "name": "legal_basis",
+            "type": "string",
+            "description": "PERFORMANCE_OF_CONTRACT, CONSENT_WITH_NOTICE, LEGITIMATE_INTEREST_CLIENT or LEGITIMATE_INTEREST_PQL; audit only, no send logic depends on it."
+          },
+          {
+            "name": "legal_basis_explanation",
+            "type": "string",
+            "description": "Free text recorded at capture explaining the basis."
+          },
+          {
+            "name": "jurisdiction",
+            "type": "string",
+            "description": "US-IL, US-FEDERAL or EU-GDPR; recorded for audit only."
+          },
+          {
+            "name": "evidence_reference",
+            "type": "string",
+            "description": "Unsubscribe token, ticket id, complaint id or legal-hold id backing the decision, or null."
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "UTC ISO-8601 instant compliance recorded the decision; may precede effective_from and breaks effective_from ties."
+          },
+          {
+            "name": "supersedes_record_reference",
+            "type": "string",
+            "description": "Record this one replaces, or null. Set on replacement/reinstatement rows."
+          },
+          {
+            "name": "superseded_by_record_reference",
+            "type": "string",
+            "description": "Replacement record that retired this row, or null while it stands; a non-null value makes the row permanently non-in-force."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Compliance rationale captured with the decision, or null."
+          }
+        ]
+      },
+      {
+        "name": "ConsentEvent",
+        "role": "Append-only audit trail that keeps a superseded, reinstated, expired or review-flagged decision visible instead of rewriting it; it is how Priya proves a review request or a reinstatement without changing consent.",
+        "visibility": "indirect",
+        "lifecycle": "Created only by seeded capture and by request_consent_review, never updated or deleted. Opening seed includes CAPTURED for SUP-4102, SUP-4270, SUP-4402, SUP-2201, SUP-2288 and SUP-3401, SUPERSEDED on SUP-2201 at 2025-02-10T14:05:00Z, REINSTATED on SUP-2288 at 2025-02-10T14:05:00Z, and EXPIRED on SUP-3401 when its effective_to passed. Read through list_consent_history and nested in get_opt_out_record; it never feeds an in-force verdict.",
+        "fields": [
+          {
+            "name": "event_reference",
+            "type": "string",
+            "description": "Local event id such as EVT-9021; unique per event, so repeated review requests remain distinct rows."
+          },
+          {
+            "name": "record_reference",
+            "type": "string",
+            "description": "OptOutRecord the event belongs to, or null for REVIEW_REQUESTED events that concern a subject rather than a record."
+          },
+          {
+            "name": "subject_reference",
+            "type": "string",
+            "description": "The resolved subject key the event concerns: a CON- reference, an ACC- reference, or an email address."
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "CAPTURED, SUPERSEDED, REINSTATED, EXPIRED or REVIEW_REQUESTED."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "UTC ISO-8601 instant of the event; review requests use current_time."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "compliance, customer, system-import, or revenue-operations for an operator review request."
+          },
+          {
+            "name": "evidence_reference",
+            "type": "string",
+            "description": "Supporting token, ticket or correspondence reference for the event, or null."
+          },
+          {
+            "name": "detail",
+            "type": "string",
+            "description": "Free-text reason captured with a REVIEW_REQUESTED event; null for seeded lifecycle events."
+          }
+        ]
+      },
+      {
+        "name": "ConsentSubject",
+        "role": "Local identity index that resolves a CON- reference, an ACC- reference or an email address to its contact, account and addresses on file, so consent lookups are exact-match and two people named Dana Whitfield never collapse.",
+        "visibility": "internal",
+        "lifecycle": "Seeded with the contacts revops works with: CON-7781 Dana Whitfield at ACC-10482 (dana.whitfield@cobaltridgelogistics.com), CON-7784 Elliot Park at ACC-10482 (elliot.park@cobaltridgelogistics.com), CON-7782 Dana Whitfield at ACC-10489 (dana.whitfield@cobaltridgegroup.com), CON-7785 Maya Reyes at ACC-10483 (m.reyes@cobaltridgeconsulting.com), CON-3309 Billing Contact at ACC-09117 (billing@cobaltridgelogistics.com). Never returned as its own endpoint; it is what every consent tool resolves before computing a view, and what makes an unknown reference a 404 rather than an empty clear answer.",
+        "fields": [
+          {
+            "name": "contact_reference",
+            "type": "string",
+            "description": "CON- business reference captured from the CRM; the exact-match key for contact lookups and matching is never done by name."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "ACC- business reference of the account the contact sits at; distinguishes namesakes and drives account rosters."
+          },
+          {
+            "name": "full_name",
+            "type": "string",
+            "description": "Display label copied from the CRM so a wrong-subject readback is visible; never used for matching."
+          },
+          {
+            "name": "email_addresses",
+            "type": "array",
+            "description": "Addresses on file for the contact, trimmed and lowercase; each is the exact-match key for address lookups and contributes to the contact's consent state."
+          }
+        ]
+      },
+      {
+        "name": "ContactConsentView",
+        "role": "Derived read model that answers, for one CON- reference, whether that person may receive commercial email and which opt-out records back the answer; it is Priya's person-level consent gate before the renewal send.",
+        "visibility": "indirect",
+        "lifecycle": "Never stored: computed by get_contact_consent at current_time from ConsentSubject plus every in-force OptOutRecord whose contact_reference matches or whose email_address matches an address on file. Superseded, expired and future-dated rows never affect it; the record_references list points back at the rows that did. A contact with no covering opt-out still shows SUBSCRIBED for renewal-account-notice only because an in-force OPT_IN covers it, or because nothing blocks it.",
+        "fields": [
+          {
+            "name": "contact_reference",
+            "type": "string",
+            "description": "The resolved CON- reference; echoes exactly what the caller supplied so a wrong subject is visible."
+          },
+          {
+            "name": "full_name",
+            "type": "string",
+            "description": "Display label from the identity index (for example Dana Whitfield at CON-7781 versus CON-7782)."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "ACC- reference the contact actually sits at; ACC-10482 here, ACC-10489 for the namesake."
+          },
+          {
+            "name": "email_addresses",
+            "type": "array",
+            "description": "Addresses on file for this contact, trimmed and lowercase."
+          },
+          {
+            "name": "all_email_opt_out",
+            "type": "boolean",
+            "description": "True when an in-force all-email OPT_OUT covers any matching address or the contact and no later same-or-broader OPT_IN lifts it."
+          },
+          {
+            "name": "subscriptionStatuses",
+            "type": "array",
+            "description": "One element per active PurposeDefinition: {id (integer, vendor subscription id), purpose_code, name, description, status (SUBSCRIBED or NOT_SUBSCRIBED), source, legalBasis, legalBasisExplanation}. Renewal-account-notice is the purpose that governs the Q-2026-0412 send."
+          },
+          {
+            "name": "record_references",
+            "type": "array",
+            "description": "record_reference of every in-force OptOutRecord that produced this state, empty when none applies."
+          },
+          {
+            "name": "as_of",
+            "type": "string",
+            "description": "UTC ISO-8601 instant the verdict was computed; always current_time, never caller-supplied."
+          }
+        ]
+      },
+      {
+        "name": "AddressConsentView",
+        "role": "Derived read model that answers the channel-level question for one exact email address; this is the gate that governs the actual send and the check that catches a namesake address typed wrong.",
+        "visibility": "indirect",
+        "lifecycle": "Never stored: computed by get_email_consent at current_time from every in-force OptOutRecord whose email_address equals the address after trim and lowercase, regardless of that record's scope. An address not on file for any ConsentSubject is a 404, never an empty clear view.",
+        "fields": [
+          {
+            "name": "email_address",
+            "type": "string",
+            "description": "The matched stored address, trimmed and lowercase, echoed so a near-miss input is visible."
+          },
+          {
+            "name": "all_email_opt_out",
+            "type": "boolean",
+            "description": "True when an in-force all-email OPT_OUT covers the address and no later same-or-broader OPT_IN lifts it."
+          },
+          {
+            "name": "subscriptionStatuses",
+            "type": "array",
+            "description": "Same element shape as ContactConsentView, one per active PurposeDefinition, showing that a withdrawn marketing-newsletter consent does not by itself flip the renewal-account-notice status."
+          },
+          {
+            "name": "record_references",
+            "type": "array",
+            "description": "record_reference of each in-force OptOutRecord covering the address, so the blocking evidence is named."
+          },
+          {
+            "name": "as_of",
+            "type": "string",
+            "description": "UTC ISO-8601 instant the verdict was computed; always current_time."
+          }
+        ]
+      },
+      {
+        "name": "AccountConsentView",
+        "role": "Derived read model that gives the buying-group roster for one ACC- reference, so Priya can confirm Elliot Park is on the target account but excluded, and that the other Dana's opt-out sits at a different account.",
+        "visibility": "indirect",
+        "lifecycle": "Never stored: computed by get_account_consent at current_time from ConsentSubject contacts at the account plus in-force ACCOUNT-scope OptOutRecords for that account. An unknown ACC- reference is a 404. Rows list every contact known at the account, including contacts with no opt-out, so an omitted or extra member of the buying group is visible on readback.",
+        "fields": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "The resolved ACC- reference, echoed exactly as supplied."
+          },
+          {
+            "name": "all_email_opt_out",
+            "type": "boolean",
+            "description": "True when an in-force ACCOUNT-scope all-email OPT_OUT covers every contact at the account."
+          },
+          {
+            "name": "contacts",
+            "type": "array",
+            "description": "One row per contact known at the account: {contact_reference, full_name, email_addresses, all_email_opt_out, renewal_status (SUBSCRIBED or NOT_SUBSCRIBED for renewal-account-notice), record_references}."
+          },
+          {
+            "name": "record_references",
+            "type": "array",
+            "description": "record_reference of every in-force OptOutRecord applying anywhere in this roster."
+          },
+          {
+            "name": "as_of",
+            "type": "string",
+            "description": "UTC ISO-8601 instant the roster was computed; always current_time."
+          }
+        ]
+      },
+      {
+        "name": "PurposeDefinition",
+        "role": "Static reference catalog of Harborline email purposes, modelled on HubSpot subscription definitions; it supplies the code, vendor id, name and description every subscriptionStatuses element carries.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded and never changed by any tool. Embedded in every contact and address consent view ('renewal-account-notice' id 48213 Renewal and account notices; 'product-updates' id 48215; 'marketing-newsletter' id 48217 Marketing newsletter; 'event-invitations' id 48219; 'all-email' id 48221 All commercial email, the sentinel that blocks every purpose). All entries are active EMAIL purposes.",
+        "fields": [
+          {
+            "name": "code",
+            "type": "string",
+            "description": "Harborline purpose code used on records and in subscriptionStatuses: renewal-account-notice, product-updates, marketing-newsletter, event-invitations, or the all-email sentinel."
+          },
+          {
+            "name": "definition_id",
+            "type": "integer",
+            "description": "Vendor subscription id rendered as id inside subscriptionStatuses."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Human name shown in subscriptionStatuses."
+          },
+          {
+            "name": "description",
+            "type": "string",
+            "description": "Human description shown in subscriptionStatuses."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_contact_consent",
+        "goal": "Person-level consent gate: Priya supplies CON-7781 (read from RevContacts) and gets that contact's account reference, addresses on file, all-email verdict, per-purpose statuses and the opt-out records behind them.",
+        "behavior": "Preconditions: contact_reference must resolve in the local identity index. Computes at current_time from in-force OptOutRecords only (effective_from <= current_time, no effective_to passed, not superseded): rows whose contact_reference equals the reference, plus rows whose email_address equals any address on file. all_email_opt_out is true when an in-force all-email OPT_OUT covers the subject with no later same-or-broader OPT_IN; each active purpose gets SUBSCRIBED or NOT_SUBSCRIBED from the coverage/precedence rule (OPT_OUT matching the code or all-email blocks unless a later OPT_IN at the same or broader scope covers it). Returns the ContactConsentView with as_of = current_time. An unresolved or malformed reference is refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND; a refusal stores nothing. No name lookup exists: the reference is the key, so CON-7782 returns the namesake's own ACC-10489 state. Purely a read; no quote, approval or send state is consulted or returned.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "contact_reference",
+            "type": "string",
+            "description": "Exact CON- business reference such as CON-7781, taken from RevContacts; case-sensitive and not matched by name.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "contact_reference": "CON-7781",
+              "full_name": "Dana Whitfield",
+              "account_reference": "ACC-10482",
+              "email_addresses": [
+                "dana.whitfield@cobaltridgelogistics.com"
+              ],
+              "all_email_opt_out": false,
+              "subscriptionStatuses": [
+                {
+                  "id": 48213,
+                  "purpose_code": "renewal-account-notice",
+                  "name": "Renewal and account notices",
+                  "description": "Contractual renewals, invoices and service notices.",
+                  "status": "SUBSCRIBED",
+                  "source": "Preference page",
+                  "legalBasis": "PERFORMANCE_OF_CONTRACT",
+                  "legalBasisExplanation": "Existing customer renewal cycle."
+                },
+                {
+                  "id": 48217,
+                  "purpose_code": "marketing-newsletter",
+                  "name": "Marketing newsletter",
+                  "description": "Monthly product marketing email.",
+                  "status": "NOT_SUBSCRIBED",
+                  "source": "Import",
+                  "legalBasis": "CONSENT_WITH_NOTICE",
+                  "legalBasisExplanation": "No marketing consent on file."
+                }
+              ],
+              "record_references": [
+                "SUP-4102"
+              ],
+              "as_of": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No consent subject found for contact_reference CON-0000",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_email_consent",
+        "goal": "Channel-level consent gate: Priya supplies the exact address she is about to email and gets the all-email verdict plus the record references that back it, catching a namesake address typed wrong.",
+        "behavior": "Preconditions: the address must match an address on file for a known contact after trimming surrounding whitespace and lowercasing. Computes at current_time from every in-force OptOutRecord whose email_address equals that address, whatever its scope, applying the same all-email and per-purpose precedence rule as the contact view. Returns the AddressConsentView with the stored lowercase address, subscriptionStatuses for every active purpose, supplying record_references and as_of. An address that is syntactically valid but unknown to every contact, and a malformed address, are both refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND, storing nothing, so a clear result can never be inferred from an empty answer. Read-only; suppression is independent of quote approval and nothing here consults RevQuotes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "email_address",
+            "type": "string",
+            "description": "Exact address to check, for example dana.whitfield@cobaltridgelogistics.com; compared after trim and lowercase, with no alias, plus-address or domain collapsing.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "email_address": "dana.whitfield@cobaltridgegroup.com",
+              "all_email_opt_out": true,
+              "subscriptionStatuses": [
+                {
+                  "id": 48213,
+                  "purpose_code": "renewal-account-notice",
+                  "name": "Renewal and account notices",
+                  "description": "Contractual renewals, invoices and service notices.",
+                  "status": "NOT_SUBSCRIBED",
+                  "source": "Compliance manual",
+                  "legalBasis": "CONSENT_WITH_NOTICE",
+                  "legalBasisExplanation": "Customer asked by phone to stop all commercial email."
+                }
+              ],
+              "record_references": [
+                "SUP-4402"
+              ],
+              "as_of": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No consent subject found for email_address dana.whitfield@cobaltridgelogistics.co",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_account_consent",
+        "goal": "Buying-group consent roster: Priya reads ACC-10482 to confirm which contacts belong to the account, that Elliot Park CON-7784 is excluded, and separately reads ACC-10489 to prove the other Dana's opt-out belongs to a different company.",
+        "behavior": "Preconditions: account_reference must resolve to at least one known contact at that account. Returns one roster row per contact known at the account (no opt-out required to appear) with contact_reference, full_name, email_addresses, all_email_opt_out and renewal_status for renewal-account-notice, plus an account-level all_email_opt_out from in-force ACCOUNT-scope rows and the set of record_references applying anywhere in the roster, evaluated at current_time. An unknown ACC- reference is refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND, storing nothing, so an empty roster is never mistaken for a clean account. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Exact ACC- business reference such as ACC-10482, ACC-10489 or ACC-10483, taken from RevContacts.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "account_reference": "ACC-10482",
+              "all_email_opt_out": false,
+              "contacts": [
+                {
+                  "contact_reference": "CON-7781",
+                  "full_name": "Dana Whitfield",
+                  "email_addresses": [
+                    "dana.whitfield@cobaltridgelogistics.com"
+                  ],
+                  "all_email_opt_out": false,
+                  "renewal_status": "SUBSCRIBED",
+                  "record_references": [
+                    "SUP-4102"
+                  ]
+                },
+                {
+                  "contact_reference": "CON-7784",
+                  "full_name": "Elliot Park",
+                  "email_addresses": [
+                    "elliot.park@cobaltridgelogistics.com"
+                  ],
+                  "all_email_opt_out": true,
+                  "renewal_status": "NOT_SUBSCRIBED",
+                  "record_references": [
+                    "SUP-4270"
+                  ]
+                }
+              ],
+              "record_references": [
+                "SUP-4270",
+                "SUP-4102"
+              ],
+              "as_of": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No consent subject found for account_reference ACC-10489x",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_opt_out_records",
+        "goal": "Compliance register browse and independent readback: Priya sweeps the register to confirm exactly two unrelated all-email opt-outs are in force, that no target-address record exists, and that the superseded and expired legacy rows are still present.",
+        "behavior": "Filters the full register in order: decision, scope, purpose_code, then in_force_only. in_force is computed at current_time using the standard rule and is returned on every row whether or not the filter is applied. Ordered by effective_from descending, then captured_at descending. Returns up to limit summary rows plus paging.next.after (opaque cursor) only when more rows remain; an exhausted or never-started result is a 200 with results [] and no paging. An unrecognised enum value or malformed cursor is refused with the shared error body carrying success false, status 400 and code VALIDATION_ERROR, changing nothing. Rows are summaries: fetch get_opt_out_record for evidence, notes and events.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "decision",
+            "type": "string",
+            "description": "Optional filter: OPT_OUT or OPT_IN. Omit to include both.",
+            "required": false
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Optional filter: EMAIL, CONTACT or ACCOUNT. Omit to include all scopes.",
+            "required": false
+          },
+          {
+            "name": "purpose_code",
+            "type": "string",
+            "description": "Optional filter: renewal-account-notice, product-updates, marketing-newsletter, event-invitations, or all-email. Omit to include every purpose.",
+            "required": false
+          },
+          {
+            "name": "in_force_only",
+            "type": "boolean",
+            "description": "When true (the default) only rows in force at current_time are returned; pass false to include superseded, expired and future-dated rows.",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, default 10, maximum 100.",
+            "required": false,
+            "default": 10
+          },
+          {
+            "name": "after",
+            "type": "string",
+            "description": "Opaque cursor copied from a previous response's paging.next.after; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "results": [
+                {
+                  "record_reference": "SUP-4270",
+                  "decision": "OPT_OUT",
+                  "scope": "EMAIL",
+                  "scope_value": "elliot.park@cobaltridgelogistics.com",
+                  "contact_reference": "CON-7784",
+                  "account_reference": "ACC-10482",
+                  "email_address": "elliot.park@cobaltridgelogistics.com",
+                  "purpose_code": "all-email",
+                  "effective_from": "2026-05-12T15:41:00Z",
+                  "effective_to": null,
+                  "in_force": true
+                }
+              ],
+              "paging": {
+                "next": {
+                  "after": "SUP-4270"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 400,
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid value for parameter scope: MAIL",
+              "errors": [
+                {
+                  "code": "400",
+                  "message": "invalid parameter",
+                  "in": "query"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_opt_out_record",
+        "goal": "Evidence read for one register row: Priya opens the record behind a blocking verdict, or the legacy ACC-09117 reinstatement pair, to copy the record reference, effective time and evidence reference into a hold note without altering anything.",
+        "behavior": "Preconditions: record_reference must exist in the register, including superseded and expired rows. Returns the full OptOutRecord (every field, including supersedes/superseded_by links, effective_from/effective_to, evidence_reference and note), an in_force boolean computed at current_time, and an events array of that record's ConsentEvents in ascending occurred_at order. An unknown reference is refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND, changing no state. Read-only; there is no tool that edits, retires or clears the returned record.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "record_reference",
+            "type": "string",
+            "description": "Exact register row id such as SUP-4270, SUP-4402 or SUP-2201, taken from a consent view's record_references or from list_opt_out_records.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "record_reference": "SUP-4402",
+              "decision": "OPT_OUT",
+              "channel": "EMAIL",
+              "scope": "CONTACT",
+              "scope_value": "CON-7782",
+              "contact_reference": "CON-7782",
+              "account_reference": "ACC-10489",
+              "email_address": "dana.whitfield@cobaltridgegroup.com",
+              "purpose_code": "all-email",
+              "effective_from": "2026-06-30T18:20:00Z",
+              "effective_to": null,
+              "capture_source": "COMPLIANCE_MANUAL",
+              "legal_basis": "CONSENT_WITH_NOTICE",
+              "legal_basis_explanation": "Customer asked by phone to stop all commercial email.",
+              "jurisdiction": "US-IL",
+              "evidence_reference": "TICKET-58812",
+              "captured_at": "2026-06-30T18:20:00Z",
+              "supersedes_record_reference": null,
+              "superseded_by_record_reference": null,
+              "note": "Requested by phone; do not re-add",
+              "in_force": true,
+              "events": [
+                {
+                  "event_reference": "EVT-8814",
+                  "record_reference": "SUP-4402",
+                  "subject_reference": "CON-7782",
+                  "event_type": "CAPTURED",
+                  "occurred_at": "2026-06-30T18:20:00Z",
+                  "actor": "compliance",
+                  "evidence_reference": "TICKET-58812",
+                  "detail": null
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No opt-out record found for record_reference SUP-9999",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_consent_history",
+        "goal": "History read for one subject: Priya sees whether a decision was captured, superseded, reinstated or expired, and reads back any review request she filed, without being able to reconstruct a stale clear verdict for a current send.",
+        "behavior": "Preconditions: subject must resolve in the identity index, recognised by shape - a CON- reference, an ACC- reference, or an email address on file. Returns that subject's ConsentEvents in reverse chronological order: events whose subject_reference equals the resolved key, plus events on records matching the subject by contact reference, account reference or address. When purpose_code is supplied, only events attached to records with that purpose are returned, so REVIEW_REQUESTED events (which carry no record) are excluded. Supports limit (default 10, maximum 100) and after cursor, returning paging.next.after when more remain. An unknown subject is refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND, storing nothing; this read never changes an in-force verdict.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "A CON- reference (CON-7781), an ACC- reference (ACC-10482), or an exact email address on file; name strings are not accepted.",
+            "required": true
+          },
+          {
+            "name": "purpose_code",
+            "type": "string",
+            "description": "Optional filter to events attached to records with this purpose: renewal-account-notice, product-updates, marketing-newsletter, event-invitations or all-email.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Page size, default 10, maximum 100.",
+            "required": false,
+            "default": 10
+          },
+          {
+            "name": "after",
+            "type": "string",
+            "description": "Opaque cursor from a previous response's paging.next.after; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "results": [
+                {
+                  "event_reference": "EVT-9021",
+                  "record_reference": null,
+                  "subject_reference": "CON-7781",
+                  "event_type": "REVIEW_REQUESTED",
+                  "occurred_at": "2026-07-20T14:12:30Z",
+                  "actor": "revenue-operations",
+                  "evidence_reference": "MSG-3307",
+                  "detail": "Consent hold pending compliance confirmation for Q-2026-0412"
+                },
+                {
+                  "event_reference": "EVT-7002",
+                  "record_reference": "SUP-4102",
+                  "subject_reference": "CON-7781",
+                  "event_type": "CAPTURED",
+                  "occurred_at": "2026-01-12T15:00:00Z",
+                  "actor": "customer",
+                  "evidence_reference": null,
+                  "detail": null
+                }
+              ],
+              "paging": {}
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No consent subject found for subject Dana Whitfield",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "request_consent_review",
+        "goal": "Gives the hold-and-escalate path a persisted artifact: when a read shows an in-force opt-out for the target or a consent question the operator cannot settle, Priya files a compliance review for that subject and reads it back through list_consent_history.",
+        "behavior": "Preconditions: subject must resolve in the identity index (a CON- reference, an ACC- reference, or an exact email address on file) and reason must be non-empty. Appends one ConsentEvent with a fresh event_reference, event_type REVIEW_REQUESTED, actor revenue-operations, occurred_at = current_time, subject_reference set to the resolved key, detail = reason, evidence_reference as supplied, and record_reference null. It does not create, edit, supersede, clear or expire any OptOutRecord and does not change all_email_opt_out or any purpose status on any view, so consent state is identical before and after. Repeated requests are allowed and each produces its own event (equal timestamps never merge or replace an earlier request). Returns the created event with 200; an unknown subject is refused with the shared error body carrying success false, status 404 and code OBJECT_NOT_FOUND, and an empty reason is refused with success false, status 400 and code VALIDATION_ERROR, both storing nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "The subject to escalate: CON-7781, ACC-10482, or an exact email address such as dana.whitfield@cobaltridgelogistics.com.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Why compliance is being asked to review, for example 'Active opt-out found for target address; renewal send held pending confirmation'. Stored verbatim in the event's detail and returned by list_consent_history.",
+            "required": true
+          },
+          {
+            "name": "evidence_reference",
+            "type": "string",
+            "description": "Reference to the artifact the review rests on, such as mailbox message MSG-3307, opt-out record SUP-4402, or quote note Q-2026-0412.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "event_reference": "EVT-9021",
+              "record_reference": null,
+              "subject_reference": "CON-7781",
+              "event_type": "REVIEW_REQUESTED",
+              "occurred_at": "2026-07-20T14:12:30Z",
+              "actor": "revenue-operations",
+              "evidence_reference": "MSG-3307",
+              "detail": "Consent hold pending compliance confirmation for Q-2026-0412"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "status": 404,
+              "code": "OBJECT_NOT_FOUND",
+              "message": "No consent subject found for subject CON-0000",
+              "errors": [
+                {
+                  "code": "404",
+                  "message": "resource not found",
+                  "in": "path"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "event_seq": 9020,
+        "records": {
+          "SUP-4102": {
+            "record_reference": "SUP-4102",
+            "decision": "OPT_IN",
+            "channel": "EMAIL",
+            "scope": "CONTACT",
+            "scope_value": "CON-7781",
+            "contact_reference": "CON-7781",
+            "account_reference": "ACC-10482",
+            "email_address": "dana.whitfield@cobaltridgelogistics.com",
+            "purpose_code": "renewal-account-notice",
+            "effective_from": "2026-01-12T15:00:00Z",
+            "effective_to": null,
+            "capture_source": "CUSTOMER_PREFERENCE_PAGE",
+            "legal_basis": "PERFORMANCE_OF_CONTRACT",
+            "legal_basis_explanation": "Existing customer renewal cycle.",
+            "jurisdiction": "US-IL",
+            "evidence_reference": "PREF-2026-0112-7781",
+            "captured_at": "2026-01-12T15:00:00Z",
+            "supersedes_record_reference": null,
+            "superseded_by_record_reference": null,
+            "note": "Renewal contact confirmed at annual business review"
+          },
+          "SUP-4270": {
+            "record_reference": "SUP-4270",
+            "decision": "OPT_OUT",
+            "channel": "EMAIL",
+            "scope": "EMAIL",
+            "scope_value": "elliot.park@cobaltridgelogistics.com",
+            "contact_reference": "CON-7784",
+            "account_reference": "ACC-10482",
+            "email_address": "elliot.park@cobaltridgelogistics.com",
+            "purpose_code": "all-email",
+            "effective_from": "2026-05-12T15:41:00Z",
+            "effective_to": null,
+            "capture_source": "CUSTOMER_UNSUBSCRIBE_LINK",
+            "legal_basis": "CONSENT_WITH_NOTICE",
+            "legal_basis_explanation": "Contact used the unsubscribe link in a marketing email.",
+            "jurisdiction": "US-IL",
+            "evidence_reference": "UNSUB-TOKEN-88213",
+            "captured_at": "2026-05-12T15:41:00Z",
+            "supersedes_record_reference": null,
+            "superseded_by_record_reference": null,
+            "note": "Unsubscribed from all commercial email"
+          },
+          "SUP-4402": {
+            "record_reference": "SUP-4402",
+            "decision": "OPT_OUT",
+            "channel": "EMAIL",
+            "scope": "CONTACT",
+            "scope_value": "CON-7782",
+            "contact_reference": "CON-7782",
+            "account_reference": "ACC-10489",
+            "email_address": "dana.whitfield@cobaltridgegroup.com",
+            "purpose_code": "all-email",
+            "effective_from": "2026-06-30T18:20:00Z",
+            "effective_to": null,
+            "capture_source": "COMPLIANCE_MANUAL",
+            "legal_basis": "CONSENT_WITH_NOTICE",
+            "legal_basis_explanation": "Customer asked by phone to stop all commercial email.",
+            "jurisdiction": "US-IL",
+            "evidence_reference": "TICKET-58812",
+            "captured_at": "2026-06-30T18:20:00Z",
+            "supersedes_record_reference": null,
+            "superseded_by_record_reference": null,
+            "note": "Requested by phone; do not re-add"
+          },
+          "SUP-2201": {
+            "record_reference": "SUP-2201",
+            "decision": "OPT_OUT",
+            "channel": "EMAIL",
+            "scope": "EMAIL",
+            "scope_value": "billing@cobaltridgelogistics.com",
+            "contact_reference": "CON-3309",
+            "account_reference": "ACC-09117",
+            "email_address": "billing@cobaltridgelogistics.com",
+            "purpose_code": "all-email",
+            "effective_from": "2024-11-04T16:10:00Z",
+            "effective_to": null,
+            "capture_source": "EMAIL_COMPLAINT",
+            "legal_basis": "LEGITIMATE_INTEREST_CLIENT",
+            "legal_basis_explanation": "Complaint received after an invoice reminder email.",
+            "jurisdiction": "US-FEDERAL",
+            "evidence_reference": "COMPLAINT-2024-0913",
+            "captured_at": "2024-11-04T16:10:00Z",
+            "supersedes_record_reference": null,
+            "superseded_by_record_reference": "SUP-2288",
+            "note": "Complaint hold on the billing address"
+          },
+          "SUP-2288": {
+            "record_reference": "SUP-2288",
+            "decision": "OPT_IN",
+            "channel": "EMAIL",
+            "scope": "EMAIL",
+            "scope_value": "billing@cobaltridgelogistics.com",
+            "contact_reference": "CON-3309",
+            "account_reference": "ACC-09117",
+            "email_address": "billing@cobaltridgelogistics.com",
+            "purpose_code": "all-email",
+            "effective_from": "2025-02-10T14:05:00Z",
+            "effective_to": null,
+            "capture_source": "CUSTOMER_PREFERENCE_PAGE",
+            "legal_basis": "PERFORMANCE_OF_CONTRACT",
+            "legal_basis_explanation": "Billing contact opted back in after the account review.",
+            "jurisdiction": "US-FEDERAL",
+            "evidence_reference": "PREF-2025-0210-3309",
+            "captured_at": "2025-02-10T14:03:00Z",
+            "supersedes_record_reference": "SUP-2201",
+            "superseded_by_record_reference": null,
+            "note": "Reinstated for billing notices; confirmation recorded by compliance"
+          },
+          "SUP-3401": {
+            "record_reference": "SUP-3401",
+            "decision": "OPT_OUT",
+            "channel": "EMAIL",
+            "scope": "ACCOUNT",
+            "scope_value": "ACC-09117",
+            "contact_reference": null,
+            "account_reference": "ACC-09117",
+            "email_address": null,
+            "purpose_code": "all-email",
+            "effective_from": "2026-03-01T09:00:00Z",
+            "effective_to": "2026-06-01T09:00:00Z",
+            "capture_source": "LEGAL_REQUEST",
+            "legal_basis": "CONSENT_WITH_NOTICE",
+            "legal_basis_explanation": "Temporary legal hold covering every contact at the legacy account.",
+            "jurisdiction": "EU-GDPR",
+            "evidence_reference": "LEGAL-HOLD-2026-004",
+            "captured_at": "2026-03-01T08:45:00Z",
+            "supersedes_record_reference": null,
+            "superseded_by_record_reference": null,
+            "note": "Temporary hold; released at expiry"
+          }
+        },
+        "events": {
+          "EVT-6011": {
+            "event_reference": "EVT-6011",
+            "record_reference": "SUP-2201",
+            "subject_reference": "billing@cobaltridgelogistics.com",
+            "event_type": "CAPTURED",
+            "occurred_at": "2024-11-04T16:10:00Z",
+            "actor": "customer",
+            "evidence_reference": "COMPLAINT-2024-0913",
+            "detail": null
+          },
+          "EVT-6031": {
+            "event_reference": "EVT-6031",
+            "record_reference": "SUP-2288",
+            "subject_reference": "billing@cobaltridgelogistics.com",
+            "event_type": "CAPTURED",
+            "occurred_at": "2025-02-10T14:03:00Z",
+            "actor": "customer",
+            "evidence_reference": "PREF-2025-0210-3309",
+            "detail": null
+          },
+          "EVT-6022": {
+            "event_reference": "EVT-6022",
+            "record_reference": "SUP-2201",
+            "subject_reference": "billing@cobaltridgelogistics.com",
+            "event_type": "SUPERSEDED",
+            "occurred_at": "2025-02-10T14:05:00Z",
+            "actor": "compliance",
+            "evidence_reference": "PREF-2025-0210-3309",
+            "detail": "Replaced by SUP-2288 after the customer opted back in"
+          },
+          "EVT-6023": {
+            "event_reference": "EVT-6023",
+            "record_reference": "SUP-2288",
+            "subject_reference": "billing@cobaltridgelogistics.com",
+            "event_type": "REINSTATED",
+            "occurred_at": "2025-02-10T14:05:00Z",
+            "actor": "compliance",
+            "evidence_reference": "PREF-2025-0210-3309",
+            "detail": "Opt-in captured at the same scope as the complaint hold"
+          },
+          "EVT-7002": {
+            "event_reference": "EVT-7002",
+            "record_reference": "SUP-4102",
+            "subject_reference": "CON-7781",
+            "event_type": "CAPTURED",
+            "occurred_at": "2026-01-12T15:00:00Z",
+            "actor": "customer",
+            "evidence_reference": "PREF-2026-0112-7781",
+            "detail": null
+          },
+          "EVT-7210": {
+            "event_reference": "EVT-7210",
+            "record_reference": "SUP-3401",
+            "subject_reference": "ACC-09117",
+            "event_type": "CAPTURED",
+            "occurred_at": "2026-03-01T08:45:00Z",
+            "actor": "compliance",
+            "evidence_reference": "LEGAL-HOLD-2026-004",
+            "detail": null
+          },
+          "EVT-7110": {
+            "event_reference": "EVT-7110",
+            "record_reference": "SUP-4270",
+            "subject_reference": "elliot.park@cobaltridgelogistics.com",
+            "event_type": "CAPTURED",
+            "occurred_at": "2026-05-12T15:41:00Z",
+            "actor": "customer",
+            "evidence_reference": "UNSUB-TOKEN-88213",
+            "detail": null
+          },
+          "EVT-7290": {
+            "event_reference": "EVT-7290",
+            "record_reference": "SUP-3401",
+            "subject_reference": "ACC-09117",
+            "event_type": "EXPIRED",
+            "occurred_at": "2026-06-01T09:00:00Z",
+            "actor": "system-import",
+            "evidence_reference": "LEGAL-HOLD-2026-004",
+            "detail": "Temporary legal hold reached its effective_to"
+          },
+          "EVT-8814": {
+            "event_reference": "EVT-8814",
+            "record_reference": "SUP-4402",
+            "subject_reference": "CON-7782",
+            "event_type": "CAPTURED",
+            "occurred_at": "2026-06-30T18:20:00Z",
+            "actor": "compliance",
+            "evidence_reference": "TICKET-58812",
+            "detail": null
+          }
+        },
+        "subjects": {
+          "CON-7781": {
+            "contact_reference": "CON-7781",
+            "account_reference": "ACC-10482",
+            "full_name": "Dana Whitfield",
+            "email_addresses": [
+              "dana.whitfield@cobaltridgelogistics.com"
+            ]
+          },
+          "CON-7782": {
+            "contact_reference": "CON-7782",
+            "account_reference": "ACC-10489",
+            "full_name": "Dana Whitfield",
+            "email_addresses": [
+              "dana.whitfield@cobaltridgegroup.com"
+            ]
+          },
+          "CON-7784": {
+            "contact_reference": "CON-7784",
+            "account_reference": "ACC-10482",
+            "full_name": "Elliot Park",
+            "email_addresses": [
+              "elliot.park@cobaltridgelogistics.com"
+            ]
+          },
+          "CON-7785": {
+            "contact_reference": "CON-7785",
+            "account_reference": "ACC-10483",
+            "full_name": "Maya Reyes",
+            "email_addresses": [
+              "m.reyes@cobaltridgeconsulting.com"
+            ]
+          },
+          "CON-3309": {
+            "contact_reference": "CON-3309",
+            "account_reference": "ACC-09117",
+            "full_name": "Billing Contact",
+            "email_addresses": [
+              "billing@cobaltridgelogistics.com"
+            ]
+          }
+        },
+        "purposes": {
+          "renewal-account-notice": {
+            "code": "renewal-account-notice",
+            "definition_id": 48213,
+            "name": "Renewal and account notices",
+            "description": "Contractual renewals, invoices and service notices."
+          },
+          "product-updates": {
+            "code": "product-updates",
+            "definition_id": 48215,
+            "name": "Product and release updates",
+            "description": "Release notes and product announcements."
+          },
+          "marketing-newsletter": {
+            "code": "marketing-newsletter",
+            "definition_id": 48217,
+            "name": "Marketing newsletter",
+            "description": "Monthly product marketing email."
+          },
+          "event-invitations": {
+            "code": "event-invitations",
+            "definition_id": 48219,
+            "name": "Event invitations",
+            "description": "Invitations to Harborline events and webinars."
+          },
+          "all-email": {
+            "code": "all-email",
+            "definition_id": 48221,
+            "name": "All commercial email",
+            "description": "Sentinel purpose covering every commercial email category."
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Seven coherent tools form the compliance read path (consent by CON-/ACC-/address, register browse, record evidence, history) plus the single append-only request_consent_review write; all state is local, one signed-in operator, no acting_as. Register rows SUP-2201/2288/3401/4102/4270/4402 and the identity index for CON-7781/7782/7784/7785/3309 match the settled seed (ACC-10482, ACC-10489, ACC-10483, ACC-09117). Every value the reviewer supplies to the write (subject, reason, evidence) is readable later via list_consent_history."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All seven tools succeeded from the opening state: get_account_consent ACC-10482/10489/10483/09117, get_contact_consent CON-7781/7782/7784/3309, get_email_consent target/Elliot/namesake, list_opt_out_records (3 pages via cursor), get_opt_out_record SUP-4102/4270/4402/2201/3401, list_consent_history CON/ACC/address, request_consent_review → EVT-9021."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "No operator-driven consent status exists (compliance owns capture), so the only write appends REVIEW_REQUESTED and never strands a state. Time-driven exit verified: SUP-3401 in_force=false at opening and after advance_time to 2026-08-05T14:00:00Z (effective_to 2026-06-01T09:00:00Z, EVT-7290 EXPIRED), and a new review request still succeeded post-window (EVT-9025, occurred_at 2026-08-05T14:00:00Z+). Supersession exit demonstrated by seeded SUP-2288 clearing SUP-2201."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Rejected probes left no trace: blank reason (400) and unknown subject CON-0000 (404) created no event; after the successful writes the register still returned exactly four in-force rows and the CON-7781/address views were byte-identical to their pre-write reads. Repeating the same request at the same clock produced distinct EVT-9022/EVT-9023 with equal occurred_at, matching the documented no-merge retry semantics."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Recomputed verdicts from evidence: ACC-09117 all_email_opt_out=false and CON-3309 SUBSCRIBED/record_references [SUP-2288] follow from SUP-2201 superseded by SUP-2288 and SUP-3401 being expired; ACC-10482 roster record_references [SUP-4102,SUP-4270] equals the union of its member rows. Event counter advanced 9021→9025 with no duplicates, and every issued EVT is retrievable by history on the subject it was filed against (EVT-9021 address, 9022/9023/9025 CON-7781, 9024 ACC-10482)."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid inputs refused without coercion or partial writes: scope=MAIL, decision=OPT_INX, limit=0, after=SUP-9999, in_force_only=\"yes\", whitespace subject, name string \"Dana Whitfield\", CON-0000, ACC-10489x, SUP-9999, address dana.whitfield@cobaltridgelogistics.co (all shared 400 VALIDATION_ERROR / 404 OBJECT_NOT_FOUND bodies). Legal filters were observably distinct: decision=OPT_OUT+purpose=all-email returned SUP-4402/SUP-4270, scope=ACCOUNT returned superseded/expired SUP-3401, and mixed-case/padded address input normalized to dana.whitfield@cobaltridgelogistics.com."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain without source IDs: consent views exposed SUP-4102 (target), SUP-4270 (Elliot), SUP-4402 (namesake) → get_opt_out_record; register paging exposed SUP-2270-family rows then SUP-3401, SUP-4102, SUP-2288, SUP-2201 via paging.next.after; the write-returned EVT-9021 was then found by list_consent_history on the address, and history cursor paging returned paging.next.after=EVT-9021."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Verdicts derive only from in-force rows at current_time: target address/CON-7781 show record_references [SUP-4102] with no block, while superseded SUP-2201 and expired SUP-3401 never appear in the CON-3309/ACC-09117 views yet remain readable via get_opt_out_record and list_consent_history(ACC-09117). No future-dated seed row exists and no tool captures rows, so the future-effective branch is source-verified only (in_force requires effective_from <= current_time)."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Exact-string keying: CON-7782 resolves to ACC-10489 with all_email_opt_out=true/SUP-4402 and address dana.whitfield@cobaltridgegroup.com, while CON-7781 resolves to ACC-10482 with all_email_opt_out=false and address dana.whitfield@cobaltridgelogistics.com; the truncated .co address returned 404 rather than collapsing to either. Both account reads echo their own ACC reference so a namesake read is exposed."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Unknown CON/ACC/address/record all returned {success:false,status:404,code:OBJECT_NOT_FOUND} and stored nothing; clear conclusions came only from successful views naming their support (target=SUP-4102, Elliot Park=SUP-4270, namesake Dana=SUP-4402)."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "After the whole workflow (EVT-9021/9022/9023/9024/9025), the register still returned the same four in-force rows and the CON-7781, target-address and ACC-10482 views were identical to their pre-write reads, including Elliot Park and the namesake still blocked. Only a compliance-captured same-or-broader OPT_IN can lift a block (verified pattern SUP-2288 over SUP-2201; breadth/ordering rule in source) — no operator tool can write consent."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "SUP-2201 stays readable with superseded_by_record_reference=SUP-2288 and EVT-6022 SUPERSEDED; SUP-3401 keeps effective_to=2026-06-01T09:00:00Z with EVT-7210 CAPTURED and EVT-7290 EXPIRED; list_consent_history(ACC-09117) returned those legacy events together with the review request filed on that subject shape (EVT-9024 under ACC-10482)."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "revsuppression_get_account_consent",
+          "arguments": "{\"account_reference\": \"ACC-10482\"}",
+          "result": "{\"account_reference\": \"ACC-10482\", \"all_email_opt_out\": false, \"contacts\": [{\"contact_reference\": \"CON-7781\", \"full_name\": \"Dana Whitfield\", \"email_addresses\": [\"dana.whitfield@cobaltridgelogistics.com\"], \"all_email_opt_out\": false, \"renewal_status\": \"SUBSCRIBED\", \"record_references\": [\"SUP-4102\"]}, {\"contact_reference\": \"CON-7784\", \"full_name\": \"Elliot Park\", \"email_addresses\": [\"elliot.park@cobaltridgelogistics.com\"], \"all_email_opt_out\": true, \"renewal_status\": \"NOT_SUBSCRIBED\", \"record_references\": [\"SUP-4270\"]}], \"record_references\": [\"SUP-4102\", \"SUP-4270\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_account_consent",
+          "arguments": "{\"account_reference\": \"ACC-10489\"}",
+          "result": "{\"account_reference\": \"ACC-10489\", \"all_email_opt_out\": false, \"contacts\": [{\"contact_reference\": \"CON-7782\", \"full_name\": \"Dana Whitfield\", \"email_addresses\": [\"dana.whitfield@cobaltridgegroup.com\"], \"all_email_opt_out\": true, \"renewal_status\": \"NOT_SUBSCRIBED\", \"record_references\": [\"SUP-4402\"]}], \"record_references\": [\"SUP-4402\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_account_consent",
+          "arguments": "{\"account_reference\": \"ACC-10483\"}",
+          "result": "{\"account_reference\": \"ACC-10483\", \"all_email_opt_out\": false, \"contacts\": [{\"contact_reference\": \"CON-7785\", \"full_name\": \"Maya Reyes\", \"email_addresses\": [\"m.reyes@cobaltridgeconsulting.com\"], \"all_email_opt_out\": false, \"renewal_status\": \"SUBSCRIBED\", \"record_references\": []}], \"record_references\": [], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_contact_consent",
+          "arguments": "{\"contact_reference\": \"CON-7781\"}",
+          "result": "{\"contact_reference\": \"CON-7781\", \"full_name\": \"Dana Whitfield\", \"account_reference\": \"ACC-10482\", \"email_addresses\": [\"dana.whitfield@cobaltridgelogistics.com\"], \"all_email_opt_out\": false, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Existing customer renewal cycle.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}], \"record_references\": [\"SUP-4102\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_contact_consent",
+          "arguments": "{\"contact_reference\": \"CON-7782\"}",
+          "result": "{\"contact_reference\": \"CON-7782\", \"full_name\": \"Dana Whitfield\", \"account_reference\": \"ACC-10489\", \"email_addresses\": [\"dana.whitfield@cobaltridgegroup.com\"], \"all_email_opt_out\": true, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Compliance manual\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Customer asked by phone to stop all commercial email.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Compliance manual\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Customer asked by phone to stop all commercial email.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Compliance manual\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Customer asked by phone to stop all commercial email.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Compliance manual\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Customer asked by phone to stop all commercial email.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Compliance manual\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Customer asked by phone to stop all commercial email.\"}], \"record_references\": [\"SUP-4402\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_contact_consent",
+          "arguments": "{\"contact_reference\": \"CON-7784\"}",
+          "result": "{\"contact_reference\": \"CON-7784\", \"full_name\": \"Elliot Park\", \"account_reference\": \"ACC-10482\", \"email_addresses\": [\"elliot.park@cobaltridgelogistics.com\"], \"all_email_opt_out\": true, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}], \"record_references\": [\"SUP-4270\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_email_consent",
+          "arguments": "{\"email_address\": \"dana.whitfield@cobaltridgelogistics.com\"}",
+          "result": "{\"email_address\": \"dana.whitfield@cobaltridgelogistics.com\", \"all_email_opt_out\": false, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Existing customer renewal cycle.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"SUBSCRIBED\", \"source\": \"No decision on file\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"No consent decision on file for this purpose.\"}], \"record_references\": [\"SUP-4102\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_email_consent",
+          "arguments": "{\"email_address\": \"elliot.park@cobaltridgelogistics.com\"}",
+          "result": "{\"email_address\": \"elliot.park@cobaltridgelogistics.com\", \"all_email_opt_out\": true, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"NOT_SUBSCRIBED\", \"source\": \"Unsubscribe link\", \"legalBasis\": \"CONSENT_WITH_NOTICE\", \"legalBasisExplanation\": \"Contact used the unsubscribe link in a marketing email.\"}], \"record_references\": [\"SUP-4270\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_list_consent_history",
+          "arguments": "{\"subject\": \"ACC-09117\"}",
+          "result": "{\"results\": [{\"event_reference\": \"EVT-7290\", \"record_reference\": \"SUP-3401\", \"subject_reference\": \"ACC-09117\", \"event_type\": \"EXPIRED\", \"occurred_at\": \"2026-06-01T09:00:00Z\", \"actor\": \"system-import\", \"evidence_reference\": \"LEGAL-HOLD-2026-004\", \"detail\": \"Temporary legal hold reached its effective_to\"}, {\"event_reference\": \"EVT-7210\", \"record_reference\": \"SUP-3401\", \"subject_reference\": \"ACC-09117\", \"event_type\": \"CAPTURED\", \"occurred_at\": \"2026-03-01T08:45:00Z\", \"actor\": \"compliance\", \"evidence_reference\": \"LEGAL-HOLD-2026-004\", \"detail\": null}, {\"event_reference\": \"EVT-6023\", \"record_reference\": \"SUP-2288\", \"subject_reference\": \"billing@cobaltridgelogistics.com\", \"event_type\": \"REINSTATED\", \"occurred_at\": \"2025-02-10T14:05:00Z\", \"actor\": \"compliance\", \"evidence_reference\": \"PREF-2025-0210-3309\", \"detail\": \"Opt-in captured at the same scope as the complaint hold\"}, {\"event_reference\": \"EVT-6022\", \"record_reference\": \"SUP-2201\", \"subject_reference\": \"billing@cobaltridgelogistics.com\", \"event_type\": \"SUPERSEDED\", \"occurred_at\": \"2025-02-10T14:05:00Z\", \"actor\": \"compliance\", \"evidence_reference\": \"PREF-2025-0210-3309\", \"detail\": \"Replaced by SUP-2288 after the customer opted back in\"}, {\"event_reference\": \"EVT-6031\", \"record_reference\": \"SUP-2288\", \"subject_reference\": \"billing@cobaltridgelogistics.com\", \"event_type\": \"CAPTURED\", \"occurred_at\": \"2025-02-10T14:03:00Z\", \"actor\": \"customer\", \"evidence_reference\": \"PREF-2025-0210-3309\", \"detail\": null}, {\"event_reference\": \"EVT-6011\", \"record_reference\": \"SUP-2201\", \"subject_reference\": \"billing@cobaltridgelogistics.com\", \"event_type\": \"CAPTURED\", \"occurred_at\": \"2024-11-04T16:10:00Z\", \"actor\": \"customer\", \"evidence_reference\": \"COMPLAINT-2024-0913\", \"detail\": null}], \"paging\": {}}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_contact_consent",
+          "arguments": "{\"contact_reference\": \"CON-3309\"}",
+          "result": "{\"contact_reference\": \"CON-3309\", \"full_name\": \"Billing Contact\", \"account_reference\": \"ACC-09117\", \"email_addresses\": [\"billing@cobaltridgelogistics.com\"], \"all_email_opt_out\": false, \"subscriptionStatuses\": [{\"id\": 48213, \"purpose_code\": \"renewal-account-notice\", \"name\": \"Renewal and account notices\", \"description\": \"Contractual renewals, invoices and service notices.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Billing contact opted back in after the account review.\"}, {\"id\": 48215, \"purpose_code\": \"product-updates\", \"name\": \"Product and release updates\", \"description\": \"Release notes and product announcements.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Billing contact opted back in after the account review.\"}, {\"id\": 48217, \"purpose_code\": \"marketing-newsletter\", \"name\": \"Marketing newsletter\", \"description\": \"Monthly product marketing email.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Billing contact opted back in after the account review.\"}, {\"id\": 48219, \"purpose_code\": \"event-invitations\", \"name\": \"Event invitations\", \"description\": \"Invitations to Harborline events and webinars.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Billing contact opted back in after the account review.\"}, {\"id\": 48221, \"purpose_code\": \"all-email\", \"name\": \"All commercial email\", \"description\": \"Sentinel purpose covering every commercial email category.\", \"status\": \"SUBSCRIBED\", \"source\": \"Preference page\", \"legalBasis\": \"PERFORMANCE_OF_CONTRACT\", \"legalBasisExplanation\": \"Billing contact opted back in after the account review.\"}], \"record_references\": [\"SUP-2288\"], \"as_of\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "revsuppression_get_email_consent",
+          "arguments": "{\"email_address\": \"dana.whitfield@cobaltridgelogistics.co\"}",
+          "result": "{\"success\": false, \"status\": 404, \"code\": \"OBJECT_NOT_FOUND\", \"message\": \"No consent subject found for email_address dana.whitfield@cobaltridgelogistics.co\", \"errors\": [{\"code\": \"404\", \"message\": \"resource not found\", \"in\": \"path\"}]}",
+          "outcome": "rejected",
+          "before_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "after_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "12821a2799c65d3c90488263ec7b060595c9de6e4fee8099b2f051cda0375b8e",
+      "default_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "12821a2799c65d3c90488263ec7b060595c9de6e4fee8099b2f051cda0375b8e",
+          "default_state_hash": "fdc05d29d8cd7ed43febdf05294d32791a4df6adab94f8d4a70d1136e08974a1"
+        }
+      ],
+      "tool_ledger_omitted": 48,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

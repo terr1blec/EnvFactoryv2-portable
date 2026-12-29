@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import traceback
-from copy import copy
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
@@ -19,8 +19,7 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_VARIATION_RETRY,
     EDIT_TAG,
 )
-from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
-from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
+from src.gen.grade_gen.bindings import MAX_VARIATIONS, answer_fact_checks, supported_variations
 from src.gen.grade_gen.state import (
     diagnose_uncovered_variation_targets,
     parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
@@ -185,6 +184,7 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         tools={tool["function"]["name"] for tool in context.assistant_tools},
         variations=bool(variation_failures or optional_repairs) or not failures,
         supported_variations=declared,
+        reply_graded_checks=answer_fact_checks(task.construction.get("evidence", {})),
     )
     if edits["rejected"]:
         task.construction.setdefault("edit_rejections", {}).update(edits["rejected"])
@@ -242,8 +242,12 @@ async def execute_contrast_case(
 ) -> dict:
     """Execute (an edited reference plan, or a rollout), replay, and independently judge one case."""
     prefix = f"{len(context.turns)}:{task.candidate_index}:case:{case_id}"
-    if edit is not None:
-        if expected is False and _same_tool_calls(edit["tool_calls"], task.construction["tool_calls"]):
+    blind = edit.get("blind_sample") if edit is not None else None
+    graded_checks = answer_fact_checks(task.construction.get("evidence", {}))
+    reply_graded = any(check_id in graded_checks for check_id in target_check_ids)
+    if edit is not None and not blind:
+        if (expected is False and not reply_graded
+                and _same_tool_calls(edit["tool_calls"], task.construction["tool_calls"])):
             raise ValueError("A reply-only edit cannot violate a check: graders read tool use and state only.")
         parser = gen.template.tool_parser
         if parser.extract_tool_calls(edit["reply"]) or parser.is_tool_call_attempt(edit["reply"]):
@@ -258,10 +262,15 @@ async def execute_contrast_case(
         refused = bool(error) and is_business_refusal(last)
     else:
         refused = False
-        attempt = await rollout_case(
-            gen, context, task, case_id=case_id, provenance=provenance,
-            instruction=instruction, contrast_against=contrast_against, baseline=baseline,
-        )
+        if blind:
+            # Replay the real attempt, including failed calls followed by successful recovery.
+            attempt = execute.make_attempt((blind["executed_trajectory"], blind["final_state"],
+                                            blind["termination_reason"]), context.current_turn.init_state)
+        else:
+            attempt = await rollout_case(
+                gen, context, task, case_id=case_id, provenance=provenance,
+                instruction=instruction, contrast_against=contrast_against, baseline=baseline,
+            )
         reply = final_reply_text(normalize_trajectory(attempt.trajectory)) or ""
         parser = gen.template.tool_parser
         if attempt.termination_reason != "assistant_final":
@@ -276,18 +285,8 @@ async def execute_contrast_case(
     try:
         if failure:
             raise ValueError(failure)
-        judge_gen = gen
-        if edit is not None and edit.get("receipt_challenge") is True:
-            judge_gen = copy(gen)
-            instructions = gen.backward_judge_agent.instructions
-
-            def receipt_instructions(context, agent):
-                base = instructions(context, agent) if callable(instructions) else instructions or ""
-                return base + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
-
-            judge_gen.backward_judge_agent = gen.backward_judge_agent.clone(instructions=receipt_instructions)
         await execute.judge_backward(
-            judge_gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+            gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
             task=task, attempt=attempt,
         )
         if attempt.judge.termination_reason in {"error", "missing_verdict"}:
@@ -311,22 +310,26 @@ async def execute_contrast_case(
         attempt, case_id, provenance,
         target_check_ids=target_check_ids,
     )
-    if case["request_satisfied"] is True and case["judge_decision"] is False:
+    if reply_graded:
+        case["reply_graded"] = True
+    if (blind or case["request_satisfied"] is True) and case["judge_decision"] is False:
         # A valid route rejected by frozen checks is contract evidence, not a realized mistake.
         # Keep its actual failures as targets so case-local validation cannot hide the conflict.
         case["target_check_ids"] = sorted(
             check_id for check_id, passed in case["check_results"].items() if passed is False
         )
     validate_contrast_labels(case, {check.id for check in task.spec.checks})
-    case["executor"] = "edit" if edit is not None else "rollout"
+    case["executor"] = "blind_rollout" if blind else "edit" if edit is not None else "rollout"
+    if edit is not None:
+        case["tool_calls"] = deepcopy(edit["tool_calls"])
     return case
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, external_witnesses=None,
-                               external_negatives=None, dedicated_receipt_slot=False, mirror_pairs=None) -> None:
+                               external_negatives=None) -> None:
     """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
-    Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
+    Reference edits and replayed blind attempts are labelled only by the Judge. A failed or
     missing near-miss and any uncovered declared variations share one retry round. Audit must
     cover remaining negative gaps. A complete route rejected by frozen checks remains contract evidence.
     """
@@ -361,7 +364,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         return case
 
     def set_refused(check_id: str, refused: bool) -> None:
-        # Retain the latest refusal as diagnostics; it never waives negative coverage.
+        # Retain the latest refusal; only all-host unchanged checks may waive coverage.
         listed = task.construction.setdefault("env_refused_checks", [])
         if refused and check_id not in listed:
             listed.append(check_id)
@@ -441,24 +444,6 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
         variations = list(edits["variations"])
-        if initial and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
-            receipt = receipt_variation(
-                task.construction["tool_calls"], _executed_calls(reference_case),
-                context.assistant_tools, task.construction["reference_reply"],
-                mirror_pairs=mirror_pairs,
-            )
-            if receipt is not None:
-                if (supported_variations(task.construction.get("evidence", {}))
-                        or dedicated_receipt_slot or external_witnesses is not None):
-                    variations.append(receipt)
-                else:
-                    # Preserve the stored legacy contract for unbound alternatives.
-                    variations = [receipt, *variations[:2]]
-                    if len(edits["variations"]) == 3:
-                        task.construction.setdefault("variation_rejections", []).append({
-                            "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
-                            "variation_claim": edits["variations"][2]["claim"],
-                        })
         if initial:
             variations.extend(external_witnesses or [])
         if optional_repairs:
@@ -485,12 +470,24 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                 gen, context, task, case_id=case_id, provenance="near_miss", instruction="",
                 target_check_ids=targets, expected=False, edit=edit,
             )
-            failed_checks = sorted(
-                cid for cid, passed in (case.get("check_results") or {}).items() if passed is False
-            )
-            if failed_checks:
-                case["target_check_ids"] = sorted(set(case.get("target_check_ids") or []) | set(failed_checks))
-            admitted = admit(case, expected=False, contrast_against=[reference_case])
+            if case.get("judge_decision") is True and case.get("request_satisfied") is True:
+                # BackwardJudge is authoritative: a real blind rollout that satisfied the whole
+                # request and every check is a valid positive witness, not a discarded failure.
+                case["provenance"] = "alternative"
+                case["target_check_ids"] = sorted(check_ids)
+                case["variation_claim"] = edit.get("claim") or "Blind rollout"
+                case["blind_adjudicator_disagreed"] = True
+                used_tools = {step.get("tool") for step in (edit.get("tool_calls") or []) if isinstance(step, dict)}
+                routes = supported_variations(task.construction.get("evidence", {}))
+                promoted_covers = [
+                    target for target, route in routes.items()
+                    if (req := {s["tool"] for s in route["sources"] if s["kind"] == "tool"}) and req <= used_tools
+                ]
+                if promoted_covers:
+                    case["covers"] = promoted_covers
+                admitted = admit(case, expected=True, contrast_against=[reference_case])
+            else:
+                admitted = admit(case, expected=False, contrast_against=[reference_case])
             admitted["executor"] = "blind_rollout"
             return admitted
         except Exception as exc:
@@ -509,15 +506,25 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         if external_negatives:
             neg_jobs = [asyncio.ensure_future(blind_negative(i, ext)) for i, ext in enumerate(external_negatives, 1)]
             existing_negs = [c for c in cases if c.get("provenance") == "near_miss"]
-            for neg_case in await asyncio.gather(*neg_jobs):
+            try:
+                neg_results = await asyncio.gather(*neg_jobs)
+            except BaseException:
+                for job in neg_jobs:
+                    job.cancel()
+                await asyncio.gather(*neg_jobs, return_exceptions=True)
+                raise
+            for neg_case in neg_results:
                 if not neg_case:
                     continue
-                try:
-                    validate_contrast_unique(neg_case, existing_negs)
-                except ValueError:
-                    continue
-                cases.append(neg_case)
-                existing_negs.append(neg_case)
+                if neg_case.get("provenance") == "alternative":
+                    cases.append(neg_case)
+                else:
+                    try:
+                        validate_contrast_unique(neg_case, existing_negs)
+                    except ValueError:
+                        continue
+                    cases.append(neg_case)
+                    existing_negs.append(neg_case)
         bindings = task.construction.get("evidence", {})
         declared = supported_variations(bindings)
         redo_variations = {}

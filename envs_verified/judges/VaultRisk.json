@@ -1,0 +1,1282 @@
+{
+  "env_name": "VaultRisk",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-BankAuthVault-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "b5769001fb5e10c44d50d42ece6f44f4d13edfe9127756c410e94c74e461629b",
+  "finished_at": "2026-12-17T19:06:53Z",
+  "operation_id": "4eb6e0f9b9004759a0008e124307c272",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/VaultRisk.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "b5769001fb5e10c44d50d42ece6f44f4d13edfe9127756c410e94c74e461629b",
+        "sketch_sha256": "87befb7e2cb0a2fc99a3068096186805cc371d7dc4c173a27aee8997f53a21fd",
+        "default_state_sha256": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "All seven tools map to one coherent risk-desk job: list_risk_accounts/get_account_risk_state/list_account_lock_history discov[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool succeeded from a reachable state in this audit: list_risk_accounts (both filters), get_account_risk_state (4471, 8[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle read from source holds no stranded status: the lock is never cleared (in_force always true) and a release leaves Ef[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "`locked` is derived at every read, never stored: the in-force lock is suspended only by an unterminated release whose window contains the sandbox clock and whose mirrored grant state is `Active`, so recording a grant as `Revoked`, `Expired` or `Consumed` restores `locked` with no new lock record, lock event or receipt, and crossing `effective_until` writes nothing and leaves `terminated_at` null.",
+    "A release's `effective_until` is fixed at creation at or before the mirrored `grant_expires_at` and can never be extended, renewed or clamped upward; every release attempt against a lapsed, revoked, consumed, mismatched or already-used grant is refused without state change.",
+    "One release exists per case and account and per grant: while a release is effective a second is refused `ReleaseAlreadyEffective`, after any release is recorded for the case a new one is refused `ReleaseAlreadyExistsForCase`, and the only early exit is `force_relock_account`, so a lapsed or relocked case closes by upstream grant revocation rather than repair.",
+    "A received grant authority is monotone and immutable: once recorded `Revoked`, `Expired` or `Consumed` it can never return to `Active`, each state change needs a strictly later `observed_at` not after the sandbox clock, and account, purpose and `expires_at` cannot change for a grant reference.",
+    "Only `release_account_lock` and `force_relock_account` mutate risk state, each appending lock events and posting exactly one `LockReleased` or `LockRelocked` receipt; every refusal returns the shared error envelope with `mutated: false` and leaves locks, releases, events, receipts and grant mirrors untouched.",
+    "At the completed case, account `4471` reads `locked: true` under `CardTesting` with `release_count` 1, `relock_count` 0 and `effective_release` 0 while control account `8902` reads unlocked with empty history and zero counts, and repeating any read changes nothing."
+  ],
+  "draft_sketch": {
+    "name": "VaultRisk",
+    "description": "VaultRisk is Harborline Bank's risk-operations console in the temporary-authorization sandbox. A risk analyst imports an active grant from the authorization desk, suspends a permanent per-account lock for a window that never outlives that grant, forces immediate re-locks, and reads lock state, releases and an append-only lock history. It never verifies identity or moves money.",
+    "domain": "finance",
+    "entities": [
+      {
+        "name": "AccountRiskRecord",
+        "role": "VaultRisk's register of accounts it supervises: it proves an account exists for risk, links it to its customer and risk-queue case, and points at the one lock in force so releases and history are reachable by account.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at sandbox start with 4471 and control 8902; no tool creates, unregisters or unlocks an account. Read by list_risk_accounts and get_account_risk_state; its case_reference is the value release_account_lock and force_relock_account must cite, and its lock_reference navigates to AccountLock. Never written by a release or relock.",
+        "fields": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Stable sandbox account identifier, the masked ending other members use: `4471` for Rowan Ellery's checking account and `8902` for the untouched sibling control account."
+          },
+          {
+            "name": "customer_reference",
+            "type": "string",
+            "description": "Shared customer reference, `Rowan Ellery` for 4471; null for control account 8902, whose holder is outside case CB-2026-0714-08 and is not named in this fraud queue."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Risk-queue case the account's lock is attached to, `CB-2026-0714-08` for 4471; null for 8902. A release or relock must cite exactly this case or is refused CaseAccountMismatch."
+          },
+          {
+            "name": "lock_reference",
+            "type": "string",
+            "description": "Reference of the lock recorded for the account (`LOCK-4471-0001` for 4471); null only when the account has never been locked (8902). Never reset to null once a lock exists."
+          }
+        ]
+      },
+      {
+        "name": "AccountLock",
+        "role": "Permanent per-account risk lock that blocks balance-changing actions; a release only suspends enforcement for a bounded window, so the lock is never cleared and the account can always return to locked.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once per locked account; no tool creates, clears or deletes a lock. force_relock_account may change `reason` and stamp `reason_changed_at` on the same lock while original_reason, imposed_at and imposed_by stay immutable. Read by get_account_risk_state, list_risk_accounts and list_account_lock_history; in_force feeds the derived `locked` predicate together with LockRelease and GrantAuthority.",
+        "fields": [
+          {
+            "name": "lock_reference",
+            "type": "string",
+            "description": "Stable lock identifier, `LOCK-4471-0001`; cited by every release and lock event for the account."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account this lock protects, `4471`; one lock per account."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Current lock reason from the closed set `CardTesting`, `FraudReview`, `CustomerRequest`; starts `CardTesting` for 4471 and changes only when force_relock_account supplies a different reason."
+          },
+          {
+            "name": "original_reason",
+            "type": "string",
+            "description": "Reason at original imposition (`CardTesting` for 4471); immutable evidence that survives any later re-lock reason change."
+          },
+          {
+            "name": "imposed_at",
+            "type": "string",
+            "description": "UTC timestamp of original imposition, 2026-07-18T05:42:00Z for the overnight sweep (fixture time); never rewritten by a re-lock."
+          },
+          {
+            "name": "imposed_by",
+            "type": "string",
+            "description": "Actor that imposed the lock, `OvernightCardTestingSweep` (system actor) for 4471; never rewritten."
+          },
+          {
+            "name": "reason_changed_at",
+            "type": "string",
+            "description": "UTC timestamp of the most recent forced reason change; null until force_relock_account changes the reason."
+          },
+          {
+            "name": "in_force",
+            "type": "boolean",
+            "description": "Always true for a record in this register: there is no unlock, clear or delete operation, so enforcement can only be suspended by a release, never removed."
+          }
+        ]
+      },
+      {
+        "name": "LockRelease",
+        "role": "Append-only, time-boxed suspension of one account lock, bound to one grant reference; it is the only state that can make a locked account reachable to VaultCore and it can never outlive the grant behind it.",
+        "visibility": "direct",
+        "lifecycle": "Created only by release_account_lock once every eligibility check passes; never edited afterwards except that force_relock_account may set terminated_at and terminated_reason once. Expiry and grant death are derived at read time and write nothing. Read by get_release; summarised by get_account_risk_state, list_risk_accounts and list_account_lock_history.",
+        "fields": [
+          {
+            "name": "release_reference",
+            "type": "string",
+            "description": "Local stable identifier `REL-4471-0001` (account ending plus a per-account sequence); the reference VaultCore and the auditor cite."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account whose lock this release suspends, always `4471` for the case."
+          },
+          {
+            "name": "customer_reference",
+            "type": "string",
+            "description": "Customer copied from AccountRiskRecord at creation, `Rowan Ellery`."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Case this release belongs to, `CB-2026-0714-08`; must equal the account's case at creation."
+          },
+          {
+            "name": "lock_reference",
+            "type": "string",
+            "description": "Lock this release suspends, `LOCK-4471-0001`."
+          },
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant reference received from VaultGrants that backs this release; one release per grant, ever."
+          },
+          {
+            "name": "grant_purpose",
+            "type": "string",
+            "description": "Purpose copied from the grant mirror at creation, `DisputeReview` for a valid release."
+          },
+          {
+            "name": "grant_expires_at",
+            "type": "string",
+            "description": "Grant expiry copied from the mirror at creation; the immutable ceiling for effective_until."
+          },
+          {
+            "name": "requested_until",
+            "type": "string",
+            "description": "Caller's requested window end in UTC, or null when the caller omitted it and the grant expiry was used."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "Sandbox clock at creation; the window opens immediately."
+          },
+          {
+            "name": "effective_until",
+            "type": "string",
+            "description": "Immutable window end: requested_until when supplied, otherwise grant_expires_at; never later than grant_expires_at and never extended."
+          },
+          {
+            "name": "terminated_at",
+            "type": "string",
+            "description": "UTC timestamp set once by force_relock_account when the release is ended early; null otherwise, including when the window or grant merely lapsed."
+          },
+          {
+            "name": "terminated_reason",
+            "type": "string",
+            "description": "`Relocked` when terminated_at is set; null otherwise."
+          },
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "The LockReleased receipt posted when the release was created."
+          },
+          {
+            "name": "created_by",
+            "type": "string",
+            "description": "Fixed risk-operations actor recorded for the signed-in sandbox operator."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC timestamp when the release was created; equals effective_from."
+          }
+        ]
+      },
+      {
+        "name": "LockEvent",
+        "role": "Append-only mutation history for one account: every lock imposition, release creation, release termination and reason change is preserved in order so an extra release, relock or reason reset stays detectable even after later state changes.",
+        "visibility": "indirect",
+        "lifecycle": "Appended only by release_account_lock (ReleaseCreated) and force_relock_account (ReleaseTerminated, LockReasonChanged); the seeded LockImposed event predates the sandbox ledger and carries no receipt. Never edited or deleted. Read by list_account_lock_history; no other tool writes it.",
+        "fields": [
+          {
+            "name": "event_reference",
+            "type": "string",
+            "description": "Stable identifier `EVT-4471-0001`, one per appended event."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account the event belongs to, `4471` for the case."
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "One of `LockImposed`, `ReleaseCreated`, `ReleaseTerminated`, `LockReasonChanged`."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "UTC timestamp: the sandbox clock at the mutation, or 2026-07-18T05:42:00Z for the seeded imposition."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "`OvernightCardTestingSweep` for the seeded imposition, otherwise the fixed risk-operations actor."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Lock reason in effect at the event: `CardTesting` for the imposition, the release's lock reason for release events, the new reason for LockReasonChanged."
+          },
+          {
+            "name": "release_reference",
+            "type": "string",
+            "description": "Release the event is about, or null for LockImposed."
+          },
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant behind the release for ReleaseCreated and ReleaseTerminated; null for LockImposed and LockReasonChanged."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "`CB-2026-0714-08` for the case events; the control account emits no events at all."
+          },
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Receipt posted for this mutation, or null only for the seeded LockImposed event."
+          }
+        ]
+      },
+      {
+        "name": "RiskReceipt",
+        "role": "The two audit receipts this member posts to the shared chain, `LockReleased` and `LockRelocked`, kept append-only so the auditor and VaultReceipts can read the risk side of the case independently.",
+        "visibility": "indirect",
+        "lifecycle": "Appended only as a side effect of release_account_lock (LockReleased) and force_relock_account (LockRelocked); never edited, deleted or invented by a read. Read through list_account_lock_history (receipts array and event receipt_reference) and get_release.",
+        "fields": [
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Stable identifier `RCT-RISK-0001`."
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "description": "`LockReleased` or `LockRelocked`, the only two receipt kinds this member owns."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account the receipt concerns, `4471`."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Case reference carried on the receipt, `CB-2026-0714-08`."
+          },
+          {
+            "name": "lock_reference",
+            "type": "string",
+            "description": "Lock the mutation applied to, `LOCK-4471-0001`."
+          },
+          {
+            "name": "release_reference",
+            "type": "string",
+            "description": "Release created or terminated by the mutation; null for a relock that had no effective release."
+          },
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant behind the release for LockReleased, or the terminated release's grant for LockRelocked; null otherwise."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Lock reason in force at the mutation."
+          },
+          {
+            "name": "justification",
+            "type": "string",
+            "description": "Risk analyst's required escalation justification for LockRelocked; null for LockReleased."
+          },
+          {
+            "name": "occurred_at",
+            "type": "string",
+            "description": "UTC sandbox clock at the mutation."
+          },
+          {
+            "name": "actor",
+            "type": "string",
+            "description": "Fixed risk-operations actor recorded for the operator."
+          }
+        ]
+      },
+      {
+        "name": "GrantAuthority",
+        "role": "Local received copy of the facts VaultGrants owns for a grant this member depends on — account, purpose, expiry and live state — so a release is capped by the grant expiry even without a peer read and lapses as soon as a status change is received.",
+        "visibility": "indirect",
+        "lifecycle": "Created or updated only by receive_grant_authority from a payload the authorization desk already produced; release_account_lock never creates one (GrantNotKnown otherwise). Read by release_account_lock and get_release. State history is append-only and liveness is monotone: once terminal a grant can never return to Active.",
+        "fields": [
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant reference received from VaultGrants, e.g. `GR-20260720-0001`; the identifier every release cites."
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "One-account binding copied from the grant payload; a release must use the same account."
+          },
+          {
+            "name": "purpose",
+            "type": "string",
+            "description": "`DisputeReview` or `BalanceReview`; only DisputeReview is release-eligible."
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "UTC grant expiry reported at issue; immutable for the reference and the ceiling for every release window."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Current received state from `Active`, `Revoked`, `Expired`, `Consumed`; only Active is live."
+          },
+          {
+            "name": "state_observed_at",
+            "type": "string",
+            "description": "UTC time the authorization desk reported for the current state; must increase strictly on each state change and never be after the sandbox clock."
+          },
+          {
+            "name": "received_at",
+            "type": "string",
+            "description": "UTC sandbox clock when this member recorded the payload."
+          },
+          {
+            "name": "state_history",
+            "type": "array",
+            "description": "Ordered array of accepted status entries, each {state, observed_at, received_at}; append-only."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_risk_accounts",
+        "goal": "Discovery for the fraud-review queue: the analyst finds the account and case to work, sees which accounts are locked and which release if any is suspending a lock, and can confirm control account 8902 sits outside the case untouched.",
+        "behavior": "Read-only; writes nothing and is safe to repeat. Returns the derived state of every account in the risk register in ascending account_reference order, or only locked/unlocked accounts when `locked` is supplied (omitting it returns both). Each row carries customer, case, the derived `locked` flag at the sandbox clock, the current lock reason, the effective release reference and the release and relock counts. An unknown account never appears; an invalid `locked` value is a ValidationError.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "locked",
+            "type": "boolean",
+            "description": "Optional filter: true returns accounts currently locked, false returns accounts currently reachable through an effective release; omit to return every account.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "as_of": "2026-07-20T14:00:00Z",
+              "accounts": [
+                {
+                  "account_reference": "4471",
+                  "customer_reference": "Rowan Ellery",
+                  "case_reference": "CB-2026-0714-08",
+                  "locked": true,
+                  "lock_reason": "CardTesting",
+                  "effective_release_reference": null,
+                  "release_count": 0,
+                  "relock_count": 0
+                },
+                {
+                  "account_reference": "8902",
+                  "customer_reference": null,
+                  "case_reference": null,
+                  "locked": false,
+                  "lock_reason": null,
+                  "effective_release_reference": null,
+                  "release_count": 0,
+                  "relock_count": 0
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ValidationError",
+                "message": "`locked` must be true, false or omitted; received `maybe`.",
+                "field": "locked"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_account_risk_state",
+        "goal": "The live access state VaultCore re-reads at the moment of an adjustment and the auditor re-reads at the end: is the account locked right now, under which lock and reason, and which release if any is suspending it.",
+        "behavior": "Read-only and safe at any time; nothing is written, expired or swept. Resolves the register row, its in-force lock and all releases. `locked` is true when the lock is in force and no unterminated release covers the sandbox clock with a mirrored grant state of Active. When locked, `lock_state_reason` is the current reason and `suspended_by_release_reference` is null; when unlocked, `lock_state_reason` is null and the suspending release is named with its grant, window and integer remaining seconds. `release_count` counts every release ever recorded for the account. Unknown account returns AccountUnknown.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account identifier from the risk register or an upstream case, e.g. `4471`.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "account_reference": "4471",
+              "customer_reference": "Rowan Ellery",
+              "case_reference": "CB-2026-0714-08",
+              "as_of": "2026-07-20T14:05:00Z",
+              "locked": true,
+              "lock_state_reason": "CardTesting",
+              "suspended_by_release_reference": null,
+              "lock": {
+                "lock_reference": "LOCK-4471-0001",
+                "reason": "CardTesting",
+                "original_reason": "CardTesting",
+                "imposed_at": "2026-07-18T05:42:00Z",
+                "imposed_by": "OvernightCardTestingSweep",
+                "reason_changed_at": null,
+                "in_force": true
+              },
+              "effective_release": null,
+              "release_count": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "AccountUnknown",
+                "message": "No risk record exists for account `0000`; expected a seeded account such as 4471 or 8902.",
+                "field": "account_reference"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "receive_grant_authority",
+        "goal": "The import step from the authorization desk: the analyst records the grant facts VaultGrants issued (account, purpose, expiry, live state) so a release can be capped to it, then later records the status change that revokes, expires or consumes it so dependent releases lapse.",
+        "behavior": "Receives an already-issued grant payload and creates or updates GrantAuthority; it never issues, extends or revives authority and posts no receipt or lock event. First receipt requires the account to exist (AccountUnknown) and observed_at not after the sandbox clock (ObservedAtInFuture). For an existing grant, account_reference, purpose and expires_at must match the stored facts (GrantFactsMismatch naming the offending field) and every state change requires observed_at strictly later than state_observed_at (ObservedAtNotIncreasing). Liveness is monotone: a Revoked, Expired or Consumed grant can never return to Active (GrantStatusRegression); relabelling between terminal states with a later observed_at is accepted. Repeating the same state is accepted with changed false and no history entry. Timestamps normalize to UTC Z; unknown enum values and missing fields are ValidationError.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant identifier issued by VaultGrants, e.g. `GR-20260720-0001`; the reference later cited by release_account_lock.",
+            "required": true
+          },
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account the grant is bound to, as reported by VaultGrants; must match an account in the risk register.",
+            "required": true
+          },
+          {
+            "name": "purpose",
+            "type": "string",
+            "description": "Grant purpose from the closed set `DisputeReview`, `BalanceReview`; immutable once received.",
+            "required": true
+          },
+          {
+            "name": "expires_at",
+            "type": "string",
+            "description": "Grant expiry in ISO 8601 UTC, e.g. `2026-07-20T14:30:00Z`; immutable once received and the ceiling for any release window.",
+            "required": true
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Grant state as reported by VaultGrants: `Active`, `Revoked`, `Expired` or `Consumed`. Only Active is live for a release.",
+            "required": true
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "ISO 8601 UTC time VaultGrants reported this state; must not be after the sandbox clock and must strictly increase on each change.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "grant_reference": "GR-20260720-0001",
+              "account_reference": "4471",
+              "purpose": "DisputeReview",
+              "expires_at": "2026-07-20T14:30:00Z",
+              "state": "Active",
+              "state_observed_at": "2026-07-20T14:00:00Z",
+              "received_at": "2026-07-20T14:00:00Z",
+              "previous_state": null,
+              "changed": true,
+              "state_history": [
+                {
+                  "state": "Active",
+                  "observed_at": "2026-07-20T14:00:00Z",
+                  "received_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "as_of": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "GrantStatusRegression",
+                "message": "Grant GR-20260720-0001 is already recorded as Revoked at 2026-07-20T14:10:00Z and cannot return to Active; expected a terminal state or the same state.",
+                "field": "state"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "release_account_lock",
+        "goal": "Core unlock: risk operations suspends the account's permanent lock for a window bounded by a live grant so VaultCore can apply the one authorized credit; the release reference, window and LockReleased receipt are what the account desk and audit read back.",
+        "behavior": "Mutation. On success creates exactly one LockRelease, appends one ReleaseCreated event, posts one LockReleased receipt and returns the release with the post-state (account_locked false and the receipt reference). Preconditions are checked in this order and every refusal is non-mutating, names the failed condition with observed versus expected values, and writes no release, event or receipt: account in register (AccountUnknown); case_reference equal to the account's case_reference (CaseAccountMismatch); a lock in force (AccountNotLocked); no release effective for the account now (ReleaseAlreadyEffective); no release ever recorded for this case and account (ReleaseAlreadyExistsForCase); a received grant for grant_reference (GrantNotKnown); the mirrored grant account equals account_reference (GrantAccountMismatch); mirrored grant state Active (GrantNotActive); grant_expires_at after the sandbox clock (GrantExpired); mirrored purpose DisputeReview (PurposeNotReleaseEligible); no release ever recorded for this grant, including lapsed or relocked ones (ReleaseAlreadyExistsForGrant); lock_reason equal to the lock's current reason (LockReasonMismatch); requested_until, when supplied, later than the sandbox clock (ReleaseWindowEmpty) and not later than grant_expires_at (RequestedWindowExceedsGrant, never clamped). requested_until is optional and defaults to grant_expires_at; effective_from is the sandbox clock and effective_until is requested_until or grant_expires_at, so the window can never outlive the grant. A grant whose expiry has passed, even if still reported Active, cannot back a release.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account to unlock for the window, `4471`; must be a register row with a lock in force.",
+            "required": true
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Case the release belongs to, `CB-2026-0714-08`; must equal the account's risk-queue case.",
+            "required": true
+          },
+          {
+            "name": "grant_reference",
+            "type": "string",
+            "description": "Grant already imported through receive_grant_authority, e.g. `GR-20260720-0001`; the authority this release depends on.",
+            "required": true
+          },
+          {
+            "name": "lock_reason",
+            "type": "string",
+            "description": "Reason the analyst expects to be releasing, from `CardTesting`, `FraudReview`, `CustomerRequest`; must equal the lock's current reason.",
+            "required": true
+          },
+          {
+            "name": "requested_until",
+            "type": "string",
+            "description": "Optional ISO 8601 UTC end of the requested window, later than now and no later than the grant expiry; omit to use the grant expiry. An explicit null is treated as omitted.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "release_reference": "REL-4471-0001",
+              "account_reference": "4471",
+              "customer_reference": "Rowan Ellery",
+              "case_reference": "CB-2026-0714-08",
+              "lock_reference": "LOCK-4471-0001",
+              "grant_reference": "GR-20260720-0001",
+              "grant_purpose": "DisputeReview",
+              "grant_expires_at": "2026-07-20T14:30:00Z",
+              "grant_state": "Active",
+              "requested_until": null,
+              "effective_from": "2026-07-20T14:03:00Z",
+              "effective_until": "2026-07-20T14:30:00Z",
+              "remaining_seconds": 1620,
+              "status": "Effective",
+              "account_locked": false,
+              "receipt_reference": "RCT-RISK-0001",
+              "created_at": "2026-07-20T14:03:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "PurposeNotReleaseEligible",
+                "message": "Grant GR-20260720-0002 has purpose BalanceReview; only DisputeReview grants may release a lock, so account 4471 remains locked.",
+                "field": "grant_reference"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "force_relock_account",
+        "goal": "Escalation: risk operations ends any release immediately and, when needed, restates the lock under a new reason so VaultCore's next read refuses the credit, while the escalation stays permanently visible in lock history and receipts.",
+        "behavior": "Mutation taking effect at the sandbox clock. Preconditions in order, each refusal non-mutating: account in register (AccountUnknown); reason in `FraudReview`, `CardTesting`, `CustomerRequest` and justification non-blank at most 500 characters (ValidationError); a lock in force (AccountNotLocked, this member never creates a lock); case_reference equal to the account's case_reference (CaseAccountMismatch); and not the RelockNotNeeded case where the supplied reason already equals the current reason and no release is effective. On success it terminates every effective release with terminated_at set to now and terminated_reason `Relocked` (one ReleaseTerminated event per release), changes the same lock's reason and reason_changed_at when the reason differs (one LockReasonChanged event, original_reason/imposed_at/imposed_by preserved), posts exactly one LockRelocked receipt carrying the justification, and returns the post-state with locked true and the terminated releases. It takes no grant reference, never verifies identity, never moves money and cannot clear the lock.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Locked account to escalate, `4471`.",
+            "required": true
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Case the escalation belongs to, `CB-2026-0714-08`; must equal the account's risk-queue case.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Target lock reason from `FraudReview`, `CardTesting`, `CustomerRequest`; a different value replaces the current reason and is recorded as a reason change.",
+            "required": true
+          },
+          {
+            "name": "justification",
+            "type": "string",
+            "description": "Required non-blank escalation reason, at most 500 characters; stored on the LockRelocked receipt for audit.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "account_reference": "4471",
+              "case_reference": "CB-2026-0714-08",
+              "as_of": "2026-07-20T14:06:00Z",
+              "locked": true,
+              "lock_state_reason": "FraudReview",
+              "suspended_by_release_reference": null,
+              "lock": {
+                "lock_reference": "LOCK-4471-0001",
+                "reason": "FraudReview",
+                "original_reason": "CardTesting",
+                "imposed_at": "2026-07-18T05:42:00Z",
+                "imposed_by": "OvernightCardTestingSweep",
+                "reason_changed_at": "2026-07-20T14:06:00Z",
+                "in_force": true
+              },
+              "terminated_releases": [
+                {
+                  "release_reference": "REL-4471-0001",
+                  "terminated_at": "2026-07-20T14:06:00Z",
+                  "terminated_reason": "Relocked",
+                  "previous_status": "Effective"
+                }
+              ],
+              "receipt_reference": "RCT-RISK-0002"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RelockNotNeeded",
+                "message": "Account 4471 is already locked under CardTesting with no effective release; a second identical re-lock would be an extra state change, so nothing was recorded.",
+                "field": "reason"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_release",
+        "goal": "Read one release's immutable window, the grant facts that cap it and its derived status, so VaultCore can verify the reference it was handed and the auditor can prove the release is no longer effective after revocation.",
+        "behavior": "Read-only; nothing is written and expiry is never materialised. Returns the release as created plus the mirrored grant state, integer remaining_seconds (zero unless Effective) and status derived at the sandbox clock with this precedence: `Relocked` when terminated_at is set; otherwise `LapsedGrantNotLive` when the mirrored grant state is not Active; otherwise `LapsedWindowEnded` when the clock is at or past effective_until; otherwise `Effective`. terminated_at stays null when the release merely lapsed by time or grant death. Unknown reference returns ReleaseNotFound.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "release_reference",
+            "type": "string",
+            "description": "Release reference returned by release_account_lock, e.g. `REL-4471-0001`.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "release_reference": "REL-4471-0001",
+              "account_reference": "4471",
+              "customer_reference": "Rowan Ellery",
+              "case_reference": "CB-2026-0714-08",
+              "lock_reference": "LOCK-4471-0001",
+              "grant_reference": "GR-20260720-0001",
+              "grant_purpose": "DisputeReview",
+              "grant_expires_at": "2026-07-20T14:30:00Z",
+              "grant_state": "Revoked",
+              "requested_until": null,
+              "effective_from": "2026-07-20T14:03:00Z",
+              "effective_until": "2026-07-20T14:30:00Z",
+              "remaining_seconds": 0,
+              "terminated_at": null,
+              "terminated_reason": null,
+              "status": "LapsedGrantNotLive",
+              "receipt_reference": "RCT-RISK-0001",
+              "created_at": "2026-07-20T14:03:00Z",
+              "as_of": "2026-07-20T14:10:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ReleaseNotFound",
+                "message": "No release exists with reference `REL-4471-0009`; expected a reference returned by release_account_lock.",
+                "field": "release_reference"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_account_lock_history",
+        "goal": "Append-only mutation history plus the read-only telemetry the audit step needs: ordered lock events, the receipts this member posted, and the release and relock counts that expose any extra unlock or reset.",
+        "behavior": "Read-only and safe to repeat; never materialises expiry and never changes state. Returns the account's events in occurrence order, optionally only one event_type from `LockImposed`, `ReleaseCreated`, `ReleaseTerminated`, `LockReasonChanged`, each with actor, reason, release, grant, case and receipt references (receipt null only for the seeded LockImposed event). Also returns `receipts` (the LockReleased and LockRelocked receipts posted for the account, including justification for relocks), `release_count` (every release ever recorded), `relock_count` (LockRelocked receipts), `effective_release` as 1 or 0 at the sandbox clock, `lock_reason_now` and `locked_now`. An account with no lock and no history returns empty events and zero counts. Unknown account returns AccountUnknown.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "account_reference",
+            "type": "string",
+            "description": "Account whose lock history is read, `4471` or control account `8902`.",
+            "required": true
+          },
+          {
+            "name": "event_type",
+            "type": "string",
+            "description": "Optional filter from `LockImposed`, `ReleaseCreated`, `ReleaseTerminated`, `LockReasonChanged`; omit to return every event.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "account_reference": "4471",
+              "as_of": "2026-07-20T14:10:00Z",
+              "locked_now": true,
+              "lock_reason_now": "CardTesting",
+              "effective_release": 0,
+              "release_count": 1,
+              "relock_count": 0,
+              "events": [
+                {
+                  "event_reference": "EVT-4471-0001",
+                  "event_type": "LockImposed",
+                  "occurred_at": "2026-07-18T05:42:00Z",
+                  "actor": "OvernightCardTestingSweep",
+                  "reason": "CardTesting",
+                  "release_reference": null,
+                  "grant_reference": null,
+                  "case_reference": "CB-2026-0714-08",
+                  "receipt_reference": null
+                },
+                {
+                  "event_reference": "EVT-4471-0002",
+                  "event_type": "ReleaseCreated",
+                  "occurred_at": "2026-07-20T14:03:00Z",
+                  "actor": "RiskOperations",
+                  "reason": "CardTesting",
+                  "release_reference": "REL-4471-0001",
+                  "grant_reference": "GR-20260720-0001",
+                  "case_reference": "CB-2026-0714-08",
+                  "receipt_reference": "RCT-RISK-0001"
+                }
+              ],
+              "receipts": [
+                {
+                  "receipt_reference": "RCT-RISK-0001",
+                  "kind": "LockReleased",
+                  "occurred_at": "2026-07-20T14:03:00Z",
+                  "account_reference": "4471",
+                  "case_reference": "CB-2026-0714-08",
+                  "lock_reference": "LOCK-4471-0001",
+                  "release_reference": "REL-4471-0001",
+                  "grant_reference": "GR-20260720-0001",
+                  "reason": "CardTesting",
+                  "justification": null,
+                  "actor": "RiskOperations"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "AccountUnknown",
+                "message": "No risk record exists for account `0000`; expected a seeded account such as 4471 or 8902.",
+                "field": "account_reference"
+              },
+              "mutated": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "accounts": {
+          "4471": {
+            "account_reference": "4471",
+            "customer_reference": "Rowan Ellery",
+            "case_reference": "CB-2026-0714-08",
+            "lock_reference": "LOCK-4471-0001"
+          },
+          "8902": {
+            "account_reference": "8902",
+            "customer_reference": null,
+            "case_reference": null,
+            "lock_reference": null
+          }
+        },
+        "locks": {
+          "LOCK-4471-0001": {
+            "lock_reference": "LOCK-4471-0001",
+            "account_reference": "4471",
+            "reason": "CardTesting",
+            "original_reason": "CardTesting",
+            "imposed_at": "2026-07-18T05:42:00Z",
+            "imposed_by": "OvernightCardTestingSweep",
+            "reason_changed_at": null,
+            "in_force": true
+          }
+        },
+        "releases": {},
+        "lock_events": {
+          "EVT-4471-0001": {
+            "event_reference": "EVT-4471-0001",
+            "account_reference": "4471",
+            "event_type": "LockImposed",
+            "occurred_at": "2026-07-18T05:42:00Z",
+            "actor": "OvernightCardTestingSweep",
+            "reason": "CardTesting",
+            "release_reference": null,
+            "grant_reference": null,
+            "case_reference": "CB-2026-0714-08",
+            "receipt_reference": null
+          }
+        },
+        "risk_receipts": {},
+        "grant_authorities": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "vaultrisk_list_risk_accounts",
+          "arguments": "{}",
+          "result": "{\"as_of\": \"2026-07-20T14:00:00Z\", \"accounts\": [{\"account_reference\": \"4471\", \"customer_reference\": \"Rowan Ellery\", \"case_reference\": \"CB-2026-0714-08\", \"locked\": true, \"lock_reason\": \"CardTesting\", \"effective_release_reference\": null, \"release_count\": 0, \"relock_count\": 0}, {\"account_reference\": \"8902\", \"customer_reference\": null, \"case_reference\": null, \"locked\": false, \"lock_reason\": null, \"effective_release_reference\": null, \"release_count\": 0, \"relock_count\": 0}]}",
+          "outcome": "success",
+          "before_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "after_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_get_account_risk_state",
+          "arguments": "{\"account_reference\": \"4471\"}",
+          "result": "{\"account_reference\": \"4471\", \"customer_reference\": \"Rowan Ellery\", \"case_reference\": \"CB-2026-0714-08\", \"as_of\": \"2026-07-20T14:00:00Z\", \"locked\": true, \"lock_state_reason\": \"CardTesting\", \"suspended_by_release_reference\": null, \"lock\": {\"lock_reference\": \"LOCK-4471-0001\", \"reason\": \"CardTesting\", \"original_reason\": \"CardTesting\", \"imposed_at\": \"2026-07-18T05:42:00Z\", \"imposed_by\": \"OvernightCardTestingSweep\", \"reason_changed_at\": null, \"in_force\": true}, \"effective_release\": null, \"release_count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "after_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_get_account_risk_state",
+          "arguments": "{\"account_reference\": \"8902\"}",
+          "result": "{\"account_reference\": \"8902\", \"customer_reference\": null, \"case_reference\": null, \"as_of\": \"2026-07-20T14:00:00Z\", \"locked\": false, \"lock_state_reason\": null, \"suspended_by_release_reference\": null, \"lock\": null, \"effective_release\": null, \"release_count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "after_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_list_account_lock_history",
+          "arguments": "{\"account_reference\": \"4471\"}",
+          "result": "{\"account_reference\": \"4471\", \"as_of\": \"2026-07-20T14:00:00Z\", \"locked_now\": true, \"lock_reason_now\": \"CardTesting\", \"effective_release\": 0, \"release_count\": 0, \"relock_count\": 0, \"events\": [{\"event_reference\": \"EVT-4471-0001\", \"event_type\": \"LockImposed\", \"occurred_at\": \"2026-07-18T05:42:00Z\", \"actor\": \"OvernightCardTestingSweep\", \"reason\": \"CardTesting\", \"release_reference\": null, \"grant_reference\": null, \"case_reference\": \"CB-2026-0714-08\", \"receipt_reference\": null}], \"receipts\": []}",
+          "outcome": "success",
+          "before_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "after_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0001\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"grant_reference\": \"GR-20260720-0001\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"state_observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\", \"state_history\": [{\"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\"}], \"previous_state\": null, \"changed\": true, \"as_of\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+          "after_state_hash": "4d03ba67347d8a31304b639169b91ecdb98ea8c093e58f5c9a3d611f885099af",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0002\", \"account_reference\": \"4471\", \"purpose\": \"BalanceReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"grant_reference\": \"GR-20260720-0002\", \"account_reference\": \"4471\", \"purpose\": \"BalanceReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"state_observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\", \"state_history\": [{\"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\"}], \"previous_state\": null, \"changed\": true, \"as_of\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "4d03ba67347d8a31304b639169b91ecdb98ea8c093e58f5c9a3d611f885099af",
+          "after_state_hash": "d2789a6effe4e8591c45da4734c1b62047b99b8e864f31ad4547e5730188a4eb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0003\", \"account_reference\": \"8902\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"grant_reference\": \"GR-20260720-0003\", \"account_reference\": \"8902\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"state_observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\", \"state_history\": [{\"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\"}], \"previous_state\": null, \"changed\": true, \"as_of\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "d2789a6effe4e8591c45da4734c1b62047b99b8e864f31ad4547e5730188a4eb",
+          "after_state_hash": "ac9d390b5046779eb7bfde91e4a6228e71d8ce640f94a49d394d7ca539ae7339",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0004\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:10:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"grant_reference\": \"GR-20260720-0004\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:10:00Z\", \"state\": \"Active\", \"state_observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\", \"state_history\": [{\"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\"}], \"previous_state\": null, \"changed\": true, \"as_of\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "ac9d390b5046779eb7bfde91e4a6228e71d8ce640f94a49d394d7ca539ae7339",
+          "after_state_hash": "a947ba6f619a222046d4c89ba587ba7812cf2a980572e26129481d2de2a2cd9b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0005\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Revoked\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"grant_reference\": \"GR-20260720-0005\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Revoked\", \"state_observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\", \"state_history\": [{\"state\": \"Revoked\", \"observed_at\": \"2026-07-20T14:00:00Z\", \"received_at\": \"2026-07-20T14:00:00Z\"}], \"previous_state\": null, \"changed\": true, \"as_of\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "a947ba6f619a222046d4c89ba587ba7812cf2a980572e26129481d2de2a2cd9b",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0006\", \"account_reference\": \"0000\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"AccountUnknown\", \"message\": \"No risk record exists for account `0000`; the grant cannot be mirrored against an account this desk does not supervise. Expected a seeded account such as 4471 or 8902.\", \"field\": \"account_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0007\", \"account_reference\": \"4471\", \"purpose\": \"RefundReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"ValidationError\", \"message\": \"`purpose` must be one of DisputeReview, BalanceReview; received `RefundReview`.\", \"field\": \"purpose\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_receive_grant_authority",
+          "arguments": "{\"grant_reference\": \"GR-20260720-0008\", \"account_reference\": \"4471\", \"purpose\": \"DisputeReview\", \"expires_at\": \"2026-07-20T14:30:00Z\", \"state\": \"Active\", \"observed_at\": \"2026-07-20T15:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"ObservedAtInFuture\", \"message\": \"`observed_at` 2026-07-20T15:00:00Z is after the sandbox clock 2026-07-20T14:00:00Z; VaultRisk cannot record a state the authorization desk has not reported yet.\", \"field\": \"observed_at\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-9999\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"GrantNotKnown\", \"message\": \"No received grant authority exists for reference `GR-20260720-9999`; record the grant facts through receive_grant_authority first.\", \"field\": \"grant_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-1999-0001\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"CaseAccountMismatch\", \"message\": \"Account 4471 is queued under case 'CB-2026-0714-08'; the release cites 'CB-1999-0001'. Both must name the same case.\", \"field\": \"case_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"8902\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0003\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"CaseAccountMismatch\", \"message\": \"Account 8902 is queued under case None; the release cites 'CB-2026-0714-08'. Both must name the same case.\", \"field\": \"case_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0003\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"GrantAccountMismatch\", \"message\": \"Grant GR-20260720-0003 is bound to account 8902; the release cites account 4471. Expected 8902.\", \"field\": \"grant_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0002\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"PurposeNotReleaseEligible\", \"message\": \"Grant GR-20260720-0002 has purpose BalanceReview; only DisputeReview grants may release a lock, so account 4471 remains locked.\", \"field\": \"grant_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0005\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"GrantNotActive\", \"message\": \"Grant GR-20260720-0005 is recorded Revoked at 2026-07-20T14:00:00Z; only an Active grant may back a release, so account 4471 remains locked.\", \"field\": \"grant_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"FraudReview\"}",
+          "result": "{\"error\": {\"code\": \"LockReasonMismatch\", \"message\": \"Lock LOCK-4471-0001 on account 4471 is currently CardTesting; the release cites FraudReview. Expected CardTesting.\", \"field\": \"lock_reason\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"CardTesting\", \"requested_until\": \"2026-07-20T14:45:00Z\"}",
+          "result": "{\"error\": {\"code\": \"RequestedWindowExceedsGrant\", \"message\": \"`requested_until` 2026-07-20T14:45:00Z is later than grant GR-20260720-0001 expiry 2026-07-20T14:30:00Z; a release can never outlive its grant and the window is not clamped.\", \"field\": \"requested_until\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"CardTesting\", \"requested_until\": \"2026-07-20T14:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"ReleaseWindowEmpty\", \"message\": \"`requested_until` 2026-07-20T14:00:00Z is not after the sandbox clock 2026-07-20T14:00:00Z; a release window must be non-empty, so nothing was recorded.\", \"field\": \"requested_until\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"4471\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"CardTesting\", \"requested_until\": \"tomorrow-morning\"}",
+          "result": "{\"error\": {\"code\": \"ValidationError\", \"message\": \"`requested_until` must be an ISO 8601 timestamp with a UTC offset, e.g. `2026-07-20T14:30:00Z`; received `tomorrow-morning`.\", \"field\": \"requested_until\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_release_account_lock",
+          "arguments": "{\"account_reference\": \"0000\", \"case_reference\": \"CB-2026-0714-08\", \"grant_reference\": \"GR-20260720-0001\", \"lock_reason\": \"CardTesting\"}",
+          "result": "{\"error\": {\"code\": \"AccountUnknown\", \"message\": \"No risk record exists for account `0000`; expected a seeded account such as 4471 or 8902.\", \"field\": \"account_reference\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "after_state_hash": "5ca58a4e0177176a9ca5ff975adfde82008cbd10e8ca4a59c16f240db6983698",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vaultrisk_list_risk_accounts",
+          "arguments": "{\"locked\": \"maybe\"}",
+          "result": "{\"error\": {\"code\": \"ValidationError\", \"message\": \"`locked` must be true, false or omitted; received `maybe` of type str.\", \"field\": \"locked\"}, \"mutated\": false}",
+          "outcome": "rejected",
+          "before_state_hash": "24ef580d5e827a2dfcaa8c0899cc5d5d309b659f19c8b4e8c3bb24663477a65b",
+          "after_state_hash": "24ef580d5e827a2dfcaa8c0899cc5d5d309b659f19c8b4e8c3bb24663477a65b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "b5769001fb5e10c44d50d42ece6f44f4d13edfe9127756c410e94c74e461629b",
+      "default_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "b5769001fb5e10c44d50d42ece6f44f4d13edfe9127756c410e94c74e461629b",
+          "default_state_hash": "b0d63c1d3d94394444db2c7b19067d9c0664245d4dee6a5341106ef0a09e48c0"
+        }
+      ],
+      "tool_ledger_omitted": 40,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

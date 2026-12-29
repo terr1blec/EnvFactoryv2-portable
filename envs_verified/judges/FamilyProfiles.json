@@ -1,0 +1,1233 @@
+{
+  "env_name": "FamilyProfiles",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-PersonalConciergeMem-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "2d677af579207645eeb3722a5d0b429e149305b1a8a08adf24d427400adf8fee",
+  "finished_at": "2026-12-17T19:37:21Z",
+  "operation_id": "57fc8c36b19e44378622e5223a360fb0",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/FamilyProfiles.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "2d677af579207645eeb3722a5d0b429e149305b1a8a08adf24d427400adf8fee",
+        "sketch_sha256": "8787c7807e2acb35ea7f71294ab074593cad9b37ba56ffa139ea27fa03f875ef",
+        "default_state_sha256": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "FamilyProfiles is one coherent read-only ledger: get_household discovers ELL-HH-014/ASCH-HH-009 with members, RSG-1/RSG-2 and[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All seven exposed tools returned a legitimate success in this audit: get_household (reference and name), search_members, reso[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "No non-terminal statuses exist (static, read-only), so no dead end is reachable; the highest-risk handoff paths were tested: [TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "member_key is the only cross-system attribution for a person: search_members always returns every cluster candidate as a list and resolve_member yields one key only from a household plus a birth date matching exactly one member, so FamilyNotes text and FamilyItinerary party lists must carry that same key and birth_date unchanged (Robert 'Rob' Ellison Jr. = ELL-HH-014-M02, born 2014-03-09).",
+    "Every search hit expands to its whole name-overlap cluster, so a 'Robert', 'Kathleen', 'Katherine' or 'Kate' query always surfaces both members of the pair and no caller can read a single key off a name; the short form 'Kate' settles only with the 2016-11-07 birth date.",
+    "Ages are derived per request from birth_date and caller-supplied dates in America/Detroit and never stored, so the party block's age_at_start, age_at_end and minor flags for 2026-08-22 to 2026-08-29 must agree with get_member_ages for the same keys and dates (Robert Sr. 47, Rob Jr. 12, Kathleen 45, Kate 9).",
+    "Room-sharing groups record only which members the desk groups together: the 2026-05-30 own-bed amendment, the 2023 first-floor restriction and any itinerary rooming change never alter a group or member record, so FamilyProfiles keeps RSG-1/RSG-2 and the same birth dates while the book, history and itinerary change around it.",
+    "A party handed downstream must return ALIGNED from validate_party_keys with no unknown, foreign or duplicate keys, and assemble_party_block reports omitted_member_keys rather than padding a subset to four, so a stale or mismatched party block is caught before any itinerary verdict exists."
+  ],
+  "draft_sketch": {
+    "name": "FamilyProfiles",
+    "description": "Read-only, member-keyed profile ledger at Marigold & Vine Personal Concierge. The profile steward resolves overlapping family names by birth date, derives ages on supplied trip dates, and assembles and validates household party blocks that the preference book and itinerary checker consume.",
+    "domain": "travel",
+    "entities": [
+      {
+        "name": "Household",
+        "role": "Client unit the desk serves; scopes every member search, resolution, age lookup and party block, and is the business reference other member systems join on.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at household intake — ELL-HH-014 (Ellison family) and ASCH-HH-009 (Ashcroft family) exist at the opening instant 2026-07-20T14:00:00Z — and never created, updated or deleted by any tool. Read by get_household and used to scope search_members, resolve_member, assemble_party_block and validate_party_keys.",
+        "fields": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Stable business reference, unique desk-wide; ELL-HH-014 for the Ellison family, ASCH-HH-009 for the Ashcroft family. Immutable, never derived from the household name."
+          },
+          {
+            "name": "household_name",
+            "type": "string",
+            "description": "Display name such as 'Ellison family'; not unique, so a name lookup can return several candidates and only household_reference settles one."
+          },
+          {
+            "name": "home_locality",
+            "type": "string",
+            "description": "Home city, state and country used on desk paperwork: 'Ann Arbor, Michigan, USA' for ELL-HH-014, 'Ypsilanti, Michigan, USA' for ASCH-HH-009."
+          },
+          {
+            "name": "desk_time_zone",
+            "type": "string",
+            "description": "IANA zone 'America/Detroit' in which this household's calendar dates are interpreted when ages are derived; the ledger stores dates, never instants."
+          },
+          {
+            "name": "member_count",
+            "type": "integer",
+            "description": "Derived on read as the number of member records carrying this household_reference; 4 for the Ellisons, 2 for the Ashcrofts. Never stored."
+          }
+        ]
+      },
+      {
+        "name": "Member",
+        "role": "Identity record for one person — the ledger's only individually addressable record and the ecosystem's sole authority on which person a name refers to.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at intake with an immutable member_key and date-only birth_date; surfaced by get_household and search_members, read whole by get_member, selected by resolve_member, and consumed by get_member_ages and assemble_party_block. No tool writes, renames, merges or renumbers it, so a later-session read returns the same key and birth date while FamilyNotes, FamilyHistory and FamilyItinerary change around it.",
+        "fields": [
+          {
+            "name": "member_key",
+            "type": "string",
+            "description": "Stable opaque business reference assigned at intake: ELL-HH-014-M01 Robert Ellison Sr., M02 Robert 'Rob' Ellison Jr., M03 Kathleen Ellison, M04 Katherine 'Kate' Ellison; ASCH-HH-009-M01 and M02 for the Ashcrofts. Never derived from a name and never renumbered when a display name or group changes."
+          },
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Owning household; a member belongs to exactly one household and every key validation is performed against it."
+          },
+          {
+            "name": "given_name",
+            "type": "string",
+            "description": "Legal given name (Robert, Kathleen, Katherine, Priya, Devin); two members may share it, which is legal and is the seeded overlap case."
+          },
+          {
+            "name": "family_name",
+            "type": "string",
+            "description": "Legal family name (Ellison, Ashcroft); display data only, never an identity key."
+          },
+          {
+            "name": "suffix",
+            "type": "string",
+            "description": "'Sr.' or 'Jr.' where registered, otherwise null; display-only and never used to select a member — birth_date alone does that."
+          },
+          {
+            "name": "preferred_name",
+            "type": "string",
+            "description": "'Rob' or 'Kate' where registered, otherwise null; matched by search_members at EXACT_PREFERRED strength."
+          },
+          {
+            "name": "name_aliases",
+            "type": "array",
+            "description": "Ordered alias list of strings: ['Bob'] for M01, ['Kath'] for M03, ['Katie'] for M04, empty for M02 and the Ashcrofts; matched at ALIAS strength by search_members and never sufficient to resolve one key."
+          },
+          {
+            "name": "legal_display_name",
+            "type": "string",
+            "description": "Full display form used on desk documents, e.g. \"Robert 'Rob' Ellison Jr.\" or 'Kathleen Ellison'; two members may differ only here and in birth_date."
+          },
+          {
+            "name": "birth_date",
+            "type": "string",
+            "description": "Date-only ISO 8601 date with no time or zone — 1979-05-02, 2014-03-09, 1981-02-17, 2016-11-07 for the Ellisons. The sole permitted disambiguator and the input to every derived age."
+          },
+          {
+            "name": "cluster_code",
+            "type": "string",
+            "description": "Name-overlap cluster this member belongs to (CL-ROBERT or CL-KATH) or null; drives cluster-peer expansion in search results."
+          },
+          {
+            "name": "room_sharing_group_code",
+            "type": "string",
+            "description": "Room-sharing group this member belongs to (RSG-1 or RSG-2) or null; structural only — it asserts no bed, room or floor and holds no preference."
+          }
+        ]
+      },
+      {
+        "name": "NameOverlapCluster",
+        "role": "Simulator-local structure that makes each overlapping-name pair explicit so a search cannot silently collapse two people into one key.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at intake alongside its members; observed only through the name_overlap_clusters block of get_household, the cluster_code fields of member reads and cluster-peer expansion in search_members. No tool edits or removes it.",
+        "fields": [
+          {
+            "name": "cluster_code",
+            "type": "string",
+            "description": "CL-ROBERT for the two Roberts and CL-KATH for the two Kathleens; carried on member reads for downstream reference."
+          },
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household owning every member in the cluster (ELL-HH-014 for both seeded clusters)."
+          },
+          {
+            "name": "member_keys",
+            "type": "array",
+            "description": "Two or more member keys that share a spoken name: CL-ROBERT = [M01, M02]; CL-KATH = [M03, M04]."
+          },
+          {
+            "name": "overlap_reason",
+            "type": "string",
+            "description": "SHARED_GIVEN_NAME (the two Roberts) or SHARED_NICKNAME (the two Kathleens, because Kate/Katie are registered on Katherine's record and the short forms Kath/Kate overlap at household intake)."
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Short desk note explaining the overlap in plain English, e.g. 'Two Roberts in the household; only the birth date separates father and son.'"
+          }
+        ]
+      },
+      {
+        "name": "RoomSharingGroup",
+        "role": "Simulator-local grouping of household members the desk treats as a co-rooming unit for sleeping arrangements; supplies the room-sharing block the itinerary coordinator compares a draft against.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at intake — RSG-1 {Kathleen, Kate} and RSG-2 {Robert Sr., Rob Jr.} for the Ellisons, none for the Ashcrofts. Read inside get_household and returned with the party in assemble_party_block. Never updated by a preference, amendment or itinerary decision, and it holds no bed, room or floor assignment.",
+        "fields": [
+          {
+            "name": "group_code",
+            "type": "string",
+            "description": "RSG-1 or RSG-2 for the Ellison household; unique within the household."
+          },
+          {
+            "name": "group_label",
+            "type": "string",
+            "description": "Human label for the grouping, 'parent-child rooming pair' for both seeded groups."
+          },
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household owning the group; a member appears in at most one group of its household."
+          },
+          {
+            "name": "member_keys",
+            "type": "array",
+            "description": "Member keys the desk groups together: RSG-1 = [ELL-HH-014-M03, ELL-HH-014-M04]; RSG-2 = [ELL-HH-014-M01, ELL-HH-014-M02]. Being listed together is not an assertion that they sleep in the same bed or room."
+          }
+        ]
+      },
+      {
+        "name": "PartyBlock",
+        "role": "Derived handoff view of a travel party for one window: the canonical member keys, self-disambiguating note labels, ages at both ends of the stay and the desk's room-sharing groups.",
+        "visibility": "indirect",
+        "lifecycle": "Computed on each assemble_party_block call from households, members and room-sharing groups; never stored, versioned or pinned. A later call for a different window or subset produces an independent block and changes nothing.",
+        "fields": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household the party was assembled from."
+          },
+          {
+            "name": "window_start",
+            "type": "date",
+            "description": "Caller-supplied stay start date, echoed unchanged, e.g. 2026-08-22."
+          },
+          {
+            "name": "window_end",
+            "type": "date",
+            "description": "Caller-supplied stay end date, echoed unchanged and never earlier than window_start, e.g. 2026-08-29."
+          },
+          {
+            "name": "party_size",
+            "type": "integer",
+            "description": "Number of members included in the block; 4 when every Ellison is included, less for an intentional subset such as a parent travelling alone."
+          },
+          {
+            "name": "members",
+            "type": "array",
+            "description": "Array of party member objects, each with member_key, legal_display_name, note_label ('Robert Ellison Jr. (b. 2014-03-09)'), birth_date, age_at_start, age_at_end, is_minor_at_start, is_minor_at_end, birthday_within_window, cluster_code and room_sharing_group_code."
+          },
+          {
+            "name": "room_sharing_groups",
+            "type": "array",
+            "description": "Room-sharing groups containing at least one included member, each with group_code, group_label and the group's full member_keys from the household ledger."
+          },
+          {
+            "name": "omitted_member_keys",
+            "type": "array",
+            "description": "Household member keys not included in this party, so a subset is reported rather than silently assumed to be the whole family."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_household",
+        "goal": "Open a household record by business reference or display name so the steward can discover ELL-HH-014, its four member keys, the two name-overlap clusters and the two room-sharing groups without prior dialogue; its output is the scoping input for search_members, resolve_member and assemble_party_block.",
+        "behavior": "Supply exactly one selector. With household_reference an exact match returns match_status RESOLVED plus the full household: household_reference, household_name, home_locality, desk_time_zone, derived member_count, members (member_key, legal_display_name, birth_date, suffix, preferred_name, cluster_code, room_sharing_group_code), room_sharing_groups (group_code, group_label, member_keys) and name_overlap_clusters (cluster_code, overlap_reason, member_keys, note). With household_name, matching is a case-insensitive substring over household_name: exactly one match returns the same RESOLVED record; two or more return match_status AMBIGUOUS with match_count and candidate summaries (household_reference, household_name, home_locality, member_count) but no members, groups or clusters; zero matches refuses UNKNOWN_HOUSEHOLD. Supplying both selectors or neither refuses INVALID_SELECTOR. The tool never guesses a household, returns no preference, event or itinerary content, and writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Business household reference such as ELL-HH-014 (Ellison family) or ASCH-HH-009 (Ashcroft family). Supply this or household_name, never both.",
+            "required": false
+          },
+          {
+            "name": "household_name",
+            "type": "string",
+            "description": "Case-insensitive display-name text such as 'Ellison' or 'family'; a substring matching several households returns an AMBIGUOUS candidate list instead of one household.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "match_status": "RESOLVED",
+              "household": {
+                "household_reference": "ELL-HH-014",
+                "household_name": "Ellison family",
+                "home_locality": "Ann Arbor, Michigan, USA",
+                "desk_time_zone": "America/Detroit",
+                "member_count": 4,
+                "members": [
+                  {
+                    "member_key": "ELL-HH-014-M01",
+                    "legal_display_name": "Robert Ellison Sr.",
+                    "birth_date": "1979-05-02",
+                    "suffix": "Sr.",
+                    "preferred_name": null,
+                    "cluster_code": "CL-ROBERT",
+                    "room_sharing_group_code": "RSG-2"
+                  },
+                  {
+                    "member_key": "ELL-HH-014-M02",
+                    "legal_display_name": "Robert 'Rob' Ellison Jr.",
+                    "birth_date": "2014-03-09",
+                    "suffix": "Jr.",
+                    "preferred_name": "Rob",
+                    "cluster_code": "CL-ROBERT",
+                    "room_sharing_group_code": "RSG-2"
+                  }
+                ],
+                "room_sharing_groups": [
+                  {
+                    "group_code": "RSG-1",
+                    "group_label": "parent-child rooming pair",
+                    "member_keys": [
+                      "ELL-HH-014-M03",
+                      "ELL-HH-014-M04"
+                    ]
+                  }
+                ],
+                "name_overlap_clusters": [
+                  {
+                    "cluster_code": "CL-ROBERT",
+                    "overlap_reason": "SHARED_GIVEN_NAME",
+                    "member_keys": [
+                      "ELL-HH-014-M01",
+                      "ELL-HH-014-M02"
+                    ],
+                    "note": "Two Roberts in the household; only the birth date separates father and son."
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "label": "ambiguous_name",
+            "return": {
+              "match_status": "AMBIGUOUS",
+              "household_name_query": "family",
+              "match_count": 2,
+              "candidates": [
+                {
+                  "household_reference": "ASCH-HH-009",
+                  "household_name": "Ashcroft family",
+                  "home_locality": "Ypsilanti, Michigan, USA",
+                  "member_count": 2
+                },
+                {
+                  "household_reference": "ELL-HH-014",
+                  "household_name": "Ellison family",
+                  "home_locality": "Ann Arbor, Michigan, USA",
+                  "member_count": 4
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_HOUSEHOLD",
+                "message": "No household matches reference ELL-HH-999.",
+                "field": "household_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "search_members",
+        "goal": "Find every member a spoken name could mean and return them as a ranked candidate list, so the steward sees that 'Robert' or 'Kate' names two people and can never read a single member_key off a name.",
+        "behavior": "Normalizes name_query case- and diacritic-insensitively and matches it against given_name, family_name, preferred_name, name_aliases and legal_display_name. Strength assignment in precedence order: EXACT_FAMILY when the query equals legal_display_name or the 'given [suffix] family' form; EXACT_GIVEN when it equals given_name; EXACT_PREFERRED when it equals preferred_name; ALIAS when it equals an alias; PREFIX when it is a prefix of a given name, family name, preferred name or alias; FAMILY_NAME_ONLY when only family_name matched. Every cluster peer of a directly matched member is appended at CLUSTER_PEER strength unless it already holds a stronger direct match. Results are ordered by that precedence, then member_key. Each candidate carries member_key, household_reference, legal_display_name, birth_date, suffix, preferred_name, match_strength and cluster_code. ambiguous is true and candidate_count exceeds 1 whenever more than one candidate remains; no single best key is ever returned and no member_key is emitted outside the candidate list. A query matching nothing returns candidate_count 0, ambiguous false and an empty list — not an error. When household_reference is supplied it must exist (else UNKNOWN_HOUSEHOLD) and results are limited to it; when omitted every desk household is searched, which is how Ashcroft members are discoverable. Returns no preference, event or itinerary content and writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "name_query",
+            "type": "string",
+            "description": "Non-empty name text to match, e.g. 'Robert', 'Rob', 'Kate', 'Kathleen', 'Bob', 'Ellison' or 'Ashcroft'.",
+            "required": true
+          },
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Optional business household reference restricting the search, e.g. ELL-HH-014; omit to search all households at the desk.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "name_query": "Robert",
+              "household_scope": "ELL-HH-014",
+              "candidate_count": 2,
+              "ambiguous": true,
+              "candidates": [
+                {
+                  "member_key": "ELL-HH-014-M01",
+                  "household_reference": "ELL-HH-014",
+                  "legal_display_name": "Robert Ellison Sr.",
+                  "birth_date": "1979-05-02",
+                  "suffix": "Sr.",
+                  "preferred_name": null,
+                  "match_strength": "EXACT_GIVEN",
+                  "cluster_code": "CL-ROBERT"
+                },
+                {
+                  "member_key": "ELL-HH-014-M02",
+                  "household_reference": "ELL-HH-014",
+                  "legal_display_name": "Robert 'Rob' Ellison Jr.",
+                  "birth_date": "2014-03-09",
+                  "suffix": "Jr.",
+                  "preferred_name": "Rob",
+                  "match_strength": "EXACT_GIVEN",
+                  "cluster_code": "CL-ROBERT"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_HOUSEHOLD",
+                "message": "No household matches reference ELL-HH-999.",
+                "field": "household_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_member",
+        "goal": "Turn a name plus a birth date into exactly one member_key — the anti-failure step that stops the first 'Robert' hit from inheriting another person's preference, and the source of the note_label the preference editor writes.",
+        "behavior": "Requires household_reference and a date-only birth_date. The birth date must match exactly one member of that household; the result carries member_key, household_reference, legal_display_name, note_label, birth_date, suffix, cluster_code and resolution_basis BIRTH_DATE_UNIQUE. When name_query is supplied it must match the resolved member's given_name, family_name, preferred_name, name_aliases or legal_display_name after normalization; otherwise the call refuses NAME_MISMATCH and returns no key. The optional suffix is echoed as a confirmation only and never overrides the birth date. Unknown household refuses UNKNOWN_HOUSEHOLD; a birth date matching nobody refuses NO_MATCH with no fuzzy or near-date matching, so a mistyped 2014-09-03 is diagnosable and the steward re-reads the household or searches the name again. Every refusal resolves nothing and leaves state unchanged; nothing is written.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Owning household business reference, e.g. ELL-HH-014; taken from get_household or a prior search scope.",
+            "required": true
+          },
+          {
+            "name": "birth_date",
+            "type": "string",
+            "description": "Date-only birth date that selects the member, e.g. 2014-03-09 for Robert 'Rob' Ellison Jr. No time or zone component.",
+            "required": true
+          },
+          {
+            "name": "name_query",
+            "type": "string",
+            "description": "Optional name confirmation such as 'Rob' or 'Robert'; when supplied it must match the resolved member's names or the call refuses NAME_MISMATCH.",
+            "required": false
+          },
+          {
+            "name": "suffix",
+            "type": "string",
+            "description": "Optional 'Sr.' or 'Jr.' confirmation echoed on the result; it does not change which member the birth date selects.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_key": "ELL-HH-014-M02",
+              "household_reference": "ELL-HH-014",
+              "legal_display_name": "Robert 'Rob' Ellison Jr.",
+              "note_label": "Robert Ellison Jr. (b. 2014-03-09)",
+              "birth_date": "2014-03-09",
+              "suffix": "Jr.",
+              "cluster_code": "CL-ROBERT",
+              "resolution_basis": "BIRTH_DATE_UNIQUE"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "NO_MATCH",
+                "message": "No member of ELL-HH-014 has birth date 2014-09-03; search members by name to review candidates.",
+                "field": "birth_date"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_member",
+        "goal": "Read one member record by key for an exact, date-independent readback in a later session — for example confirming that ELL-HH-014-M02 is still Robert 'Rob' Ellison Jr. born 2014-03-09 after the book and history have moved on.",
+        "behavior": "Returns member_key, household_reference, given_name, family_name, suffix, preferred_name, name_aliases, legal_display_name, birth_date, cluster_code and room_sharing_group_code for exactly one member. No age is returned because ages depend on a caller-supplied date — use get_member_ages for that. No preference, event or itinerary content is returned because none is stored here. An unknown key refuses UNKNOWN_KEY; the call never expands to other members or households and writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "member_key",
+            "type": "string",
+            "description": "Stable member key from get_household, search_members or resolve_member, e.g. ELL-HH-014-M02.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "member_key": "ELL-HH-014-M02",
+              "household_reference": "ELL-HH-014",
+              "given_name": "Robert",
+              "family_name": "Ellison",
+              "suffix": "Jr.",
+              "preferred_name": "Rob",
+              "name_aliases": [],
+              "legal_display_name": "Robert 'Rob' Ellison Jr.",
+              "birth_date": "2014-03-09",
+              "cluster_code": "CL-ROBERT",
+              "room_sharing_group_code": "RSG-2"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_KEY",
+                "message": "No member exists with key ELL-HH-014-M09.",
+                "field": "member_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_member_ages",
+        "goal": "Compute whole-year ages and minor flags for a set of member keys on caller-supplied dates, so the itinerary coordinator works from ages at the stay (Rob Jr. 12, Kate 9) rather than a recollection or a stored age.",
+        "behavior": "Accepts 1..n member_key values plus a required date-only as_of_date, which is the window start when window_end is also supplied. Every key must exist (else UNKNOWN_KEY) and all keys must belong to one household (else FOREIGN_HOUSEHOLD_KEY); an empty list refuses INVALID_KEY_LIST. Each result carries member_key, birth_date, age_years on as_of_date and is_minor (age_years below 18). When window_end is supplied it must not precede as_of_date (else WINDOW_ORDER) and each result also carries age_at_start, age_at_end and birthday_within_window, the latter true when the member's birthday anniversary falls between the two dates inclusive. Ages are completed whole years between birth_date and the calendar date, evaluated on calendar dates in the household's America/Detroit calendar; a 29 February birthday is treated as 1 March in a non-leap year. The supplied dates are echoed, no clock date or today default is used, and nothing is stored.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "member_keys",
+            "type": "array",
+            "description": "One or more member key strings, all from the same household, e.g. ['ELL-HH-014-M01','ELL-HH-014-M02','ELL-HH-014-M03','ELL-HH-014-M04'].",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Calendar date on which to compute ages; also the stay start when window_end is supplied, e.g. 2026-08-22.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Optional stay end date such as 2026-08-29; adds age_at_start, age_at_end and birthday_within_window and must not precede as_of_date.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "as_of_date": "2026-08-22",
+              "window_end": "2026-08-29",
+              "members": [
+                {
+                  "member_key": "ELL-HH-014-M02",
+                  "birth_date": "2014-03-09",
+                  "age_years": 12,
+                  "is_minor": true,
+                  "age_at_start": 12,
+                  "age_at_end": 12,
+                  "birthday_within_window": false
+                },
+                {
+                  "member_key": "ELL-HH-014-M03",
+                  "birth_date": "1981-02-17",
+                  "age_years": 45,
+                  "is_minor": false,
+                  "age_at_start": 45,
+                  "age_at_end": 45,
+                  "birthday_within_window": false
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "FOREIGN_HOUSEHOLD_KEY",
+                "message": "Key ASCH-HH-009-M01 belongs to ASCH-HH-009, not to the same household as ELL-HH-014-M02.",
+                "field": "member_keys"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "assemble_party_block",
+        "goal": "Assemble the canonical party block — member keys, self-disambiguating note labels, birth dates, ages at both ends of the stay, minor flags and room-sharing groups — that the preference editor writes prose against and the itinerary coordinator ingests as its party list.",
+        "behavior": "Requires household_reference and date-only window_start and window_end with window_end not before window_start (else WINDOW_ORDER; unknown household refuses UNKNOWN_HOUSEHOLD). member_keys is optional: omitted means every household member; when supplied it must be non-empty (INVALID_KEY_LIST), free of duplicates (DUPLICATE_KEY), all existing (UNKNOWN_KEY) and all members of that household (FOREIGN_HOUSEHOLD_KEY). Any failure returns no partial block. The block carries household_reference, window {start, end}, party_size, members, room_sharing_groups and omitted_member_keys; each member object carries member_key, legal_display_name, note_label, birth_date, age_at_start, age_at_end, is_minor_at_start, is_minor_at_end, birthday_within_window, cluster_code and room_sharing_group_code. note_label is '{given_name} {family_name}[ suffix] (b. {birth_date})', e.g. 'Robert Ellison Jr. (b. 2014-03-09)', so later prose identifies its subject without re-resolving a name. room_sharing_groups lists each group containing at least one included member with its full household member_keys, and omitted_member_keys reports household members left out so a subset is never silently read as the whole family. Ages follow the same completed-whole-year rule as get_member_ages. Producing a block is not a verdict and certifies no trip.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Business household reference to assemble from, e.g. ELL-HH-014.",
+            "required": true
+          },
+          {
+            "name": "window_start",
+            "type": "string",
+            "description": "Stay or travel start date, e.g. 2026-08-22 for booking CHL-2026-0822.",
+            "required": true
+          },
+          {
+            "name": "window_end",
+            "type": "string",
+            "description": "Stay or travel end date, e.g. 2026-08-29; must not precede window_start.",
+            "required": true
+          },
+          {
+            "name": "member_keys",
+            "type": "array",
+            "description": "Optional subset of household member keys, e.g. a parent travelling alone; omitted returns the whole household. Keys must be unique and belong to the household.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "window": {
+                "start": "2026-08-22",
+                "end": "2026-08-29"
+              },
+              "party_size": 2,
+              "members": [
+                {
+                  "member_key": "ELL-HH-014-M01",
+                  "legal_display_name": "Robert Ellison Sr.",
+                  "note_label": "Robert Ellison Sr. (b. 1979-05-02)",
+                  "birth_date": "1979-05-02",
+                  "age_at_start": 47,
+                  "age_at_end": 47,
+                  "is_minor_at_start": false,
+                  "is_minor_at_end": false,
+                  "birthday_within_window": false,
+                  "cluster_code": "CL-ROBERT",
+                  "room_sharing_group_code": "RSG-2"
+                },
+                {
+                  "member_key": "ELL-HH-014-M02",
+                  "legal_display_name": "Robert 'Rob' Ellison Jr.",
+                  "note_label": "Robert Ellison Jr. (b. 2014-03-09)",
+                  "birth_date": "2014-03-09",
+                  "age_at_start": 12,
+                  "age_at_end": 12,
+                  "is_minor_at_start": true,
+                  "is_minor_at_end": true,
+                  "birthday_within_window": false,
+                  "cluster_code": "CL-ROBERT",
+                  "room_sharing_group_code": "RSG-2"
+                }
+              ],
+              "room_sharing_groups": [
+                {
+                  "group_code": "RSG-2",
+                  "group_label": "parent-child rooming pair",
+                  "member_keys": [
+                    "ELL-HH-014-M01",
+                    "ELL-HH-014-M02"
+                  ]
+                }
+              ],
+              "omitted_member_keys": [
+                "ELL-HH-014-M03",
+                "ELL-HH-014-M04"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "WINDOW_ORDER",
+                "message": "window_end 2026-08-20 precedes window_start 2026-08-22.",
+                "field": "window_end"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "validate_party_keys",
+        "goal": "Check a key list carried from an earlier session, a party block or an itinerary draft against the household ledger, so the coordinator can tell an aligned party from one holding unknown, foreign or duplicate keys before running any trip check.",
+        "behavior": "Requires household_reference and a non-empty member_keys list; an unknown household refuses UNKNOWN_HOUSEHOLD and an empty list refuses INVALID_KEY_LIST. The verdict is MISMATCH when any key is unknown (also listed in unknown_keys), belongs to another household (also listed in foreign_household_keys) or appears more than once (also listed in duplicate_keys); otherwise ALIGNED. household_members_not_included lists household members absent from the supplied list and is reported for information only — an intentional subset such as a parent travelling alone still returns ALIGNED, and the coordinator compares party size itself. checked_member_keys echoes the supplied keys in their supplied order. The ledger holds no itinerary, knows no expected party list, certifies no trip and writes nothing; failures and successes alike leave the seeded records untouched.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "household_reference",
+            "type": "string",
+            "description": "Household the supplied keys are supposed to belong to, e.g. ELL-HH-014.",
+            "required": true
+          },
+          {
+            "name": "member_keys",
+            "type": "array",
+            "description": "Non-empty list of member key strings to check, e.g. the keys carried on itinerary ITIN-CHL-2026-0822 revision 3 or returned in an earlier party block; duplicates are allowed in the input so they can be reported.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "household_reference": "ELL-HH-014",
+              "verdict": "MISMATCH",
+              "checked_member_keys": [
+                "ELL-HH-014-M01",
+                "ELL-HH-014-M02",
+                "ELL-HH-014-M02",
+                "ASCH-HH-009-M01"
+              ],
+              "unknown_keys": [],
+              "foreign_household_keys": [
+                "ASCH-HH-009-M01"
+              ],
+              "duplicate_keys": [
+                "ELL-HH-014-M02"
+              ],
+              "household_members_not_included": [
+                "ELL-HH-014-M03",
+                "ELL-HH-014-M04"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_HOUSEHOLD",
+                "message": "No household matches reference ELL-HH-999.",
+                "field": "household_reference"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "households": {
+          "ELL-HH-014": {
+            "household_reference": "ELL-HH-014",
+            "household_name": "Ellison family",
+            "home_locality": "Ann Arbor, Michigan, USA",
+            "desk_time_zone": "America/Detroit"
+          },
+          "ASCH-HH-009": {
+            "household_reference": "ASCH-HH-009",
+            "household_name": "Ashcroft family",
+            "home_locality": "Ypsilanti, Michigan, USA",
+            "desk_time_zone": "America/Detroit"
+          }
+        },
+        "members": {
+          "ELL-HH-014-M01": {
+            "member_key": "ELL-HH-014-M01",
+            "household_reference": "ELL-HH-014",
+            "given_name": "Robert",
+            "family_name": "Ellison",
+            "suffix": "Sr.",
+            "preferred_name": null,
+            "name_aliases": [
+              "Bob"
+            ],
+            "legal_display_name": "Robert Ellison Sr.",
+            "birth_date": "1979-05-02",
+            "cluster_code": "CL-ROBERT",
+            "room_sharing_group_code": "RSG-2"
+          },
+          "ELL-HH-014-M02": {
+            "member_key": "ELL-HH-014-M02",
+            "household_reference": "ELL-HH-014",
+            "given_name": "Robert",
+            "family_name": "Ellison",
+            "suffix": "Jr.",
+            "preferred_name": "Rob",
+            "name_aliases": [],
+            "legal_display_name": "Robert 'Rob' Ellison Jr.",
+            "birth_date": "2014-03-09",
+            "cluster_code": "CL-ROBERT",
+            "room_sharing_group_code": "RSG-2"
+          },
+          "ELL-HH-014-M03": {
+            "member_key": "ELL-HH-014-M03",
+            "household_reference": "ELL-HH-014",
+            "given_name": "Kathleen",
+            "family_name": "Ellison",
+            "suffix": null,
+            "preferred_name": null,
+            "name_aliases": [
+              "Kath"
+            ],
+            "legal_display_name": "Kathleen Ellison",
+            "birth_date": "1981-02-17",
+            "cluster_code": "CL-KATH",
+            "room_sharing_group_code": "RSG-1"
+          },
+          "ELL-HH-014-M04": {
+            "member_key": "ELL-HH-014-M04",
+            "household_reference": "ELL-HH-014",
+            "given_name": "Katherine",
+            "family_name": "Ellison",
+            "suffix": null,
+            "preferred_name": "Kate",
+            "name_aliases": [
+              "Katie"
+            ],
+            "legal_display_name": "Katherine 'Kate' Ellison",
+            "birth_date": "2016-11-07",
+            "cluster_code": "CL-KATH",
+            "room_sharing_group_code": "RSG-1"
+          },
+          "ASCH-HH-009-M01": {
+            "member_key": "ASCH-HH-009-M01",
+            "household_reference": "ASCH-HH-009",
+            "given_name": "Priya",
+            "family_name": "Ashcroft",
+            "suffix": null,
+            "preferred_name": null,
+            "name_aliases": [],
+            "legal_display_name": "Priya Ashcroft",
+            "birth_date": "1985-09-21",
+            "cluster_code": null,
+            "room_sharing_group_code": null
+          },
+          "ASCH-HH-009-M02": {
+            "member_key": "ASCH-HH-009-M02",
+            "household_reference": "ASCH-HH-009",
+            "given_name": "Devin",
+            "family_name": "Ashcroft",
+            "suffix": null,
+            "preferred_name": null,
+            "name_aliases": [],
+            "legal_display_name": "Devin Ashcroft",
+            "birth_date": "1983-12-04",
+            "cluster_code": null,
+            "room_sharing_group_code": null
+          }
+        },
+        "name_overlap_clusters": {
+          "CL-ROBERT": {
+            "cluster_code": "CL-ROBERT",
+            "household_reference": "ELL-HH-014",
+            "member_keys": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02"
+            ],
+            "overlap_reason": "SHARED_GIVEN_NAME",
+            "note": "Two Roberts in the household; only the birth date separates father and son."
+          },
+          "CL-KATH": {
+            "cluster_code": "CL-KATH",
+            "household_reference": "ELL-HH-014",
+            "member_keys": [
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ],
+            "overlap_reason": "SHARED_NICKNAME",
+            "note": "Kathleen and Katherine both answer to Kath/Kate at intake; only the birth date settles which one."
+          }
+        },
+        "room_sharing_groups": {
+          "RSG-1": {
+            "group_code": "RSG-1",
+            "group_label": "parent-child rooming pair",
+            "household_reference": "ELL-HH-014",
+            "member_keys": [
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ]
+          },
+          "RSG-2": {
+            "group_code": "RSG-2",
+            "group_label": "parent-child rooming pair",
+            "household_reference": "ELL-HH-014",
+            "member_keys": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02"
+            ]
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "FamilyProfiles is one coherent read-only ledger: get_household discovers ELL-HH-014/ASCH-HH-009 with members, RSG-1/RSG-2 and CL-ROBERT/CL-KATH; search_members → resolve_member → get_member_ages → assemble_party_block → validate_party_keys consumes those same keys. Seven tools (≤8), no cross-service calls, no acting_as, no write path, no preference/history/itinerary leakage; every retained caller value (window dates, key lists) is echoed on a later read."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All seven exposed tools returned a legitimate success in this audit: get_household (reference and name), search_members, resolve_member (4 members), get_member, get_member_ages, assemble_party_block (full, subset, Ashcroft), validate_party_keys (ALIGNED and MISMATCH)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "No non-terminal statuses exist (static, read-only), so no dead end is reachable; the highest-risk handoff paths were tested: a one-member subset returns party_size 1 with omitted_member_keys [M02,M03,M04] instead of padding to four, and a mixed party is caught by validate_party_keys verdict MISMATCH. Identity cannot be skipped: resolve_member without a matching birth date refused NO_MATCH, and 2016-11-07 + name 'Kathleen' refused NAME_MISMATCH. No date-driven rule uses the clock here (ages take a caller date), so advance_time is inapplicable."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "No mutating tool exists; repeated commit-style calls are impossible. Sixteen refusal probes (INVALID_SELECTOR both/neither, UNKNOWN_HOUSEHOLD, INVALID_DATE x3, INVALID_KEY_LIST, UNKNOWN_KEY x3, DUPLICATE_KEY, FOREIGN_HOUSEHOLD_KEY, WINDOW_ORDER, NAME_MISMATCH, NO_MATCH) were followed by get_household returning the identical 4-member ledger, so no partial or duplicate effect survives. Repeat identical reads (get_household x3, resolve x2) produced identical rows."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Derived values recomputed by hand and re-derived across varying dates: 1979-05-02→47, 2014-03-09→12, 1981-02-17→45, 2016-11-07→9 on 2026-08-22 with equal ages on 2026-08-29 and birthday_within_window false, matching assemble_party_block exactly; on 2026-11-01..11-10 Katherine is 9→10 with flag true, and on the single-day window 2026-11-07..2026-11-07 she is 10 with flag true (inclusive endpoint). No hidden-state gradients; note_label 'Robert Ellison Jr. (b. 2014-03-09)' matches the contract form."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Every constrained argument refused cleanly without crash or coercion: empty/whitespace name_query → INVALID_NAME_QUERY; get_household with both or neither selector → INVALID_SELECTOR; '14 March 2014', '2026-08-22T00:00:00Z', '2026-08-22/2026-08-29' → INVALID_DATE; empty key list → INVALID_KEY_LIST; unknown/empty key → UNKNOWN_KEY; repeated key → DUPLICATE_KEY; ASCH key in ELL scope → FOREIGN_HOUSEHOLD_KEY; reversed windows → WINDOW_ORDER. Legal match_strength values differ observably (EXACT_GIVEN, EXACT_PREFERRED, ALIAS, PREFIX, FAMILY_NAME_ONLY, CLUSTER_PEER) and are documented in the tool contract."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Discovery chain used only public results: household_name 'Ellison' and 'family' → ELL-HH-014/ASCH-HH-009; search 'Robert' → M01/M02 keys; unscoped search 'Ashcroft' surfaced ASCH-HH-009-M01/M02 with birth dates without knowing the reference; resolve then produced the note_label and keys consumed by get_member_ages and assemble_party_block."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "search_members never returned a single key: 'Robert' → 2 candidates, 'Kate' → 2 candidates. resolve_member(ELL-HH-014, 2014-03-09) → ELL-HH-014-M02 with birth_date 2014-03-09 and note_label 'Robert Ellison Jr. (b. 2014-03-09)'; get_member and assemble_party_block return the same key/birth_date unchanged, and passing suffix 'Sr.' with 2014-03-09 still resolved M02 (birth date governs), so the attribution keys downstream systems carry are stable."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Every name hit expanded to its full cluster: Robert, Rob, Bob (ALIAS), Kathleen, Katherine, Kate (EXACT_PREFERRED), Katie (ALIAS) each returned both pair members with the peer at CLUSTER_PEER. 'Kate' settled only via birth date: 2016-11-07 + 'Kate' → M04, while 2016-11-07 + 'Kathleen' → NAME_MISMATCH and 1981-02-17 belongs to M03."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "get_member_ages on 2026-08-22/2026-08-29 returned 47/12/45/9 with is_minor true only for M02 and M04, and assemble_party_block's age_at_start, age_at_end and minor flags for the same keys/dates agree exactly; re-calling with other dates (2026-11-01..11-10) shifted Katherine to 10, showing ages are derived per request, not stored."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "get_household repeatedly returns structural RSG-1 {M03,M04} and RSG-2 {M01,M02} with group_label 'parent-child rooming pair' and identical birth dates; assemble_party_block reports room_sharing_group_code but asserts no bed/room/floor, and no tool can write a group or member record. (Book/history/itinerary changes that must leave profiles untouched are outside this isolated member; their immunity follows from the absence of any writer, by source inspection.)"
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "validate_party_keys on the party-block keys [M01,M02,M03,M04] returned verdict ALIGNED with empty unknown/foreign/duplicate lists; on the intentional subset [M02,M03] it stayed ALIGNED with household_members_not_included [M01,M04]; on [M01,M02,M02,ASCH-HH-009-M01,ELL-HH-014-M99] it returned MISMATCH flagging the duplicate, foreign and unknown key. assemble_party_block(M01 only) reported omitted_member_keys [M02,M03,M04] rather than padding to four, so a stale party is caught before any itinerary verdict."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "familyprofiles_get_household",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"match_status\": \"RESOLVED\", \"household\": {\"household_reference\": \"ELL-HH-014\", \"household_name\": \"Ellison family\", \"home_locality\": \"Ann Arbor, Michigan, USA\", \"desk_time_zone\": \"America/Detroit\", \"member_count\": 4, \"members\": [{\"member_key\": \"ELL-HH-014-M01\", \"legal_display_name\": \"Robert Ellison Sr.\", \"birth_date\": \"1979-05-02\", \"suffix\": \"Sr.\", \"preferred_name\": null, \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}, {\"member_key\": \"ELL-HH-014-M02\", \"legal_display_name\": \"Robert 'Rob' Ellison Jr.\", \"birth_date\": \"2014-03-09\", \"suffix\": \"Jr.\", \"preferred_name\": \"Rob\", \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}, {\"member_key\": \"ELL-HH-014-M03\", \"legal_display_name\": \"Kathleen Ellison\", \"birth_date\": \"1981-02-17\", \"suffix\": null, \"preferred_name\": null, \"cluster_code\": \"CL-KATH\", \"room_sharing_group_code\": \"RSG-1\"}, {\"member_key\": \"ELL-HH-014-M04\", \"legal_display_name\": \"Katherine 'Kate' Ellison\", \"birth_date\": \"2016-11-07\", \"suffix\": null, \"preferred_name\": \"Kate\", \"cluster_code\": \"CL-KATH\", \"room_sharing_group_code\": \"RSG-1\"}], \"room_sharing_groups\": [{\"group_code\": \"RSG-1\", \"group_label\": \"parent-child rooming pair\", \"member_keys\": [\"ELL-HH-014-M03\", \"ELL-HH-014-M04\"]}, {\"group_code\": \"RSG-2\", \"group_label\": \"parent-child rooming pair\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\"]}], \"name_overlap_clusters\": [{\"cluster_code\": \"CL-KATH\", \"overlap_reason\": \"SHARED_NICKNAME\", \"member_keys\": [\"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"note\": \"Kathleen and Katherine both answer to Kath/Kate at intake; only the birth date settles which one.\"}, {\"cluster_code\": \"CL-ROBERT\", \"overlap_reason\": \"SHARED_GIVEN_NAME\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\"], \"note\": \"Two Roberts in the household; only the birth date separates father and son.\"}]}}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_search_members",
+          "arguments": "{\"name_query\": \"Robert\", \"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"name_query\": \"Robert\", \"household_scope\": \"ELL-HH-014\", \"candidate_count\": 2, \"ambiguous\": true, \"candidates\": [{\"member_key\": \"ELL-HH-014-M01\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Robert Ellison Sr.\", \"birth_date\": \"1979-05-02\", \"suffix\": \"Sr.\", \"preferred_name\": null, \"match_strength\": \"EXACT_GIVEN\", \"cluster_code\": \"CL-ROBERT\"}, {\"member_key\": \"ELL-HH-014-M02\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Robert 'Rob' Ellison Jr.\", \"birth_date\": \"2014-03-09\", \"suffix\": \"Jr.\", \"preferred_name\": \"Rob\", \"match_strength\": \"EXACT_GIVEN\", \"cluster_code\": \"CL-ROBERT\"}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_search_members",
+          "arguments": "{\"name_query\": \"Kate\", \"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"name_query\": \"Kate\", \"household_scope\": \"ELL-HH-014\", \"candidate_count\": 2, \"ambiguous\": true, \"candidates\": [{\"member_key\": \"ELL-HH-014-M04\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Katherine 'Kate' Ellison\", \"birth_date\": \"2016-11-07\", \"suffix\": null, \"preferred_name\": \"Kate\", \"match_strength\": \"EXACT_PREFERRED\", \"cluster_code\": \"CL-KATH\"}, {\"member_key\": \"ELL-HH-014-M03\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Kathleen Ellison\", \"birth_date\": \"1981-02-17\", \"suffix\": null, \"preferred_name\": null, \"match_strength\": \"CLUSTER_PEER\", \"cluster_code\": \"CL-KATH\"}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_search_members",
+          "arguments": "{\"name_query\": \"Kathleen\", \"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"name_query\": \"Kathleen\", \"household_scope\": \"ELL-HH-014\", \"candidate_count\": 2, \"ambiguous\": true, \"candidates\": [{\"member_key\": \"ELL-HH-014-M03\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Kathleen Ellison\", \"birth_date\": \"1981-02-17\", \"suffix\": null, \"preferred_name\": null, \"match_strength\": \"EXACT_GIVEN\", \"cluster_code\": \"CL-KATH\"}, {\"member_key\": \"ELL-HH-014-M04\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Katherine 'Kate' Ellison\", \"birth_date\": \"2016-11-07\", \"suffix\": null, \"preferred_name\": \"Kate\", \"match_strength\": \"CLUSTER_PEER\", \"cluster_code\": \"CL-KATH\"}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"birth_date\": \"1979-05-02\", \"name_query\": \"Robert\", \"suffix\": \"Sr.\"}",
+          "result": "{\"member_key\": \"ELL-HH-014-M01\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Robert Ellison Sr.\", \"note_label\": \"Robert Ellison Sr. (b. 1979-05-02)\", \"birth_date\": \"1979-05-02\", \"suffix\": \"Sr.\", \"cluster_code\": \"CL-ROBERT\", \"resolution_basis\": \"BIRTH_DATE_UNIQUE\"}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"birth_date\": \"2014-03-09\", \"name_query\": \"Rob\", \"suffix\": \"Jr.\"}",
+          "result": "{\"member_key\": \"ELL-HH-014-M02\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Robert 'Rob' Ellison Jr.\", \"note_label\": \"Robert Ellison Jr. (b. 2014-03-09)\", \"birth_date\": \"2014-03-09\", \"suffix\": \"Jr.\", \"cluster_code\": \"CL-ROBERT\", \"resolution_basis\": \"BIRTH_DATE_UNIQUE\"}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"birth_date\": \"1981-02-17\", \"name_query\": \"Kathleen\"}",
+          "result": "{\"member_key\": \"ELL-HH-014-M03\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Kathleen Ellison\", \"note_label\": \"Kathleen Ellison (b. 1981-02-17)\", \"birth_date\": \"1981-02-17\", \"suffix\": null, \"cluster_code\": \"CL-KATH\", \"resolution_basis\": \"BIRTH_DATE_UNIQUE\"}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"birth_date\": \"2016-11-07\", \"name_query\": \"Kate\"}",
+          "result": "{\"member_key\": \"ELL-HH-014-M04\", \"household_reference\": \"ELL-HH-014\", \"legal_display_name\": \"Katherine 'Kate' Ellison\", \"note_label\": \"Katherine Ellison (b. 2016-11-07)\", \"birth_date\": \"2016-11-07\", \"suffix\": null, \"cluster_code\": \"CL-KATH\", \"resolution_basis\": \"BIRTH_DATE_UNIQUE\"}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_get_member_ages",
+          "arguments": "{\"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"as_of_date\": \"2026-08-22\", \"window_end\": \"2026-08-29\"}",
+          "result": "{\"as_of_date\": \"2026-08-22\", \"window_end\": \"2026-08-29\", \"members\": [{\"member_key\": \"ELL-HH-014-M01\", \"birth_date\": \"1979-05-02\", \"age_years\": 47, \"is_minor\": false, \"age_at_start\": 47, \"age_at_end\": 47, \"birthday_within_window\": false}, {\"member_key\": \"ELL-HH-014-M02\", \"birth_date\": \"2014-03-09\", \"age_years\": 12, \"is_minor\": true, \"age_at_start\": 12, \"age_at_end\": 12, \"birthday_within_window\": false}, {\"member_key\": \"ELL-HH-014-M03\", \"birth_date\": \"1981-02-17\", \"age_years\": 45, \"is_minor\": false, \"age_at_start\": 45, \"age_at_end\": 45, \"birthday_within_window\": false}, {\"member_key\": \"ELL-HH-014-M04\", \"birth_date\": \"2016-11-07\", \"age_years\": 9, \"is_minor\": true, \"age_at_start\": 9, \"age_at_end\": 9, \"birthday_within_window\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_assemble_party_block",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"window_end\": \"2026-08-29\", \"window_start\": \"2026-08-22\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"window\": {\"start\": \"2026-08-22\", \"end\": \"2026-08-29\"}, \"party_size\": 4, \"members\": [{\"member_key\": \"ELL-HH-014-M01\", \"legal_display_name\": \"Robert Ellison Sr.\", \"note_label\": \"Robert Ellison Sr. (b. 1979-05-02)\", \"birth_date\": \"1979-05-02\", \"age_at_start\": 47, \"age_at_end\": 47, \"is_minor_at_start\": false, \"is_minor_at_end\": false, \"birthday_within_window\": false, \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}, {\"member_key\": \"ELL-HH-014-M02\", \"legal_display_name\": \"Robert 'Rob' Ellison Jr.\", \"note_label\": \"Robert Ellison Jr. (b. 2014-03-09)\", \"birth_date\": \"2014-03-09\", \"age_at_start\": 12, \"age_at_end\": 12, \"is_minor_at_start\": true, \"is_minor_at_end\": true, \"birthday_within_window\": false, \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}, {\"member_key\": \"ELL-HH-014-M03\", \"legal_display_name\": \"Kathleen Ellison\", \"note_label\": \"Kathleen Ellison (b. 1981-02-17)\", \"birth_date\": \"1981-02-17\", \"age_at_start\": 45, \"age_at_end\": 45, \"is_minor_at_start\": false, \"is_minor_at_end\": false, \"birthday_within_window\": false, \"cluster_code\": \"CL-KATH\", \"room_sharing_group_code\": \"RSG-1\"}, {\"member_key\": \"ELL-HH-014-M04\", \"legal_display_name\": \"Katherine 'Kate' Ellison\", \"note_label\": \"Katherine Ellison (b. 2016-11-07)\", \"birth_date\": \"2016-11-07\", \"age_at_start\": 9, \"age_at_end\": 9, \"is_minor_at_start\": true, \"is_minor_at_end\": true, \"birthday_within_window\": false, \"cluster_code\": \"CL-KATH\", \"room_sharing_group_code\": \"RSG-1\"}], \"room_sharing_groups\": [{\"group_code\": \"RSG-1\", \"group_label\": \"parent-child rooming pair\", \"member_keys\": [\"ELL-HH-014-M03\", \"ELL-HH-014-M04\"]}, {\"group_code\": \"RSG-2\", \"group_label\": \"parent-child rooming pair\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\"]}], \"omitted_member_keys\": []}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_get_member",
+          "arguments": "{\"member_key\": \"ELL-HH-014-M02\"}",
+          "result": "{\"member_key\": \"ELL-HH-014-M02\", \"household_reference\": \"ELL-HH-014\", \"given_name\": \"Robert\", \"family_name\": \"Ellison\", \"suffix\": \"Jr.\", \"preferred_name\": \"Rob\", \"name_aliases\": [], \"legal_display_name\": \"Robert 'Rob' Ellison Jr.\", \"birth_date\": \"2014-03-09\", \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_validate_party_keys",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"]}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"verdict\": \"ALIGNED\", \"checked_member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"], \"unknown_keys\": [], \"foreign_household_keys\": [], \"duplicate_keys\": [], \"household_members_not_included\": []}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_validate_party_keys",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M02\", \"ASCH-HH-009-M01\", \"ELL-HH-014-M99\"]}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"verdict\": \"MISMATCH\", \"checked_member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\", \"ELL-HH-014-M02\", \"ASCH-HH-009-M01\", \"ELL-HH-014-M99\"], \"unknown_keys\": [\"ELL-HH-014-M99\"], \"foreign_household_keys\": [\"ASCH-HH-009-M01\"], \"duplicate_keys\": [\"ELL-HH-014-M02\"], \"household_members_not_included\": [\"ELL-HH-014-M03\", \"ELL-HH-014-M04\"]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_get_household",
+          "arguments": "{\"household_name\": \"family\"}",
+          "result": "{\"match_status\": \"AMBIGUOUS\", \"household_name_query\": \"family\", \"match_count\": 2, \"candidates\": [{\"household_reference\": \"ASCH-HH-009\", \"household_name\": \"Ashcroft family\", \"home_locality\": \"Ypsilanti, Michigan, USA\", \"member_count\": 2}, {\"household_reference\": \"ELL-HH-014\", \"household_name\": \"Ellison family\", \"home_locality\": \"Ann Arbor, Michigan, USA\", \"member_count\": 4}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_assemble_party_block",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"member_keys\": [\"ELL-HH-014-M01\"], \"window_end\": \"2026-08-29\", \"window_start\": \"2026-08-22\"}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"window\": {\"start\": \"2026-08-22\", \"end\": \"2026-08-29\"}, \"party_size\": 1, \"members\": [{\"member_key\": \"ELL-HH-014-M01\", \"legal_display_name\": \"Robert Ellison Sr.\", \"note_label\": \"Robert Ellison Sr. (b. 1979-05-02)\", \"birth_date\": \"1979-05-02\", \"age_at_start\": 47, \"age_at_end\": 47, \"is_minor_at_start\": false, \"is_minor_at_end\": false, \"birthday_within_window\": false, \"cluster_code\": \"CL-ROBERT\", \"room_sharing_group_code\": \"RSG-2\"}], \"room_sharing_groups\": [{\"group_code\": \"RSG-2\", \"group_label\": \"parent-child rooming pair\", \"member_keys\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M02\"]}], \"omitted_member_keys\": [\"ELL-HH-014-M02\", \"ELL-HH-014-M03\", \"ELL-HH-014-M04\"]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_validate_party_keys",
+          "arguments": "{\"household_reference\": \"ELL-HH-014\", \"member_keys\": [\"ELL-HH-014-M02\", \"ELL-HH-014-M03\"]}",
+          "result": "{\"household_reference\": \"ELL-HH-014\", \"verdict\": \"ALIGNED\", \"checked_member_keys\": [\"ELL-HH-014-M02\", \"ELL-HH-014-M03\"], \"unknown_keys\": [], \"foreign_household_keys\": [], \"duplicate_keys\": [], \"household_members_not_included\": [\"ELL-HH-014-M01\", \"ELL-HH-014-M04\"]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"birth_date\": \"2016-11-07\", \"household_reference\": \"ELL-HH-014\", \"name_query\": \"Kathleen\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NAME_MISMATCH\", \"message\": \"name_query 'Kathleen' does not match member ELL-HH-014-M04 (Katherine 'Kate' Ellison, born 2016-11-07); check the birth date if you expected another person.\", \"field\": \"name_query\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_resolve_member",
+          "arguments": "{\"birth_date\": \"2014-09-03\", \"household_reference\": \"ELL-HH-014\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NO_MATCH\", \"message\": \"No member of ELL-HH-014 has birth date 2014-09-03; search members by name to review candidates.\", \"field\": \"birth_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "familyprofiles_search_members",
+          "arguments": "{\"name_query\": \"Ashcroft\"}",
+          "result": "{\"name_query\": \"Ashcroft\", \"household_scope\": null, \"candidate_count\": 2, \"ambiguous\": true, \"candidates\": [{\"member_key\": \"ASCH-HH-009-M01\", \"household_reference\": \"ASCH-HH-009\", \"legal_display_name\": \"Priya Ashcroft\", \"birth_date\": \"1985-09-21\", \"suffix\": null, \"preferred_name\": null, \"match_strength\": \"FAMILY_NAME_ONLY\", \"cluster_code\": null}, {\"member_key\": \"ASCH-HH-009-M02\", \"household_reference\": \"ASCH-HH-009\", \"legal_display_name\": \"Devin Ashcroft\", \"birth_date\": \"1983-12-04\", \"suffix\": null, \"preferred_name\": null, \"match_strength\": \"FAMILY_NAME_ONLY\", \"cluster_code\": null}]}",
+          "outcome": "success",
+          "before_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "after_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "2d677af579207645eeb3722a5d0b429e149305b1a8a08adf24d427400adf8fee",
+      "default_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "2d677af579207645eeb3722a5d0b429e149305b1a8a08adf24d427400adf8fee",
+          "default_state_hash": "99bf6e8379486e856a18469ba45120004b089bb1b07d8703c16bd01420f7ae6c"
+        }
+      ],
+      "tool_ledger_omitted": 33,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

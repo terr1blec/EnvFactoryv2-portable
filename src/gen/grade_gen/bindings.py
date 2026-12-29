@@ -7,7 +7,7 @@ import re
 
 from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
-from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_records, _gg_same, _gg_stable, _gg_touched
+from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_match_predicate, _gg_records, _gg_same, _gg_stable, _gg_touched
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
@@ -39,7 +39,8 @@ def _validate_sources(sources, label: str, request: str, tools: set[str] | None)
         kind = source.get("kind")
         if kind == "request":
             _require(set(source) == {"kind", "quote"} and isinstance(source["quote"], str)
-                     and quotes_request(source["quote"], request), f"{label}.source must quote the request.")
+                     and quotes_request(source["quote"], request),
+                     f"{label}.source must quote the request (got {source.get('quote')!r}).")
         elif kind == "initial":
             _require(set(source) == {"kind", "env", "path", "tool"}
                      and isinstance(source["env"], str) and bool(source["env"]),
@@ -90,10 +91,16 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                      f"{rid}.description must state a concrete executable difference and its invariants.")
             _validate_sources(route["sources"], rid, request, tools)
     unbound = value.get("unbound_fields", {})
-    _require(isinstance(unbound, dict) and all(
-        isinstance(key, str) and len(key.split(".")) >= 3 and all(key.split("."))
-        and isinstance(reason, str) and reason.strip() for key, reason in unbound.items()),
-        'binding.unbound_fields maps "Env.collection.field" to why any value of that field is acceptable.')
+    _require(
+        isinstance(unbound, dict),
+        'binding.unbound_fields maps "Env.collection.field" (or whole-collection "Env.collection") to why any value is acceptable.',
+    )
+    for key, reason in unbound.items():
+        parts = key.replace("[*]", ".*").split(".") if isinstance(key, str) else []
+        _require(len(parts) >= 2 and all(part.strip() for part in parts)
+                 and "*" not in parts[0] and "*" not in parts[1]
+                 and isinstance(reason, str) and bool(reason.strip()),
+                 f'binding.unbound_fields entry {key!r} must map "Env.collection.field" (or "Env.collection") to a non-empty reason.')
     variation = value["allowed_variation"]
     _require(isinstance(variation, str) and bool(variation.strip()),
              "binding.allowed_variation must explain supported alternatives.")
@@ -190,6 +197,13 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                          f"{aid}.expected must be rows; inclusion cannot be vacuous.")
                 _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
                          f"{aid}.expected rows must contain exactly the frozen fields.")
+                for row_idx, row in enumerate(rows):
+                    for field, spec in predicates.items():
+                        _require(
+                            _gg_match_predicate(row[field], spec),
+                            f"{aid}.expected[{row_idx}].{field}={row[field]!r} does not satisfy its own "
+                            f"predicate {spec!r}.",
+                        )
 
     _validate_assertion_list(assertions, "binding.assertions")
     if "any_of" in value:
@@ -512,6 +526,38 @@ def bound_evidence(evidence: dict) -> bool:
     return bool(evidence) and all("binding" in entry for entry in evidence.values())
 
 
+def is_readonly_delivery_subgoal(evidence: dict, check_id: str) -> bool:
+    """True when a read-only check covers every non-unchanged assertion with non-trivial answer_facts."""
+    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+
+    binding = (evidence.get(check_id) or {}).get("binding") or {}
+    facts = binding.get("answer_facts") or []
+    if not facts:
+        return False
+    delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
+    # answer_facts only addresses primary assertions; any_of branches are
+    # alternate state routes but the host delivery contract is still checked
+    # independently of which branch observe() selected.
+    primary = [a for a in binding.get("assertions") or () if isinstance(a, dict)]
+    non_unchanged = [a for a in primary if a.get("op") != "unchanged"]
+    if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
+        return False
+    contract = contract_from_bindings({check_id: binding})
+    return bool(contract) and not evaluate_delivery(contract, "")["passed"]
+
+
+def answer_fact_checks(evidence: dict) -> set[str]:
+    """Check IDs whose host delivery contract grades the attempt's final reply."""
+    checks = set()
+    for check_id, entry in (evidence or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        binding = entry.get("binding")
+        if isinstance(binding, dict) and isinstance(binding.get("answer_facts"), list) and binding["answer_facts"]:
+            checks.add(check_id)
+    return checks
+
+
 def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
     """Opening sources and stored preservation field names for Review; no derived readback."""
     from src.gen.grade_gen.helpers import _gg_path
@@ -564,6 +610,16 @@ def _gg_choices(initial, final, trajectory):
     minted_strings: set[str] = set()
     arguments = []
     for event in trajectory or []:
+        tool_name = str(event.get("name") or "")
+        short_name = tool_name.split("_", 1)[-1]
+        # Read arguments are selectors and filters. Only arguments from write-like calls
+        # can establish that a value was deliberately supplied for a mutated field.
+        is_write_call = not tool_name
+        if tool_name:
+            from src.gen.env_gen.checks import is_read_tool
+            is_write_call = not is_read_tool(short_name)
+        if not is_write_call:
+            continue
         for path, value in _gg_leaves(_gg_decode(event.get("arguments")) or {}):
             if isinstance(value, str) and value:
                 if value in minted_strings:
@@ -583,17 +639,23 @@ def _gg_choices(initial, final, trajectory):
             for key in keys:
                 written.setdefault(env, {}).setdefault(name, {})[key] = list(_gg_stable(records[name][key]))
     for env, collections in written.items():
+        before_records = _gg_records((initial or {}).get(env))
         records = _gg_records((final or {}).get(env))
         for name, keys in collections.items():
+            before_col = before_records.get(name, {})
             for key, fields in keys.items():
                 record = records.get(name, {}).get(key)
                 if record is None:
                     continue
+                old_rec = before_col.get(key)
+                old_leaves = dict(_gg_leaves(_gg_stable(old_rec))) if old_rec is not None else {}
                 stable = _gg_stable(record)
                 for field in fields:
                     if field not in stable:
                         continue
                     for path, value in _gg_leaves(stable[field], field):
+                        if path in old_leaves and _gg_same(old_leaves[path], value):
+                            continue
                         leaf = path.rsplit(".", 1)[-1]
                         is_iso_ts = isinstance(value, str) and bool(_ISO_DATETIME_RE.match(value))
                         if any((arg == leaf or (isinstance(value, str) and bool(value) and not is_iso_ts))
@@ -610,16 +672,39 @@ _JOIN_FIELD_TOKENS = frozenset({
 _INTERIOR_INDEX_RE = re.compile(r"\.\d+(?=\.)")
 
 
+def _waiver_path(path: str, environments) -> str:
+    """Strip a placeholder namespace only when a real environment and collection follow."""
+    parts = path.replace("[*]", ".*").split(".")
+    if len(parts) >= 3 and parts[0] == "Env" and parts[1] in environments and "Env" not in environments:
+        parts = parts[1:]
+    while len(parts) > 2 and parts[-1] == "*":
+        parts.pop()
+    return ".".join(parts)
+
+
+def effective_unbound_fields(evidence: dict, initial: dict, final: dict) -> set[str]:
+    """Collection waivers are for additions only. Updates need field-specific waivers."""
+    paths = {_waiver_path(path, final or {}) for entry in evidence.values()
+             for path in (entry.get("binding") or {}).get("unbound_fields", {})}
+    if any(path.count(".") == 1 for path in paths):
+        paths.difference_update(f"{env}.{name}" for env, collections in _gg_touched(initial, final).items()
+                                for name in collections)
+    return paths
+
+
 def _waived_matches(qualified: str, waived: str) -> bool:
-    """Match exact, prefix, or list-wildcard/index-elided paths without conflating trailing numeric keys."""
-    if qualified == waived or qualified.startswith(waived + "."):
+    """Match field prefixes and list selectors without crossing collection boundaries."""
+    w = _waiver_path(waived, {qualified.split(".", 1)[0]})
+    if "." not in w or w.split(".", 2)[:2] != qualified.split(".", 2)[:2]:
+        return False
+    if qualified == w or qualified.startswith(w + "."):
         return True
     norm_q = _INTERIOR_INDEX_RE.sub(".*", qualified)
-    norm_w = _INTERIOR_INDEX_RE.sub(".*", waived)
+    norm_w = _INTERIOR_INDEX_RE.sub(".*", w)
     if norm_q == norm_w or norm_q.startswith(norm_w + "."):
         return True
     stripped_q = _INTERIOR_INDEX_RE.sub("", qualified)
-    return stripped_q == waived or stripped_q.startswith(waived + ".")
+    return stripped_q == w or stripped_q.startswith(w + ".")
 
 
 def _compared_via_join(leaf: str, compared: set[str]) -> bool:
@@ -638,9 +723,9 @@ def _compared_via_join(leaf: str, compared: set[str]) -> bool:
 
 
 def _version_base(record_key: str) -> str:
-    """Base business key before a version delimiter (`:2`, `#2`, `@v2`, or `@2`)."""
+    """Base business key before a version delimiter (`@v2`, `#v2`, `@2`, `:2`, `#2`, or `\\x1f2`)."""
     text = str(record_key)
-    for sep in ("@v", "@", ":", "#"):
+    for sep in ("@v", "#v", "@", ":", "#", "\x1f"):
         if sep in text:
             head, tail = text.rsplit(sep, 1)
             if tail.isdigit():
@@ -652,7 +737,11 @@ def _scope_mentions_collection(scope_text: str, env: str, collection: str) -> bo
     """Whether an assertion's scope prose/JSON explicitly targets `(env, collection)`."""
     if not scope_text or not isinstance(scope_text, str):
         return False
-    return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(collection)}(?![A-Za-z0-9_])", scope_text))
+    parts = [part for part in collection.split("_") if part]
+    if not parts:
+        return False
+    pattern = r"[_\s-]+".join(re.escape(part) for part in parts)
+    return bool(re.search(rf"(?<![A-Za-z0-9_]){pattern}(?![A-Za-z0-9_])", scope_text, re.IGNORECASE))
 
 
 def _named_scope_targets(scope_text, collections):
@@ -676,8 +765,9 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
         unbound = binding.get("unbound_fields") or {}
         if not unbound:
             continue
-        paths = [parts for key in sorted(unbound) if len(parts := key.split(".", 2)) == 3]
-        waived_scopes = {(env, coll) for env, coll, _ in paths}
+        paths = [(key, *parts) for key in sorted(unbound)
+                 if len(parts := _waiver_path(key, final or {}).split(".", 2)) == 3]
+        waived_scopes = {(env, coll) for _, env, coll, _ in paths}
         assertions = []
         for assertion in _all_binding_assertions(binding):
             op, expected = assertion.get("op"), assertion.get("expected")
@@ -697,7 +787,7 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
                 scopes = waived_scopes & mutated_collections
             assertions.append((assertion["id"], scopes or sources, fields, zero_violations))
 
-        for env, coll, field in paths:
+        for key, env, coll, field in paths:
             leaf = field.rsplit(".", 1)[-1]
             for assertion_id, scopes, fields, zero_violations in assertions:
                 if zero_violations and (leaf in {"id", "record_id", "key"} or leaf.endswith("_id")):
@@ -707,10 +797,26 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
                 parent = next((f for f in sorted(fields) if field.startswith(f + ".")), None)
                 matched = field if field in fields else (leaf if leaf in fields else parent)
                 if matched is not None and not _compared_via_join(leaf, fields):
-                    conflicts.append({"check": check_id, "unbound_field": f"{env}.{coll}.{field}",
+                    conflicts.append({"check": check_id, "unbound_field": key,
                                       "assertion": assertion_id, "compared_field": matched})
                     break
     return conflicts
+
+
+def _check_has_row_assertion_for(assertions: list[dict], env: str, collection: str) -> bool:
+    """Whether a check also has a rows_equal/rows_include assertion targeting `(env, collection)`."""
+    for assertion in assertions:
+        if assertion.get("op") not in ("rows_equal", "rows_include"):
+            continue
+        sources = assertion.get("sources") or []
+        if any(s.get("env") == env and (s.get("path") or [None])[0] == collection for s in sources):
+            return True
+        scope_text = assertion.get("scope") or ""
+        if _scope_mentions_collection(scope_text, env, collection) and (
+            env in scope_text or any(s.get("env") == env for s in sources)
+        ):
+            return True
+    return False
 
 
 def unchanged_unbound_field_conflicts(evidence: dict) -> list[dict]:
@@ -721,15 +827,22 @@ def unchanged_unbound_field_conflicts(evidence: dict) -> list[dict]:
         unbound = binding.get("unbound_fields") or {}
         if not unbound:
             continue
-        for assertion in _all_binding_assertions(binding):
+        all_assertions = _all_binding_assertions(binding)
+        for assertion in all_assertions:
             env, path = assertion.get("env"), assertion.get("path")
             if assertion.get("op") != "unchanged" or not env or not isinstance(path, list) or not path:
                 continue
             collection = str(path[0])
+            narrowly_scoped = assertion.get("shape") == "object" or bool(assertion.get("where"))
+            if narrowly_scoped and _check_has_row_assertion_for(all_assertions, env, collection):
+                continue
             ignored = set(assertion.get("ignore_fields") or ())
             for key in sorted(unbound):
-                parts = key.split(".")
-                if len(parts) >= 3 and parts[:2] == [env, collection] and parts[2] not in ignored:
+                parts = _waiver_path(key, {env}).split(".")
+                if len(parts) == 2 and parts == [env, collection]:
+                    # ignore_fields contains literal field names, never a wildcard.
+                    conflicts.add((check_id, assertion["id"], key, "*"))
+                elif len(parts) >= 3 and parts[:2] == [env, collection] and parts[2] not in ignored:
                     conflicts.add((check_id, assertion["id"], key, parts[2]))
     return [
         {"check": check, "assertion": assertion, "unbound_field": key, "field": field}
@@ -738,21 +851,88 @@ def unchanged_unbound_field_conflicts(evidence: dict) -> list[dict]:
 
 
 def prune_stale_unbound_fields(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
-    """Remove only same-check waivers identified by the read-only conflict detector."""
+    """Remove redundant same-check waivers without exposing a new undisposed choice."""
     conflicts = stale_unbound_field_conflicts(evidence, initial, final, trajectory)
+    removed = []
     for conflict in conflicts:
         binding = evidence[conflict["check"]]["binding"]
-        binding["unbound_fields"].pop(conflict["unbound_field"])
-        if not binding["unbound_fields"]:
-            del binding["unbound_fields"]
+        unbound = binding.get("unbound_fields") or {}
+        key = conflict["unbound_field"]
+        if key not in unbound:
+            continue
+        removed.append((binding, key, unbound[key]))
+        unbound.pop(key)
+    if not removed:
+        return []
+    exposed = undisposed_choices(evidence, initial, final, trajectory)
+    if exposed:
+        for binding, key, reason in removed:
+            binding.setdefault("unbound_fields", {})[key] = reason
+        return []
+    for binding, _, _ in removed:
+        if not binding.get("unbound_fields"):
+            binding.pop("unbound_fields", None)
     return conflicts
+
+
+def _assertion_target_scopes(assertion: dict, binding: dict, mutated_collections: set[tuple[str, str]]) -> list[tuple[str, list]]:
+    scope_text = assertion.get("scope") or ""
+    scope_targets = [
+        (env, [col]) for env, col in sorted(_named_scope_targets(scope_text, mutated_collections))
+    ]
+    if scope_targets:
+        return scope_targets
+    scopes = [
+        (source["env"], source["path"]) for source in assertion.get("sources", [])
+        if source.get("env") and source.get("path")
+        and (source["env"], source["path"][0]) in mutated_collections
+    ]
+    if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS
+                              for f in assertion.get("fields", [])):
+        scopes = [(parts[0], [parts[1]]) for waived in binding.get("unbound_fields", {})
+                  if len(parts := waived.split(".", 2)) >= 2
+                  and (parts[0], parts[1]) in mutated_collections]
+    return scopes
+
+
+def _choice_covered_by_assertions(
+    assertion_scopes: list[tuple[dict, list[tuple[str, list]]]],
+    env: str, name: str, key: str, key_base: str, field: str, leaf: str, value,
+    col_record_keys: set[str],
+) -> bool:
+    compared, expected = set(), []
+    for assertion, scopes in assertion_scopes:
+        if scopes and not any(
+            e == env and p[0] == name and (
+                len(p) < 2
+                or str(p[1]) == str(key)
+                or (key_base != str(key) and _version_base(p[1]) == key_base)
+            )
+            for e, p in scopes
+        ):
+            continue
+        rows = assertion.get("expected") or []
+        identity_fields = ("id", "record_id", "key")
+        identities = {str(row[f]) for row in rows for f in identity_fields if f in row}
+        # Flattened child identities (e.g. changes[].key) need not be parent keys.
+        if identities and ("." not in field or identities & col_record_keys):
+            rows = [row for row in rows if any(str(row[f]) in (key, key_base) for f in identity_fields if f in row)]
+            if not rows:
+                continue
+        compared.update(assertion.get("fields") or ())
+        expected.extend(v for row in rows for _, v in _gg_leaves(row))
+    return (
+        field.split(".", 1)[0] in compared or leaf in compared
+        or _compared_via_join(leaf, compared)
+        or any(_gg_same(value, item) for item in expected)
+    )
 
 
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Values the reference chose that no assertion compares and no binding declares unbound.
 
     Chosen identities, nulls and nested business values need disposition too. Generated values
-    not supplied by a call, bookkeeping and append-only additions are not choices. This is
+    not supplied by a call and bookkeeping are not choices. This is
     an authoring lint, not runtime proof of observer coverage. Review and executable Audit
     cases own source authority and semantic completeness.
     """
@@ -761,76 +941,54 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
         _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]
     )
     mutated_collections = {(env, name) for env, name, _, _, _ in raw_choices}
-    assertions, unbound = [], set()
+    collection_keys: dict[tuple[str, str], set[str]] = {}
+    for env, name in mutated_collections:
+        col_recs = _gg_records((final or {}).get(env)).get(name, {})
+        collection_keys[(env, name)] = set(col_recs) | {_version_base(k) for k in col_recs}
+    assertions, any_of_groups = [], []
+    unbound = effective_unbound_fields(evidence, initial, final)
     for entry in evidence.values():
         binding = entry.get("binding") or {}
-        unbound.update(binding.get("unbound_fields") or {})
-        for assertion in binding.get("assertions", []):
-            scope_text = assertion.get("scope") or ""
-            # Prefer explicit target collections named in assertion.scope over read-only lookup sources
-            # (e.g. a contact read from `store_contacts` and written into `offer_versions`).
-            scope_targets = [
-                (env, [col]) for env, col in sorted(_named_scope_targets(scope_text, mutated_collections))
-            ]
-            if scope_targets:
-                scopes = scope_targets
-            else:
-                # Only treat `sources` pointing into actually mutated collections as target-scope constraints;
-                # citations to unmutated lookup tables describe value provenance, not the written target.
-                scopes = [
-                    (source["env"], source["path"]) for source in assertion.get("sources", [])
-                    if source.get("env") and source.get("path")
-                    and (source["env"], source["path"][0]) in mutated_collections
-                ]
-            # Derived joins may intentionally compare producers in different collections.
-            if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS
-                                      for f in assertion.get("fields", [])):
-                scopes = [(parts[0], [parts[1]]) for waived in binding.get("unbound_fields", {})
-                          if len(parts := waived.split(".", 2)) == 3
-                          and (parts[0], parts[1]) in mutated_collections]
-            assertions.append((assertion, scopes))
+        # Runtime evaluates the primary assertions as branch zero of any_of.
+        branches = [
+            [(a, _assertion_target_scopes(a, binding, mutated_collections)) for a in branch]
+            for branch in [binding.get("assertions"), *(binding.get("any_of") or [])] if branch
+        ]
+        if len(branches) > 1:
+            any_of_groups.append(branches)
+        elif branches:
+            assertions.extend(branches[0])
     choices = []
     for env, name, key, path, value in raw_choices:
         field = path
         leaf = field.rsplit(".", 1)[-1]
         qualified = f"{env}.{name}.{field}"
-        compared, expected = set(), []
         key_base = _version_base(key)
-        for assertion, scopes in assertions:
-            if scopes and not any(
-                e == env and p[0] == name and (
-                    len(p) < 2
-                    or str(p[1]) == str(key)
-                    or (key_base != str(key) and _version_base(p[1]) == key_base)
-                )
-                for e, p in scopes
-            ):
-                continue
-            rows = assertion.get("expected") or []
-            identities = [row[identity] for row in rows for identity in ("id", "record_id", "key") if identity in row]
-            if identities and not any(_gg_same(identity, key) or _gg_same(identity, key_base) for identity in identities):
-                continue
-            if identities:
-                rows = [row for row in rows if any(_gg_same(row[identity], key) or _gg_same(row[identity], key_base)
-                        for identity in ("id", "record_id", "key") if identity in row)]
-            compared.update(assertion.get("fields") or ())
-            expected.extend(v for row in rows for _, v in _gg_leaves(row))
-        if (field.split(".", 1)[0] in compared or leaf in compared
-                or _compared_via_join(leaf, compared)
-                or any(_waived_matches(qualified, waived) for waived in unbound)
-                or any(_gg_same(value, item) for item in expected)):
+        col_keys = collection_keys.get((env, name), set())
+        if any(_waived_matches(qualified, waived) for waived in unbound):
+            continue
+        if _choice_covered_by_assertions(assertions, env, name, key, key_base, field, leaf, value, col_keys):
+            continue
+        if any(
+            all(
+                _choice_covered_by_assertions(branch, env, name, key, key_base, field, leaf, value, col_keys)
+                for branch in branches
+            )
+            for branches in any_of_groups
+        ):
             continue
         choices.append({"field": qualified, "record": key, "value": value})
     return choices
 
 
 def format_undisposed_choices(choices: list[dict], *, limit: int = 24) -> str:
-    """Group undisposed choices by (Env, collection, record_id) for compact single-pass repair."""
+    """Show distinct field paths before spending the diagnostic budget on repeated records."""
     import json
-    grouped: dict[str, dict[str, object]] = {}
-    for item in choices[:limit]:
-        parts = item["field"].split(".", 2)
-        group_key = f"{parts[0]}.{parts[1]}[{item['record']}]" if len(parts) == 3 else f"[{item['record']}]"
-        grouped.setdefault(group_key, {})[item["field"]] = item["value"]
-    suffix = f" (+{len(choices) - limit} more)" if len(choices) > limit else ""
-    return json.dumps(grouped, ensure_ascii=False) + suffix
+    fields: dict[str, dict[str, object]] = {}
+    for item in choices:
+        examples = fields.setdefault(item["field"], {})
+        if len(examples) < 2:
+            examples[item["record"]] = item["value"]
+    shown = dict(list(fields.items())[:limit])
+    omitted = len(fields) - len(shown)
+    return json.dumps(shown, ensure_ascii=False) + (f" (+{omitted} more field paths)" if omitted else "")

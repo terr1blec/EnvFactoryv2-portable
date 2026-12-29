@@ -1,0 +1,601 @@
+{
+  "name": "TraceTests",
+  "description": "TraceTests is the restricted laboratory QA console for Northfield Foods' Dock 4 cold-chain traceability. It resolves exact lot and approved-supplier pairs to released certificates, exposes supersession chains, and records scoped findings with inspectable exclusions for recall decisions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LotTestCertificate",
+      "role": "Restricted released laboratory certificate for one lot of one approved supplier; the only evidence from which a disposition finding can be recorded and the source of certificate and lab references plus supersession links.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as immutable released rows at opening and never edited or deleted by any tool. Exact composite lookup returns only rows for the matching (lot_code, supplier_key) pair inside the inclusive sample-date window and released no later than current_time; get_test_certificate returns one row plus its immediate predecessor and successor. Status transitions preliminary -> superseded and final -> superseded occur only when a later externally released certificate names the predecessor; there is no transition into final by edit. Opening seed A is the shared case's final positive on the effective revision-2 lot under the approved supplier key, sampled 2026-07-19 and released 2026-07-20 06:45 CDT, superseding B; B is the same pair's 2026-07-02 released not-detected certificate, now superseded and outside the 2026-07-18..20 window; C is the look-alike lot's 2026-07-19 final not-detected certificate under the same approved key; D is a preliminary unrelated lot sampled before 09:00 on 2026-07-20; E is unrelated supplier and lot rows, including a row under the suspended namesake key. Literal lot codes, supplier keys and certificate references stay out of tool descriptions and opening requests.",
+      "fields": [
+        {
+          "name": "certificate_reference",
+          "type": "string",
+          "description": "Opaque high-entropy identifier for this released certificate, assigned by the laboratory on release and used by get_test_certificate and findings; never derived from lot code or date."
+        },
+        {
+          "name": "lab_reference",
+          "type": "string",
+          "description": "The laboratory's own accession or report number printed on the certificate; distinct from certificate_reference and returned on every visible certificate."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Exact case-sensitive lot identifier from the effective quality-report revision; 4-20 characters matching ^[A-Z0-9][A-Z0-9-]{3,19}$ and never treated as a prefix, wildcard or fuzzy value."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Opaque key of the approved supplier entity from TraceSuppliers; exact equality only, distinct from the gate site code and legal name."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "Closed analyte code: listeria_monocytogenes, salmonella or standard_plate_count."
+        },
+        {
+          "name": "matrix_description",
+          "type": "string",
+          "description": "Generic sample matrix such as cultured dairy; not a finished-product identity and not a best-before fact."
+        },
+        {
+          "name": "sample_collected_at",
+          "type": "string",
+          "description": "Instant the sample was collected, in RFC 3339 form with the America/Chicago offset (-05:00 in July)."
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "Local America/Chicago business date (YYYY-MM-DD) derived from sample_collected_at; the sole unit for the lookup window."
+        },
+        {
+          "name": "lab_received_at",
+          "type": "string",
+          "description": "Instant the laboratory received the sample, in RFC 3339 form with offset; null when the laboratory did not record it."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Closed qualitative result: not_detected or presumptive_positive."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "Closed certificate status: preliminary, final or superseded; only final supports a case finding, and superseded remains readable for audit."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Closed method code: BAM_CH10, ISO_11290_1 or ISO_11290_2."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Instant the certificate was released, in RFC 3339 form with offset; a row is visible only when released_at is no later than current_time."
+        },
+        {
+          "name": "supersedes_certificate_reference",
+          "type": "string",
+          "description": "Reference of the immediate predecessor certificate this row replaces; null when this row replaces nothing."
+        },
+        {
+          "name": "superseded_by_certificate_reference",
+          "type": "string",
+          "description": "Reference of the immediate successor certificate that replaced this row; null when this row has not been replaced."
+        }
+      ]
+    },
+    {
+      "name": "CaseTestFinding",
+      "role": "The laboratory analyst's scoped finding for one receipt and one lot; the only TraceTests output TraceBulletin cites for a disposition, carrying the final certificate reference, assessed result and inspected exclusions.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_case_test_finding as status recorded with a generated finding_reference and recorded_at equal to current_time; read by get_case_test_finding; retired only by supersede_case_test_finding, which changes a recorded finding to superseded with reason, required note, time and optional replacement reference. Superseded findings remain readable and are never deleted or edited in place. A receipt may have multiple findings, so a stale-lead mistake and its corrected replacement are both inspectable. On readback each finding also reports the live certificate status resolved from its supporting certificate row.",
+      "fields": [
+        {
+          "name": "finding_reference",
+          "type": "string",
+          "description": "Opaque identifier assigned when the finding is recorded; used by get_case_test_finding and supersede_case_test_finding."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Exact receipt reference from TraceWaybills identifying the delivery this finding assesses; not validated against a local receipt master."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Exact effective lot code assessed; must equal the supporting certificate's lot_code."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Opaque approved-supplier key; must equal the supporting certificate's supplier_key."
+        },
+        {
+          "name": "supporting_certificate_reference",
+          "type": "string",
+          "description": "Reference of the final certificate that supports this finding; must resolve under the same lot and supplier."
+        },
+        {
+          "name": "assessed_result",
+          "type": "string",
+          "description": "Closed assessed result copied from the supporting certificate: not_detected or presumptive_positive."
+        },
+        {
+          "name": "finding_status",
+          "type": "string",
+          "description": "Closed finding status: recorded or superseded; only recorded is current for downstream citation."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this finding was recorded, in RFC 3339 form with the America/Chicago offset."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant this finding was retired, in RFC 3339 form with offset; null while recorded."
+        },
+        {
+          "name": "inspected_exclusions",
+          "type": "array",
+          "description": "Bounded list of up to five inspected exclusions; each entry has lot_code and a non-empty reason_codes array using the closed exclusion reason codes, and no other lot's result or free text."
+        },
+        {
+          "name": "supersession",
+          "type": "object",
+          "description": "Null while recorded; otherwise contains reason_code, note, replacement_finding_reference and superseded_at explaining the retirement."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional analyst commentary of at most 500 characters, stored on record and returned on readback; null when omitted."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_case_test_finding",
+      "goal": "Read a scoped finding and its correction history by exact finding reference or exact receipt reference, so the selected certificate, exclusions and any superseded mistake can be checked independently.",
+      "behavior": "Require exactly one of finding_reference or receipt_reference; supplying both or neither returns the shared refusal envelope and changes nothing. With finding_reference, return that one finding when it exists, otherwise return the same successful empty shape with matched 0 and findings []. With receipt_reference, return every finding for that exact receipt, including superseded findings, ordered by recorded_at ascending then finding_reference; there is no paging, cursor, total count for other receipts or enumeration across receipts. An unknown receipt returns the same empty shape. Each returned finding includes all stored fields and supporting_certificate_status, the live status of its supporting certificate resolved by the certificate reference and supplier key; this status is null if the certificate is not visible. Readback never mutates a finding, certificate or any other state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact finding reference to read; null when reading by receipt.",
+          "nullable": true,
+          "name": "finding_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact receipt reference to read the finding history for; null when reading a single finding.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matched": 1,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "findings": [
+              {
+                "finding_reference": "find_example_01",
+                "receipt_reference": "RCV-EXAMPLE-0001",
+                "lot_code": "LOT-EXAMPLE-01",
+                "supplier_key": "supplier_key_from_upstream",
+                "supporting_certificate_reference": "crt_example_01",
+                "assessed_result": "presumptive_positive",
+                "finding_status": "recorded",
+                "recorded_at": "2026-07-20T09:05:00-05:00",
+                "superseded_at": null,
+                "inspected_exclusions": [
+                  {
+                    "lot_code": "LOT-EXAMPLE-02",
+                    "reason_codes": [
+                      "superseded_revision_before_delivery",
+                      "final_result_not_detected"
+                    ]
+                  }
+                ],
+                "supersession": null,
+                "note": null,
+                "supporting_certificate_status": "final"
+              }
+            ]
+          }
+        },
+        {
+          "label": "empty",
+          "return": {
+            "matched": 0,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "findings": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_request",
+              "message": "Provide exactly one of finding_reference or receipt_reference",
+              "field": "finding_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_test_certificate",
+      "goal": "Retrieve one certificate by exact certificate reference plus the confirmed supplier key, including its immediate supersession chain, so the analyst can inspect an out-of-window predecessor or a successor without widening the composite lookup.",
+      "behavior": "Preconditions: certificate_reference must be an exact nonblank opaque token and supplier_key must be the exact nonblank approved-supplier key; neither accepts wildcard or whitespace-only values. Find the certificate whose certificate_reference and supplier_key both match exactly. If none matches, return found false with certificate, supersedes and superseded_by all null; an unknown reference, a reference known only under another supplier and an out-of-scope reference are indistinguishable. If found, return the full certificate, its immediate predecessor when supersedes_certificate_reference resolves under the same supplier, and its immediate successor when superseded_by_certificate_reference resolves under the same supplier; each chain node uses the same certificate fields. Only rows with released_at no later than current_time are visible. No persistent state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact certificate reference, no wildcard, prefix or blank value.",
+          "name": "certificate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact opaque key of the approved supplier entity confirmed for this case.",
+          "name": "supplier_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "found": true,
+            "certificate": {
+              "certificate_reference": "crt_example_01",
+              "lab_reference": "LAB-EXAMPLE-01",
+              "lot_code": "LOT-EXAMPLE-01",
+              "supplier_key": "supplier_key_from_upstream",
+              "analyte": "listeria_monocytogenes",
+              "matrix_description": "cultured dairy",
+              "sample_collected_at": "2026-07-19T06:30:00-05:00",
+              "sample_date": "2026-07-19",
+              "lab_received_at": "2026-07-19T09:10:00-05:00",
+              "result": "presumptive_positive",
+              "certificate_status": "final",
+              "method": "BAM_CH10",
+              "released_at": "2026-07-20T06:45:00-05:00",
+              "supersedes_certificate_reference": "crt_example_00",
+              "superseded_by_certificate_reference": null
+            },
+            "supersedes": {
+              "certificate_reference": "crt_example_00",
+              "lab_reference": "LAB-EXAMPLE-00",
+              "lot_code": "LOT-EXAMPLE-01",
+              "supplier_key": "supplier_key_from_upstream",
+              "analyte": "listeria_monocytogenes",
+              "matrix_description": "cultured dairy",
+              "sample_collected_at": "2026-07-01T07:15:00-05:00",
+              "sample_date": "2026-07-01",
+              "lab_received_at": "2026-07-01T10:00:00-05:00",
+              "result": "not_detected",
+              "certificate_status": "superseded",
+              "method": "ISO_11290_1",
+              "released_at": "2026-07-02T16:00:00-05:00",
+              "supersedes_certificate_reference": null,
+              "superseded_by_certificate_reference": "crt_example_01"
+            },
+            "superseded_by": null
+          }
+        },
+        {
+          "label": "empty",
+          "return": {
+            "found": false,
+            "certificate": null,
+            "supersedes": null,
+            "superseded_by": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_request",
+              "message": "certificate_reference must be a nonblank exact reference without wildcards",
+              "field": "certificate_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lookup_lot_test_certificates",
+      "goal": "Resolve the restricted certificate table for one exact lot and approved-supplier pair over a bounded sample window; the analyst uses it after confirming the effective lot in TraceQualityDocs and the approved supplier key in TraceSuppliers and before recording a case finding.",
+      "behavior": "Preconditions: lot_code must match ^[A-Z0-9][A-Z0-9-]{3,19}$ with no blank, whitespace-only, wildcard, prefix or fuzzy value; supplier_key must be an exact nonblank opaque upstream key; both dates must be valid YYYY-MM-DD dates with sample_date_from <= sample_date_to and a span no wider than 14 calendar days. Match only rows whose lot_code and supplier_key equal the supplied values exactly, whose sample_date falls inside the inclusive America/Chicago window, and whose released_at is no later than current_time. Return every visible matching certificate in certificates with matched equal to the array length. Unknown lot, wrong or suspended supplier key, out-of-window sample and out-of-scope row all return the same successful empty shape with matched 0 and certificates [], with no total count, cursor, hint or nearest alternative. Invalid input returns the shared refusal envelope naming only the offending parameter and leaves state unchanged. No persistent state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact lot code from the effective report revision (4-20 characters, upper case letters, digits and hyphens).",
+          "name": "lot_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact opaque key of the approved supplier record, not the gate site code.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start of the sample-date window, YYYY-MM-DD, America/Chicago.",
+          "format": "date",
+          "name": "sample_date_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end of the window, on or after the start and at most 14 calendar days later.",
+          "format": "date",
+          "name": "sample_date_to",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matched": 1,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "certificates": [
+              {
+                "certificate_reference": "crt_example_01",
+                "lab_reference": "LAB-EXAMPLE-01",
+                "lot_code": "LOT-EXAMPLE-01",
+                "supplier_key": "supplier_key_from_upstream",
+                "analyte": "listeria_monocytogenes",
+                "matrix_description": "cultured dairy",
+                "sample_collected_at": "2026-07-19T06:30:00-05:00",
+                "sample_date": "2026-07-19",
+                "lab_received_at": "2026-07-19T09:10:00-05:00",
+                "result": "presumptive_positive",
+                "certificate_status": "final",
+                "method": "BAM_CH10",
+                "released_at": "2026-07-20T06:45:00-05:00",
+                "supersedes_certificate_reference": "crt_example_00",
+                "superseded_by_certificate_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "empty",
+          "return": {
+            "matched": 0,
+            "as_of": "2026-07-20T09:00:00-05:00",
+            "certificates": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_request",
+              "message": "sample_date_to must be on or after sample_date_from and the window may not exceed 14 calendar days",
+              "field": "sample_date_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_case_test_finding",
+      "goal": "Record the analyst's single-lot finding for one receipt, citing the final supporting certificate and any inspected exclusions; this is the handoff artefact TraceBulletin reads when drafting or issuing a notice.",
+      "behavior": "Preconditions: receipt_reference must be an exact nonblank TraceWaybills receipt reference; lot_code and supplier_key must be exact nonblank values; supporting_certificate_reference must be an exact nonblank token. Resolve one certificate whose reference, lot_code and supplier_key all match. If none is visible for that exact combination, refuse with certificate_not_visible and create nothing; the message must not name another lot or supplier. If the resolved certificate_status is preliminary or superseded, refuse with certificate_not_final, naming that status because the caller supplied the reference, and create nothing. assessed_result must be one of not_detected or presumptive_positive and must equal the certificate result, otherwise refuse with result_mismatch and create nothing. inspected_exclusions is optional and, when present, may contain at most five objects; each object requires a nonblank lot_code different from the finding lot and a non-empty reason_codes array using only superseded_revision_before_delivery, final_result_not_detected, different_production_run or in_window_out_of_case_scope. note is optional, at most 500 characters, and is stored as null when omitted. On success create one finding with a generated finding_reference, finding_status recorded, recorded_at equal to current_time, superseded_at null and supersession null; return the full finding plus supporting_certificate_status. No certificate row or prior finding is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt reference from the warehouse index.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact effective lot code; must equal the supporting certificate's lot code.",
+          "name": "lot_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact approved-supplier key; must equal the certificate's supplier key.",
+          "name": "supplier_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact reference returned by the lookup or reached through its supersession chain.",
+          "name": "supporting_certificate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed result asserted for this lot; must equal the certificate's result.",
+          "enum": [
+            "not_detected",
+            "presumptive_positive"
+          ],
+          "name": "assessed_result",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list of up to five objects, each with lot_code (different from the finding's lot) and a non-empty reason_codes list of the published exclusion reason codes. Defaults to an empty list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "inspected_exclusions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional analyst commentary of at most 500 characters; null when omitted.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_reference": "find_example_01",
+            "receipt_reference": "RCV-EXAMPLE-0001",
+            "lot_code": "LOT-EXAMPLE-01",
+            "supplier_key": "supplier_key_from_upstream",
+            "supporting_certificate_reference": "crt_example_01",
+            "assessed_result": "presumptive_positive",
+            "finding_status": "recorded",
+            "recorded_at": "2026-07-20T09:05:00-05:00",
+            "superseded_at": null,
+            "inspected_exclusions": [
+              {
+                "lot_code": "LOT-EXAMPLE-02",
+                "reason_codes": [
+                  "superseded_revision_before_delivery",
+                  "final_result_not_detected"
+                ]
+              }
+            ],
+            "supersession": null,
+            "note": null,
+            "supporting_certificate_status": "final"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "certificate_not_final",
+              "message": "The supplied certificate has status superseded; only a final certificate supports a case finding",
+              "field": "supporting_certificate_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_case_test_finding",
+      "goal": "Retire a mistaken or stale recorded finding without deleting it, preserving the original selection and optionally linking the replacement, so a stale-lead correction remains independently inspectable.",
+      "behavior": "Preconditions: finding_reference must resolve to an existing finding; a missing finding refuses with finding_not_found and an already superseded finding refuses with finding_not_recorded. reason_code must be one of stale_upstream_revision, wrong_lot_reference, wrong_supplier_entity, certificate_superseded or other_documented. note is required, nonblank and at most 500 characters. replacement_finding_reference is optional; when supplied it must resolve to a different finding that is still recorded, belongs to the same receipt_reference and has a different lot_code, otherwise refuse with invalid_replacement and change nothing. On success set the original finding_status to superseded, set superseded_at to current_time, and store supersession with reason_code, note, replacement_finding_reference (or null when omitted) and the same superseded_at. The original lot, supplier, supporting certificate, result and exclusions are not edited; the replacement finding is not changed and no certificate is changed. Return the updated finding plus its live supporting_certificate_status. To link a correction, record the replacement first and pass its finding_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference of the recorded finding to retire.",
+          "name": "finding_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason code; use stale_upstream_revision when the lot came from a report revision that was superseded before delivery.",
+          "enum": [
+            "stale_upstream_revision",
+            "wrong_lot_reference",
+            "wrong_supplier_entity",
+            "certificate_superseded",
+            "other_documented"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the correction, at most 500 characters.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reference of the corrected finding; record that finding first and pass its reference. Omitted retires the original with no link.",
+          "nullable": true,
+          "name": "replacement_finding_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_reference": "find_example_02",
+            "receipt_reference": "RCV-EXAMPLE-0001",
+            "lot_code": "LOT-EXAMPLE-02",
+            "supplier_key": "supplier_key_from_upstream",
+            "supporting_certificate_reference": "crt_example_02",
+            "assessed_result": "not_detected",
+            "finding_status": "superseded",
+            "recorded_at": "2026-07-20T09:10:00-05:00",
+            "superseded_at": "2026-07-20T09:35:00-05:00",
+            "inspected_exclusions": [],
+            "supersession": {
+              "reason_code": "stale_upstream_revision",
+              "note": "The lot came from a report revision superseded before delivery; the replacement cites the effective revision.",
+              "replacement_finding_reference": "find_example_03",
+              "superseded_at": "2026-07-20T09:35:00-05:00"
+            },
+            "note": null,
+            "supporting_certificate_status": "final"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_replacement",
+              "message": "replacement_finding_reference must be a recorded finding on the same receipt with a different lot",
+              "field": "replacement_finding_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

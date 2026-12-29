@@ -1,5 +1,8 @@
 """Execute the dataset grader on this attempt only; no LLM or reference replay."""
+import json
 import time
+
+from ..runtime.discovery import PROTOCOL
 
 from src.gen.grade_gen.grade import compile_grade_fcn
 from ..core.storage import now, write
@@ -13,6 +16,13 @@ def attempt_trajectory(attempt):
     events = []
     for step in attempt.get('steps', []):
         if step.get('execution_skipped'):
+            continue
+        if attempt.get('tool_protocol') == PROTOCOL:
+            for execution in step.get('execution_events', []):
+                if 'raw_result' in execution:
+                    events.append({'call_id': len(events) * 2, 'name': execution['name'],
+                                   'arguments': json.dumps(execution['arguments'], ensure_ascii=False),
+                                   'result': execution['raw_result']})
             continue
         for call, observation in zip(step.get('tool_calls', []), step.get('tool_results', [])):
             if observation.get('name') != call['name']:

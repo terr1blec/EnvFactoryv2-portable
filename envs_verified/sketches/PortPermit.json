@@ -1,0 +1,1142 @@
+{
+  "name": "PortPermit",
+  "description": "Offline scoped-airspace permission desk for Marlowe Ridge Geomatics' Felton Yard, operated by coordinator June Alvarado. It maintains the VOL-WESTBLUFF brief and restriction notices, files, grants, withdraws and expires permissions bound to a dock, vehicle and case, and exposes the status and validity read consumed by the flight-control desk; it never writes dock or vehicle state.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AirspaceVolume",
+      "role": "Static offline airspace reference for the VOL-WESTBLUFF survey volume; supplies the ceiling, class, site and day-operations bounds that every permission request and grant is checked against.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_airspace_brief; never created or updated by a tool. Its ceiling_ft_agl and 06:00-20:00 America/Los_Angeles day-operations window are enforced by file_permission_request and grant_permission.",
+      "fields": [
+        {
+          "name": "volume_id",
+          "type": "string",
+          "description": "Stable volume identifier; the opening value is VOL-WESTBLUFF."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable volume name, West Bluff survey volume."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Felton Yard, Spokane, Washington, USA."
+        },
+        {
+          "name": "airspace_class",
+          "type": "string",
+          "description": "Airspace class; G for this volume."
+        },
+        {
+          "name": "ceiling_ft_agl",
+          "type": "integer",
+          "description": "Maximum permitted altitude in feet AGL; 400."
+        },
+        {
+          "name": "day_operations_local_start",
+          "type": "string",
+          "description": "Local clock start of permitted day operations; 06:00."
+        },
+        {
+          "name": "day_operations_local_end",
+          "type": "string",
+          "description": "Local clock end of permitted day operations, exclusive; 20:00."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Business display time zone; America/Los_Angeles."
+        }
+      ]
+    },
+    {
+      "name": "RestrictionNotice",
+      "role": "Offline record of an incoming TFR-like restriction with classification, altitude band and effective window; uncancelled notices block overlapping permission grants.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_restriction_notice, read in get_airspace_brief, cancelled by cancel_restriction_notice. Never deleted or edited. Recording after a grant does not alter that permission; cancellation does not revive a withdrawn or expired permission.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Source notice identity; a replay with identical content returns the same record."
+        },
+        {
+          "name": "volume_id",
+          "type": "string",
+          "description": "Volume the notice applies to; VOL-WESTBLUFF for this desk."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "PROHIBITED or AUTHORIZATION_REQUIRED; both are blocking when the notice overlaps a requested window and altitude."
+        },
+        {
+          "name": "altitude_lower_ft_agl",
+          "type": "integer",
+          "description": "Inclusive lower altitude bound in feet AGL; 0 or greater."
+        },
+        {
+          "name": "altitude_upper_ft_agl",
+          "type": "integer",
+          "description": "Inclusive upper altitude bound in feet AGL; at most the volume ceiling."
+        },
+        {
+          "name": "effective_start",
+          "type": "string",
+          "description": "Inclusive UTC start of the half-open effective window."
+        },
+        {
+          "name": "effective_end",
+          "type": "string",
+          "description": "Exclusive UTC end of the effective window."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Source issue instant in UTC; must not be after recorded_at."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the desk recorded the notice; used for causal brief reads and cancellation ordering."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Computed at the observation instant: CANCELLED if cancelled_at is set; SCHEDULED before effective_start; otherwise ACTIVE. ACTIVE means accepted and its effective window has begun, not necessarily still in force."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC cancellation instant, or null while not cancelled."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Human-readable notice text returned by brief and history reads."
+        },
+        {
+          "name": "replaces_notice_id",
+          "type": "string",
+          "description": "Optional lineage to an earlier notice for the same volume; it never auto-cancels the predecessor."
+        }
+      ]
+    },
+    {
+      "name": "AirspacePermission",
+      "role": "The scoped, withdrawable, expirable permission record that supplies the airspace interlock to the flight-control desk; it binds one dock, vehicle, case, mission, altitude and half-open window.",
+      "visibility": "direct",
+      "lifecycle": "Created PENDING by file_permission_request; GRANTED by grant_permission; WITHDRAWN by withdraw_permission before window_end; EXPIRED by evaluate_permission_expiry at or after window_end. GRANTED, WITHDRAWN and EXPIRED are terminal for the record; correction creates a new permission_id. Read by get_permission and get_permission_history. Opening history includes PERM-2026-0718-B2-07 for DOCK-B2/UAV-07, case PREP-2026-0718-B2, mission MSN-2026-0718-07, 300 ft AGL, window 2026-07-18 07:00-09:00 PDT (14:00Z-16:00Z), declared 40 min, EXPIRED at 16:00Z.",
+      "fields": [
+        {
+          "name": "permission_id",
+          "type": "string",
+          "description": "Stable permission identifier; new requests allocate PERM-YYYY-MMDD-<dock suffix>-NN, for example PERM-2026-0720-B2-01."
+        },
+        {
+          "name": "volume_id",
+          "type": "string",
+          "description": "Airspace volume governed by the permission."
+        },
+        {
+          "name": "dock_id",
+          "type": "string",
+          "description": "Opaque cross-desk dock identifier; DOCK-B2 in the opening case."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Opaque cross-desk vehicle identifier; UAV-07 in the opening case."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Opaque cross-desk preparation case identifier; PREP-2026-0720-B2 in the opening case."
+        },
+        {
+          "name": "mission_id",
+          "type": "string",
+          "description": "Mission identifier whose minimum declared endurance governs the request."
+        },
+        {
+          "name": "altitude_ft_agl",
+          "type": "integer",
+          "description": "Requested altitude in feet AGL; must be above 0 and at most the volume ceiling."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Inclusive UTC start of the permission window."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Exclusive UTC end of the permission window."
+        },
+        {
+          "name": "declared_endurance_min",
+          "type": "integer",
+          "description": "Caller's declared endurance in minutes, taken from PortCharge pack telemetry; this desk checks only the mission minimum."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, GRANTED, WITHDRAWN or EXPIRED."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "UTC instant the request was filed."
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "UTC instant the permission was granted, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant the permission was withdrawn, or null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "AIRSPACE_RESTRICTION, OPERATOR_REQUEST or ENDURANCE_SHORTFALL, or null."
+        },
+        {
+          "name": "restriction_notice_id",
+          "type": "string",
+          "description": "Notice cited as evidence for an AIRSPACE_RESTRICTION withdrawal, or null."
+        },
+        {
+          "name": "expired_at",
+          "type": "string",
+          "description": "UTC instant expiry was materialized, or null."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "One-line readable restatement of dock/vehicle/case/mission/volume/altitude/window, set on grant."
+        }
+      ]
+    },
+    {
+      "name": "PermissionEvent",
+      "role": "Append-only mutation history for permissions and restriction notices; supports the post-target audit and proves no unrequested reset, release or other state change occurred.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by successful mutations in record_restriction_notice, cancel_restriction_notice, file_permission_request, grant_permission, withdraw_permission and evaluate_permission_expiry. Never updated or deleted; read by get_permission_history. Refusals append nothing.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic event identifier."
+        },
+        {
+          "name": "permission_id",
+          "type": "string",
+          "description": "Permission affected by a permission event; null for restriction events."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Restriction notice affected by a restriction event; null for permission events."
+        },
+        {
+          "name": "volume_id",
+          "type": "string",
+          "description": "Volume associated with the event."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "REQUESTED, GRANTED, WITHDRAWN, EXPIRED, RESTRICTION_RECORDED or RESTRICTION_CANCELLED."
+        },
+        {
+          "name": "at_instant",
+          "type": "string",
+          "description": "UTC instant of the successful mutation; non-decreasing per permission."
+        },
+        {
+          "name": "status_after",
+          "type": "string",
+          "description": "Permission status after a permission event, or restriction status after a restriction event."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Withdrawal reason for WITHDRAWN events, otherwise null."
+        },
+        {
+          "name": "restriction_notice_id",
+          "type": "string",
+          "description": "Notice cited by an AIRSPACE_RESTRICTION withdrawal, otherwise null."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Human-readable summary of the mutation, including window, altitude and any cited notice."
+        }
+      ]
+    },
+    {
+      "name": "MissionRequirement",
+      "role": "Opening reference for the minimum declared endurance attached to a mission; consumed by the request and grant eligibility rules.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference read through get_airspace_brief's mission_requirements; no create or update tool. Used by file_permission_request and grant_permission. Opening rows are MSN-2026-0720-11 (35 min) and the historical MSN-2026-0718-07 (35 min).",
+      "fields": [
+        {
+          "name": "mission_id",
+          "type": "string",
+          "description": "Mission identifier, for example MSN-2026-0720-11."
+        },
+        {
+          "name": "volume_id",
+          "type": "string",
+          "description": "Volume the mission belongs to."
+        },
+        {
+          "name": "minimum_declared_endurance_min",
+          "type": "integer",
+          "description": "Minimum declared endurance in minutes; 35 for MSN-2026-0720-11."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_restriction_notice",
+      "goal": "Retire a mistakenly recorded or no-longer-applicable restriction notice so it stops blocking future grants while retaining it in history; this is the correction path for restriction evidence.",
+      "behavior": "Write; at_instant defaults to current_time and, if supplied, must equal it. The notice must exist and must not already be CANCELLED; cancellation sets cancelled_at and status CANCELLED, computes in_force_at_instant false, appends RESTRICTION_CANCELLED, and returns the retained notice with changed:true. A second cancellation is refused with the current status and changes nothing. Cancellation does not revive a permission already WITHDRAWN or EXPIRED, does not modify any permission, does not delete the notice, and cannot erase its prior history. It clears the notice as a blocker for any later grant.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to cancel, from the airspace brief or a history read.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional assertion of the desk instant; if supplied it must equal it.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_id": "TFR-2026-0720-WB-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "classification": "PROHIBITED",
+              "altitude_lower_ft_agl": 0,
+              "altitude_upper_ft_agl": 400,
+              "effective_start": "2026-07-20T14:00:00Z",
+              "effective_end": "2026-07-20T17:00:00Z",
+              "effective_window_local": {
+                "start": "2026-07-20T07:00:00-07:00",
+                "end": "2026-07-20T10:00:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "issued_at": "2026-07-20T13:55:00Z",
+              "recorded_at": "2026-07-20T14:00:00Z",
+              "status": "CANCELLED",
+              "cancelled_at": "2026-07-20T14:05:00Z",
+              "summary": "Temporary flight restriction, West Bluff survey volume, surface to 400 ft AGL.",
+              "replaces_notice_id": null,
+              "in_force_at_instant": false
+            },
+            "changed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOTICE_ALREADY_CANCELLED",
+              "message": "Restriction notice TFR-2026-0720-WB-01 is already CANCELLED; no notice was changed.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_permission_expiry",
+      "goal": "Materialize EXPIRED for a PENDING or GRANTED permission once its window has ended, or report remaining validity without changing anything before then; gives the shared EXPIRED status a concrete terminal record.",
+      "behavior": "Write; at_instant defaults to current_time and, if supplied, must equal it. If status is PENDING or GRANTED and at_instant is at or after window_end, set status EXPIRED, expired_at to at_instant, append EXPIRED, and return the record with changed:true and minutes_until_window_end 0. If at_instant is before window_end, change nothing and return changed:false with the current status, valid_at_instant, invalid_reason and minutes_until_window_end. If the record is already WITHDRAWN or EXPIRED, return changed:false with the terminal status and append nothing. at_instant before requested_at or before granted_at is refused. Expiry never revives a record and never restores a withdrawal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permission to evaluate, from file_permission_request or grant_permission.",
+          "name": "permission_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional assertion of the desk instant; if supplied it must equal it.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_id": "PERM-2026-0720-B2-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "mission_id": "MSN-2026-0720-11",
+              "altitude_ft_agl": 320,
+              "window_start": "2026-07-20T14:30:00Z",
+              "window_end": "2026-07-20T16:30:00Z",
+              "window_local": {
+                "start": "2026-07-20T07:30:00-07:00",
+                "end": "2026-07-20T09:30:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "declared_endurance_min": 44,
+              "mission_minimum_declared_endurance_min": 35,
+              "status": "EXPIRED",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "granted_at": "2026-07-20T14:00:00Z",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "restriction_notice_id": null,
+              "expired_at": "2026-07-20T16:30:00Z",
+              "scope": "DOCK-B2 / UAV-07 / PREP-2026-0720-B2 / MSN-2026-0720-11 - VOL-WESTBLUFF - 320 ft AGL - 2026-07-20 07:30-09:30 PDT (14:30Z-16:30Z)",
+              "valid_at_instant": false,
+              "invalid_reason": "EXPIRED"
+            },
+            "changed": true,
+            "minutes_until_window_end": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INSTANT_BEFORE_REQUEST",
+              "message": "at_instant 2026-07-20T13:50:00Z is before requested_at 2026-07-20T14:00:00Z; expiry was not evaluated.",
+              "field": "at_instant"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_permission_request",
+      "goal": "File a scoped PENDING permission request naming dock, vehicle, case, mission, volume, altitude, window and declared endurance; the returned permission_id is then decided by grant_permission or retired by withdraw_permission.",
+      "behavior": "Write; requested_at is current_time. Validates the volume, non-empty dock/vehicle/case identifiers, a known mission for the volume, altitude above 0 and at most ceiling_ft_agl, window_end after window_start, window_end after current_time, and a window wholly inside one 06:00-20:00 America/Los_Angeles day-operations period on one local date (a window ending exactly at 20:00 local is allowed; one starting before 06:00 or ending after 20:00 is refused). declared_endurance_min must be at least the mission minimum (35 for MSN-2026-0720-11); it is the caller's declaration taken from the charge desk and is not checked against charge telemetry. Restrictions are not checked here; grant_permission checks them. Allocates PERM-YYYY-MMDD-<dock suffix>-NN, sets status PENDING, scope null, appends REQUESTED, and returns the record with valid_at_instant false and invalid_reason NOT_GRANTED. Refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque cross-desk dock identifier, e.g. DOCK-B2.",
+          "name": "dock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque cross-desk vehicle identifier, e.g. UAV-07.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque cross-desk preparation case identifier, e.g. PREP-2026-0720-B2.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mission whose minimum declared endurance governs the request.",
+          "name": "mission_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested altitude in feet AGL, above 0 and at most the 400 ft ceiling.",
+          "name": "altitude_ft_agl",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive UTC start of the requested half-open window.",
+          "format": "date-time",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive UTC end of the window; after window_start and after the desk clock.",
+          "format": "date-time",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared endurance in whole minutes taken from charge telemetry.",
+          "name": "declared_endurance_min",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Airspace volume; defaults to VOL-WESTBLUFF.",
+          "name": "volume_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_id": "PERM-2026-0720-B2-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "mission_id": "MSN-2026-0720-11",
+              "altitude_ft_agl": 320,
+              "window_start": "2026-07-20T14:30:00Z",
+              "window_end": "2026-07-20T16:30:00Z",
+              "window_local": {
+                "start": "2026-07-20T07:30:00-07:00",
+                "end": "2026-07-20T09:30:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "declared_endurance_min": 44,
+              "mission_minimum_declared_endurance_min": 35,
+              "status": "PENDING",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "granted_at": null,
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "restriction_notice_id": null,
+              "expired_at": null,
+              "scope": null,
+              "valid_at_instant": false,
+              "invalid_reason": "NOT_GRANTED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ENDURANCE_BELOW_MINIMUM",
+              "message": "declared_endurance_min 30 is below the mission minimum 35 for MSN-2026-0720-11; no request was filed.",
+              "field": "declared_endurance_min"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_airspace_brief",
+      "goal": "Read the VOL-WESTBLUFF volume attributes, mission endurance minimums and every restriction notice overlapping or following an instant; this is how the coordinator learns what blocks a requested window before filing or granting.",
+      "behavior": "Read-only; appends no event. volume_id defaults to VOL-WESTBLUFF, the only configured volume. at_instant defaults to current_time (2026-07-20T14:00:00Z at opening) and may be any ISO-8601 UTC instant for a what-if view. Returns the volume, mission_requirements, and notices for the volume whose effective_end is after at_instant and which were recorded by at_instant, sorted by effective_start then notice_id. A notice's status is evaluated at at_instant: CANCELLED if cancelled_at is at or before at_instant, SCHEDULED if effective_start is after at_instant, otherwise ACTIVE. in_force_at_instant is true only when the notice is not cancelled at that instant and effective_start <= at_instant < effective_end. Cancelled notices remain visible while their effective_end is after at_instant. At opening the restriction_notices array is empty; the example shows one row so the row shape is explicit. Unknown volume is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Volume to read; only VOL-WESTBLUFF is configured.",
+          "name": "volume_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant for the what-if view; defaults to the desk clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "volume": {
+              "volume_id": "VOL-WESTBLUFF",
+              "name": "West Bluff survey volume",
+              "site": "Felton Yard, Spokane, Washington, USA",
+              "airspace_class": "G",
+              "ceiling_ft_agl": 400,
+              "day_operations_local": {
+                "start": "06:00",
+                "end": "20:00"
+              },
+              "timezone": "America/Los_Angeles"
+            },
+            "at_instant": "2026-07-20T14:00:00Z",
+            "at_instant_local": "2026-07-20T07:00:00-07:00",
+            "mission_requirements": [
+              {
+                "mission_id": "MSN-2026-0720-11",
+                "volume_id": "VOL-WESTBLUFF",
+                "minimum_declared_endurance_min": 35
+              }
+            ],
+            "restriction_notices": [
+              {
+                "notice_id": "TFR-2026-0720-WB-01",
+                "volume_id": "VOL-WESTBLUFF",
+                "classification": "PROHIBITED",
+                "altitude_lower_ft_agl": 0,
+                "altitude_upper_ft_agl": 400,
+                "effective_start": "2026-07-20T14:00:00Z",
+                "effective_end": "2026-07-20T17:00:00Z",
+                "effective_window_local": {
+                  "start": "2026-07-20T07:00:00-07:00",
+                  "end": "2026-07-20T10:00:00-07:00",
+                  "timezone": "America/Los_Angeles"
+                },
+                "issued_at": "2026-07-20T13:55:00Z",
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "status": "ACTIVE",
+                "cancelled_at": null,
+                "summary": "Temporary flight restriction, West Bluff survey volume, surface to 400 ft AGL.",
+                "replaces_notice_id": null,
+                "in_force_at_instant": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_VOLUME",
+              "message": "No airspace volume is configured for volume_id ZZZ.",
+              "field": "volume_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_permission",
+      "goal": "Read the full scoped permission record and its validity at a stated instant; this is the shape the flight-control desk consumes for dock unlock and the way the coordinator checks unaffected history.",
+      "behavior": "Read-only; appends nothing. at_instant defaults to current_time and may be any ISO-8601 UTC instant for a what-if validity check; the stored status is not rewritten. Returns every binding field, window, endurance, mission minimum, status and timestamp, the scope line, window_local with the America/Los_Angeles offset, valid_at_instant and invalid_reason. valid_at_instant is true only for status GRANTED with window_start <= at_instant < window_end. invalid_reason is WITHDRAWN or EXPIRED for those terminal statuses, NOT_GRANTED for PENDING, NOT_YET_IN_FORCE before the window, and WINDOW_ENDED at or after the window for a still-GRANTED record. Unknown permission_id is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permission to read, including the opening history PERM-2026-0718-B2-07.",
+          "name": "permission_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant for the validity check; defaults to the desk clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_id": "PERM-2026-0720-B2-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "mission_id": "MSN-2026-0720-11",
+              "altitude_ft_agl": 320,
+              "window_start": "2026-07-20T14:30:00Z",
+              "window_end": "2026-07-20T16:30:00Z",
+              "window_local": {
+                "start": "2026-07-20T07:30:00-07:00",
+                "end": "2026-07-20T09:30:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "declared_endurance_min": 44,
+              "mission_minimum_declared_endurance_min": 35,
+              "status": "GRANTED",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "granted_at": "2026-07-20T14:00:00Z",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "restriction_notice_id": null,
+              "expired_at": null,
+              "scope": "DOCK-B2 / UAV-07 / PREP-2026-0720-B2 / MSN-2026-0720-11 - VOL-WESTBLUFF - 320 ft AGL - 2026-07-20 07:30-09:30 PDT (14:30Z-16:30Z)",
+              "valid_at_instant": false,
+              "invalid_reason": "NOT_YET_IN_FORCE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PERMISSION_NOT_FOUND",
+              "message": "No permission exists for permission_id PERM-2026-0720-B2-99.",
+              "field": "permission_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_permission_history",
+      "goal": "Read the append-only permission or restriction event history for one exact record or for a case/dock/vehicle/volume filter, with an optional since_instant cutoff; this is the post-target audit trail and the way to show no permission exists for today's case.",
+      "behavior": "Read-only; appends nothing. Supply permission_id, notice_id, or at least one of case_id, dock_id, vehicle_id, volume_id. permission_id and notice_id are exact selectors and may not be combined with any other selector; ordinary filters are ANDed. since_instant, when present, includes events with at_instant at or after it. Events are sorted by at_instant then event_id and include the permission/notice link, event_type, status_after, reason_code, cited notice and detail. No events for case_id PREP-2026-0720-B2 at opening means no permission has been filed for it. Unknown permission_id or notice_id is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact permission selector; cannot be combined with other selectors.",
+          "nullable": true,
+          "name": "permission_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact restriction-notice selector; cannot be combined with other selectors.",
+          "nullable": true,
+          "name": "notice_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter permission events by cross-desk case identifier, e.g. PREP-2026-0720-B2.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter permission events by dock identifier, e.g. DOCK-B2.",
+          "nullable": true,
+          "name": "dock_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter permission events by vehicle identifier, e.g. UAV-07.",
+          "nullable": true,
+          "name": "vehicle_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter all events by volume, including restriction events.",
+          "nullable": true,
+          "name": "volume_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Include only events at or after this UTC instant.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filters": {
+              "permission_id": "PERM-2026-0718-B2-07",
+              "notice_id": null,
+              "case_id": null,
+              "dock_id": null,
+              "vehicle_id": null,
+              "volume_id": null,
+              "since_instant": null
+            },
+            "count": 3,
+            "events": [
+              {
+                "event_id": "PEV-000001",
+                "permission_id": "PERM-2026-0718-B2-07",
+                "notice_id": null,
+                "volume_id": "VOL-WESTBLUFF",
+                "event_type": "REQUESTED",
+                "at_instant": "2026-07-17T13:00:00Z",
+                "status_after": "PENDING",
+                "reason_code": null,
+                "restriction_notice_id": null,
+                "detail": "Requested 300 ft AGL for 2026-07-18 07:00-09:00 PDT."
+              },
+              {
+                "event_id": "PEV-000002",
+                "permission_id": "PERM-2026-0718-B2-07",
+                "notice_id": null,
+                "volume_id": "VOL-WESTBLUFF",
+                "event_type": "GRANTED",
+                "at_instant": "2026-07-17T13:05:00Z",
+                "status_after": "GRANTED",
+                "reason_code": null,
+                "restriction_notice_id": null,
+                "detail": "Granted for 2026-07-18 07:00-09:00 PDT at 300 ft AGL."
+              },
+              {
+                "event_id": "PEV-000003",
+                "permission_id": "PERM-2026-0718-B2-07",
+                "notice_id": null,
+                "volume_id": "VOL-WESTBLUFF",
+                "event_type": "EXPIRED",
+                "at_instant": "2026-07-18T16:00:00Z",
+                "status_after": "EXPIRED",
+                "reason_code": null,
+                "restriction_notice_id": null,
+                "detail": "Window ended at 2026-07-18 09:00 PDT; expiry materialized."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "Supply permission_id, notice_id, or at least one of case_id, dock_id, vehicle_id, volume_id; do not combine an exact selector with other selectors.",
+              "field": "permission_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_permission",
+      "goal": "Decide a PENDING request as GRANTED at the current instant after re-checking endurance, altitude, day-operations and live restriction overlap; the resulting permission is what the flight-control desk re-validates before unlock.",
+      "behavior": "Write; at_instant defaults to current_time and, if supplied, must equal it. Requires stored status PENDING, at_instant at or after requested_at, and window_end after at_instant. Re-checks declared_endurance_min at or above the mission minimum, altitude within the volume ceiling, the window inside day operations, and no uncancelled notice for the volume whose effective window overlaps [window_start, window_end) and whose inclusive altitude band contains altitude_ft_agl. A scheduled notice covering the requested window blocks even before it starts. On overlap, refuse naming the earliest blocking notice and its overlap interval and change nothing. On success set status GRANTED, granted_at, the one-line scope, append GRANTED, and return the record with valid_at_instant and invalid_reason. A grant before window_start succeeds as GRANTED but is reported NOT_YET_IN_FORCE; it is a decision, not activation. A terminal record or a window already ended is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permission to decide, from file_permission_request or a history read.",
+          "name": "permission_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional assertion of the desk instant; if supplied it must equal it.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_id": "PERM-2026-0720-B2-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "mission_id": "MSN-2026-0720-11",
+              "altitude_ft_agl": 320,
+              "window_start": "2026-07-20T14:30:00Z",
+              "window_end": "2026-07-20T16:30:00Z",
+              "window_local": {
+                "start": "2026-07-20T07:30:00-07:00",
+                "end": "2026-07-20T09:30:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "declared_endurance_min": 44,
+              "mission_minimum_declared_endurance_min": 35,
+              "status": "GRANTED",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "granted_at": "2026-07-20T14:00:00Z",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "restriction_notice_id": null,
+              "expired_at": null,
+              "scope": "DOCK-B2 / UAV-07 / PREP-2026-0720-B2 / MSN-2026-0720-11 - VOL-WESTBLUFF - 320 ft AGL - 2026-07-20 07:30-09:30 PDT (14:30Z-16:30Z)",
+              "valid_at_instant": false,
+              "invalid_reason": "NOT_YET_IN_FORCE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RESTRICTION_OVERLAP",
+              "message": "Restriction notice TFR-2026-0720-WB-01 overlaps the requested window at 320 ft AGL from 2026-07-20T14:30:00Z to 2026-07-20T16:30:00Z; grant refused.",
+              "field": "window_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_restriction_notice",
+      "goal": "Record an incoming offline restriction notice with classification, altitude band and effective window so later grants can be blocked; needed to run the airspace-closure failure path without a live feed.",
+      "behavior": "Write; recorded_at is current_time and the notice is stored without touching any permission. Requires VOL-WESTBLUFF, classification PROHIBITED or AUTHORIZATION_REQUIRED, 0 <= altitude_lower_ft_agl < altitude_upper_ft_agl <= ceiling_ft_agl, effective_end after effective_start, and issued_at at or before current_time. notice_id is the source identity: replaying identical content returns the existing notice with created:false and appends nothing; reusing the id with different content is refused. replaces_notice_id, when present, must name an existing notice for the same volume and is stored as lineage only; it never cancels the predecessor. On success sets recorded_at, computes status at current_time, appends RESTRICTION_RECORDED, and returns the notice with created:true. Recording after a grant does not auto-withdraw that grant.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source notice identity; unique per notice.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PROHIBITED or AUTHORIZATION_REQUIRED; both block overlapping grants.",
+          "enum": [
+            "PROHIBITED",
+            "AUTHORIZATION_REQUIRED"
+          ],
+          "name": "classification",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Inclusive lower bound in feet AGL, 0 or greater.",
+          "name": "altitude_lower_ft_agl",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Inclusive upper bound in feet AGL, above the lower bound and at most 400.",
+          "name": "altitude_upper_ft_agl",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive UTC start of the half-open effective window.",
+          "format": "date-time",
+          "name": "effective_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive UTC end of the effective window, after effective_start.",
+          "format": "date-time",
+          "name": "effective_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC source issue instant, at or before the desk clock.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable notice text.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Volume the notice applies to; defaults to VOL-WESTBLUFF.",
+          "name": "volume_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earlier notice for the same volume; lineage only.",
+          "nullable": true,
+          "name": "replaces_notice_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_id": "TFR-2026-0720-WB-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "classification": "PROHIBITED",
+              "altitude_lower_ft_agl": 0,
+              "altitude_upper_ft_agl": 400,
+              "effective_start": "2026-07-20T14:00:00Z",
+              "effective_end": "2026-07-20T17:00:00Z",
+              "effective_window_local": {
+                "start": "2026-07-20T07:00:00-07:00",
+                "end": "2026-07-20T10:00:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "issued_at": "2026-07-20T13:55:00Z",
+              "recorded_at": "2026-07-20T14:00:00Z",
+              "status": "ACTIVE",
+              "cancelled_at": null,
+              "summary": "Temporary flight restriction, West Bluff survey volume, surface to 400 ft AGL.",
+              "replaces_notice_id": null,
+              "in_force_at_instant": true
+            },
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_NOTICE_ID",
+              "message": "notice_id TFR-2026-0720-WB-01 already exists with different content; no notice was changed.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_permission",
+      "goal": "Withdraw a PENDING or GRANTED permission for a closed reason code before its window ends, making it immediately invalid downstream while preserving the record and its history.",
+      "behavior": "Write; at_instant defaults to current_time and, if supplied, must equal it. Requires status PENDING or GRANTED and at_instant before window_end; at or after window_end the desk must use evaluate_permission_expiry. at_instant must be at or after requested_at and, for a GRANTED record, at or after granted_at. reason_code is one of AIRSPACE_RESTRICTION, OPERATOR_REQUEST or ENDURANCE_SHORTFALL. AIRSPACE_RESTRICTION requires restriction_notice_id naming an uncancelled notice for the same volume whose effective window overlaps [window_start, window_end); the other reasons must omit restriction_notice_id. Sets status WITHDRAWN, withdrawn_at, reason and any cited notice, appends WITHDRAWN, and returns the record with valid_at_instant false and invalid_reason WITHDRAWN. Terminal records are refused and the record is never erased or restored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permission to withdraw, from file_permission_request or grant_permission.",
+          "name": "permission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed reason: AIRSPACE_RESTRICTION, OPERATOR_REQUEST or ENDURANCE_SHORTFALL.",
+          "enum": [
+            "AIRSPACE_RESTRICTION",
+            "OPERATOR_REQUEST",
+            "ENDURANCE_SHORTFALL"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required only for AIRSPACE_RESTRICTION; the cited evidence notice.",
+          "nullable": true,
+          "name": "restriction_notice_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional assertion of the desk instant; if supplied it must equal it.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "at_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_id": "PERM-2026-0720-B2-01",
+              "volume_id": "VOL-WESTBLUFF",
+              "dock_id": "DOCK-B2",
+              "vehicle_id": "UAV-07",
+              "case_id": "PREP-2026-0720-B2",
+              "mission_id": "MSN-2026-0720-11",
+              "altitude_ft_agl": 320,
+              "window_start": "2026-07-20T14:30:00Z",
+              "window_end": "2026-07-20T16:30:00Z",
+              "window_local": {
+                "start": "2026-07-20T07:30:00-07:00",
+                "end": "2026-07-20T09:30:00-07:00",
+                "timezone": "America/Los_Angeles"
+              },
+              "declared_endurance_min": 44,
+              "mission_minimum_declared_endurance_min": 35,
+              "status": "WITHDRAWN",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "granted_at": "2026-07-20T14:00:00Z",
+              "withdrawn_at": "2026-07-20T14:10:00Z",
+              "withdrawal_reason": "AIRSPACE_RESTRICTION",
+              "restriction_notice_id": "TFR-2026-0720-WB-01",
+              "expired_at": null,
+              "scope": "DOCK-B2 / UAV-07 / PREP-2026-0720-B2 / MSN-2026-0720-11 - VOL-WESTBLUFF - 320 ft AGL - 2026-07-20 07:30-09:30 PDT (14:30Z-16:30Z)",
+              "valid_at_instant": false,
+              "invalid_reason": "WITHDRAWN"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOTICE_NOT_OVERLAPPING",
+              "message": "Restriction notice TFR-2026-0720-WB-99 is cancelled, for another volume, or does not overlap this permission's window; withdrawal refused.",
+              "field": "restriction_notice_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

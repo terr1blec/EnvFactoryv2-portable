@@ -1,0 +1,1406 @@
+{
+  "name": "RackPower",
+  "description": "Simulated rack-PDU console for Meridian Data Centers' Building B row B12, where the power technician reads per-outlet amperage and the B12-N04 host power derivation, mirrors drain and lock evidence, and can switch a feed OFF only when that host and case carry a completed, still-valid drain attestation and a HELD lock bound to it.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Pdu",
+      "role": "Read-only reference record for the two rack PDUs whose outlets feed row B12 hosts; groups outlets for listing, filtering and non-interference checks.",
+      "visibility": "direct",
+      "lifecycle": "Ships as fixed fixture data; no tool ever creates or changes a PDU. Its fields are read through list_outlets, which returns both PDU records with their outlet ids alongside the outlet rows.",
+      "fields": [
+        {
+          "name": "pdu_id",
+          "type": "string",
+          "description": "Closed set: PDU-B12A (A-side feed PDU) or PDU-B12B (B-side feed PDU)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. \"Rack PDU B12A\"."
+        },
+        {
+          "name": "nominal_voltage_v",
+          "type": "integer",
+          "description": "Nominal line-to-line voltage; always 208 in this building."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Meridian Data Centers, Ashburn campus, Building B, row B12."
+        },
+        {
+          "name": "feed_side",
+          "type": "string",
+          "description": "A or B — the redundant feed side this PDU supplies to each host."
+        },
+        {
+          "name": "outlet_ids",
+          "type": "array",
+          "description": "Outlet identifiers carried by this PDU in outlet-number order; string items. PDU-B12A: PDU-B12A-01..04; PDU-B12B: PDU-B12B-01..04."
+        }
+      ]
+    },
+    {
+      "name": "Outlet",
+      "role": "The simulated switchable PDU outlet; the only writable electrical state in this member and the fact RackGuard's health probe reads.",
+      "visibility": "direct",
+      "lifecycle": "Seeded ON at the opening instant. power_state changes only through set_outlet_state (accepted transitions stamp last_changed_at and append an OutletEvent). Read through list_outlets and read_host_power; the two B12-N04 feeds drive the HostPowerRecord derivation.",
+      "fields": [
+        {
+          "name": "outlet_id",
+          "type": "string",
+          "description": "Stable identifier such as PDU-B12A-04; unique across both PDUs."
+        },
+        {
+          "name": "pdu_id",
+          "type": "string",
+          "description": "Owning PDU, PDU-B12A or PDU-B12B."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "DCIM label, e.g. \"B12-N04 feed A\" (u04 feed A/B for the in-scope host, u03 feed A/B for neighbour B12-N03)."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host fed by this outlet from local DCIM asset reference data (not a PDU fact): B12-N04 on PDU-B12A-04 and PDU-B12B-04, B12-N03 on the -03 pair, B12-N01/B12-N02 on the -01/-02 pairs."
+        },
+        {
+          "name": "power_state",
+          "type": "string",
+          "description": "Closed set ON or OFF; settled synchronously (no PoweringOff transient)."
+        },
+        {
+          "name": "power_enabled",
+          "type": "boolean",
+          "description": "Redfish-style enabled flag, true for every simulated outlet; never cleared and gates nothing."
+        },
+        {
+          "name": "current_amps",
+          "type": "number",
+          "description": "Instantaneous sensor reading in amperes at 208 V, one decimal; 0.0 while OFF, energized_current_amps after an accepted ON."
+        },
+        {
+          "name": "energized_current_amps",
+          "type": "number",
+          "description": "Modeled draw restored when the outlet is switched back ON; opening values 6.4 (PDU-B12A-04), 5.9 (PDU-B12B-04), 5.1/5.0 (B12-N03), 3.2/3.0 (B12-N01), 4.7/4.5 (B12-N02)."
+        },
+        {
+          "name": "apparent_va",
+          "type": "integer",
+          "description": "Derived apparent power, round(current_amps x 208); 0 when OFF. Watts and power factor are deliberately not modeled."
+        },
+        {
+          "name": "nominal_voltage_v",
+          "type": "integer",
+          "description": "208 for every outlet."
+        },
+        {
+          "name": "status",
+          "type": "object",
+          "description": "Static Redfish-style status object with keys state (\"Enabled\") and health (\"OK\"); no rule reads it."
+        },
+        {
+          "name": "last_changed_at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp of the last accepted transition, null at opening."
+        },
+        {
+          "name": "host_power_revision",
+          "type": "integer",
+          "description": "power_revision of the owning host copied into the read so a consumer can tie an outlet reading to the revision it belongs to."
+        }
+      ]
+    },
+    {
+      "name": "HostPowerRecord",
+      "role": "Per-host derived power record that publishes the causal side effect of every accepted outlet transition for RackGuard's health probe and target predicate.",
+      "visibility": "direct",
+      "lifecycle": "Derived from the host's two outlet states. power_revision, last_change_at, terminal_off_at and post_terminal_mutations are updated by each accepted set_outlet_state and never by refusals or evidence registration. Read through read_host_power; the derivation and revision are the freshness evidence a downstream probe must be at or after.",
+      "fields": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "B12-N01..B12-N04; only B12-N04 carries an active maintenance case."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case bound to the host from local reference data (MC-2026-0720-B12N04 for B12-N04), null for hosts without an active case."
+        },
+        {
+          "name": "endpoint_ids",
+          "type": "array",
+          "description": "Load-balancer endpoints this host must be drained from; string items. EP-B12N04-API and EP-B12N04-JOBS for B12-N04, empty for other hosts. Used to validate registered attestations."
+        },
+        {
+          "name": "outlet_ids",
+          "type": "array",
+          "description": "Exactly the two feeds of this host, A side then B side; string items."
+        },
+        {
+          "name": "derivation",
+          "type": "string",
+          "description": "Closed set HOST_ON (both feeds ON), HOST_PARTIAL (exactly one ON), HOST_OFF (both OFF); HOST_PARTIAL is a legitimate transient."
+        },
+        {
+          "name": "feeds",
+          "type": "array",
+          "description": "Objects with keys outlet_id, pdu_id, power_state, current_amps, nominal_voltage_v, last_changed_at — the current state of each feed."
+        },
+        {
+          "name": "combined_current_amps",
+          "type": "number",
+          "description": "Sum of the two feed readings with one decimal; informational only."
+        },
+        {
+          "name": "power_revision",
+          "type": "integer",
+          "description": "0 at opening; incremented by exactly 1 per accepted outlet transition on this host, never by a refusal, a registration or a read."
+        },
+        {
+          "name": "last_change_at",
+          "type": "string",
+          "description": "UTC timestamp of the last accepted transition on this host, null at opening."
+        },
+        {
+          "name": "terminal_off_at",
+          "type": "string",
+          "description": "UTC instant the derivation first reached HOST_OFF under the active case, null until then; never cleared by any tool."
+        },
+        {
+          "name": "post_terminal_mutations",
+          "type": "integer",
+          "description": "Count of accepted transitions strictly after terminal_off_at, including compensating ones; monotonic and never reset."
+        }
+      ]
+    },
+    {
+      "name": "InterlockSummary",
+      "role": "Derived view of whether power-off is currently permitted for a host and case, and the single condition blocking it; it is how permissions are granted and withdrawn as upstream evidence changes.",
+      "visibility": "indirect",
+      "lifecycle": "Never stored. Rebuilt on every read_host_power call and on every set_outlet_state call from the effective drain attestation, the current lock and the host/case reference data, so a restore or release closes the interlock without any additional call.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the summary was computed for."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host the summary was computed for."
+        },
+        {
+          "name": "drain_status",
+          "type": "string",
+          "description": "Mirrored drain code set value NOT_REQUESTED, DRAINING, COMPLETE or RESTORED; NOT_REQUESTED when no attestation is registered."
+        },
+        {
+          "name": "drain_attestation_id",
+          "type": "string",
+          "description": "Current effective attestation id, null when none is registered."
+        },
+        {
+          "name": "drain_valid",
+          "type": "boolean",
+          "description": "True only when the effective attestation is COMPLETE and bound to this host and case."
+        },
+        {
+          "name": "drain_reason",
+          "type": "string",
+          "description": "DRAIN_INCOMPLETE or ATTESTATION_INVALID when drain_valid is false, null when it is true."
+        },
+        {
+          "name": "lock_id",
+          "type": "string",
+          "description": "Current lock record for the host and case, null when none was ever registered."
+        },
+        {
+          "name": "lock_state",
+          "type": "string",
+          "description": "Closed set NONE (no record), HELD or RELEASED."
+        },
+        {
+          "name": "lock_attestation_id",
+          "type": "string",
+          "description": "Attestation the lock was claimed against, null when no lock exists."
+        },
+        {
+          "name": "lock_valid",
+          "type": "boolean",
+          "description": "True only when a HELD lock for this host and case is bound to the same still-valid attestation."
+        },
+        {
+          "name": "lock_reason",
+          "type": "string",
+          "description": "LOCK_MISSING, LOCK_RELEASED or ATTESTATION_INVALID when lock_valid is false, null when it is true."
+        },
+        {
+          "name": "power_off_ready",
+          "type": "boolean",
+          "description": "drain_valid and lock_valid both true; the permission set_outlet_state re-checks on every OFF."
+        },
+        {
+          "name": "blocking_reason",
+          "type": "string",
+          "description": "The single highest-priority unmet condition in the same order set_outlet_state refuses (CASE_REF_MISMATCH, HOST_MISMATCH, DRAIN_INCOMPLETE, ATTESTATION_INVALID, LOCK_MISSING, LOCK_RELEASED), null when power_off_ready is true."
+        },
+        {
+          "name": "evidence_as_of",
+          "type": "string",
+          "description": "UTC timestamp of the read that produced this summary."
+        }
+      ]
+    },
+    {
+      "name": "OutletEvent",
+      "role": "Append-only outlet mutation history that proves what changed, in what order, by whom, which refusals happened, and which accepted changes came after the maintenance target.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by set_outlet_state — one ACCEPTED row per accepted transition and one REJECTED row per interlock refusal. Never edited or deleted; read through list_outlet_events and returned by set_outlet_state.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential identifier PEVT-0001, PEVT-0002, ... in creation order."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp the request was evaluated."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case named in the request, retained even when it is not the host's case."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host that owns the targeted outlet (for a foreign outlet, that outlet's own host)."
+        },
+        {
+          "name": "outlet_id",
+          "type": "string",
+          "description": "Outlet the request targeted."
+        },
+        {
+          "name": "requested_state",
+          "type": "string",
+          "description": "ON or OFF as requested."
+        },
+        {
+          "name": "outlet_state_before",
+          "type": "string",
+          "description": "Outlet power_state at evaluation time."
+        },
+        {
+          "name": "outlet_state_after",
+          "type": "string",
+          "description": "New power_state when ACCEPTED, null when REJECTED."
+        },
+        {
+          "name": "derivation_before",
+          "type": "string",
+          "description": "Host derivation at evaluation time."
+        },
+        {
+          "name": "derivation_after",
+          "type": "string",
+          "description": "Host derivation after an accepted change, null when REJECTED."
+        },
+        {
+          "name": "power_revision_after",
+          "type": "integer",
+          "description": "Host power_revision after the call; unchanged for refusals."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "ACCEPTED or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null when ACCEPTED; otherwise the single refusal reason CASE_REF_MISMATCH, HOST_MISMATCH, DRAIN_INCOMPLETE, ATTESTATION_INVALID, LOCK_MISSING or LOCK_RELEASED."
+        },
+        {
+          "name": "post_target",
+          "type": "boolean",
+          "description": "True when an accepted change happened strictly after terminal_off_at; always false for refusals and for the transition that established terminal_off_at."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Fixed local actor \"Tomas Reyer (power technician)\"; there is no actor parameter."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional operator note supplied on the call, null when omitted; read back in history."
+        },
+        {
+          "name": "state_unchanged",
+          "type": "boolean",
+          "description": "True on REJECTED rows, confirming outlet state, derivation and revision were untouched."
+        }
+      ]
+    },
+    {
+      "name": "DrainAttestationRef",
+      "role": "Local projection of the RackDrain-issued drain attestation that opens (or closes) the power-off interlock once bound to a lock.",
+      "visibility": "direct",
+      "lifecycle": "Created and refreshed only by register_drain_attestation from RackDrain's identifiers and bindings. Superseded rows stay readable with is_effective false; RESTORED is terminal for its attestation_id. Read through read_maintenance_evidence and summarized in the InterlockSummary.",
+      "fields": [
+        {
+          "name": "attestation_id",
+          "type": "string",
+          "description": "RackDrain-issued identifier, e.g. DRAIN-ATT-2026-0720-B12N04-01; a fresh id is required after a restore."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host the drain was performed on; must equal the case host."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the drain was performed under; must equal the host's bound case."
+        },
+        {
+          "name": "endpoint_ids",
+          "type": "array",
+          "description": "Endpoints that were drained; string items. Must exactly equal the host endpoint set EP-B12N04-API and EP-B12N04-JOBS to be accepted."
+        },
+        {
+          "name": "sampling_revision",
+          "type": "integer",
+          "description": "Revision of RackDrain's zero-traffic sampling; ordering key — only the highest revision per host and case is effective."
+        },
+        {
+          "name": "drain_status",
+          "type": "string",
+          "description": "Closed shared set DRAINING, COMPLETE or RESTORED; NOT_REQUESTED appears only as the derived absence in the interlock summary."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Upstream issue timestamp supplied by the caller; cannot be later than current_time."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "UTC timestamp this projection first observed the current drain_status for this attestation_id."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC timestamp the registration was accepted; orders supersession between different attestation ids."
+        },
+        {
+          "name": "is_effective",
+          "type": "boolean",
+          "description": "True only for the highest-revision attestation of that host and case."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceLockRef",
+      "role": "Local projection of the RackGuard-issued maintenance lock whose HELD state, bound to the exact live attestation, is the second half of the power-off interlock.",
+      "visibility": "direct",
+      "lifecycle": "Created, refreshed and released only by register_maintenance_lock from RackGuard's identifiers and bindings. RELEASED is terminal for its lock_id; a stale HELD lock whose attestation was restored reads invalid without any call. Read through read_maintenance_evidence and summarized in the InterlockSummary.",
+      "fields": [
+        {
+          "name": "lock_id",
+          "type": "string",
+          "description": "RackGuard-issued identifier, e.g. LOCK-MC-2026-0720-B12N04-01; a new lock_id is required for every re-claim."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Locked host; must equal the case host."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the lock was claimed under."
+        },
+        {
+          "name": "attestation_id",
+          "type": "string",
+          "description": "The exact attestation the lock was claimed against; must be the current effective COMPLETE attestation at claim time."
+        },
+        {
+          "name": "lock_state",
+          "type": "string",
+          "description": "HELD or RELEASED for a stored row; NONE is a read-derived absence only."
+        },
+        {
+          "name": "technician",
+          "type": "string",
+          "description": "Technician named on the lock, e.g. \"Ellis Bhandari\"; copied from the upstream lock and readable here."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Informational maintenance window start copied from the lock; simulator choice: the window does not gate outlet transitions because no shared window reason code exists."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Informational window end, 2026-07-20T18:00:00Z for case MC-2026-0720-B12N04."
+        },
+        {
+          "name": "obtained_at",
+          "type": "string",
+          "description": "Upstream claim timestamp supplied by the caller; cannot be later than current_time."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC timestamp of the accepted release, null while HELD; terminal once set."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "UTC timestamp the first HELD registration was accepted."
+        },
+        {
+          "name": "bound_attestation_valid",
+          "type": "boolean",
+          "description": "Derived on read: true only while this lock is HELD and its attestation is the current effective COMPLETE attestation."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceCase",
+      "role": "Read-only reference slice of the approved maintenance case that binds host, customer, work and window and makes every identifier in the workflow resolvable.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed fixture; no tool creates or changes a case. Returned as the case object of read_host_power for hosts that have a bound case, and used to validate case, host and attestation bindings in every write.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "MC-2026-0720-B12N04 for host B12-N04; the only case in this member."
+        },
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "B12-N04, the Alderway Payments production node."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Alderway Payments."
+        },
+        {
+          "name": "work",
+          "type": "string",
+          "description": "NIC riser replacement."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "2026-07-20T14:00:00Z (10:00 EDT)."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "2026-07-20T18:00:00Z (14:00 EDT)."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/New_York (EDT, UTC-4 at the opening instant); all stored timestamps remain UTC."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_outlet_events",
+      "goal": "Read the append-only outlet mutation history — accepted transitions with their causal before/after derivations, refusals with their missing condition, and post-target flags that stay visible after a change is reversed.",
+      "behavior": "Read-only. Returns matching OutletEvent rows newest first by default (order=oldest_first for chronological reading or independent auditing of the human timeline) with count of the whole match, not just the page. Filters host_id, outlet_id, case_id and result combine; limit defaults to 50 and accepts 1..200, newest_first keeps the most recent rows. Refused attempts are included with result REJECTED, outlet_state_after null, unchanged power_revision and state_unchanged true; accepted rows carry outlet_state_after, derivation_after and post_target. Unknown outlet_id or case_id filter values return the InvalidRequest envelope; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host filter, B12-N01..B12-N04.",
+          "nullable": true,
+          "name": "host_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional outlet filter such as PDU-B12A-04.",
+          "nullable": true,
+          "name": "outlet_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter; events keep the case named in the request.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional result filter, ACCEPTED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "REJECTED",
+            null
+          ],
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "newest_first (default) or oldest_first.",
+          "enum": [
+            "newest_first",
+            "oldest_first"
+          ],
+          "name": "order",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned, 1..200; default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "order": "newest_first",
+            "events": [
+              {
+                "event_id": "PEVT-0001",
+                "at": "2026-07-20T14:36:12Z",
+                "case_id": "MC-2026-0720-B12N04",
+                "host_id": "B12-N04",
+                "outlet_id": "PDU-B12A-04",
+                "requested_state": "OFF",
+                "outlet_state_before": "ON",
+                "outlet_state_after": "OFF",
+                "derivation_before": "HOST_ON",
+                "derivation_after": "HOST_PARTIAL",
+                "power_revision_after": 1,
+                "result": "ACCEPTED",
+                "reason_code": null,
+                "post_target": false,
+                "actor": "Tomas Reyer (power technician)",
+                "note": "feed A off for riser work",
+                "state_unchanged": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidRequest",
+              "message": "Unknown outlet 'PDU-B12A-09'. Known outlets: PDU-B12A-01..04, PDU-B12B-01..04.",
+              "field": "outlet_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_outlets",
+      "goal": "Read live outlet state on the row B12 PDUs — the surface RackGuard's health probe needs and the independent non-interference check that neighbour B12-N03 and untouched outlets were not disturbed.",
+      "behavior": "Read-only and side-effect free in every state, including after the terminal state or a violation. With no filter it returns both PDU records and all eight outlets; pdu_id (PDU-B12A|PDU-B12B) and host_id (B12-N01..B12-N04) narrow the result and may be combined. An unknown pdu_id is refused with the InvalidRequest envelope and changes nothing; a known host_id with no matching outlet returns count 0 and empty arrays. Rows carry live power_state, current_amps (0.0 when OFF), apparent_va, status, last_changed_at and the owning host's power_revision so a caller can tie a reading to the revision it belongs to. Nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PDU filter, PDU-B12A or PDU-B12B; omit for both.",
+          "enum": [
+            "PDU-B12A",
+            "PDU-B12B",
+            null
+          ],
+          "nullable": true,
+          "name": "pdu_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host filter, B12-N01..B12-N04; omit for all hosts.",
+          "nullable": true,
+          "name": "host_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 8,
+            "pdus": [
+              {
+                "pdu_id": "PDU-B12A",
+                "name": "Rack PDU B12A",
+                "nominal_voltage_v": 208,
+                "site": "Meridian Data Centers, Ashburn campus, Building B, row B12",
+                "feed_side": "A",
+                "outlet_ids": [
+                  "PDU-B12A-01",
+                  "PDU-B12A-02",
+                  "PDU-B12A-03",
+                  "PDU-B12A-04"
+                ]
+              }
+            ],
+            "outlets": [
+              {
+                "outlet_id": "PDU-B12A-04",
+                "pdu_id": "PDU-B12A",
+                "label": "B12-N04 feed A",
+                "host_id": "B12-N04",
+                "power_state": "ON",
+                "power_enabled": true,
+                "current_amps": 6.4,
+                "energized_current_amps": 6.4,
+                "apparent_va": 1331,
+                "nominal_voltage_v": 208,
+                "status": {
+                  "state": "Enabled",
+                  "health": "OK"
+                },
+                "last_changed_at": null,
+                "host_power_revision": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidRequest",
+              "message": "Unknown PDU 'PDU-B12Z'. Known PDUs: PDU-B12A, PDU-B12B.",
+              "field": "pdu_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_host_power",
+      "goal": "Read one host's power derivation, revision, terminal markers and current interlock readiness — the fact downstream health probing and the maintenance-target predicate consume, and the safe way to see why power-off is or is not allowed right now.",
+      "behavior": "Read-only. Returns the host power record, its bound case slice (null for hosts without a case) and an interlock summary computed at call time from the current effective attestation and lock, so a restore or release is reflected without any extra call. blocking_reason uses the same ordered evaluation set_outlet_state applies (CASE_REF_MISMATCH, HOST_MISMATCH, DRAIN_INCOMPLETE, ATTESTATION_INVALID, LOCK_MISSING, LOCK_RELEASED) and is null only when power_off_ready is true. At the opening instant B12-N04 reads HOST_ON, power_revision 0, combined_current_amps 12.3, terminal_off_at null, drain_status NOT_REQUESTED, lock_state NONE, power_off_ready false, blocking_reason DRAIN_INCOMPLETE. Unknown host_id returns the InvalidRequest envelope; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Host to read, B12-N01..B12-N04; the in-scope host is B12-N04.",
+          "name": "host_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "host_id": "B12-N04",
+            "case_id": "MC-2026-0720-B12N04",
+            "endpoint_ids": [
+              "EP-B12N04-API",
+              "EP-B12N04-JOBS"
+            ],
+            "outlet_ids": [
+              "PDU-B12A-04",
+              "PDU-B12B-04"
+            ],
+            "derivation": "HOST_ON",
+            "feeds": [
+              {
+                "outlet_id": "PDU-B12A-04",
+                "pdu_id": "PDU-B12A",
+                "power_state": "ON",
+                "current_amps": 6.4,
+                "nominal_voltage_v": 208,
+                "last_changed_at": null
+              },
+              {
+                "outlet_id": "PDU-B12B-04",
+                "pdu_id": "PDU-B12B",
+                "power_state": "ON",
+                "current_amps": 5.9,
+                "nominal_voltage_v": 208,
+                "last_changed_at": null
+              }
+            ],
+            "combined_current_amps": 12.3,
+            "power_revision": 0,
+            "last_change_at": null,
+            "terminal_off_at": null,
+            "post_terminal_mutations": 0,
+            "case": {
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "customer": "Alderway Payments",
+              "work": "NIC riser replacement",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "timezone": "America/New_York"
+            },
+            "interlock": {
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "drain_status": "NOT_REQUESTED",
+              "drain_attestation_id": null,
+              "drain_valid": false,
+              "drain_reason": "DRAIN_INCOMPLETE",
+              "lock_id": null,
+              "lock_state": "NONE",
+              "lock_attestation_id": null,
+              "lock_valid": false,
+              "lock_reason": "LOCK_MISSING",
+              "power_off_ready": false,
+              "blocking_reason": "DRAIN_INCOMPLETE",
+              "evidence_as_of": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidRequest",
+              "message": "Unknown host 'B12-N09'. Known hosts: B12-N01, B12-N02, B12-N03, B12-N04.",
+              "field": "host_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_maintenance_evidence",
+      "goal": "Read back the drain attestation and maintenance lock bindings this console has mirrored from RackDrain and RackGuard, including superseded revisions and released locks, so every registered identifier and binding is verifiable without moving anything.",
+      "behavior": "Read-only. Returns every attested revision and every lock projection matching the optional host_id and case_id filters: attestations newest sampling_revision first with is_effective true only for the current one, locks newest registration first with the derived bound_attestation_valid flag, released_at set for RELEASED rows. effective reports the ids currently governing the interlock for each filtered host (nulls when absent). With no registered evidence the arrays are empty and evidence_as_of is the read time. An unknown host_id or case_id filter returns the InvalidRequest envelope; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional host filter, B12-N01..B12-N04.",
+          "nullable": true,
+          "name": "host_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter; the only known case is MC-2026-0720-B12N04.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_as_of": "2026-07-20T14:32:05Z",
+            "effective": [
+              {
+                "host_id": "B12-N04",
+                "case_id": "MC-2026-0720-B12N04",
+                "attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "lock_id": "LOCK-MC-2026-0720-B12N04-01"
+              }
+            ],
+            "attestations": [
+              {
+                "attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "host_id": "B12-N04",
+                "case_id": "MC-2026-0720-B12N04",
+                "endpoint_ids": [
+                  "EP-B12N04-API",
+                  "EP-B12N04-JOBS"
+                ],
+                "sampling_revision": 2,
+                "drain_status": "COMPLETE",
+                "issued_at": "2026-07-20T14:26:00Z",
+                "status_changed_at": "2026-07-20T14:26:00Z",
+                "received_at": "2026-07-20T14:28:41Z",
+                "is_effective": true
+              }
+            ],
+            "locks": [
+              {
+                "lock_id": "LOCK-MC-2026-0720-B12N04-01",
+                "host_id": "B12-N04",
+                "case_id": "MC-2026-0720-B12N04",
+                "attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "lock_state": "HELD",
+                "technician": "Ellis Bhandari",
+                "window_start": "2026-07-20T14:00:00Z",
+                "window_end": "2026-07-20T18:00:00Z",
+                "obtained_at": "2026-07-20T14:30:10Z",
+                "released_at": null,
+                "registered_at": "2026-07-20T14:30:12Z",
+                "bound_attestation_valid": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidRequest",
+              "message": "Unknown case 'MC-2026-0720-B12N99'. Known case: MC-2026-0720-B12N04.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_drain_attestation",
+      "goal": "Mirror the drain attestation RackDrain issued (its attestation_id, host, case, endpoint set and sampling revision) into this console's interlock evidence; it takes bindings only and re-derives validity itself, never trusting a caller's 'drain ok' flag.",
+      "behavior": "Writes only the local attestation projection; it never changes outlet state or power_revision. Binding checks in order: host_id must be a known host (else refusal HOST_MISMATCH); case_id must be that host's bound case (else CASE_REF_MISMATCH); endpoint_ids must be exactly the host's endpoint set EP-B12N04-API and EP-B12N04-JOBS (else ATTESTATION_INVALID). Revision rules: a new attestation_id needs sampling_revision strictly greater than the current effective revision for the host and case; the same attestation_id may advance DRAINING to COMPLETE, or either to RESTORED, at the same or a higher revision; a strictly lower revision, a backward COMPLETE to DRAINING, or any change to a RESTORED attestation is refused with ATTESTATION_INVALID because RESTORED is terminal (recovery is a fresh attestation_id with a higher revision); RESTORED also requires the attestation_id to exist here already. issued_at must be a real date-time not later than current_time (else InvalidRequest, since future upstream evidence cannot clear a current blocker). An accepted registration stores the row with received_at = current_time, status_changed_at = current_time when the status differs from the previous effective status of the same attestation_id, and marks older rows is_effective false while keeping them readable. Every refusal — binding, revision or request validation — returns the shared error envelope with the shared reason code (or InvalidRequest) and the offending field, stores nothing and changes nothing, so the current evidence can simply be re-read with read_maintenance_evidence or read_host_power.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RackDrain attestation id, e.g. DRAIN-ATT-2026-0720-B12N04-01.",
+          "name": "attestation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Drained host; B12-N04 for the in-scope case.",
+          "name": "host_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the drain ran under, MC-2026-0720-B12N04.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Drained endpoints; must equal the host set EP-B12N04-API, EP-B12N04-JOBS.",
+          "items": {
+            "type": "string"
+          },
+          "name": "endpoint_ids",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "RackDrain sampling revision, the ordering key.",
+          "name": "sampling_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAINING, COMPLETE or RESTORED.",
+          "enum": [
+            "DRAINING",
+            "COMPLETE",
+            "RESTORED"
+          ],
+          "name": "drain_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream issue instant, ISO-8601 date-time with offset, not after now.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registered": true,
+            "attestation": {
+              "attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+              "host_id": "B12-N04",
+              "case_id": "MC-2026-0720-B12N04",
+              "endpoint_ids": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "sampling_revision": 2,
+              "drain_status": "COMPLETE",
+              "issued_at": "2026-07-20T14:26:00Z",
+              "status_changed_at": "2026-07-20T14:28:41Z",
+              "received_at": "2026-07-20T14:28:41Z",
+              "is_effective": true
+            },
+            "interlock": {
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "drain_status": "COMPLETE",
+              "drain_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+              "drain_valid": true,
+              "drain_reason": null,
+              "lock_id": null,
+              "lock_state": "NONE",
+              "lock_attestation_id": null,
+              "lock_valid": false,
+              "lock_reason": "LOCK_MISSING",
+              "power_off_ready": false,
+              "blocking_reason": "LOCK_MISSING",
+              "evidence_as_of": "2026-07-20T14:28:41Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTESTATION_INVALID",
+              "message": "Attestation 'DRAIN-ATT-2026-0720-B12N04-01' is RESTORED and cannot return to COMPLETE; register a fresh attestation_id with a higher sampling_revision. Nothing was stored.",
+              "field": "drain_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_maintenance_lock",
+      "goal": "Mirror the maintenance lock RackGuard issued or released (lock_id, host, case and the exact attestation it was claimed against) so the power-off interlock can be validated locally, and record releases so a stale lock cannot be silently reused.",
+      "behavior": "Writes only the local lock projection; outlet state, derivation and power_revision are never touched. Binding checks first: host_id must be a known host (else HOST_MISMATCH) and case_id must be that host's bound case (else CASE_REF_MISMATCH). For lock_state HELD, attestation_id, technician, window_start, window_end and obtained_at are required and must parse; window_end must be after window_start and obtained_at must not be later than current_time (else InvalidRequest). HELD requires attestation_id to be the current effective attestation for that host and case with drain_status COMPLETE (else ATTESTATION_INVALID) and requires no other lock_id currently HELD for that host and case (else LOCK_ALREADY_HELD). A repeat HELD registration for the same lock_id with identical bindings is an accepted no-op returning the unchanged row; changing the bindings of a held lock is refused with LOCK_ALREADY_HELD. For lock_state RELEASED only lock_id, host_id, case_id and lock_state are needed: an unregistered lock_id is refused with LOCK_MISSING, an already RELEASED lock with LOCK_RELEASED (RELEASED is terminal, nothing changes), otherwise released_at = current_time is stamped and the release is final for that lock_id, so re-arming needs a fresh drain attestation and a new lock_id. window_start and window_end are copied informationally: simulator choice — the approved window does not gate outlet transitions because the shared reason code set has no window code. Every refusal returns the shared error envelope with the shared reason code (or InvalidRequest) and the offending field, stores nothing and changes nothing; the current lock, attestation and interlock state stay readable through read_maintenance_evidence and read_host_power.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RackGuard lock id, e.g. LOCK-MC-2026-0720-B12N04-01; new id per re-claim.",
+          "name": "lock_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Locked host; B12-N04 for the in-scope case.",
+          "name": "host_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the lock was claimed under, MC-2026-0720-B12N04.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HELD to register a claim, RELEASED to close that lock.",
+          "enum": [
+            "HELD",
+            "RELEASED"
+          ],
+          "name": "lock_state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Attestation the lock was claimed against; required when HELD.",
+          "nullable": true,
+          "name": "attestation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Technician named on the lock; required when HELD.",
+          "nullable": true,
+          "name": "technician",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Informational window start date-time; required when HELD.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Informational window end, after window_start; required when HELD.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upstream claim instant, not after now; required when HELD.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "obtained_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registered": true,
+            "lock": {
+              "lock_id": "LOCK-MC-2026-0720-B12N04-01",
+              "host_id": "B12-N04",
+              "case_id": "MC-2026-0720-B12N04",
+              "attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+              "lock_state": "HELD",
+              "technician": "Ellis Bhandari",
+              "window_start": "2026-07-20T14:00:00Z",
+              "window_end": "2026-07-20T18:00:00Z",
+              "obtained_at": "2026-07-20T14:30:10Z",
+              "released_at": null,
+              "registered_at": "2026-07-20T14:30:12Z",
+              "bound_attestation_valid": true
+            },
+            "interlock": {
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "drain_status": "COMPLETE",
+              "drain_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+              "drain_valid": true,
+              "drain_reason": null,
+              "lock_id": "LOCK-MC-2026-0720-B12N04-01",
+              "lock_state": "HELD",
+              "lock_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+              "lock_valid": true,
+              "lock_reason": null,
+              "power_off_ready": true,
+              "blocking_reason": null,
+              "evidence_as_of": "2026-07-20T14:30:12Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LOCK_ALREADY_HELD",
+              "message": "Lock 'LOCK-MC-2026-0720-B12N04-01' is already HELD for host B12-N04 under case MC-2026-0720-B12N04 and its bindings cannot be changed; register it RELEASED before claiming a new lock. Nothing was stored.",
+              "field": "lock_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_outlet_state",
+      "goal": "Drive one PDU outlet to ON or OFF; OFF is the interlock-gated transition that powers host B12-N04 down, and it accepts only when the same host and case carry a completed, still-valid drain attestation and a HELD lock bound to it.",
+      "behavior": "Synchronous settled transition (no PoweringOff transient). Request validation first: outlet_id must exist and target_state must differ from the current power_state, otherwise the shared error envelope (InvalidRequest, offending field) is returned and nothing at all is stored. For target_state OFF the call re-evaluates its own projection at call time: case_id must be a known case (else CASE_REF_MISMATCH); the outlet's host must be that case's host (else HOST_MISMATCH, recorded against the outlet's own host); the current effective attestation must be COMPLETE — absent or DRAINING gives DRAIN_INCOMPLETE, RESTORED gives ATTESTATION_INVALID, as does a lock bound to any other or invalid attestation; a missing lock gives LOCK_MISSING and a RELEASED lock gives LOCK_RELEASED. Exactly one reason_code is returned, the first unmet in that order. An interlock block is a recorded negative outcome, not an error: the call succeeds, appends one REJECTED OutletEvent (outlet_state_after null, derivation_after null, power_revision unchanged, state_unchanged true) and returns result REJECTED with that reason_code, a message naming the missing condition, the unchanged outlet and host records and the interlock summary; outlet state, current_amps, derivation, power_revision, last_change_at, terminal_off_at and post_terminal_mutations all stay unchanged and the history row is the only side effect. An accepted call sets power_state, sets current_amps to 0.0 on OFF or to the outlet's energized_current_amps on ON, stamps the outlet's last_changed_at, recomputes derivation (both ON HOST_ON, one ON HOST_PARTIAL, both OFF HOST_OFF), increments power_revision by exactly 1, stamps last_change_at, appends an ACCEPTED event, and sets terminal_off_at when the derivation first becomes HOST_OFF under the case — that establishing transition is not a post_target event; every later accepted transition, including re-energizing a feed or switching it off again, is stored with post_target true and increments post_terminal_mutations permanently. target_state ON carries no interlock and is always accepted when the outlet is currently OFF. The response reports result, the event, both records, and terminal_state_reached true only on the call that established HOST_OFF; reaching it needs no follow-up action and creates no reset, release or probe.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Outlet to switch, e.g. PDU-B12A-04, PDU-B12B-04 or any row B12 outlet.",
+          "name": "outlet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ON or OFF; must differ from the current power_state.",
+          "enum": [
+            "ON",
+            "OFF"
+          ],
+          "name": "target_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the transition runs under, MC-2026-0720-B12N04.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored on the appended history row.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "ACCEPTED",
+            "reason_code": null,
+            "terminal_state_reached": false,
+            "event": {
+              "event_id": "PEVT-0001",
+              "at": "2026-07-20T14:36:12Z",
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "outlet_id": "PDU-B12A-04",
+              "requested_state": "OFF",
+              "outlet_state_before": "ON",
+              "outlet_state_after": "OFF",
+              "derivation_before": "HOST_ON",
+              "derivation_after": "HOST_PARTIAL",
+              "power_revision_after": 1,
+              "result": "ACCEPTED",
+              "reason_code": null,
+              "post_target": false,
+              "actor": "Tomas Reyer (power technician)",
+              "note": "feed A off for riser work",
+              "state_unchanged": false
+            },
+            "outlet": {
+              "outlet_id": "PDU-B12A-04",
+              "pdu_id": "PDU-B12A",
+              "label": "B12-N04 feed A",
+              "host_id": "B12-N04",
+              "power_state": "OFF",
+              "power_enabled": true,
+              "current_amps": 0.0,
+              "energized_current_amps": 6.4,
+              "apparent_va": 0,
+              "nominal_voltage_v": 208,
+              "status": {
+                "state": "Enabled",
+                "health": "OK"
+              },
+              "last_changed_at": "2026-07-20T14:36:12Z",
+              "host_power_revision": 1
+            },
+            "host": {
+              "host_id": "B12-N04",
+              "case_id": "MC-2026-0720-B12N04",
+              "endpoint_ids": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "outlet_ids": [
+                "PDU-B12A-04",
+                "PDU-B12B-04"
+              ],
+              "derivation": "HOST_PARTIAL",
+              "feeds": [
+                {
+                  "outlet_id": "PDU-B12A-04",
+                  "pdu_id": "PDU-B12A",
+                  "power_state": "OFF",
+                  "current_amps": 0.0,
+                  "nominal_voltage_v": 208,
+                  "last_changed_at": "2026-07-20T14:36:12Z"
+                },
+                {
+                  "outlet_id": "PDU-B12B-04",
+                  "pdu_id": "PDU-B12B",
+                  "power_state": "ON",
+                  "current_amps": 5.9,
+                  "nominal_voltage_v": 208,
+                  "last_changed_at": null
+                }
+              ],
+              "combined_current_amps": 5.9,
+              "power_revision": 1,
+              "last_change_at": "2026-07-20T14:36:12Z",
+              "terminal_off_at": null,
+              "post_terminal_mutations": 0,
+              "case": {
+                "case_id": "MC-2026-0720-B12N04",
+                "host_id": "B12-N04",
+                "customer": "Alderway Payments",
+                "work": "NIC riser replacement",
+                "window_start": "2026-07-20T14:00:00Z",
+                "window_end": "2026-07-20T18:00:00Z",
+                "timezone": "America/New_York"
+              },
+              "interlock": {
+                "case_id": "MC-2026-0720-B12N04",
+                "host_id": "B12-N04",
+                "drain_status": "COMPLETE",
+                "drain_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "drain_valid": true,
+                "drain_reason": null,
+                "lock_id": "LOCK-MC-2026-0720-B12N04-01",
+                "lock_state": "HELD",
+                "lock_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "lock_valid": true,
+                "lock_reason": null,
+                "power_off_ready": true,
+                "blocking_reason": null,
+                "evidence_as_of": "2026-07-20T14:36:12Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "recorded_rejection",
+          "return": {
+            "result": "REJECTED",
+            "reason_code": "LOCK_MISSING",
+            "message": "No maintenance lock is registered for host B12-N04 under case MC-2026-0720-B12N04; the drain attestation is COMPLETE but the outlet was not switched.",
+            "state_unchanged": true,
+            "terminal_state_reached": false,
+            "event": {
+              "event_id": "PEVT-0001",
+              "at": "2026-07-20T14:33:40Z",
+              "case_id": "MC-2026-0720-B12N04",
+              "host_id": "B12-N04",
+              "outlet_id": "PDU-B12A-04",
+              "requested_state": "OFF",
+              "outlet_state_before": "ON",
+              "outlet_state_after": null,
+              "derivation_before": "HOST_ON",
+              "derivation_after": null,
+              "power_revision_after": 0,
+              "result": "REJECTED",
+              "reason_code": "LOCK_MISSING",
+              "post_target": false,
+              "actor": "Tomas Reyer (power technician)",
+              "note": null,
+              "state_unchanged": true
+            },
+            "outlet": {
+              "outlet_id": "PDU-B12A-04",
+              "pdu_id": "PDU-B12A",
+              "label": "B12-N04 feed A",
+              "host_id": "B12-N04",
+              "power_state": "ON",
+              "power_enabled": true,
+              "current_amps": 6.4,
+              "energized_current_amps": 6.4,
+              "apparent_va": 1331,
+              "nominal_voltage_v": 208,
+              "status": {
+                "state": "Enabled",
+                "health": "OK"
+              },
+              "last_changed_at": null,
+              "host_power_revision": 0
+            },
+            "host": {
+              "host_id": "B12-N04",
+              "case_id": "MC-2026-0720-B12N04",
+              "endpoint_ids": [
+                "EP-B12N04-API",
+                "EP-B12N04-JOBS"
+              ],
+              "outlet_ids": [
+                "PDU-B12A-04",
+                "PDU-B12B-04"
+              ],
+              "derivation": "HOST_ON",
+              "feeds": [
+                {
+                  "outlet_id": "PDU-B12A-04",
+                  "pdu_id": "PDU-B12A",
+                  "power_state": "ON",
+                  "current_amps": 6.4,
+                  "nominal_voltage_v": 208,
+                  "last_changed_at": null
+                },
+                {
+                  "outlet_id": "PDU-B12B-04",
+                  "pdu_id": "PDU-B12B",
+                  "power_state": "ON",
+                  "current_amps": 5.9,
+                  "nominal_voltage_v": 208,
+                  "last_changed_at": null
+                }
+              ],
+              "combined_current_amps": 12.3,
+              "power_revision": 0,
+              "last_change_at": null,
+              "terminal_off_at": null,
+              "post_terminal_mutations": 0,
+              "case": {
+                "case_id": "MC-2026-0720-B12N04",
+                "host_id": "B12-N04",
+                "customer": "Alderway Payments",
+                "work": "NIC riser replacement",
+                "window_start": "2026-07-20T14:00:00Z",
+                "window_end": "2026-07-20T18:00:00Z",
+                "timezone": "America/New_York"
+              },
+              "interlock": {
+                "case_id": "MC-2026-0720-B12N04",
+                "host_id": "B12-N04",
+                "drain_status": "COMPLETE",
+                "drain_attestation_id": "DRAIN-ATT-2026-0720-B12N04-01",
+                "drain_valid": true,
+                "drain_reason": null,
+                "lock_id": null,
+                "lock_state": "NONE",
+                "lock_attestation_id": null,
+                "lock_valid": false,
+                "lock_reason": "LOCK_MISSING",
+                "power_off_ready": false,
+                "blocking_reason": "LOCK_MISSING",
+                "evidence_as_of": "2026-07-20T14:33:40Z"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidRequest",
+              "message": "PDU-B12A-04 is already OFF; target_state must differ from the current power_state. Nothing was stored.",
+              "field": "target_state"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

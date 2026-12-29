@@ -150,7 +150,7 @@ def test_mask_pairing_and_history(tmp_path):
                  dict(role="user", content="current")]
     msgs[6]["loss"] = False
     msgs[7:7] = [call({"r": "sibling"}, loss=False), dict(role="tool_response", content='{"error":"bad"}')]
-    msgs[-1]["content"] = "<think>check result</think>done"
+    msgs[-1]["content"] = "<think>Report the result</think> done"
     kept, stats = run(tmp_path, [r], "--error-policy", "mask")
     assert stats["error_calls_before"] == stats["error_calls_after"] == 1
     assert stats["after"]["supervised_error_calls"] == 0
@@ -163,12 +163,12 @@ def test_mask_pairing_and_history(tmp_path):
     assert not run(tmp_path, [r], "--error-policy", "mask")[0]
 
 
-def test_default_drop_policy_does_not_supervise_earlier_phases(tmp_path):
+def test_strict_batch_mask_does_not_supervise_earlier_phases(tmp_path):
     r = row()
     previous = row({"r": None})["messages"]
     previous[2]["loss_scale"] = 0.5
     r["messages"] = previous + r["messages"][1:]
-    kept, stats = run(tmp_path, [r])
+    kept, stats = run(tmp_path, [r], "--batch-mask", "strict")
     history = kept[0]["messages"][:len(previous)]
     assert all(m["loss"] is False for m in history if m["role"] in ("assistant", "tool_call"))
     assert history[2]["loss_scale"] == 0
@@ -188,50 +188,48 @@ def test_tool_turn_hygiene_at_phase_and_turn_boundaries(tmp_path):
     r["messages"] = history + [inline, narration, call({"r": "a"}), failed,
                                partial, call({"r": "b"}), call({"r": "c"}), failed,
                                dict(role="tool_response", content="{}"), final]
-    kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--drop-meta-gaming", "--batch-mask", "legacy")
+    kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--drop-meta-gaming")
     messages = kept[0]["messages"]
     assert messages[:len(history)] == history
     current = messages[len(history):]
     assert current[0] == dict(role="assistant", content="<think>one</think>\n<think>two</think>\n", loss=False)
     assert current[1]["role"] == "tool_call" and current[1]["loss"] is False
-    assert current[3] == partial and [m["loss"] for m in current[4:6]] == [False, False]
+    assert current[3] == dict(partial, loss=False) and [m["loss"] for m in current[4:6]] == [False, False]
     assert current[-1] == final
-    assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 2
+    assert stats["masked_all_error_turn_thinks"] == 2 and stats["stripped_tool_turn_texts"] == 2
     assert stats["before"]["meta_gaming_rows"] == 1 and stats["after"]["meta_gaming_rows"] == 0
 
     kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--keep-tool-turn-text", "--no-mask-all-error-turn-think")
-    assert kept[0]["messages"][len(history):][:2] == [inline, narration]
-    assert stats["masked_all_error_turn_thinks"] == stats["stripped_tool_turn_texts"] == 0
+    assert kept[0]["messages"][len(history):][:2] == [dict(inline, loss=False), narration]
+    assert stats["masked_all_error_turn_thinks"] == 2 and stats["stripped_tool_turn_texts"] == 0
 
 
-def test_drop_policy_never_supervises_tolerated_failure_except_explicit_legacy(tmp_path):
+def test_drop_policy_masks_failed_turn_but_only_counts_reasoning(tmp_path):
     r = row()
     msgs = r["messages"]
-    msgs[4]["content"] = '{"ok":false}'
+    msgs[4]["content"] = '{"ok":false,"detail":"tool execution failed"}'
     msgs.insert(3, dict(role="assistant", content="Checking now."))
     msgs[-1]["content"] = "<think>review</think> Done."
     flags = ("--error-policy", "drop", "--max-tool-errors", "1", "--keep-tool-turn-text")
-    kept, stats = run(tmp_path, [r], *flags)
+    kept, stats = run(tmp_path, [r], *flags, "--batch-mask", "strict")
     assert all(m["loss"] is False for m in kept[0]["messages"][2:5])
     assert stats["after"]["supervised_error_calls"] == 0
-    kept, stats = run(tmp_path, [r], *flags, "--batch-mask", "legacy")
+    kept, stats = run(tmp_path, [r], *flags)
     result = kept[0]["messages"]
     assert result[2:4] == [dict(msg, loss=False) for msg in msgs[2:4]]
     assert result[4:] == msgs[4:]
     assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 0
 
 
-def test_cleaner_rejects_prestrip_leak_and_respects_legacy_success_think(tmp_path):
+def test_cleaner_rejects_prestrip_leak_and_masks_success_think_with_action(tmp_path):
     leaked = row()
     leaked["messages"].insert(3, dict(role="assistant", content="See reference_reply before calling."))
     masked_ok = row()
     masked_ok["messages"][3]["loss"] = False
-    kept, stats = run(tmp_path, [leaked, masked_ok], "--batch-mask", "legacy")
+    masked_ok["messages"][-1]["content"] = "<think>Report the result</think> done"
+    kept, stats = run(tmp_path, [leaked, masked_ok])
     assert len(kept) == 1 and stats["dropped"] == {"audit_failed": 1}
-    assert kept[0]["messages"][2].get("loss") is not False and stats["masked_all_error_turn_thinks"] == 0
-    kept, stats = run(tmp_path, [leaked, masked_ok], "--allow-no-think")
-    assert len(kept) == 1 and stats["dropped"] == {"audit_failed": 1}
-    assert kept[0]["messages"][2]["loss"] is False
+    assert kept[0]["messages"][2].get("loss") is False and stats["masked_all_error_turn_thinks"] == 1
 
 
 def test_hygiene_and_flags(tmp_path):
@@ -255,7 +253,7 @@ def test_hygiene_and_flags(tmp_path):
 def test_deterministic_caps_splits_and_missing_identity(tmp_path):
     data = [row({"r": value}, think=think, lifecycle_id="L", phase=phase, reward_split={"student_reward": rew})
             for value, think, phase, rew in [
-                (None, "longer", 0, 1), ("v", "grader", 0, 1), ("v", "ok", 0, 0.1),
+                (None, "x", 0, 1), ("v", "grader", 0, 1), ("v", "ok", 0, 0.1),
                 ("v", "y", 1, 0.9), ("v", "long", 2, 0.9)]]
     data += [row(reward_split={"student_reward": v}) for v in (0.2, 0.8)]
     kept, stats = run(tmp_path, data)
@@ -273,9 +271,9 @@ def test_margin_and_counter_see_clean_data(tmp_path, monkeypatch):
         return 64000
     monkeypatch.setattr(clean.sft, "build_token_length_counter", lambda *a, **kw: (counter, "hf_piecewise_est:test"))
     r = row({"r": "ok", "optional": None})
-    kept, stats = run(tmp_path, [r], "--null-policy", "strip-optional")
+    kept, stats = run(tmp_path, [r])
     assert not kept and stats["length_margin"] == 2048
-    assert run(tmp_path, [r], "--length-margin", "0", "--null-policy", "strip-optional")[0]
+    assert run(tmp_path, [r], "--length-margin", "0")[0]
 
 
 def test_unknown_or_uninspectable_never_bypasses_strict_policy(tmp_path):
@@ -286,9 +284,9 @@ def test_unknown_or_uninspectable_never_bypasses_strict_policy(tmp_path):
     invalid = row()
     invalid["messages"][3]["content"] = "{"
     kept, stats = run(tmp_path, [unknown, invalid], "--keep-schema-errors", "--null-policy", "drop-any-null")
-    assert not kept and stats["dropped"]["null_policy"] == 2
-    kept, _ = run(tmp_path, [unknown])
-    assert json.loads(kept[0]["messages"][3]["content"])["arguments"] == {"r": None}
+    assert not kept and stats["dropped"]["null_policy"] == 1 and stats["dropped"]["missing_think"] == 1
+    kept, stats = run(tmp_path, [unknown])
+    assert not kept and stats["dropped"]["audit_failed"] == 1  # No advertised tools.
 
 
 def test_strict_checks_masked_history_and_encoded_arguments(tmp_path):
@@ -297,9 +295,9 @@ def test_strict_checks_masked_history_and_encoded_arguments(tmp_path):
         call('{"r":null,"o":null}', loss=False), dict(role="tool_response", content="{}"),
         dict(role="user", content="Next task"),
     ]
-    kept, stats = run(tmp_path, [r], "--null-policy", "strip-optional")
+    kept, stats = run(tmp_path, [r])
     assert stats["before"].get("supervised_required_nulls", 0) == 0
-    assert json.loads(kept[0]["messages"][2]["content"])["arguments"] == {"r": None}
+    assert json.loads(json.loads(kept[0]["messages"][2]["content"])["arguments"]) == {"r": None}
     assert not run(tmp_path, [r], "--null-policy", "drop-any-null")[0]
 
 

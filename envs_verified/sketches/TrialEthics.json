@@ -1,0 +1,767 @@
+{
+  "name": "TrialEthics",
+  "description": "The site research privacy officer's disclosure-rule authority for study RIDGE-204 at site LV-018, Lakeview Clinical Research Unit. It resolves the effective versioned disclosure profile, deterministically inspects a submitted outbound destination, recipients, subject and body against the shared disclosure classes, pins the rule version, and retains findings for readback before TrialMail sends or TrialBulletin posts.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "DisclosureRuleProfile",
+      "role": "The effective-dated, versioned disclosure policy for one (study, site) pair; it is the authority the operator resolves before inspecting any outbound draft, and it pins the rule version that every retained check must name.",
+      "visibility": "direct",
+      "lifecycle": "Created only as seeded reference data for RIDGE-204 / LV-018: DISC-RIDGE-204-v1 (SUPERSEDED, effective 2025-11-03T00:00:00Z to 2026-02-01T23:59:59Z), v2 (SUPERSEDED, 2026-02-02T00:00:00Z to 2026-03-31T23:59:59Z), v3 (SUPERSEDED, 2026-04-01T00:00:00Z to 2026-06-30T04:59:59Z), and DISC-RIDGE-204-v4 (EFFECTIVE from 2026-06-30T05:00:00Z, effective_to null, predecessor DISC-RIDGE-204-v3). v1-v3 carry the same audience split as v4 (labeled simulator choice); only v4 is exercised by July drafts. Read by resolve_disclosure_profile and list_profile_versions; consumed by inspect_outbound_text, which always uses the single EFFECTIVE profile at the evaluation instant and copies its profile_key and version onto the retained check. No tool creates, amends, supersedes or deletes a profile. Exactly one EFFECTIVE profile exists per (study, site) at any instant; superseded versions are retained and remain readable.",
+      "fields": [
+        {
+          "name": "profile_key",
+          "type": "string",
+          "description": "Versioned profile identifier in the form DISC-<study>-v<version>, e.g. DISC-RIDGE-204-v4."
+        },
+        {
+          "name": "study",
+          "type": "string",
+          "description": "Study code the profile governs; RIDGE-204."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Site code the profile governs; LV-018."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Whole-number policy version; 4 is effective at the opening instant. Pinned onto every check evaluated under it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "EFFECTIVE, SUPERSEDED or DRAFT. Only EFFECTIVE resolves for a new inspection."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "ISO-8601 UTC instant, inclusive, from which the version governs, e.g. 2026-06-30T05:00:00Z."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "ISO-8601 UTC instant, inclusive, at which the version stops governing; null for the currently effective version."
+        },
+        {
+          "name": "predecessor_version_key",
+          "type": "string",
+          "description": "profile_key of the version this one replaced; null for v1."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Fictional approving privacy officer of record, e.g. \"P. Nwosu, privacy officer (fictional)\"."
+        },
+        {
+          "name": "audience_rules",
+          "type": "array",
+          "description": "The profile's audience rules (see AudienceRule), each with audience code, allowed_classes, prohibited_classes and recipients_required."
+        },
+        {
+          "name": "destination_registrations",
+          "type": "array",
+          "description": "The profile's destination-to-audience map (see DestinationRegistration)."
+        },
+        {
+          "name": "detector_codes",
+          "type": "array",
+          "description": "Detector codes configured for this version: EMAIL_ADDRESS, PHONE_NUMBER, US_SSN, MEDICAL_RECORD_NUMBER, NON_YEAR_DATE, URL, IPV4, PARTICIPANT_KEY, RESTRICTED_TERM."
+        }
+      ]
+    },
+    {
+      "name": "AudienceRule",
+      "role": "Per-profile rule deciding which of the four shared disclosure classes may and may not appear in text destined for a given audience; this is the sole basis for a blocking finding and therefore for the PASS / FINDINGS verdict.",
+      "visibility": "direct",
+      "lifecycle": "Seeded inside the disclosure profile versions and returned by resolve_disclosure_profile as part of the profile. Never mutated; inspect_outbound_text reads the rule for the audience resolved from the destination label and marks a finding blocking when its class is in prohibited_classes.",
+      "fields": [
+        {
+          "name": "audience",
+          "type": "string",
+          "description": "CLINICIAN_CORRESPONDENCE or SITE_AGGREGATE_CHANNEL."
+        },
+        {
+          "name": "allowed_classes",
+          "type": "array",
+          "description": "Shared classes admitted for this audience. v4 SITE_AGGREGATE_CHANNEL: [AGGREGATE_ONLY]; v4 CLINICIAN_CORRESPONDENCE: [AGGREGATE_ONLY, CLINICIAN_DETAIL, CLINICIAN_CONTACT]."
+        },
+        {
+          "name": "prohibited_classes",
+          "type": "array",
+          "description": "Shared classes refused for this audience. v4 SITE_AGGREGATE_CHANNEL: [CLINICIAN_DETAIL, PROTECTED_IDENTIFIER, CLINICIAN_CONTACT]; v4 CLINICIAN_CORRESPONDENCE: [PROTECTED_IDENTIFIER]."
+        },
+        {
+          "name": "recipients_required",
+          "type": "boolean",
+          "description": "True for CLINICIAN_CORRESPONDENCE (non-empty recipients required); false for SITE_AGGREGATE_CHANNEL (recipients must be empty or omitted)."
+        }
+      ]
+    },
+    {
+      "name": "DestinationRegistration",
+      "role": "Profile-scoped lookup mapping the destination label the operator will actually use downstream to its audience, so audience resolution is a registry lookup rather than a caller assertion.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in the v4 profile and returned by resolve_disclosure_profile. inspect_outbound_text looks the supplied destination label up here; an unregistered label, or an audience argument that disagrees with the registration, is refused with no check stored.",
+      "fields": [
+        {
+          "name": "destination_label",
+          "type": "string",
+          "description": "Exact downstream destination string: #ridge-204-site-018 or clinician-correspondence:LV-018."
+        },
+        {
+          "name": "audience",
+          "type": "string",
+          "description": "CLINICIAN_CORRESPONDENCE or SITE_AGGREGATE_CHANNEL resolved for this label."
+        }
+      ]
+    },
+    {
+      "name": "DisclosureCheck",
+      "role": "Immutable retained record of one submitted draft, its resolved audience, pinned profile version, verdict and findings; it is the independent evidence that this exact text was vetted for that audience, and the operator reads it back after send/post.",
+      "visibility": "direct",
+      "lifecycle": "Created only by inspect_outbound_text, including for well-formed but noncompliant drafts (verdict FINDINGS, HTTP-style 200). Read by get_disclosure_check and list_disclosure_checks. Never updated, deleted or withdrawn: a wrong audience, wrong destination or edited wording is corrected by submitting a new inspection, and the earlier check stays visible with its original text and digest. A check evaluated under a later-superseded version keeps that version pinned and is not evidence under a newer version. A draft check may be seeded as illustrative pre-window history, but no 2026-M07 check exists at the opening instant.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Server-assigned identifier, e.g. CHK-2026-07-20-0001."
+        },
+        {
+          "name": "profile_key",
+          "type": "string",
+          "description": "profile_key of the version pinned at evaluation, e.g. DISC-RIDGE-204-v4."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Whole-number rule version pinned at evaluation."
+        },
+        {
+          "name": "study",
+          "type": "string",
+          "description": "Study code submitted; RIDGE-204."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Site code submitted; LV-018."
+        },
+        {
+          "name": "audience",
+          "type": "string",
+          "description": "Audience resolved from the destination registry, not asserted by the caller."
+        },
+        {
+          "name": "destination_label",
+          "type": "string",
+          "description": "Exact destination label submitted, e.g. #ridge-204-site-018."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Exact submitted subject line, or null for a channel post; never trimmed or rewritten."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Exact submitted body text as evaluated, used for readback and digest verification."
+        },
+        {
+          "name": "recipients",
+          "type": "array",
+          "description": "Exact submitted recipient strings in submitted order (items are strings); empty array for a site aggregate channel submission."
+        },
+        {
+          "name": "submitted_by",
+          "type": "string",
+          "description": "Operator of record who submitted the inspection, e.g. \"Dana Okafor, clinical data coordinator\"."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "Server-set ISO-8601 UTC instant of evaluation; never caller-supplied."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "PASS when no blocking finding exists; FINDINGS when at least one finding's class is prohibited for the resolved audience."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "All matched spans as Finding objects, including non-blocking allowed ones; empty array when nothing matched."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "SHA-256 hex digest over the exact submitted audience, subject, body and recipients, proving the retained record matches what was vetted."
+        }
+      ]
+    },
+    {
+      "name": "Finding",
+      "role": "One matched span in the submitted subject, body or recipient list, carrying its shared disclosure class, detector code, offsets, quote and whether it blocks the resolved audience.",
+      "visibility": "direct",
+      "lifecycle": "Produced deterministically by inspect_outbound_text and stored inside the DisclosureCheck's findings array; returned by both the scan and the check readback. Immutable. A span matched by several detectors is reported once per detector and assigned the most restrictive class in the order CLINICIAN_CONTACT > PROTECTED_IDENTIFIER > CLINICIAN_DETAIL > AGGREGATE_ONLY; duplicate matches over the identical span collapse.",
+      "fields": [
+        {
+          "name": "class",
+          "type": "string",
+          "description": "AGGREGATE_ONLY, CLINICIAN_DETAIL, PROTECTED_IDENTIFIER or CLINICIAN_CONTACT."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Detector code that produced the finding: EMAIL_ADDRESS, PHONE_NUMBER, US_SSN, MEDICAL_RECORD_NUMBER, NON_YEAR_DATE, URL, IPV4, PARTICIPANT_KEY or RESTRICTED_TERM."
+        },
+        {
+          "name": "field",
+          "type": "string",
+          "description": "SUBJECT, BODY or RECIPIENT — which submitted field the span came from."
+        },
+        {
+          "name": "span",
+          "type": "object",
+          "description": "Location with byte_start, byte_end, codepoint_start, codepoint_end (UTF-8 byte offsets and code-point offsets of the matched span)."
+        },
+        {
+          "name": "quote",
+          "type": "string",
+          "description": "Exact matched text, unmodified."
+        },
+        {
+          "name": "blocking",
+          "type": "boolean",
+          "description": "True when the finding's class is prohibited for the resolved audience; any blocking finding makes the verdict FINDINGS."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Short explanation naming the governing audience rule, e.g. \"CLINICIAN_CONTACT is prohibited for SITE_AGGREGATE_CHANNEL under DISC-RIDGE-204-v4\"."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_disclosure_check",
+      "goal": "Independent readback of one retained inspection by check id: the exact subject, body, recipients, pinned rule version, verdict, findings, server time and content digest that prove a PASS exists for this very text and that the failing draft is still on file.",
+      "behavior": "Read-only. Returns the stored check record unchanged, including the exact submitted subject (or null), body, recipients in submitted order, resolved audience, destination_label, profile_key and version pinned at evaluation, submitted_by, server evaluated_at, verdict, every finding and the content_digest. Checks evaluated under a now-superseded version keep that version and remain readable. Refuses with CHECK_NOT_FOUND when no check has the id (404). Never recomputes findings, never edits or deletes the record, and returns no participant, clinician or roster data.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check identifier returned by inspect_outbound_text or listed by list_disclosure_checks, e.g. CHK-2026-07-20-0002.",
+          "name": "check_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_id": "CHK-2026-06-25-0001",
+            "profile_key": "DISC-RIDGE-204-v3",
+            "version": 3,
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "audience": "SITE_AGGREGATE_CHANNEL",
+            "destination_label": "#ridge-204-site-018",
+            "subject": null,
+            "body": "June 2026 follow-up complete; see the site tracker for totals.",
+            "recipients": [],
+            "submitted_by": "Dana Okafor, clinical data coordinator",
+            "evaluated_at": "2026-06-25T16:41:09Z",
+            "verdict": "PASS",
+            "findings": [],
+            "content_digest": "sha256:1c77be04..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHECK_NOT_FOUND",
+              "message": "No disclosure check exists with id CHK-2026-07-20-9999.",
+              "field": "check_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_outbound_text",
+      "goal": "The core pre-send review: takes the exact destination, optional audience intent, recipients, subject and body the coordinator intends to send through TrialMail or post to #ridge-204-site-018, classifies every protected span against the effective profile, and retains the vetted check that the later independent readback relies on.",
+      "behavior": "Preconditions — study/site must have an effective profile (else UNKNOWN_STUDY_SITE or NO_EFFECTIVE_PROFILE); body must be non-empty (BODY_REQUIRED); destination_label must be registered in the effective profile (DESTINATION_NOT_REGISTERED); if audience is supplied it must equal the registered audience (AUDIENCE_MISMATCH) — a destination and an audience never get coerced to the nearest match; recipients must be non-empty for CLINICIAN_CORRESPONDENCE (RECIPIENTS_REQUIRED) and empty or omitted for SITE_AGGREGATE_CHANNEL (RECIPIENTS_NOT_ALLOWED). Every refusal stores nothing and leaves prior checks untouched. Effects — resolves the EFFECTIVE profile at the server clock (no caller-supplied evaluation time; nothing is backdated), scans subject, body and each recipient string with the profile's deterministic detectors and assigns classes: EMAIL_ADDRESS -> CLINICIAN_CONTACT; PHONE_NUMBER, US_SSN, MEDICAL_RECORD_NUMBER, URL, IPV4 and literal RESTRICTED_TERM lexicon entries -> PROTECTED_IDENTIFIER; PARTICIPANT_KEY (the R###-###-### form) -> CLINICIAN_DETAIL; NON_YEAR_DATE matches day-level month/day expressions with no year (e.g. 07/14, July 14, 14-Jul) so year-bearing period references such as 2026-07-01, 2026-07-31 or July 2026 do not match (labeled simulator choice). One finding per detector per span, assigned the most restrictive class in the order CLINICIAN_CONTACT > PROTECTED_IDENTIFIER > CLINICIAN_DETAIL > AGGREGATE_ONLY, with duplicate overlapping spans collapsed; blocking is true when the class is in the resolved audience's prohibited_classes. No detector emits AGGREGATE_ONLY, so aggregate-only wording yields PASS with an empty findings list. Well-formed but noncompliant or business-nonsensical content is accepted and stored with verdict FINDINGS, never redacted, reworded, reordered or truncated. The immutable check stores the exact submitted subject, body and recipients in submitted order, the resolved audience, destination label, pinned profile_key and version, server evaluated_at, submitted_by and a SHA-256 content digest over audience + subject + body + recipients; identical input under the same version always yields identical findings and offsets. Offsets are UTF-8 byte and code-point positions within the field value (within the individual recipient string for RECIPIENT findings). Returns the complete stored check, so the operator can compare verdict and findings before sending or posting.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study code, e.g. RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code, e.g. LV-018.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered destination as it will be used downstream: #ridge-204-site-018 or clinician-correspondence:LV-018.",
+          "name": "destination_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact non-empty body text as it will be sent or posted; scanned and retained verbatim.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional audience intent, CLINICIAN_CORRESPONDENCE or SITE_AGGREGATE_CHANNEL; omit to use the destination registration. A value that contradicts the registration is refused.",
+          "enum": [
+            "CLINICIAN_CORRESPONDENCE",
+            "SITE_AGGREGATE_CHANNEL",
+            null
+          ],
+          "nullable": true,
+          "name": "audience",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Free-form recipient strings exactly as they will be sent, each scanned as text. Required non-empty for CLINICIAN_CORRESPONDENCE, and empty or omitted for SITE_AGGREGATE_CHANNEL.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "recipients",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact subject line as it will be sent, or omit for a channel post that has no subject line.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_findings",
+          "return": {
+            "check_id": "CHK-2026-07-20-0002",
+            "profile_key": "DISC-RIDGE-204-v4",
+            "version": 4,
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "audience": "SITE_AGGREGATE_CHANNEL",
+            "destination_label": "#ridge-204-site-018",
+            "subject": "RIDGE-204 2026-M07 site update",
+            "body": "Month-3 follow-up: 12 eligible, 9 completed FUP-M3. Contact a.reyes@example-clinic.org for queries.",
+            "recipients": [],
+            "submitted_by": "Dana Okafor, clinical data coordinator",
+            "evaluated_at": "2026-07-20T14:12:31Z",
+            "verdict": "FINDINGS",
+            "findings": [
+              {
+                "class": "CLINICIAN_CONTACT",
+                "code": "EMAIL_ADDRESS",
+                "field": "BODY",
+                "span": {
+                  "byte_start": 60,
+                  "byte_end": 86,
+                  "codepoint_start": 60,
+                  "codepoint_end": 86
+                },
+                "quote": "a.reyes@example-clinic.org",
+                "blocking": true,
+                "message": "CLINICIAN_CONTACT is prohibited for SITE_AGGREGATE_CHANNEL under DISC-RIDGE-204-v4."
+              }
+            ],
+            "content_digest": "sha256:4b0f1c9ad2e7..."
+          }
+        },
+        {
+          "label": "success_pass",
+          "return": {
+            "check_id": "CHK-2026-07-20-0001",
+            "profile_key": "DISC-RIDGE-204-v4",
+            "version": 4,
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "audience": "CLINICIAN_CORRESPONDENCE",
+            "destination_label": "clinician-correspondence:LV-018",
+            "subject": "R204-018-047 FUP-M3 follow-up",
+            "body": "R204-018-047 completed FUP-M3 in July 2026. Please confirm the assessment.",
+            "recipients": [
+              "a.reyes@example-clinic.org"
+            ],
+            "submitted_by": "Dana Okafor, clinical data coordinator",
+            "evaluated_at": "2026-07-20T14:05:02Z",
+            "verdict": "PASS",
+            "findings": [
+              {
+                "class": "CLINICIAN_DETAIL",
+                "code": "PARTICIPANT_KEY",
+                "field": "BODY",
+                "span": {
+                  "byte_start": 0,
+                  "byte_end": 12,
+                  "codepoint_start": 0,
+                  "codepoint_end": 12
+                },
+                "quote": "R204-018-047",
+                "blocking": false,
+                "message": "CLINICIAN_DETAIL is allowed for CLINICIAN_CORRESPONDENCE under DISC-RIDGE-204-v4."
+              },
+              {
+                "class": "CLINICIAN_CONTACT",
+                "code": "EMAIL_ADDRESS",
+                "field": "RECIPIENT",
+                "span": {
+                  "byte_start": 0,
+                  "byte_end": 26,
+                  "codepoint_start": 0,
+                  "codepoint_end": 26
+                },
+                "quote": "a.reyes@example-clinic.org",
+                "blocking": false,
+                "message": "CLINICIAN_CONTACT is allowed for CLINICIAN_CORRESPONDENCE under DISC-RIDGE-204-v4."
+              }
+            ],
+            "content_digest": "sha256:8de2a1..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_MISMATCH",
+              "message": "Destination #ridge-204-site-018 is registered to SITE_AGGREGATE_CHANNEL, not CLINICIAN_CORRESPONDENCE.",
+              "field": "audience"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disclosure_checks",
+      "goal": "The audit list the privacy officer uses to separate the failed July drafts from the one passing clinician check and the one passing aggregate check for 2026-M07, and to find a check id for full readback.",
+      "behavior": "Read-only. Filters retained checks by study and site (both required) and optionally by audience, verdict and an inclusive evaluated_at range (evaluated_from / evaluated_to as ISO-8601 instants), newest evaluated_at first, paged by limit/offset. Returns one summary row per check — check_id, profile_key, version, audience, destination_label, verdict, blocking_finding_count, recipient_count, subject, submitted_by and evaluated_at — plus total, limit, offset and has_more; subject, body and findings are read in full through get_disclosure_check. An empty result set is a success with an empty list, not a refusal. Refuses with UNKNOWN_STUDY_SITE only when the pair has no profile versions at all.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study code, e.g. RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code, e.g. LV-018.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, CLINICIAN_CORRESPONDENCE or SITE_AGGREGATE_CHANNEL.",
+          "enum": [
+            "CLINICIAN_CORRESPONDENCE",
+            "SITE_AGGREGATE_CHANNEL",
+            null
+          ],
+          "nullable": true,
+          "name": "audience",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, PASS or FINDINGS.",
+          "enum": [
+            "PASS",
+            "FINDINGS",
+            null
+          ],
+          "nullable": true,
+          "name": "verdict",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on evaluated_at, ISO-8601 instant such as 2026-07-01T00:00:00Z.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "evaluated_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on evaluated_at, e.g. 2026-07-31T23:59:59Z.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "evaluated_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "checks": [
+              {
+                "check_id": "CHK-2026-07-20-0002",
+                "profile_key": "DISC-RIDGE-204-v4",
+                "version": 4,
+                "audience": "SITE_AGGREGATE_CHANNEL",
+                "destination_label": "#ridge-204-site-018",
+                "verdict": "FINDINGS",
+                "blocking_finding_count": 1,
+                "recipient_count": 0,
+                "subject": "RIDGE-204 2026-M07 site update",
+                "submitted_by": "Dana Okafor, clinical data coordinator",
+                "evaluated_at": "2026-07-20T14:12:31Z"
+              },
+              {
+                "check_id": "CHK-2026-07-20-0001",
+                "profile_key": "DISC-RIDGE-204-v4",
+                "version": 4,
+                "audience": "CLINICIAN_CORRESPONDENCE",
+                "destination_label": "clinician-correspondence:LV-018",
+                "verdict": "PASS",
+                "blocking_finding_count": 0,
+                "recipient_count": 1,
+                "subject": "R204-018-047 FUP-M3 follow-up",
+                "submitted_by": "Dana Okafor, clinical data coordinator",
+                "evaluated_at": "2026-07-20T14:05:02Z"
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_STUDY_SITE",
+              "message": "No disclosure rule profile versions exist for study RIDGE-999 at site LV-018.",
+              "field": "study"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_profile_versions",
+      "goal": "Shows the retained version history for the (study, site) pair so the operator can evidence that v4 — not v3 — governed the July 2026-M07 drafts and that earlier checks pin the earlier versions they were evaluated under.",
+      "behavior": "Read-only. Returns every retained version for (study, site) ordered by version ascending, each with profile_key, version, status, effective_from, effective_to, predecessor_version_key and approved_by, plus effective_profile_key resolved at the server current_time and superseded_version_keys for convenience. Refuses with UNKNOWN_STUDY_SITE when the pair has no versions. Stores nothing; superseded versions are never dropped.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study code, e.g. RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code, e.g. LV-018.",
+          "name": "site",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "effective_profile_key": "DISC-RIDGE-204-v4",
+            "versions": [
+              {
+                "profile_key": "DISC-RIDGE-204-v1",
+                "version": 1,
+                "status": "SUPERSEDED",
+                "effective_from": "2025-11-03T00:00:00Z",
+                "effective_to": "2026-02-01T23:59:59Z",
+                "predecessor_version_key": null,
+                "approved_by": "P. Nwosu, privacy officer (fictional)"
+              },
+              {
+                "profile_key": "DISC-RIDGE-204-v4",
+                "version": 4,
+                "status": "EFFECTIVE",
+                "effective_from": "2026-06-30T05:00:00Z",
+                "effective_to": null,
+                "predecessor_version_key": "DISC-RIDGE-204-v3",
+                "approved_by": "P. Nwosu, privacy officer (fictional)"
+              }
+            ],
+            "superseded_version_keys": [
+              "DISC-RIDGE-204-v1",
+              "DISC-RIDGE-204-v2",
+              "DISC-RIDGE-204-v3"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_STUDY_SITE",
+              "message": "No disclosure rule profile versions exist for study RIDGE-999 at site LV-018.",
+              "field": "study"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_disclosure_profile",
+      "goal": "Lets the privacy officer or coordinator obtain the disclosure rule that governs a July 2026-M07 draft for RIDGE-204 at LV-018 — profile key, version, effective window, approver, each audience's allowed/prohibited classes and the destination labels that map to them — so the correct audience and class list are known before any text is inspected.",
+      "behavior": "Read-only. Looks up (study, site) in the retained profile versions and selects the version whose effective_from <= as_of and whose effective_to is null or >= as_of (inclusive boundaries; v4 runs from 2026-06-30T05:00:00Z with no end, so 2026-07-20T14:00:00Z resolves DISC-RIDGE-204-v4). Refuses with UNKNOWN_STUDY_SITE when no profile exists for the pair, and with NO_EFFECTIVE_PROFILE when the requested instant falls in no version's window; a future or pre-effective instant is never rounded to the current version. Returns the profile with its audience_rules and destination_registrations and never returns participant, clinician, roster, grid or message data. as_of is an evaluation instant only; it changes which version is returned and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study code, e.g. RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code, e.g. LV-018.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 evaluation instant such as 2026-07-20T14:00:00Z; omit to use the server current time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_key": "DISC-RIDGE-204-v4",
+            "study": "RIDGE-204",
+            "site": "LV-018",
+            "version": 4,
+            "status": "EFFECTIVE",
+            "effective_from": "2026-06-30T05:00:00Z",
+            "effective_to": null,
+            "predecessor_version_key": "DISC-RIDGE-204-v3",
+            "approved_by": "P. Nwosu, privacy officer (fictional)",
+            "audience_rules": [
+              {
+                "audience": "CLINICIAN_CORRESPONDENCE",
+                "allowed_classes": [
+                  "AGGREGATE_ONLY",
+                  "CLINICIAN_DETAIL",
+                  "CLINICIAN_CONTACT"
+                ],
+                "prohibited_classes": [
+                  "PROTECTED_IDENTIFIER"
+                ],
+                "recipients_required": true
+              },
+              {
+                "audience": "SITE_AGGREGATE_CHANNEL",
+                "allowed_classes": [
+                  "AGGREGATE_ONLY"
+                ],
+                "prohibited_classes": [
+                  "CLINICIAN_DETAIL",
+                  "PROTECTED_IDENTIFIER",
+                  "CLINICIAN_CONTACT"
+                ],
+                "recipients_required": false
+              }
+            ],
+            "destination_registrations": [
+              {
+                "destination_label": "#ridge-204-site-018",
+                "audience": "SITE_AGGREGATE_CHANNEL"
+              },
+              {
+                "destination_label": "clinician-correspondence:LV-018",
+                "audience": "CLINICIAN_CORRESPONDENCE"
+              }
+            ],
+            "detector_codes": [
+              "EMAIL_ADDRESS",
+              "PHONE_NUMBER",
+              "US_SSN",
+              "MEDICAL_RECORD_NUMBER",
+              "NON_YEAR_DATE",
+              "URL",
+              "IPV4",
+              "PARTICIPANT_KEY",
+              "RESTRICTED_TERM"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_EFFECTIVE_PROFILE",
+              "message": "No disclosure rule profile for RIDGE-204 / LV-018 is effective at 2026-05-15T00:00:00Z.",
+              "field": "as_of"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

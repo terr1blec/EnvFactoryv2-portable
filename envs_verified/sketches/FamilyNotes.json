@@ -1,0 +1,578 @@
+{
+  "name": "FamilyNotes",
+  "description": "Bounded household preference book for the preference-book editor at Marigold & Vine Personal Concierge: the Ellison family's active text under a hard 2,800 Unicode code-point cap, with atomic append and whole-text replacement, capacity reported on every read and write, and every accepted revision kept as immutable history distinct from current truth.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PreferenceBook",
+      "role": "The single household preference book and its live capacity state: the only record that says what the Ellison household's preferences say right now and how much of the hard 2,800 code-point budget is left.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once with revision 7 active at the opening instant and thereafter changed only by append_text and replace_text, which insert an immutable BookRevision and move active_revision_number/used/remaining to it; read by read_active_book, list_revisions, read_revision and measure_candidate. Opening fixture: revision 7's text measures exactly 2,742 code points (used 2,742, remaining 58) and must contain (a) valid unchanged ROOM, DIET, SCHEDULE, ACTIVITY and TRANSFER paragraphs, (b) the 2023-06-14 Kathleen restriction sentence 'first-floor sleeping room and no stairs after 20:00' verbatim and contiguous, (c) the superseded 2025 fireworks-night travelogue paragraph mentioning the one-trip 22:30 curfew exception, and (d) the revoked Sandpiper Cottage paragraph; it carries created_at 2026-03-02T09:40:00-05:00 and contains neither 2026 amendment (whole-stay extension, Rob Jr. own bed). One neutral 'baseline notes' paragraph (bin day, key safe, nearest urgent care) is the only tunable wording an implementer may shorten or lengthen to hit exact fixture totals; the restriction sentence, the two stale paragraphs, the 2026 amendment sentences and the fixed facts are verbatim. Revisions 1-6 form the prior chain at 1,180 / 1,486 / 1,902 / 2,236 / 2,596 / 2,676 code points (SEED, APPEND, APPEND, REPLACE, APPEND, APPEND). Revision 8 is never seeded: it exists only after the editor's accepted replacement, whose text must measure exactly 2,800, keep the 2023 restriction verbatim, contain both 2026 amendments, and drop the Sandpiper and 2025 travelogue paragraphs.",
+      "fields": [
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "Business join key of the household, fixed 'ELL-HH-014'; the only input needed to address the book from a fresh session, and the value every other member quotes."
+        },
+        {
+          "name": "household_name",
+          "type": "string",
+          "description": "Display name 'Ellison family'; never used for lookup."
+        },
+        {
+          "name": "cap_code_points",
+          "type": "integer",
+          "description": "Global constant 2800 Unicode code points, applied identically to every append and replacement; not configurable per write."
+        },
+        {
+          "name": "active_revision_number",
+          "type": "integer",
+          "description": "Number of the revision whose text is current truth: 7 at opening, incremented by one on every accepted append_text or replace_text."
+        },
+        {
+          "name": "active_revision_ref",
+          "type": "string",
+          "description": "Business reference of the active revision, format 'ELL-HH-014-REV-0007' (zero-padded revision number); pinned by the itinerary coordinator on a verdict and re-checked after any later replacement."
+        },
+        {
+          "name": "used_code_points",
+          "type": "integer",
+          "description": "Code-point count of the active revision's text; equal to the active revision's code_point_count and reported on every read and every write outcome, including refusals."
+        },
+        {
+          "name": "remaining_code_points",
+          "type": "integer",
+          "description": "cap_code_points minus used_code_points; 58 at opening, 0 after an exactly fitting replacement."
+        },
+        {
+          "name": "revision_count",
+          "type": "integer",
+          "description": "How many revisions exist, 7 at opening; grows by one per accepted write and never shrinks."
+        }
+      ]
+    },
+    {
+      "name": "BookRevision",
+      "role": "The immutable revision chain that keeps history distinct from current truth: every accepted state of the book's text, addressable by number, so removed or revoked prose stays auditable while active retrieval shows only the latest text.",
+      "visibility": "direct",
+      "lifecycle": "Created by the seed fixture (revisions 1-7, revision 7 active) and by accepted append_text and replace_text; never edited, relabelled, renumbered, rolled back or deleted. Read as metadata by list_revisions, as full text by read_revision, and as the active text by read_active_book. A rollback is a replace_text with older text, which produces a new revision number rather than restoring an old one.",
+      "fields": [
+        {
+          "name": "revision_ref",
+          "type": "string",
+          "description": "'ELL-HH-014-REV-000n' derived from the revision number; quoted downstream when an itinerary verdict pins a book revision."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic identity within the book, 1-7 seeded and 8 or later only after accepted writes; the argument read_revision, append_text and replace_text take."
+        },
+        {
+          "name": "parent_revision_number",
+          "type": "integer",
+          "description": "Revision this one displaced (null only for revision 1); makes the chain and replacement order verifiable."
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "How the revision came to exist: SEED (pre-opening), APPEND or REPLACE; closed set, set by the tool that created it."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The exact code-point sequence accepted, stored and returned verbatim: no trimming, no whitespace collapsing, no Unicode normalization, no truncation."
+        },
+        {
+          "name": "code_point_count",
+          "type": "integer",
+          "description": "Unicode code-point count of text, equal to the book's used_code_points while this revision is active; the number the 2,800 cap is checked against."
+        },
+        {
+          "name": "delta_vs_parent",
+          "type": "integer",
+          "description": "Signed difference between this code_point_count and the parent's, so 2,742 to 2,800 is visible as +58 without recounting."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 timestamp with the desk's America/Detroit offset (e.g. '2026-07-20T10:12:00-04:00'), taken from current_time on acceptance and always later than the parent's; seeded revisions carry their historical offsets (e.g. '-05:00' in March)."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Desk actor label 'preference-book editor'; set by the system, never a caller parameter."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Optional caller-supplied note on what gave way in this revision ('dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim'); null when none was supplied, and readable in list_revisions and read_revision."
+        },
+        {
+          "name": "member_labels",
+          "type": "array",
+          "description": "Optional caller-supplied FamilyProfiles member keys (e.g. ['ELL-HH-014-M02']) naming which people this revision's text mentions; provenance only, never resolved, validated or corrected here."
+        },
+        {
+          "name": "basis_event_refs",
+          "type": "array",
+          "description": "Optional caller-supplied FamilyHistory event references the editor consulted before writing; stored as provenance only, with no status or expiry known to this member."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Derived flag returned by reads: true only for the revision equal to the book's active_revision_number, false for every historical revision."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "append_text",
+      "goal": "Adds a paragraph to the end of the household's current preference text under the hard cap; the usual path for folding in newly agreed preferences, with the base revision named so a stale or retried append can never corrupt or duplicate the book.",
+      "behavior": "Preconditions: household exists; base_revision_number equals the book's current active_revision_number; text has at least one code point of well-formed Unicode; the concatenation of active text plus text, exactly as submitted with no inserted separator, is at most 2800 code points. On success it creates one immutable revision numbered active+1 with operation APPEND, parent_revision_number = base_revision_number, the payload appended verbatim, code_point_count and delta_vs_parent = payload length, created_at taken from current_time in the America/Detroit offset (later than the parent's), recorded_by 'preference-book editor', and the caller's change_note, member_labels (FamilyProfiles keys, provenance only) and basis_event_refs (FamilyHistory references, provenance only) stored as given. The book's active revision, used_code_points and remaining_code_points move to the new revision, which is also the new active_revision_ref downstream consumers must pin. Returns the new revision's metadata and capacity reading, not the full text (read it back with read_active_book or read_revision). Refusals write nothing and leave the book bit-identical: REVISION_CONFLICT on a stale base_revision_number (error carries active_revision_number), CAPACITY_EXCEEDED when over (error carries candidate_code_points, over_by, used_code_points and remaining_code_points), EMPTY_TEXT for an empty payload, INVALID_TEXT for malformed Unicode, HOUSEHOLD_NOT_FOUND for an unknown household. It is not idempotent: retrying with the original base revision is refused as a conflict, never applied twice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014'.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the payload was composed against, normally the active_revision_number from read_active_book; it must still be active.",
+          "name": "base_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Payload appended verbatim to the end of the active text; at least one code point is required.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note on what this revision adds, stored on the revision for later list_revisions and read_revision calls.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional FamilyProfiles member keys (e.g. ['ELL-HH-014-M02']) naming the people this passage mentions; provenance only, never resolved or validated here.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "member_labels",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional FamilyHistory event references the editor consulted; provenance only, with no status or expiry known here.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "basis_event_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "revision_ref": "ELL-HH-014-REV-0008",
+            "revision_number": 8,
+            "parent_revision_number": 7,
+            "operation": "APPEND",
+            "payload_code_points": 58,
+            "code_point_count": 2800,
+            "delta_vs_parent": 58,
+            "cap_code_points": 2800,
+            "used_code_points": 2800,
+            "remaining_code_points": 0,
+            "active_revision_number": 8,
+            "created_at": "2026-07-20T10:12:00-04:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "added desk handover line",
+            "member_labels": [],
+            "basis_event_refs": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAPACITY_EXCEEDED",
+              "message": "Candidate text is 2882 code points; the cap is 2800.",
+              "field": "text",
+              "cap_code_points": 2800,
+              "used_code_points": 2742,
+              "remaining_code_points": 58,
+              "candidate_code_points": 2882,
+              "over_by": 82,
+              "active_revision_number": 7,
+              "unchanged": true
+            }
+          }
+        },
+        {
+          "label": "refusal_stale_base",
+          "return": {
+            "error": {
+              "code": "REVISION_CONFLICT",
+              "message": "Base revision 7 is no longer active; the book is at revision 8.",
+              "field": "base_revision_number",
+              "active_revision_number": 8,
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "unchanged": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revisions",
+      "goal": "Lets an operator prove the revision chain independently: that revision 7 still exists at 2,742 code points with its original timestamp while revision 8 is the active one, without paying for full text; used before and after writes and in later readback sessions.",
+      "behavior": "Precondition: household exists. Returns revision metadata newest first and never full text: revision_ref, revision_number, parent_revision_number, operation (SEED, APPEND or REPLACE), code_point_count, delta_vs_parent, created_at, recorded_by, change_note, member_labels, is_active; plus total_revisions, has_more and the current capacity reading. limit defaults to 20 and accepts 1-50; before_revision_number returns only revisions numbered below that value, so revision 7 and revision 8 can each be listed around the cut. Read-only; unknown household is refused with HOUSEHOLD_NOT_FOUND and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014'.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum revisions to return, 1-50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional cursor; return only revisions numbered strictly below this value (for example 8 to page past the active one).",
+          "nullable": true,
+          "name": "before_revision_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "cap_code_points": 2800,
+            "used_code_points": 2800,
+            "remaining_code_points": 0,
+            "active_revision_number": 8,
+            "total_revisions": 8,
+            "has_more": false,
+            "revisions": [
+              {
+                "revision_ref": "ELL-HH-014-REV-0008",
+                "revision_number": 8,
+                "parent_revision_number": 7,
+                "operation": "REPLACE",
+                "code_point_count": 2800,
+                "delta_vs_parent": 58,
+                "created_at": "2026-07-20T10:12:00-04:00",
+                "recorded_by": "preference-book editor",
+                "change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+                "member_labels": [
+                  "ELL-HH-014-M02",
+                  "ELL-HH-014-M03"
+                ],
+                "is_active": true
+              },
+              {
+                "revision_ref": "ELL-HH-014-REV-0007",
+                "revision_number": 7,
+                "parent_revision_number": 6,
+                "operation": "REPLACE",
+                "code_point_count": 2742,
+                "delta_vs_parent": 66,
+                "created_at": "2026-03-02T09:40:00-05:00",
+                "recorded_by": "preference-book editor",
+                "change_note": null,
+                "member_labels": [
+                  "ELL-HH-014-M01",
+                  "ELL-HH-014-M02",
+                  "ELL-HH-014-M03",
+                  "ELL-HH-014-M04"
+                ],
+                "is_active": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "measure_candidate",
+      "goal": "Dry-run capacity check so the editor can tell whether a rewritten book lands at 2,799, 2,800 or 2,801 code points before committing, and can plan the selective compression that replaces a rejected append; used between reading revision 7 and calling replace_text or append_text.",
+      "behavior": "Precondition: household exists; mode is APPEND or REPLACE; text is well-formed Unicode (no unpaired surrogates). APPEND measures the active text concatenated with text exactly as submitted (no separator inserted); REPLACE measures text alone, and an empty string is a legal 0-code-point candidate that would clear the book. Counting and the 2,800 cap are identical to the writes: candidate_code_points = base code points + payload_code_points, fits is true when candidate_code_points <= 2800, over_by is candidate - 2800 (0 when it fits) and remaining_if_accepted is null when it does not fit. Returns based_on_revision_number, based_on_code_point_count, payload_code_points, cap_code_points and unchanged: true. Creates no revision, no draft and no audit row, so a candidate exists only until it is written; a later read_active_book is unaffected. Unknown household → HOUSEHOLD_NOT_FOUND on household_reference; mode outside the closed set, or text with unpaired surrogates → INVALID_ARGUMENT on the offending field.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014'.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPEND to measure the active text plus the payload, or REPLACE to measure the payload alone as the whole new body; matches the write you intend.",
+          "enum": [
+            "APPEND",
+            "REPLACE"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate payload counted exactly as submitted; leading newlines needed for a paragraph break must be included, and REPLACE may be empty.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "mode": "APPEND",
+            "based_on_revision_number": 7,
+            "based_on_code_point_count": 2742,
+            "payload_code_points": 140,
+            "candidate_code_points": 2882,
+            "cap_code_points": 2800,
+            "fits": false,
+            "over_by": 82,
+            "remaining_if_accepted": null,
+            "unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_active_book",
+      "goal": "Gives the editor, or a later session with no prior dialogue, the household's current preference text and its exact capacity position, addressed by household_reference alone; this is the current truth the itinerary coordinator pins and the write tools' base revision comes from.",
+      "behavior": "Precondition: household_reference names an existing book (only 'ELL-HH-014' exists). Returns the active revision's text verbatim with active_revision_number, active_revision_ref, operation, created_at, change_note and the capacity reading (cap_code_points, used_code_points, remaining_code_points, revision_count). It never returns superseded, revoked or expired prose that a later replacement removed; that text is only reachable through read_revision. Unknown household is refused with HOUSEHOLD_NOT_FOUND on household_reference and creates no book. Read-only: repeated calls return identical text and identical counts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014' for the Ellison family; the same value the profile and history members quote.",
+          "name": "household_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "household_name": "Ellison family",
+            "cap_code_points": 2800,
+            "active_revision_number": 8,
+            "active_revision_ref": "ELL-HH-014-REV-0008",
+            "active_operation": "REPLACE",
+            "active_created_at": "2026-07-20T10:12:00-04:00",
+            "active_change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+            "used_code_points": 2800,
+            "remaining_code_points": 0,
+            "revision_count": 8,
+            "text": "<the exact stored code-point sequence, 2800 code points here, returned verbatim>"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOUSEHOLD_NOT_FOUND",
+              "message": "No preference book exists for household reference ELL-HH-999.",
+              "field": "household_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_revision",
+      "goal": "Recovers the exact text of any named revision, which is the only way to see prose removed from active retrieval and the check that a refused write left the last good revision intact; supports 'what did we remove?' and stale-verdict investigations without any prior dialogue.",
+      "behavior": "Precondition: household exists and revision_number was issued for that book (1-7 seeded, 8 or later only after accepted writes). Returns that revision's text verbatim with revision_ref, revision_number, parent_revision_number, operation, code_point_count, delta_vs_parent, created_at, recorded_by, change_note, member_labels, basis_event_refs, is_active (false whenever a later revision is active) and the book's current capacity reading, so a caller can compare an old 2,742 against today's used count. Unknown revision number is refused with REVISION_NOT_FOUND on revision_number; unknown household with HOUSEHOLD_NOT_FOUND. Read-only: it never marks a revision active and never changes counts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014'.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision to read, for example 7 for the opening text or a later number for an accepted append or replacement; discoverable from read_active_book or list_revisions.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "revision_ref": "ELL-HH-014-REV-0007",
+            "revision_number": 7,
+            "parent_revision_number": 6,
+            "operation": "REPLACE",
+            "code_point_count": 2742,
+            "delta_vs_parent": 66,
+            "created_at": "2026-03-02T09:40:00-05:00",
+            "recorded_by": "preference-book editor",
+            "change_note": null,
+            "member_labels": [
+              "ELL-HH-014-M01",
+              "ELL-HH-014-M02",
+              "ELL-HH-014-M03",
+              "ELL-HH-014-M04"
+            ],
+            "basis_event_refs": [],
+            "is_active": false,
+            "active_revision_number": 8,
+            "cap_code_points": 2800,
+            "used_code_points": 2800,
+            "remaining_code_points": 0,
+            "text": "<the exact stored code-point sequence, 2742 code points here, returned verbatim>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_text",
+      "goal": "Replaces the whole active text in one measured write, which is the only way to remove revoked or superseded prose, fold in dated amendments during selective compression, and repair wrong wording or a misattributed member label after the identity authority re-resolves a person.",
+      "behavior": "Preconditions: household exists; base_revision_number equals the current active revision; text is well-formed Unicode (unpaired surrogates are refused) and is at most 2800 code points, counted as submitted with no normalization, trimming or truncation; text may be empty (0 code points) to clear the book. On success it creates one immutable revision numbered active+1 with operation REPLACE, parent_revision_number = base_revision_number, the whole text stored verbatim, code_point_count and delta_vs_parent (which may be negative), created_at from current_time in the America/Detroit offset and later than the parent's, recorded_by 'preference-book editor', and the caller's change_note, member_labels and basis_event_refs as supplied; the displaced revision stays readable by number but is no longer active, so its removed paragraphs vanish from read_active_book while remaining in history. Submitting text identical to the active text is legal and is the supported way to correct only the member_labels or basis_event_refs provenance; it still creates a new revision and leaves the mislabelled revision readable. Returns the new revision's metadata and capacity reading without the full text. Refusals write nothing and leave the book bit-identical: REVISION_CONFLICT on a stale base (error carries active_revision_number), CAPACITY_EXCEEDED when over (error carries candidate_code_points, over_by, used_code_points, remaining_code_points), INVALID_TEXT for malformed Unicode, HOUSEHOLD_NOT_FOUND for an unknown household. A candidate of exactly 2800 is accepted with 0 remaining; 2801 is refused whole, so the previous revision survives untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household business reference, 'ELL-HH-014'.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the new body was composed against, normally the active_revision_number from read_active_book; it must still be active.",
+          "name": "base_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Complete new body of the book, counted exactly as submitted; it may be empty (0 code points) and must not exceed 2,800 code points.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note on what gave way and what was preserved, stored on the revision.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional FamilyProfiles member keys naming the people the new text mentions, replacing the previous revision's labels; provenance only.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "member_labels",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional FamilyHistory event references consulted before the rewrite; provenance only, with no status or expiry known here.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "basis_event_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "household_reference": "ELL-HH-014",
+            "revision_ref": "ELL-HH-014-REV-0008",
+            "revision_number": 8,
+            "parent_revision_number": 7,
+            "operation": "REPLACE",
+            "code_point_count": 2800,
+            "delta_vs_parent": 58,
+            "cap_code_points": 2800,
+            "used_code_points": 2800,
+            "remaining_code_points": 0,
+            "active_revision_number": 8,
+            "created_at": "2026-07-20T10:12:00-04:00",
+            "recorded_by": "preference-book editor",
+            "change_note": "dropped superseded 2025 travelogue and revoked Sandpiper paragraph; kept 2023 restriction verbatim; folded in the 2026 amendments",
+            "member_labels": [
+              "ELL-HH-014-M02",
+              "ELL-HH-014-M03"
+            ],
+            "basis_event_refs": [
+              "ELL-HH-EVT-2026-0412",
+              "ELL-HH-EVT-2026-0530",
+              "ELL-HH-EVT-2026-0602"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAPACITY_EXCEEDED",
+              "message": "Candidate text is 2801 code points; the cap is 2800.",
+              "field": "text",
+              "cap_code_points": 2800,
+              "used_code_points": 2800,
+              "remaining_code_points": 0,
+              "candidate_code_points": 2801,
+              "over_by": 1,
+              "active_revision_number": 8,
+              "unchanged": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

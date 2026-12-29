@@ -22,7 +22,8 @@ from test_run_gen_artifacts import runner
 
 def test_evolution_defaults_and_overrides():
     assert QueryGenConfig().max_task_evolve == 2
-    assert QueryGenConfig(difficulty_tier="hard").max_task_evolve == 0
+    assert QueryGenConfig(difficulty_tier="hard").max_task_evolve == 1
+    assert QueryGenConfig(difficulty_tier="hard").blind_collision_samples == 1
     assert QueryGenConfig(difficulty_tier="hard", max_task_evolve=1).max_task_evolve == 1
     for invalid in (-1, True):
         with pytest.raises(ValueError, match="non-negative integer"):
@@ -31,7 +32,7 @@ def test_evolution_defaults_and_overrides():
     with pytest.raises(SystemExit):
         parser.parse_args(["--max-task-evolve", "-1"])
     assert run_gen._query_evolve_override(parser.parse_args(["--max-task-evolve", "1"]), "hard") == {"max_task_evolve": 1}
-    for tier, override, expected in [("hard", {"max_task_evolve": 0}, 0), ("standard", {}, 2)]:
+    for tier, override, expected in [("hard", {"max_task_evolve": 1}, 1), ("standard", {}, 0)]:
         kwargs = run_gen._query_evolve_override(parser.parse_args([]), tier)
         assert kwargs == override
         config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_PATH, difficulty_tier=tier, **kwargs)
@@ -39,7 +40,7 @@ def test_evolution_defaults_and_overrides():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("override,expected", [(None, 0), (1, 1)])
+@pytest.mark.parametrize("override,expected", [(None, 1), (1, 1)])
 async def test_evolution_on_generation_and_resume(runner, monkeypatch, override, expected):
     runner.args.difficulty_tier, runner.args.max_task_evolve = "hard", override
     await run_gen.run_scengen(runner.args)
@@ -63,7 +64,7 @@ def test_qualification_considers_all_references_and_audit_trials():
 
 def test_hard_prompt_contracts():
     for prompt, fragments in [
-        (PLAN_HARD_MODE_ADDENDUM, ("two environments", "five substantive writes", "single list-tool filter")),
+        (PLAN_HARD_MODE_ADDENDUM, ("two environments", "efficient batching", "single list-tool filter")),
         (SEED_HARD_MODE_ADDENDUM, ("filter-resistant look-alikes", "mixed", "cumulative totals",
                                    "8-14", "3-6", "compact JSON", "complete <seed>")),
         (DESIGN_HARD_MODE_ADDENDUM, ("cross-system write handoff", "two distinct write tools", "list filter")),
@@ -87,7 +88,7 @@ async def test_actual_propose_prompt(monkeypatch, tier):
     loop = AsyncMock(side_effect=RuntimeError("captured"))
     monkeypatch.setattr(module, "run_public_tool_loop", loop)
     with pytest.raises(RuntimeError, match="captured"):
-        await module.propose.__wrapped__(gen, context, task, sub_id="test")
+        await module.propose(gen, context, task, sub_id="test")
     original = module.PROPOSE_USER_PROMPT.format(context="context", design=module.render_design_brief(task.spec),
                                                   start_plan="", feedback="", max_plan_calls=3)
     original += '\n# Required Evidence Check IDs (fill every slot from public evidence)\n{"finish": {}}'
@@ -95,7 +96,7 @@ async def test_actual_propose_prompt(monkeypatch, tier):
 
 
 @pytest.mark.asyncio
-async def test_fourth_binding_repair_reuses_exploration(monkeypatch):
+async def test_third_binding_repair_reuses_exploration(monkeypatch):
     module = import_module("src.gen.query_gen.propose")
     context = QueryGenContext(config=None, id="repair", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
@@ -113,7 +114,7 @@ async def test_fourth_binding_repair_reuses_exploration(monkeypatch):
         packet = _bound_proposal()
         packet["evidence"]["finish"]["binding"]["answer_facts"] = [{
             "assertion": "done", "quote": "Mark Alice done", "fields": {"name": "id"},
-            "key": "name" if len(attempts) == 5 else "unknown",
+            "key": "name" if len(attempts) == 4 else "unknown",
         }]
         trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark"}]}] if allow_tools else []
         trajectory.append({"role": "assistant", "content": json.dumps(packet)})
@@ -123,9 +124,9 @@ async def test_fourth_binding_repair_reuses_exploration(monkeypatch):
     monkeypatch.setattr(module, "_require_disposed_choices", lambda *_: None)
     proposal = await module.propose(gen, context, task, sub_id="proposal")
     assert proposal["evidence"]["finish"]["binding"]["answer_facts"][0]["key"] == "name"
-    assert attempts == [True, False, False, False, False]
+    assert attempts == [True, False, False, False]
     assert task.construction["exploration"]["tool_calls"] == 1
-    assert task.construction["_binding_retries_used"] == 4
+    assert task.construction["_binding_retries_used"] == 3
 
 
 @pytest.mark.asyncio
@@ -143,8 +144,6 @@ async def test_contrast_rounds(monkeypatch, missing_negative, route_status):
     reference = grade.trials[0]
     monkeypatch.setattr(contrast.evidence, "input_identity", lambda *_: {"digest": "test"})
     monkeypatch.setattr(contrast.evidence, "reference_trial", lambda *_: reference)
-    receipt = Mock(return_value=None)
-    monkeypatch.setattr(contrast, "receipt_variation", receipt)
     parse = Mock(wraps=state.parse_edits)
     monkeypatch.setattr(contrast, "parse_edits", parse)
     ids, prompts = [], []
@@ -172,7 +171,6 @@ async def test_contrast_rounds(monkeypatch, missing_negative, route_status):
     gen._run_stage = stage
     monkeypatch.setattr(contrast, "execute_contrast_case", execute)
     await contrast.build_contrast_cases(gen, context, task)
-    receipt.assert_called_once()
     cases = task.construction["cases"]
     enum = prompts[0].split("# Frozen supported_variations IDs for covers\n")[1].split("\n\n")[0]
     if route_status == "undeclared":
@@ -209,7 +207,6 @@ async def test_contrast_recovers_complete_edits_before_broken_bare_json_tail(mon
     gen.agent_model_settings = Mock()
     monkeypatch.setattr(contrast.evidence, "input_identity", lambda *_: {"digest": "test"})
     monkeypatch.setattr(contrast.evidence, "reference_trial", lambda *_: grade.trials[0])
-    monkeypatch.setattr(contrast, "receipt_variation", lambda *_args, **_kwargs: None)
     positive = {"claim": "First route", "reply": "Done", "tool_calls": [
         {"id": "correct", "tool": "env_correct", "arguments": {}}]}
     negative = {"reply": "Not finished", "tool_calls": []}

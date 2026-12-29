@@ -1,0 +1,112 @@
+1. **Direction**
+
+BriefTags is the evidence-indexer workspace inside CaseBriefMemory: it owns the closed evidence-topic catalog and the tagged exhibit index E-01 through E-12 for grievance ARB-2026-014. It fills the gap between "a filing happened" (BriefHearings) and "the brief may claim this fact is corroborated" — it is the only place that answers *which exhibit, dated when, tagged how, supporting which fact*, so BriefDigest can write a CORROBORATED sentence with an exhibit key and hearing-event reference and BriefReview can re-derive support without trusting the brief's own wording.
+
+2. **Overview**
+
+Operator: an evidence indexer at Penrose Arbitration Services (400 Byrd Street, Richmond, Virginia) working case ARB-2026-014, the Local 218 grievance of Tessa Marlowe (W-01) against Tidewater Transit Authority over the 2026-06-03 discipline for the 2026-05-28 Hollis Yard movement. Opening instant 2026-07-20T14:00:00Z (Monday 10:00 EDT); civil dates in America/New_York, stored instants UTC.
+
+Two connected workflows: (a) **tagged-exhibit discovery and citation** — search the index by topic code and date window, open one exhibit, and hand back exhibit key, exhibit date, filed date, docket reference, tags and the anchored facts it supports; (b) **index correction and effectiveness** — amend tags/facts/dates or withdraw/reinstate an exhibit as a new revision with a reason, keeping earlier revisions readable so downstream cannot treat retired index content as current truth, and expose a dated change feed so a reviewer can see that the index moved after a brief revision was accepted.
+
+Scope exclusions: BriefTags does not measure or write the 3,000-code-point brief (BriefDigest), does not hold statement wording or decide witness effectiveness (BriefWitnesses), does not create, move or rule on hearings and does not keep the docket (BriefHearings), and does not run consistency checks or seal verdicts (BriefReview). It never assigns the shared fact-status words CORROBORATED/CORRECTED/REVOKED/UNCHANGED; it supplies the evidence from which those labels are derived. The exhibit key set is closed at E-01…E-12 and all twelve are already indexed at opening, so there is no exhibit-creation endpoint.
+
+**API limitation (stated explicitly).** No public vendor API specifies an arbitration "topic-coded exhibit index". The business contract below rests on (i) arbitration practice for documentary evidence and exhibit exchange — AAA Commercial Arbitration Rules and Mediation Procedures (2022 edition; exhibit exchange and the arbitrator's authority over admissibility, rule numbering differs between the 2013 and 2022 editions and must be re-checked before quoting a rule number) and JAMS Comprehensive Arbitration Rules & Procedures, Rule 22 "Evidence"; (ii) Virginia arbitration law, Va. Code § 8.01-581.01 et seq. (Virginia Uniform Arbitration Act), which supplies subpoena power over witnesses and documents; and (iii) generic faceted-search semantics as documented for Elasticsearch 8.x (Query DSL `bool`/`term`/`range` filters, `hits.total.value`/`relation`, aggregations computed over the whole filtered set, `search_after` cursor pagination, `size` limited to 10,000 by `index.max_result_window`). Coded topic fields and exhibit/Bates numbering are standard practice in eDiscovery platforms such as Relativity, but their endpoints are not adopted here. All wire shapes for this member are simulator-local and are left to Draft.
+
+3. **Entities**
+
+- **CaseRef** — constant `ARB-2026-014`; every exhibit record is scoped to it. No multi-case indexing.
+- **TopicCode** (reference entity, closed catalog of exactly four): `code` (SAFETY | DISCIPLINE | POLICY | RECORDING), `label`, `definition`, `owner` = BriefTags. It is the shared closed vocabulary from the ecosystem contract; BriefTags governs it and other members validate against it (BriefWitnesses already holds a read-only mirror that it may not edit). No codes may be added, retired or renamed by this member; a fifth code requested by any caller is refused.
+- **Exhibit** (one per key E-01…E-12; the aggregate's *current* revision):
+  - `exhibit_key` — pattern `E-01`…`E-12` (closed set, zero-padded).
+  - `case_key` — `ARB-2026-014`.
+  - `title` — short English description, e.g. "Yard-log extract, Hollis Yard, 2026-05-28 14:05".
+  - `exhibit_date` — civil date (ISO `YYYY-MM-DD`, America/New_York) of the underlying document, not of its filing.
+  - `filed_date` — civil date the exhibit was filed with the tribunal, as recorded on the hearing docket.
+  - `filing_reference` — the opaque hearing-event reference the docket supplied when the exhibit was filed (same class of value as the `filing_reference` on BriefWitnesses statement entries; BriefDigest's CORROBORATED sentence must carry an exhibit key plus this reference). Stored verbatim, no local format imposed, because the docket owns it.
+  - `filed_by` — informational copy of the docket's filer string (e.g. "Local 218", "Tidewater Transit Authority").
+  - `topic_codes` — non-empty subset of the four codes; one exhibit may carry up to four.
+  - `supported_facts` — ordered list of 1..n **SupportedFact** values (below).
+  - `status` — `ACTIVE` | `WITHDRAWN`. Model-local effectiveness of the index entry, grounded in the ecosystem brief's reference to "the effective exhibit tags"/"no effective exhibit"; all twelve are `ACTIVE` at opening.
+  - `revision_number` — integer, 1 at indexing, +1 per accepted amendment or status change.
+  - `recorded_at` — UTC instant the current revision was accepted.
+  - `revision_count`, `last_change_type`.
+- **SupportedFact** (nested value object; the unit a brief sentence cites):
+  - `fact_id` — stable identifier within the exhibit; **stability rule**: an amendment that rewords a fact keeps its `fact_id`, a new fact gets a new id, a dropped fact disappears from the current revision but survives in history. This is what stops a downstream citation from silently rebinding to different evidence.
+  - `statement` — what the exhibit itself records, exhibit-centric and verbatim-safe for citation, e.g. "Yard log records the shift-handover entry at 14:05".
+  - `anchor_local_date` — civil date the fact is anchored to (nullable only when the fact is genuinely undated, e.g. a governing rule).
+  - `anchor_local_time` — `HH:MM` 24-hour America/New_York local time, nullable (e.g. `14:05`; null for a policy rule).
+  - `related_witness_keys` — nullable list drawn from W-01…W-05; the indexer's attribution of which witness account the fact bears on. It is an index-side link, **not** a corroboration verdict and **not** a copy of testimony.
+- **ExhibitRevision** (history record, one per accepted revision): full snapshot of the fields above plus `recorded_at`, `effective_from` (UTC instant of acceptance), `effective_to` (UTC instant the revision was superseded; null while current), `change_type` (`INDEXED` | `TAGS_AMENDED` | `FACTS_AMENDED` | `DATES_CORRECTED` | `WITHDRAWN` | `REINSTATED`), `reason` (free text, required on every change after indexing), `filing_reference` when the change was driven by a docket filing, and `actor` (indexer on duty).
+- **IndexChange** (change-feed entry, derived from revisions): `exhibit_key`, `revision_number`, `change_type`, `recorded_at`, `reason`, `filing_reference`.
+- **Read-only external references carried, never authored**: witness keys W-01…W-05 (roster in Reference Data); hearing keys H-1 (held 2026-07-08) and H-2 (calendared 2026-07-22 09:30 EDT) may appear only as plain references on a fact or reason — BriefTags cannot create, reschedule or rule on a hearing; docket/filing references are opaque strings received from BriefHearings.
+
+4. **Tools**
+
+Six public operations. Local names, argument spellings, response envelopes, error bodies and pagination tokens are Draft's; the capability set and its preconditions/refusals are the contract.
+
+- **Topic-catalog read** (`list_topic_codes`) — no inputs. Returns the four codes with definitions and the count of `ACTIVE` exhibits carrying each. Purpose: discover the closed vocabulary *before* searching or tagging so a caller never mistakes a typo for a valid facet. Refuses nothing. This is also how BriefWitnesses-class callers confirm they mirror the right four codes.
+- **Tagged exhibit search** (`search_exhibits`) — inputs: `topic_codes` (optional, any-of semantics; every code validated), `date_field` = `EXHIBIT_DATE` (default) | `FILED_DATE`, `date_from`/`date_to` (optional, inclusive bounds, ISO civil dates), `witness_keys` (optional any-of W-01…W-05, matches facts whose attribution includes that witness), `include_withdrawn` (default false), `cursor`, `page_size` (default 20, max 100 — simulator-local). Effect: read only. Returns, per item: `exhibit_key`, `exhibit_date`, `filed_date`, `status`, `revision_number`, `topic_codes`, `supported_facts` (with anchors and witness links), plus `total` over the *whole* filtered set, facet counts per topic code over that same set, and a next-page cursor. Ordering deterministic: `exhibit_date` ascending then `exhibit_key`. Refusals (all treated as errors, never as an empty result): unknown topic code (error must echo the invalid code and list the catalog — a silent empty set would let a reviewer conclude "no evidence supports this claim" from a spelling mistake); unknown witness key; `date_from` > `date_to`; `page_size` above the maximum. No matches is a success with `total: 0`.
+- **Exhibit read with history** (`get_exhibit`) — inputs: `exhibit_key`, optional `revision_number` (default: current), `include_history` (default true). Returns the requested revision with its full snapshot, its `revision_number`, `recorded_at`, and — when the revision is not current — an explicit historical marker plus `effective_to` and the superseding revision number, so a cold reader cannot mistake retired index content for current truth. Refusals: unknown exhibit key; revision number not present on that exhibit.
+- **Exhibit amendment** (`amend_exhibit`) — inputs: `exhibit_key`, `reason` (required, non-blank), optional `add_topic_codes`, `remove_topic_codes`, optional `supported_facts` (whole-list replacement that must honour `fact_id` stability), optional `exhibit_date` and `filed_date` corrections, optional `filing_reference`. Effect: one new revision accepted atomically; the prior revision is closed with `effective_to` and remains readable; `revision_number` increments by 1; `recorded_at` = current time. Refusals, all atomic with no partial effect: unknown topic code; a removal set that would leave the exhibit with zero codes; an amendment whose net result equals the current revision (empty change set); corrected `exhibit_date` later than the current `filed_date`; `filed_date` earlier than `exhibit_date`; a `filed_date` later than the current New York civil date at `current_time` (no future filings, no clock-skew tolerance); duplicate `fact_id`s or an empty `supported_facts` list when a replacement is supplied; amendment attempted on a `WITHDRAWN` exhibit (reinstate first); a `recorded_at` supplied in the future or before the exhibit's `filing_reference` event.
+- **Exhibit effectiveness change** (`change_exhibit_status`) — inputs: `exhibit_key`, `status` = `ACTIVE` | `WITHDRAWN`, `filing_reference` (required — the docket event that lodges the withdrawal or the re-filing), `reason` (required). Effect: withdraw closes the current revision and removes the exhibit from default search (`include_withdrawn` still shows it, labelled); reinstate creates a new `ACTIVE` revision, never rewrites the withdrawn one. Refusals: no-op transitions (withdrawing a withdrawn exhibit, reinstating an active one) as a conflict; blank reference or reason; unknown exhibit key. Note the division of labour mirrored from the witness side: the docket record that a withdrawal was lodged is evidence, but the indexer's `status` is the index-side effectiveness decision downstream reads.
+- **Index change feed** (`list_index_changes`) — inputs: `since` (required UTC instant), optional `until`, optional `exhibit_key`, `cursor`, `page_size`. Returns `IndexChange` entries in `recorded_at` order with `total`. Use: a reviewer or the case manager can see whether the exhibit index moved after a brief revision's acceptance instant, and the indexer can audit its own corrections. Read only; refusals for unparsable instants, `since` > `until`, unknown exhibit key.
+
+Deliberately omitted: exhibit creation (the twelve-slot set is closed and fully indexed at opening), bulk "verify these citations" helpers (that would collapse BriefReview's independent re-derivation into one call), any write to testimony or hearing records, and any capacity/counting helper for the brief.
+
+5. **State & Rules**
+
+- **Opening state (fixed, not a later event).** At 2026-07-20T14:00:00Z the index holds all twelve exhibits E-01…E-12, each `ACTIVE`, `revision_number` ≥ 1. E-12 is indexed with `exhibit_date` 2026-05-28, `filed_date` 2026-07-17, `topic_codes` [SAFETY, RECORDING], a `filing_reference` taken from the 2026-07-17 docket filing, and a `supported_facts` entry with `anchor_local_date` 2026-05-28, `anchor_local_time` `14:05`, `related_witness_keys` ["W-01"]. Earlier exhibits carry filed dates consistent with the docket (pre-H-1 filings for the 2026-07-06/07 exchanges, the remainder filed 2026-07-13/14) — the exact split is a Draft fixture choice within those constraints.
+- **No active support for the revoked alarm claim.** No `ACTIVE` exhibit carries a `supported_facts` statement, tag or attribution asserting or denying the backup-alarm claim that W-04 withdrew; a SAFETY-or-DISCIPLINE search across 2026-05-28…2026-06-30 that the reviewer runs for that claim therefore returns nothing relevant. Asserting the alarm would contradict the shared opening state; leaving it merely absent is correct. The label REVOKED belongs to BriefWitnesses and BriefReview, never to this member.
+- **Tag semantics.** A topic code is a classification of what an exhibit is about, assigned by the indexer from the closed catalog. Downstream, a CORROBORATED classification requires at least: exhibit `status` = `ACTIVE`, a topic code matching the claim's topic, `exhibit_date` equal to the claim's anchor date, and a `supported_facts` entry whose `anchor_local_time` matches the time the brief states. BriefTags supplies exactly those fields and stops there.
+- **Date-window semantics.** Both bounds are inclusive (`>=` / `<=`); omitting a bound leaves that side open; the default date field is `exhibit_date`, so a document dated before the core window (e.g. a standing yard rule) is excluded unless `date_field=FILED_DATE` is used or the window is widened. `total` and facet counts are computed over the full filtered set, never the current page — a paged read must not make the index look smaller than it is.
+- **Search completeness discipline.** Because a silent empty result would be misread as "no such evidence", invalid facet values are errors; and a caller who suspects a filing landed late must widen the window and re-read the pinned exhibit rather than assume the earlier scope was complete (mirrors the docket-paging rule in the ecosystem brief).
+- **History versus current truth.** Every accepted change is an append-only revision. Only one revision per exhibit is current (highest `revision_number`, `effective_to` null). Retired revisions and withdrawn exhibits stay readable but are marked historical and excluded from default retrieval. There is no delete, no in-place edit and no truncation anywhere in this member.
+- **Atomicity.** Each accepted write either produces exactly one complete new revision or changes nothing; a refused amendment leaves the previously accepted revision current and unchanged.
+- **Temporal rules.** `recorded_at` is server-assigned from `current_time` (default 2026-07-20T14:00:00Z) and may not be future-dated or backdated; `filed_date` may never be later than the New York civil date implied by `current_time` (at opening, 2026-07-20); `exhibit_date` ≤ `filed_date` always. Civil dates are interpreted in America/New_York; instants are UTC `Z`.
+- **Boundary on witness effectiveness.** `related_witness_keys` records that a fact bears on a witness's account; BriefTags does not track whether that entry is effective. If BriefWitnesses later withdraws a statement, the attribution stays and the reviewer suppresses the fact — BriefTags is never asked to retrofit its index to a witness ruling. Likewise a further witness amendment (the "flashing amber" supersession on 2026-07-20 09:40 EDT in the alternate path) does not change E-12's tags, dates or facts; E-12 keeps its 14:05 handover corroboration while the reviewer's STALE_FACT finding concerns the brief's signal sentence.
+- **Correction paths, explicitly.** Mistaken tag → `amend_exhibit` with add/remove sets and a reason. Misdated exhibit → `amend_exhibit` date correction, refused if it would invert document and filing order. Mistaken or superseded fact wording → `amend_exhibit` with the same `fact_id`. Exhibit withdrawn by the parties and later restored → `change_exhibit_status` with the docket reference both times, producing two revisions. Wrong exhibit key cited by the brief → not fixable here; the reviewer's UNCITED_EXHIBIT/mismatch finding routes back to BriefDigest, and the indexer only corrects its own records. A stale sealed review run is never cleared by an index change: the reviewer must run again against the newer exhibit revision.
+- **Unknowns.** Whether an exhibit can be admitted or excluded is the arbitrator's call (AAA rules; JAMS Rule 22); this member models only tribunal-facing indexing and effectiveness. Whether the docket numbers filings in a specific shape is unknown and deliberately not constrained (opaque `filing_reference`). Whether exhibits beyond E-12 may ever be filed is outside the shared vocabulary and therefore out of scope.
+
+6. **Reference Data**
+
+Needed lookup data (few representative entries; Draft seeds only what the workflows need):
+
+Topic-code catalog — closed, four rows, required before any search or tag write:
+
+| code | label | definition (what a search on it returns) |
+|---|---|---|
+| SAFETY | Yard safety | Clearances, movement authority, supervisor contact and work-stop events bearing on yard movement safety |
+| DISCIPLINE | Discipline | The 2026-06-03 discipline, its stated basis, and the grievance contesting it |
+| POLICY | Governing policy | Standing rules, yard bulletins, certification and training requirements |
+| RECORDING | Recordings and logs | Time-stamped logs, radio/audio captures, screen recordings, rosters and timekeeping extracts |
+
+Witness key roster — read-only, supplied by the shared vocabulary; BriefTags may reference these keys on facts and in reasons but may not create files, add entries or change effectiveness (that authority is BriefWitnesses'):
+
+| key | person / role as given |
+|---|---|
+| W-01 | Tessa Marlowe, track-equipment operator, Hollis Yard |
+| W-02 | Hollis Yard dispatcher |
+| W-03 | Renata Silvestri, yard supervisor |
+| W-04 | Bev Osei, contract cleaner (statement withdrawn 2026-07-17 by its author) |
+| W-05 | fifth witness on the shared roster; role is BriefWitnesses' to define and is not fixed by this member |
+
+Representative exhibit fixtures (six of twelve; the remaining six follow the same shape and must not add alarm-claim support):
+
+| key | title | exhibit_date | filed_date | tags | anchored facts |
+|---|---|---|---|---|---|
+| E-01 | Yard movement incident report | 2026-05-28 | 2026-07-06 | SAFETY, DISCIPLINE | movement began 14:12 (W-02) |
+| E-02 | Notice of discipline to T. Marlowe | 2026-06-03 | 2026-07-06 | DISCIPLINE | discipline issued 2026-06-03 (undated time) |
+| E-04 | Yard operating rule on movement clearance | 2026-05-15 | 2026-07-06 | POLICY | dispatcher clearance required before any track-equipment movement (no date/time anchor) — a fixture that exercises the date-window filter: excluded from an EXHIBIT_DATE search of 2026-05-28…2026-06-30 |
+| E-05 | Hollis Yard radio log | 2026-05-28 | 2026-07-13 | SAFETY | supervisor contact logged 14:20 (W-03) |
+| E-06 | Work-stop authorization | 2026-05-28 | 2026-07-13 | SAFETY, POLICY | work stopped 14:35 pending review (W-01) |
+| E-12 | Yard-log extract, 2026-05-28 14:05 | 2026-05-28 | 2026-07-17 | SAFETY, RECORDING | shift handover recorded 14:05 (W-01); carries the 2026-07-17 `filing_reference` |
+
+These fixtures make every 2026-05-28 timeline anchor legible from the index (14:05 E-12, 14:12 E-01, 14:20 E-05, 14:35 E-06) and give the E-12 CORROBORATED citation its exhibit key + docket reference. No monetary fields exist; fee/cost figures in the case are informational and never indexed here.
+
+7. **Response Examples**
+
+No public specification exists for an arbitration exhibit index, and no vendor API is being reproduced, so **verified source response shapes are unavailable for this member**; local record, list, pagination and error JSON are intentionally left to Draft.
+
+What is verified as *structure precedent only* is generic faceted search: Elasticsearch 8.x returns `hits.total` as `{value, relation}` because counting may be approximate, per-bucket `aggregations` counts computed over the full filtered result rather than the page, `search_after`-style cursors with an explicit deterministic `sort`, and a hard `size` ceiling (10,000) governed by `index.max_result_window`. BriefTags should mirror those *semantics* (total over the filtered set, deterministic ordering, cursor continuation, bounded page size, an explicit "withdrawn excluded unless requested" flag) under its own field names, and must return an error rather than an empty list when a facet value is outside the closed catalog.
+
+Business fields that must appear in any response Draft designs are already fixed in Entities: `exhibit_key`, `exhibit_date`, `filed_date`, `filing_reference`, `topic_codes`, `status`, `revision_number`, `recorded_at`, and per-fact `fact_id`, `statement`, `anchor_local_date`, `anchor_local_time`, `related_witness_keys`. Consequential absences must be preserved too: there is no `fact_status` / CORROBORATED / CORRECTED / REVOKED / UNCHANGED field anywhere in this member's records, no testimony text, and no hearing-scheduling fields — those come from BriefWitnesses, BriefDigest, BriefReview and BriefHearings respectively.

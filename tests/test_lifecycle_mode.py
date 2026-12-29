@@ -322,6 +322,18 @@ def test_discard_blocks_the_whole_ladder(tmp_path):
     assert not (generator.task_folder(context) / "phase_1" / "task.json").exists()
 
 
+def test_construction_budget_preserves_pending_ladder_for_resume(tmp_path):
+    generator = _query_gen(tmp_path)
+    context = _lifecycle_context(tmp_path, _ladder(statuses=("done", "pending", "pending", "pending")))
+    context.start_turn()
+    task = Task(query="Retryable request.", covered=["order"])
+    context.current_turn.tasks.append(task)
+    generator._discard_turn(context, task, "construction_budget_exhausted")
+    assert [item.status for item in context.current_scenario.phases] == ["done", "pending", "pending", "pending"]
+    assert context.current_turn is None
+    assert getattr(context, "_stop_after_phase_failure") is True
+
+
 @pytest.mark.parametrize("committed_prefix", [False, True])
 def test_rejected_turn_keeps_all_candidates_for_audit_and_envevo_without_committing(tmp_path, committed_prefix):
     from src.gen.env_gen.evidence import build_evidence

@@ -1,0 +1,856 @@
+{
+  "name": "SponsorVenue",
+  "description": "Bellwether Hall's venue-operations desk for Twin Forks Summit 2026: the coordinator searches signage, session-room and hospitality inventory, checks physical availability, then requests, confirms or releases sponsor bookings that cite contract revision labels verbatim, while protected, cancelled and same-name decoy records stay unchanged and readable.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Site"
+    },
+    {
+      "name": "VenueItem"
+    },
+    {
+      "name": "Booking"
+    },
+    {
+      "name": "SiteCalendarEntry"
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_availability",
+      "goal": "Answer the venue's own physical question for a candidate item and window - is this space-time already held or blocked - so the coordinator can pick a workable window before requesting or confirming a booking.",
+      "behavior": "Read only. item_key must exist (else 404 not_found). window_start and window_end must parse as America/Boise date-times with window_end later than window_start (else 422 invalid_window with the offending field). Overlap is half-open [start, end) on the same item_key; site-wide calendar entries (item_key null) apply to every item. Returns verdict AVAILABLE when no CONFIRMED booking and no calendar entry overlaps, otherwise BLOCKED, listing blocking_bookings (CONFIRMED rows only, with booking_ref, status, window, protected and client_name) and calendar_blocks (with calendar_key and kind). PENDING requests on the same space are returned as informational pending_requests and never block. The response states explicitly that this is physical availability only and not a contract-eligibility answer; no record changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable item identifier from list_venue_items.",
+          "name": "item_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate start, ISO-8601 with offset, America/Boise, e.g. 2026-09-17T14:00:00-06:00.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate end, ISO-8601 with offset, America/Boise; must be later than window_start.",
+          "name": "window_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "item_key": "VI-BH-SESS-02",
+            "checked_window": {
+              "window_start": "2026-09-17T14:00:00-06:00",
+              "window_end": "2026-09-17T15:30:00-06:00"
+            },
+            "available": true,
+            "verdict": "AVAILABLE",
+            "blocking_bookings": [],
+            "pending_requests": [
+              {
+                "booking_ref": "VB-2026-0121",
+                "sponsor_key": "SP-2047",
+                "window_start": "2026-09-17T14:00:00-06:00",
+                "window_end": "2026-09-17T15:30:00-06:00"
+              }
+            ],
+            "calendar_blocks": [],
+            "note": "Physical availability only; this is not a contract-eligibility answer."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "success": false,
+            "error": {
+              "code": "invalid_window",
+              "status": 422,
+              "message": "window_end must be later than window_start.",
+              "field": "window_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_booking",
+      "goal": "Convert one tentative booking into the venue's exclusive space-time claim, re-stating the cited contract revision, so the coordinator can lock a room, wall or lounge only where no other confirmed holder or calendar block overlaps.",
+      "behavior": "Write, consequential. Preconditions: booking_ref must exist (else 404 not_found). An already CONFIRMED booking returns 200 with the stored booking, changed=false, and no last_change update. A CANCELLED booking (including a released or superseded row) returns 409 booking_not_confirmable and nothing changes. A booking whose item is protected or OUT_OF_SERVICE returns 409 item_not_bookable. Otherwise the venue exclusivity rule applies: any other CONFIRMED booking on the same item_key whose half-open window intersects [window_start, window_end) returns 409 conflict with error.conflicting_booking_ref; any SiteCalendarEntry naming that item or site-wide (item_key null) that overlaps the window returns 409 conflict with error.conflicting_calendar_key. On success exactly one row changes: status becomes CONFIRMED, source_revision is overwritten with the label supplied in this call verbatim (a stale TFS26-041-R3 label is accepted and never corrected), updated_at becomes current_time, and last_change records before/after for every changed field. item_key, window_start and window_end are immutable here; a wrong subject, window or citation is fixed by release_booking plus a fresh request_booking. Returns 200 with changed=true and the stored booking. A 200 proves a space was claimed, never that the benefit exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The PENDING booking to confirm, e.g. VB-2026-0120.",
+          "name": "booking_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision label re-stated verbatim, e.g. TFS26-041-R4; never compared with SponsorRights or corrected.",
+          "name": "source_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "changed": true,
+            "booking": {
+              "booking_ref": "VB-2026-0120",
+              "item_key": "VI-BH-SESS-01",
+              "event_key": "TFS26",
+              "sponsor_key": "SP-2047",
+              "client_name": "Northwind Payments",
+              "source_revision": "TFS26-041-R4",
+              "benefit_category": "SESSION",
+              "window_start": "2026-09-16T09:00:00-06:00",
+              "window_end": "2026-09-16T10:30:00-06:00",
+              "status": "CONFIRMED",
+              "hold_expires_at": null,
+              "purpose": "Session slot one",
+              "supersedes_booking_ref": "VB-2026-0090",
+              "superseded_by_booking_ref": null,
+              "protected": false,
+              "created_at": "2026-07-18T15:22:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "cancel_reason": null,
+              "last_change": {
+                "changed_at": "2026-07-20T14:00:00Z",
+                "changes": [
+                  {
+                    "field": "status",
+                    "before": "PENDING",
+                    "after": "CONFIRMED"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "conflict refusal",
+          "writes": false,
+          "return": {
+            "status": 409,
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "status": 409,
+              "message": "Confirmed booking VB-2026-0155 already holds VI-BH-SESS-01 for the requested window.",
+              "field": "window_start",
+              "conflicting_booking_ref": "VB-2026-0155"
+            }
+          }
+        },
+        {
+          "label": "unconfirmable refusal",
+          "return": {
+            "status": 409,
+            "success": false,
+            "error": {
+              "code": "booking_not_confirmable",
+              "status": 409,
+              "message": "Booking VB-2026-0090 is CANCELLED and cannot be confirmed.",
+              "field": "booking_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "goal": "Independently read exactly what the venue stored for one booking - verbatim revision citation, windows, status, supersession links and last-change before/after values - because a 200 status alone cannot prove the row is business-correct.",
+      "behavior": "Read only. booking_ref must exist (else 404 not_found with field booking_ref). Returns the complete Booking record including item_key, event_key, sponsor_key (may be null), client_name, source_revision (may be null for house rows), benefit_category, zone-qualified window_start and window_end, status, hold_expires_at, purpose, supersedes_booking_ref, superseded_by_booking_ref, protected, created_at, updated_at, cancel_reason and last_change {changed_at, changes:[{field, before, after}]}. No state changes and no validation against any other member.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable booking identifier such as VB-2026-0119, from list_bookings, request_booking or an earlier read.",
+          "name": "booking_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "booking": {
+              "booking_ref": "VB-2026-0119",
+              "item_key": "VI-BH-SIGN-01",
+              "event_key": "TFS26",
+              "sponsor_key": "SP-2047",
+              "client_name": "Northwind Payments",
+              "source_revision": "TFS26-041-R4",
+              "benefit_category": "SIGNAGE",
+              "window_start": "2026-09-15T06:00:00-06:00",
+              "window_end": "2026-09-17T22:00:00-06:00",
+              "status": "CONFIRMED",
+              "hold_expires_at": null,
+              "purpose": "Primary banner wall placement",
+              "supersedes_booking_ref": null,
+              "superseded_by_booking_ref": null,
+              "protected": false,
+              "created_at": "2026-07-18T15:20:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "cancel_reason": null,
+              "last_change": {
+                "changed_at": "2026-07-20T14:00:00Z",
+                "changes": [
+                  {
+                    "field": "status",
+                    "before": "PENDING",
+                    "after": "CONFIRMED"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "status": 404,
+              "message": "No booking matches booking_ref VB-2026-9999.",
+              "field": "booking_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_venue_item",
+      "goal": "Read one item's full physical record together with its bookings and calendar blocks inside the site occupancy window, so the coordinator can see competing pending requests, confirmed holders, protected rows and blackouts on the exact asset before acting.",
+      "behavior": "Read only. item_key must exist (else 404 not_found with field item_key). Returns the Site object, the complete VenueItem record, a bookings array of every booking on that item whose window intersects the site occupancy window (all statuses, ordered by window_start then booking_ref), and a calendar_blocks array of SiteCalendarEntry rows for that item or site-wide that intersect the same span. Bookings expose the stored verbatim source_revision, benefit_category and client_name so decoys and stale revisions are visible. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable item identifier such as VI-BH-SESS-01, from list_venue_items.",
+          "name": "item_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "site": {
+              "site_key": "BH-01",
+              "name": "Bellwether Hall",
+              "timezone": "America/Boise",
+              "currency": "USD",
+              "occupancy_window_start": "2026-09-13T00:00:00-06:00",
+              "occupancy_window_end": "2026-09-18T23:59:00-06:00",
+              "dock_notes": "Alley dock; two freight elevators"
+            },
+            "item": {
+              "item_key": "VI-BH-SESS-01",
+              "site_key": "BH-01",
+              "name": "Summit Hall A",
+              "item_kind": "FUNCTION_SPACE",
+              "serves_category": "SESSION",
+              "floor": "1",
+              "sq_ft": 2400,
+              "capacity_theater": 220,
+              "capacity_rounds": 160,
+              "capacity_reception": null,
+              "ceiling_height_ft": 16,
+              "specs": "Divisible by air wall; 2 x 20A circuits",
+              "availability_state": "ACTIVE",
+              "protected": false,
+              "notes": "Primary session room"
+            },
+            "bookings": [
+              {
+                "booking_ref": "VB-2026-0120",
+                "item_key": "VI-BH-SESS-01",
+                "event_key": "TFS26",
+                "sponsor_key": "SP-2047",
+                "client_name": "Northwind Payments",
+                "source_revision": "TFS26-041-R4",
+                "benefit_category": "SESSION",
+                "window_start": "2026-09-16T09:00:00-06:00",
+                "window_end": "2026-09-16T10:30:00-06:00",
+                "status": "PENDING",
+                "hold_expires_at": null,
+                "protected": false
+              },
+              {
+                "booking_ref": "VB-2026-0155",
+                "item_key": "VI-BH-SESS-01",
+                "event_key": "TFS26",
+                "sponsor_key": "SP-3118",
+                "client_name": "Northwind Payment Services",
+                "source_revision": "TFS26-078-R1",
+                "benefit_category": "SESSION",
+                "window_start": "2026-09-16T13:00:00-06:00",
+                "window_end": "2026-09-16T15:00:00-06:00",
+                "status": "CONFIRMED",
+                "hold_expires_at": null,
+                "protected": false
+              }
+            ],
+            "calendar_blocks": [
+              {
+                "calendar_key": "CAL-26-09-14-LOADIN",
+                "item_key": null,
+                "kind": "LOAD_IN",
+                "window_start": "2026-09-14T06:00:00-06:00",
+                "window_end": "2026-09-14T22:00:00-06:00",
+                "note": "Site-wide load-in",
+                "protected": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "status": 404,
+              "message": "No venue item matches item_key VI-BH-SESS-99.",
+              "field": "item_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "goal": "Read back many bookings at once so the coordinator can show newly confirmed rows beside the stale R3 hospitality hold, the decoy sponsor row, cancelled history and the protected unrelated booking, proving both agreement and non-mutation.",
+      "behavior": "Read only. Returns bookings matching every supplied filter (all optional, combined with AND); client_name_contains is a case-insensitive substring over client_name and source_revision matches the stored label exactly. Rows are ordered by booking_ref ascending and paginated by limit/offset with a total count. Each row returns the stored fields including verbatim source_revision and benefit_category, zone-qualified windows, status, protected, hold_expires_at, cancel_reason and supersession links. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact event key, e.g. TFS26 or BRSL26.",
+          "nullable": true,
+          "name": "event_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact sponsor key, e.g. SP-2047; excludes null-sponsor rows.",
+          "nullable": true,
+          "name": "sponsor_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact venue item identifier.",
+          "nullable": true,
+          "name": "item_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PENDING, CONFIRMED or CANCELLED.",
+          "enum": [
+            "PENDING",
+            "CONFIRMED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact cited label, e.g. TFS26-041-R4.",
+          "nullable": true,
+          "name": "source_revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over client_name.",
+          "nullable": true,
+          "name": "client_name_contains",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before the page; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "bookings": [
+              {
+                "booking_ref": "VB-2026-0117",
+                "item_key": "VI-BH-HOSP-01",
+                "event_key": "TFS26",
+                "sponsor_key": "SP-2047",
+                "client_name": "Northwind Payments",
+                "source_revision": "TFS26-041-R3",
+                "benefit_category": "HOSPITALITY",
+                "window_start": "2026-09-15T09:00:00-06:00",
+                "window_end": "2026-09-17T18:00:00-06:00",
+                "status": "CONFIRMED",
+                "hold_expires_at": "2026-08-15T17:00:00-06:00",
+                "supersedes_booking_ref": null,
+                "superseded_by_booking_ref": null,
+                "cancel_reason": null,
+                "protected": false,
+                "created_at": "2026-06-18T16:05:00Z",
+                "updated_at": "2026-07-17T17:40:00Z"
+              },
+              {
+                "booking_ref": "VB-2026-0064",
+                "item_key": "VI-BH-SESS-02",
+                "event_key": "BRSL26",
+                "sponsor_key": null,
+                "client_name": "Boise Regional Robotics League",
+                "source_revision": null,
+                "benefit_category": "SESSION",
+                "window_start": "2026-09-15T08:00:00-06:00",
+                "window_end": "2026-09-15T17:00:00-06:00",
+                "status": "CONFIRMED",
+                "hold_expires_at": null,
+                "supersedes_booking_ref": null,
+                "superseded_by_booking_ref": null,
+                "cancel_reason": null,
+                "protected": true,
+                "created_at": "2026-05-04T15:12:00Z",
+                "updated_at": "2026-05-04T15:12:00Z"
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "success": false,
+            "error": {
+              "code": "invalid_value",
+              "status": 422,
+              "message": "status must be one of PENDING, CONFIRMED, CANCELLED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_venue_items",
+      "goal": "Find Bellwether Hall inventory keys by kind, category tag, state or name so the coordinator selects an item by item_key rather than by a confusable display name before checking availability or requesting a booking.",
+      "behavior": "Read only. Returns the single site's items matching every supplied filter; name_contains is a case-insensitive substring over name. site_key defaults to BH-01; an unknown site_key returns the shared refusal (code not_found, field site_key) and nothing else. Rows are ordered by item_key ascending and paginated by limit/offset with a total count. Each row exposes availability_state, protected and serves_category as venue attributes only: the tool never filters by contract eligibility, never reads a revision label and never mutates any record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Site to list; defaults to BH-01, the only seeded site.",
+          "nullable": true,
+          "name": "site_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "FUNCTION_SPACE, SIGNAGE_FACE, HOSPITALITY_SPACE, DIGITAL_SCREEN or SERVICE_AREA.",
+          "enum": [
+            "FUNCTION_SPACE",
+            "SIGNAGE_FACE",
+            "HOSPITALITY_SPACE",
+            "DIGITAL_SCREEN",
+            "SERVICE_AREA",
+            null
+          ],
+          "nullable": true,
+          "name": "item_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SIGNAGE, SESSION, TICKETS, HOSPITALITY or DIGITAL tag.",
+          "enum": [
+            "SIGNAGE",
+            "SESSION",
+            "TICKETS",
+            "HOSPITALITY",
+            "DIGITAL",
+            null
+          ],
+          "nullable": true,
+          "name": "serves_category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or OUT_OF_SERVICE.",
+          "enum": [
+            "ACTIVE",
+            "OUT_OF_SERVICE",
+            null
+          ],
+          "nullable": true,
+          "name": "availability_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over the display name.",
+          "nullable": true,
+          "name": "name_contains",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before the page; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "site": {
+              "site_key": "BH-01",
+              "name": "Bellwether Hall",
+              "address": "1100 W Front Street, Boise, Idaho 83702",
+              "timezone": "America/Boise",
+              "currency": "USD",
+              "occupancy_window_start": "2026-09-13T00:00:00-06:00",
+              "occupancy_window_end": "2026-09-18T23:59:00-06:00"
+            },
+            "items": [
+              {
+                "item_key": "VI-BH-SIGN-01",
+                "name": "Grand Lobby Banner Wall",
+                "item_kind": "SIGNAGE_FACE",
+                "serves_category": "SIGNAGE",
+                "floor": "1",
+                "sq_ft": null,
+                "capacity_theater": null,
+                "capacity_rounds": null,
+                "capacity_reception": null,
+                "availability_state": "ACTIVE",
+                "protected": false,
+                "specs": "12 ft x 8 ft face; grommet mounting; flame-retardant required"
+              }
+            ],
+            "total": 10,
+            "limit": 25,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 404,
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "status": 404,
+              "message": "No site matches site_key ZZ-99.",
+              "field": "site_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_booking",
+      "goal": "Cancel one booking with a stated reason, freeing its item-window for others and providing the only correction path for a wrong item, wrong window or wrong revision citation, including a signage booking whose benefit a later revision withdrew.",
+      "behavior": "Write. Preconditions: booking_ref must exist (else 404 not_found, field booking_ref). A protected booking returns 409 protected_record and nothing changes (the Boise Regional Robotics League row and protected house holds are untouchable). A supplied superseded_by_booking_ref that does not exist returns 404 not_found with field superseded_by_booking_ref. An already CANCELLED booking returns 200 with the stored row and changed=false. Otherwise status becomes CANCELLED, cancel_reason stores reason verbatim, superseded_by_booking_ref stores the supplied reference or remains null, updated_at becomes current_time, and last_change records before/after; the item-window is then free for a later confirm_booking. Applies to PENDING and CONFIRMED rows and never edits the row's item_key, window, source_revision or benefit_category, so cancelled history keeps its original citation. Returns 200 with changed=true and the stored booking; cancellation is not an eligibility judgment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booking to cancel, e.g. VB-2026-0119, from list_bookings or get_booking.",
+          "name": "booking_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business reason stored verbatim in cancel_reason, e.g. Benefit withdrawn in TFS26-041-R5.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement booking reference that must already exist; null leaves the forward link empty.",
+          "nullable": true,
+          "name": "superseded_by_booking_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "changed": true,
+            "booking": {
+              "booking_ref": "VB-2026-0119",
+              "item_key": "VI-BH-SIGN-01",
+              "event_key": "TFS26",
+              "sponsor_key": "SP-2047",
+              "client_name": "Northwind Payments",
+              "source_revision": "TFS26-041-R4",
+              "benefit_category": "SIGNAGE",
+              "window_start": "2026-09-15T06:00:00-06:00",
+              "window_end": "2026-09-17T22:00:00-06:00",
+              "status": "CANCELLED",
+              "hold_expires_at": null,
+              "purpose": "Primary banner wall placement",
+              "supersedes_booking_ref": null,
+              "superseded_by_booking_ref": null,
+              "protected": false,
+              "created_at": "2026-07-18T15:20:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "cancel_reason": "Benefit withdrawn in TFS26-041-R5",
+              "last_change": {
+                "changed_at": "2026-07-20T14:00:00Z",
+                "changes": [
+                  {
+                    "field": "status",
+                    "before": "PENDING",
+                    "after": "CANCELLED"
+                  },
+                  {
+                    "field": "cancel_reason",
+                    "before": null,
+                    "after": "Benefit withdrawn in TFS26-041-R5"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 409,
+            "success": false,
+            "error": {
+              "code": "protected_record",
+              "status": 409,
+              "message": "Booking VB-2026-0064 is protected and cannot be released.",
+              "field": "booking_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_booking",
+      "goal": "Create a tentative claim on a venue item for an event window, carrying the contract revision and benefit category the coordinator cites, so the coordinator has a booking_ref that can later be confirmed or released.",
+      "behavior": "Write. Preconditions: item_key must exist at BH-01 (else 404 not_found, field item_key); benefit_category must be one of SIGNAGE, SESSION, TICKETS, HOSPITALITY, DIGITAL (else 422 invalid_value); window_start and window_end must parse as America/Boise date-times with window_end later than window_start (else 422 invalid_window); the item must be ACTIVE and not protected (else 409 item_not_bookable, nothing written); client_name and source_revision must be non-empty strings (else 422 invalid_value). Creates exactly one new Booking with the next booking_ref in the VB-2026-nnnn sequence, status PENDING, created_at and updated_at set to current_time, last_change.changes [{field: status, before: null, after: PENDING}], and every supplied value stored verbatim (event_key, sponsor_key or null, client_name, source_revision, benefit_category, windows, purpose, hold_expires_at). It does not check contract entitlement, does not check revision currency, does not deduplicate, and does not refuse a window that overlaps other PENDING requests, CONFIRMED bookings or calendar blocks - competing tentative requests on one space are normal venue practice. Returns 200 with the created booking so the operator can read the item_key and revision straight back.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable item identifier from list_venue_items.",
+          "name": "item_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Event the claim belongs to, e.g. TFS26; stored verbatim.",
+          "name": "event_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name, stored verbatim and never a join key.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited revision label, e.g. TFS26-041-R4, stored verbatim.",
+          "name": "source_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIGNAGE, SESSION, TICKETS, HOSPITALITY or DIGITAL.",
+          "enum": [
+            "SIGNAGE",
+            "SESSION",
+            "TICKETS",
+            "HOSPITALITY",
+            "DIGITAL"
+          ],
+          "name": "benefit_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Start of the claim, ISO-8601 with offset, America/Boise.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "End of the claim; must be later than window_start.",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sponsor key such as SP-2047, or null for a house client.",
+          "nullable": true,
+          "name": "sponsor_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text operational purpose; stored as given.",
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional advisory hold expiry, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "hold_expires_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "changed": true,
+            "booking": {
+              "booking_ref": "VB-2026-0156",
+              "item_key": "VI-BH-SIGN-01",
+              "event_key": "TFS26",
+              "sponsor_key": "SP-2047",
+              "client_name": "Northwind Payments",
+              "source_revision": "TFS26-041-R4",
+              "benefit_category": "SIGNAGE",
+              "window_start": "2026-09-15T06:00:00-06:00",
+              "window_end": "2026-09-17T22:00:00-06:00",
+              "status": "PENDING",
+              "hold_expires_at": null,
+              "purpose": "Banner wall placement",
+              "supersedes_booking_ref": null,
+              "superseded_by_booking_ref": null,
+              "protected": false,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "cancel_reason": null,
+              "last_change": {
+                "changed_at": "2026-07-20T14:00:00Z",
+                "changes": [
+                  {
+                    "field": "status",
+                    "before": null,
+                    "after": "PENDING"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 409,
+            "success": false,
+            "error": {
+              "code": "item_not_bookable",
+              "status": 409,
+              "message": "Item VI-BH-HOSP-02 is OUT_OF_SERVICE for carpet replacement.",
+              "field": "item_key"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

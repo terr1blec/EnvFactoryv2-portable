@@ -1,0 +1,322 @@
+{
+  "name": "DocketIndex",
+  "description": "The Town of Windrow Town Clerk's public bulletin index of board hearing postings, run by bulletin clerk Nadia Osei. Bounded searches by board and posting window return current, superseded and closed notices, exact-docket history recovers a stale lead, and opening a posting yields the opaque archive reference DocketArchive resolves to an effective revision.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "Posting",
+      "role": "The single record type the Town Clerk's bulletin index owns: one row per notice actually posted for a board docket, publishing which posting currently governs that docket and handing off the opaque archive reference that DocketArchive resolves to an effective notice revision. It carries no revision text, parcel keys, ownership or receipt data.",
+      "visibility": "direct",
+      "lifecycle": "Rows come into being when a notice is posted at Town Hall and on the town website (outside this environment's read-only tools) and are immutable after posting except status, which the bulletin clerk changes when a later posting for the same docket supersedes it or the docket is finally closed. search_postings reads compact rows without archive_reference; get_docket_postings reads every posting of one exact docket, newest first, also without archive_reference; get_posting reads one full record including archive_reference. Opening state at 2026-07-20T14:00:00Z (Mon 2026-07-20 10:00 EDT): ZBA-2026-0031 PH-ORIGINAL, 1184 Orchard Lane, hearing 2026-07-14, posted 2026-06-22, SUPERSEDED; ZBA-2026-0031 PH-CONTINUANCE, 1184 Orchard Lane, hearing 2026-08-11, posted 2026-07-16, CURRENT; ZBA-2026-0040 PH-ORIGINAL, 1190 Orchard Lane, hearing 2026-08-05, posted 2026-07-16, CURRENT; ZBA-2024-0018 PH-ORIGINAL, 1184 Orchard Lane, hearing 2024-06-11, posted 2024-05-20, CLOSED; PB-2026-0009 PH-ORIGINAL, 42 Common Street, hearing 2026-07-29, posted 2026-07-08, CURRENT; CC-2026-0022 PH-ORIGINAL, 8 Mill Brook Road, hearing 2026-07-21, posted 2026-06-30, CURRENT. Every posting keeps a working archive_reference whatever its status, so a superseded or closed posting is a legitimate stale lead rather than an error.",
+      "fields": [
+        {
+          "name": "posting_id",
+          "type": "string",
+          "description": "Opaque stable identifier assigned when the notice is posted, never reused, form 'PST-' plus six digits (opening rows PST-000412, PST-000591, PST-000592, PST-000097, PST-000533, PST-000481). It is the only key get_posting accepts and never contains or encodes an archive reference."
+        },
+        {
+          "name": "docket_number",
+          "type": "string",
+          "description": "The docket exactly as numbered by the board, full form <BOARD>-<YYYY>-<NNNN> where the prefix equals the board code (e.g. ZBA-2026-0031); repeated verbatim on every posting of that docket and immutable."
+        },
+        {
+          "name": "board",
+          "type": "string",
+          "description": "Board code from the closed catalogue: ZBA, PB, CC, SB, BOH, HDC. Immutable; equals the docket-number prefix."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "Closed set PH-ORIGINAL, PH-CONTINUANCE, PH-WITHDRAWAL. Immutable."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Street line exactly as printed on the notice: house number plus street name, no city, state or ZIP (the town is implicit), e.g. '1184 Orchard Lane'. Immutable; a wrong address is fixed only by a new posting, never by editing this row."
+        },
+        {
+          "name": "hearing_date",
+          "type": "string",
+          "description": "Local business date (America/New_York) the notice announces, YYYY-MM-DD, present for PH-ORIGINAL and PH-CONTINUANCE. Null for PH-WITHDRAWAL, which asserts there is no hearing. Date only; the time of day lives in the notice text owned by DocketArchive. May be later than today (2026-08-11 is a legitimate future hearing date)."
+        },
+        {
+          "name": "posting_date",
+          "type": "string",
+          "description": "Local business date (America/New_York) the notice was posted at Town Hall and on the town website, YYYY-MM-DD. Immutable, never later than the current business date, and the only date a search window filters on. No posting clock time is published."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Present-state closed set: CURRENT (latest posting for that docket, the one the public is directed to), SUPERSEDED (replaced by a later posting of the same docket), CLOSED (docket finally disposed, no further postings expected). At most one CURRENT posting per docket. It says nothing about revision effectiveness as of a date; that is DocketArchive's authority."
+        },
+        {
+          "name": "archive_reference",
+          "type": "string",
+          "description": "Opaque, peer-owned reference minted by DocketArchive and recorded here verbatim when the posting was created (opening values are opaque tokens such as 'arc_b71e4c9a02d6'). DocketIndex never parses, validates, resolves or dereferences it. Returned only by get_posting, for every posting regardless of status; carried verbatim to DocketArchive."
+        }
+      ]
+    },
+    {
+      "name": "Board",
+      "role": "Closed public reference data listing the boards whose notices the index publishes, so the required board argument of search_postings and the docket-number prefix are discoverable without guessing.",
+      "visibility": "direct",
+      "lifecycle": "Static catalogue read by list_boards and used to validate the board argument of search_postings and the prefix of a docket number; never created, edited or counted by any tool.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Short board code: ZBA, PB, CC, SB, BOH or HDC."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full public board name: Zoning Board of Appeals, Planning Board, Conservation Commission, Select Board, Board of Health, Historic District Commission."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_docket_postings",
+      "goal": "Exact-docket history and the in-index recovery path: after a carried archive reference turns out to belong to a superseded or closed posting, the operator re-establishes which posting governs the same docket and reopens the CURRENT one, without ever searching outside the case.",
+      "behavior": "Accepts one exact docket_number and returns every posting ever published for that docket across all years, newest posting_date first (ties by posting_id), each row carrying posting_id, docket_number, board, notice_type, site_address, hearing_date, posting_date and status, with count; archive_reference is deliberately absent, so the operator must call get_posting to obtain it. A well-formed docket with no postings returns count 0 and an empty list with no nearby-docket suggestion. Refuses, unchanged and hint-free: blank, whitespace-only, '*', or any partial or wildcarded value, and any value not matching full form <BOARD>-<YYYY>-<NNNN> with a prefix equal to a catalogue board code (invalid_parameter, field docket_number, stating the required full form). Parcel keys, street addresses, owner names, mailing tokens and archive references are not accepted as docket numbers.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact full docket number in <BOARD>-<YYYY>-<NNNN> form whose prefix is a board code from list_boards, e.g. ZBA-2026-0031; blank, partial and wildcard values are refused.",
+          "name": "docket_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "docket_number": "ZBA-2026-0031",
+            "count": 2,
+            "postings": [
+              {
+                "posting_id": "PST-000591",
+                "docket_number": "ZBA-2026-0031",
+                "board": "ZBA",
+                "notice_type": "PH-CONTINUANCE",
+                "site_address": "1184 Orchard Lane",
+                "hearing_date": "2026-08-11",
+                "posting_date": "2026-07-16",
+                "status": "CURRENT"
+              },
+              {
+                "posting_id": "PST-000412",
+                "docket_number": "ZBA-2026-0031",
+                "board": "ZBA",
+                "notice_type": "PH-ORIGINAL",
+                "site_address": "1184 Orchard Lane",
+                "hearing_date": "2026-07-14",
+                "posting_date": "2026-06-22",
+                "status": "SUPERSEDED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "docket_number must be the full form <BOARD>-<YYYY>-<NNNN>.",
+              "field": "docket_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_posting",
+      "goal": "Open one posting by the posting_id obtained from a search or docket history and read its opaque archive_reference, the only value the operator carries to DocketArchive; because the reference is handed over only after a specific posting is identified, a handoff from list memory or from a look-alike row is impossible.",
+      "behavior": "Accepts one exact posting_id. On success returns the full index record: posting_id, docket_number, board, notice_type, site_address, hearing_date (null for PH-WITHDRAWAL), posting_date, status and archive_reference. Superseded and closed postings are correct lookups and return their record and a working reference with no warning and no commentary on whether it resolves, since effectiveness belongs to DocketArchive. An unknown, malformed, blank or wildcarded posting_id, or an archive reference supplied in its place, returns the flat refusal 'Posting not found.' with no indication of which case applied and no mention of any other posting; state is unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact opaque identifier (PST-######) taken from a search_postings or get_docket_postings row; archive references are not accepted here.",
+          "name": "posting_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "posting_id": "PST-000591",
+            "docket_number": "ZBA-2026-0031",
+            "board": "ZBA",
+            "notice_type": "PH-CONTINUANCE",
+            "site_address": "1184 Orchard Lane",
+            "hearing_date": "2026-08-11",
+            "posting_date": "2026-07-16",
+            "status": "CURRENT",
+            "archive_reference": "arc_b71e4c9a02d6"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Posting not found.",
+              "field": "posting_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_boards",
+      "goal": "Supply the closed board catalogue so an operator can learn the board code that search_postings requires and the prefix a docket number must carry.",
+      "behavior": "Pure read with no parameters. Returns all six boards in fixed catalogue order (ZBA, PB, CC, SB, BOH, HDC) as code/name pairs, echoing nothing else: no postings, no counts, no dates. Result is identical on every call.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "boards": [
+              {
+                "code": "ZBA",
+                "name": "Zoning Board of Appeals"
+              },
+              {
+                "code": "PB",
+                "name": "Planning Board"
+              },
+              {
+                "code": "CC",
+                "name": "Conservation Commission"
+              },
+              {
+                "code": "SB",
+                "name": "Select Board"
+              },
+              {
+                "code": "BOH",
+                "name": "Board of Health"
+              },
+              {
+                "code": "HDC",
+                "name": "Historic District Commission"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_postings",
+      "goal": "Bounded public search of the posting index by board and posting window, optionally narrowed by notice type and status, so an operator can see which posting for a docket is CURRENT and which look-alikes must be excluded. Rows deliberately omit the archive reference, so the operator must open the specific posting before handing anything to DocketArchive.",
+      "behavior": "Requires a board code from list_boards and BOTH window bounds, plus optional notice_type and status filters. Returns postings whose posting_date falls inside the inclusive window [posted_from, posted_to] and match the filters, in any status, ordered by posting_date descending and then docket_number ascending, paginated by page/page_size. Each row carries posting_id, docket_number, board, notice_type, site_address, hearing_date (null for PH-WITHDRAWAL), posting_date and status, and never archive_reference, revision text, parcel keys, owner data or receipts; the response echoes the applied filters and total. An empty window is a successful result with total 0 and results []. Refuses, leaving state unchanged and hinting at no records outside the request: missing or unknown board (invalid_parameter, field board); missing bound, a bound that is not a YYYY-MM-DD local business date, posted_from later than posted_to, or posted_to later than the current business date in America/New_York (invalid_parameter, field posted_from or posted_to); a window spanning more than 366 days (window_too_large, field posted_to); notice_type outside PH-ORIGINAL/PH-CONTINUANCE/PH-WITHDRAWAL or status outside CURRENT/SUPERSEDED/CLOSED (invalid_parameter on that field); page below 1 or page_size below 1 or above 100 (invalid_parameter on that field).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board code from list_boards; required, so no search spans every board.",
+          "name": "board",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower posting-date bound, local business date YYYY-MM-DD.",
+          "name": "posted_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper posting-date bound, YYYY-MM-DD, not after today and at most 366 days after posted_from.",
+          "name": "posted_to",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter PH-ORIGINAL, PH-CONTINUANCE or PH-WITHDRAWAL; omitted means all types.",
+          "enum": [
+            "PH-ORIGINAL",
+            "PH-CONTINUANCE",
+            "PH-WITHDRAWAL",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional present-state filter CURRENT, SUPERSEDED or CLOSED; omitted means all statuses.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based results page; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 100; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "board": "ZBA",
+            "posted_from": "2026-06-01",
+            "posted_to": "2026-07-20",
+            "notice_type": null,
+            "status": null,
+            "page": 1,
+            "page_size": 25,
+            "total": 3,
+            "results": [
+              {
+                "posting_id": "PST-000591",
+                "docket_number": "ZBA-2026-0031",
+                "board": "ZBA",
+                "notice_type": "PH-CONTINUANCE",
+                "site_address": "1184 Orchard Lane",
+                "hearing_date": "2026-08-11",
+                "posting_date": "2026-07-16",
+                "status": "CURRENT"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "posted_to must not be later than the current business date.",
+              "field": "posted_to"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1186 @@
+{
+  "name": "RebateApproval",
+  "description": "Finance controller's sign-off desk at Halbrook Components for the Q2 2026 vendor rebate program NRB-2026-Q2 with Negley Industrial Supply (NEG, USD). The controller opens a sign-off attempt, transcribes the worksheet total, the sent statement and the RebateWire claim as readbacks, records the three prerequisite findings, then approves only when all amounts agree to the cent or blocks and records which figures disagreed.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SignOffAttempt",
+      "role": "The controller's finance sign-off record for one referral of program NRB-2026-Q2 / vendor NEG: it carries the rebate analyst's requested amount, tier and rate, then the transcribed readbacks and recorded checks, then the terminal decision. It is the unit of readback and of correction.",
+      "visibility": "direct",
+      "lifecycle": "Created pending by open_signoff_attempt (one pending attempt per program+vendor at a time); gains readbacks and checks while pending; frozen permanently by decide_signoff into approved or blocked. Read back through get_signoff_attempt and list_signoff_attempts. No tool edits, reopens, recalls or abandons an attempt: a blocked attempt is corrected by repairing the upstream desk and opening a new attempt, and both attempts stay readable.",
+      "fields": [
+        {
+          "name": "attempt_id",
+          "type": "string",
+          "description": "Simulator-local sequential identifier allocated per program by open_signoff_attempt: SGN-NRB-2026-Q2-01, -02, ..."
+        },
+        {
+          "name": "program_code",
+          "type": "string",
+          "description": "Always NRB-2026-Q2; the only program this member signs off."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "Always NEG (Negley Industrial Supply), the program counterparty."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD; fixed for the member and not a parameter."
+        },
+        {
+          "name": "requested_total_usd",
+          "type": "number",
+          "description": "Amount referred by the rebate analyst, USD to the cent, greater than 0; stored exactly as typed and never rounded, reformatted or recomputed."
+        },
+        {
+          "name": "tier",
+          "type": "integer",
+          "description": "Requested program tier 1 | 2 | 3, stored verbatim even when it is not the table partner of the typed rate."
+        },
+        {
+          "name": "rate_percent",
+          "type": "number",
+          "description": "Requested program rate 2.0 | 3.5 | 5.0, stored verbatim."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Free-text label of the referring analyst, e.g. 'rebate analyst'; not an authenticated peer identity."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant stamped from the environment clock when the attempt is opened."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free text supplied at opening; null when omitted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending while the operator records evidence and checks; approved or blocked afterwards, both terminal."
+        },
+        {
+          "name": "decided_total_usd",
+          "type": "number",
+          "description": "Approved amount, present only when status is approved and equal to requested_total_usd by construction; null on pending and blocked attempts."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "'controller' stamped by decide_signoff; null until decided."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the decision taken from the environment clock; null until decided."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Optional free text recorded with the decision; null when omitted."
+        },
+        {
+          "name": "claim_due_date",
+          "type": "string",
+          "description": "2026-07-24 copied from the program context; the claim is due close of business on that date in America/Chicago."
+        },
+        {
+          "name": "decided_within_due_date",
+          "type": "boolean",
+          "description": "Computed at decision by comparing the America/Chicago date of the clock with claim_due_date; informational only — lateness never refuses or blocks."
+        },
+        {
+          "name": "disagreements",
+          "type": "object",
+          "description": "Comparison snapshot stored at decision: requested_total_usd, a sources list giving each of grid/mail/channel its current readback_id, amount_usd, signed delta_usd versus the request and issue strings, plus failed_checks and missing_checks. Empty issue lists on a clean approval; null while pending."
+        }
+      ]
+    },
+    {
+      "name": "ReadbackEvidence",
+      "role": "One operator-transcribed observation of an upstream desk's output, attached to a pending attempt and versioned by a per-source sequence so an earlier wrong figure stays visible next to its replacement.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_evidence_readback; the newest non-superseded readback of each source feeds decide_signoff. A later readback for the same source must name supersedes_readback_id and supersede_reason, which sets superseded/superseded_by on the earlier record; both remain readable through get_signoff_attempt forever.",
+      "fields": [
+        {
+          "name": "readback_id",
+          "type": "string",
+          "description": "Simulator-allocated identifier in the member's sequence, RB-0001, RB-0002, ..."
+        },
+        {
+          "name": "attempt_id",
+          "type": "string",
+          "description": "The SignOffAttempt this observation belongs to."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Closed set: grid (worksheet NRB-2026-Q2 total cell), mail (sent Q2 statement), channel (RebateWire claim post)."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "1-based sequence of readbacks for this source within this attempt."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "The USD total this observation reported, transcribed verbatim from the peer record; at most two decimals, never rounded by the member."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant stamped from the environment clock when the readback was recorded."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True once a later readback of the same source explicitly superseded this one; superseded readbacks never feed the decision."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "readback_id of the replacement, null while current."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "The controller's stated reason for replacing this readback; null while current."
+        },
+        {
+          "name": "sheet_name",
+          "type": "string",
+          "description": "grid only: worksheet name transcribed, normally NRB-2026-Q2; a different name is stored and flagged."
+        },
+        {
+          "name": "sheet_range",
+          "type": "string",
+          "description": "grid only: the range actually read, e.g. R5 or Q1:R5."
+        },
+        {
+          "name": "sheet_tier",
+          "type": "integer",
+          "description": "grid only: tier transcribed from cell R3."
+        },
+        {
+          "name": "sheet_rate_percent",
+          "type": "number",
+          "description": "grid only: rate transcribed from cell R4."
+        },
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "mail only: identifier of the sent statement as returned by the mailbox readback."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "description": "mail only: single recipient address transcribed from the sent statement; stored verbatim, never normalized or rewritten."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "mail only: subject line transcribed from the sent statement."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "mail only: send instant transcribed from the statement; stored as given without comparison to the local clock."
+        },
+        {
+          "name": "channel_ref",
+          "type": "string",
+          "description": "channel only: claim identifier on RebateWire."
+        },
+        {
+          "name": "channel_program_code",
+          "type": "string",
+          "description": "channel only: program on the claim, expected NRB-2026-Q2; any other value is stored and flagged."
+        },
+        {
+          "name": "channel_vendor_code",
+          "type": "string",
+          "description": "channel only: vendor on the claim, expected NEG; any other value is stored and flagged."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "channel only: the claim's payment reference, e.g. RBR-NEG-Q2-2026."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "channel only: posting instant transcribed from the claim; stored as given without comparison to the local clock."
+        },
+        {
+          "name": "claim_status",
+          "type": "string",
+          "description": "channel only: status transcribed from the claim; only 'posted' is acceptable for approval, anything else is stored and flagged."
+        },
+        {
+          "name": "identity_warnings",
+          "type": "array",
+          "description": "Computed once at recording and stored: strings naming each business mismatch found (wrong sheet name, recipient that is not the NEG coordinator address, subject without NRB-2026-Q2, wrong channel program or vendor, claim not posted). Empty when the transcription is consistent; they flag, they never refuse or correct."
+        }
+      ]
+    },
+    {
+      "name": "PrerequisiteCheck",
+      "role": "The controller's recorded review evidence — the audit artifact that makes the sign-off an evidenced review rather than a rubber stamp. Results are recorded, not enforced.",
+      "visibility": "direct",
+      "lifecycle": "Recorded or re-recorded by record_prerequisite_checks while the attempt is pending; exactly one current check per name per attempt. A re-record requires supersede_reason and marks the prior record superseded while both stay readable. Presence of all three names is an approval prerequisite; a passed/failed/not_verified result is stored verbatim and never refuses approval on its own.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Simulator-allocated identifier in the member's sequence, CHK-0001, CHK-0002, ..."
+        },
+        {
+          "name": "attempt_id",
+          "type": "string",
+          "description": "The SignOffAttempt the check belongs to."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Closed catalog: duplicate_posting_handled, dispute_attested, out_of_scope_rows_untouched."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Closed set: passed, failed, not_verified — stored verbatim as the controller's finding."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Free text the controller types to say what was looked at, e.g. 'RCV-90022 seq 2 supersedes seq 1; H3 = 200, K3 = 1'; stored verbatim, may be empty."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant stamped from the environment clock."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True once a later record of the same name superseded this one; superseded checks are readable but no longer current."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "check_id of the replacement, null while current."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "The stated reason for re-recording this check; null while current."
+        }
+      ]
+    },
+    {
+      "name": "ProgramContext",
+      "role": "Read-only reference record the decision rules consult: the single program NRB-2026-Q2 / NEG, its counterparty address and the decoy that must block, the claim due date, the settlement channel, the shared three-row tier table and the check-name catalog. It is what makes the tier/rate pair checkable without the member holding any unit quantities.",
+      "visibility": "indirect",
+      "lifecycle": "Ships with the member, is mutated by no tool, and is returned inside get_signoff_attempt as program_context so the operator can look up the coordinator address, tier table and check catalog while working an attempt.",
+      "fields": [
+        {
+          "name": "program_code",
+          "type": "string",
+          "description": "NRB-2026-Q2 — Q2 2026 vendor rebate program."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "NEG, Negley Industrial Supply — the only vendor this program signs off."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "2026-04-01, first day of the rebate period."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "2026-06-30, last day of the rebate period."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD for every amount in this member."
+        },
+        {
+          "name": "claim_due_date",
+          "type": "string",
+          "description": "2026-07-24, close of business in America/Chicago; copied onto every attempt and used only for the informational decided_within_due_date flag."
+        },
+        {
+          "name": "coordinator_name",
+          "type": "string",
+          "description": "Mariam Okafor, the NEG rebate coordinator the statement must reach."
+        },
+        {
+          "name": "coordinator_address",
+          "type": "string",
+          "description": "m.okafor@negley-industrial.example — the only recipient address that permits approval (compared case-insensitively)."
+        },
+        {
+          "name": "decoy_address",
+          "type": "string",
+          "description": "m.okafor@negley-fasteners.example — identically named coordinator at the NEG-F fasteners vendor; a statement read back to this address is stored and refuses approval."
+        },
+        {
+          "name": "channel_name",
+          "type": "string",
+          "description": "RebateWire, the settlement channel the treasury desk posts claims on."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Chicago, the offset used to date the decision against claim_due_date."
+        },
+        {
+          "name": "tier_table",
+          "type": "array",
+          "description": "Three closed rows {tier, unit_band, rate_percent}: 1 / 1-1,499 units / 2.0; 2 / 1,500-2,499 / 3.5; 3 / 2,500+ / 5.0. Used only to test that a requested tier and rate are a real pair and that the sheet transcription matches the request; unit bands are documentation, never recomputed here."
+        },
+        {
+          "name": "check_catalog",
+          "type": "array",
+          "description": "duplicate_posting_handled, dispute_attested, out_of_scope_rows_untouched — the three prerequisites an approval must have current records for."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "decide_signoff",
+      "goal": "Terminates the controller's pending attempt as approved or blocked; approve is allowed only when the request and the three independently transcribed readbacks agree to the cent, and block is the recorded failure outcome that names which figures disagreed.",
+      "behavior": "Freezes a pending attempt and returns it with status 200. For decision=approve, approved_total_usd is required and must equal the attempt's requested_total_usd to the cent, and every one of these must hold: exactly one current readback for each of grid, mail and channel with amount_usd numerically equal to requested_total_usd (2948, 2948.0 and 2948.00 agree; a one-cent difference does not); the grid readback's sheet_tier and sheet_rate_percent equal to the attempt's tier and rate_percent; that tier/rate pair present in the shared tier table; the mail readback's to equal to the NEG coordinator address m.okafor@negley-industrial.example (case-insensitive, exact domain, no fuzzy match) with a subject containing NRB-2026-Q2; the channel readback's channel_program_code NRB-2026-Q2, channel_vendor_code NEG and claim_status 'posted'; and a current check for each of the three catalog names. Any failure refuses the whole call with code approval_preconditions_unmet (409), lists every failing field in errors, and leaves the attempt pending with every recorded value unchanged — a refused approve is not a decision. For decision=block the call is always accepted on a pending attempt: disagreements is computed from the current evidence (per source: readback_id, amount_usd, signed delta_usd versus requested_total_usd, and issue strings; a missing source appears with null amount and delta) together with failed_checks and missing_checks, and the attempt becomes blocked. Either decision stamps decided_by 'controller', decided_at from the environment clock, sets decided_within_due_date by comparing the America/Chicago date of the clock with claim_due_date (informational only, lateness never blocks), and makes the attempt permanently immutable: no edit, reopen, recall or abandon exists, so recovery from a block is a new attempt opened after the upstream desk is repaired. The member holds no unit quantities and no expected amount: every comparison is against the attempt's own requested_total_usd.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending attempt from open_signoff_attempt.",
+          "name": "attempt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "approve to release the claim, block to terminate it with the recorded disagreements.",
+          "enum": [
+            "approve",
+            "block"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Required for approve; USD to the cent, refused unless it is a finite number equal to requested_total_usd exactly. Not compared for block.",
+          "nullable": true,
+          "name": "approved_total_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text recorded with the decision.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "approved",
+          "writes": true,
+          "return": {
+            "status": 200,
+            "attempt": {
+              "attempt_id": "SGN-NRB-2026-Q2-01",
+              "program_code": "NRB-2026-Q2",
+              "vendor_code": "NEG",
+              "currency": "USD",
+              "requested_total_usd": 2948.0,
+              "tier": 3,
+              "rate_percent": 5.0,
+              "requested_by": "rebate analyst",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "status": "approved",
+              "claim_due_date": "2026-07-24",
+              "decided_total_usd": 2948.0,
+              "decided_by": "controller",
+              "decided_at": "2026-07-20T14:40:00Z",
+              "decided_within_due_date": true,
+              "decision_note": "three readbacks agree with the request to the cent",
+              "disagreements": {
+                "requested_total_usd": 2948.0,
+                "sources": [
+                  {
+                    "source": "grid",
+                    "readback_id": "RB-0001",
+                    "amount_usd": 2948.0,
+                    "delta_usd": 0.0,
+                    "issues": []
+                  },
+                  {
+                    "source": "mail",
+                    "readback_id": "RB-0002",
+                    "amount_usd": 2948.0,
+                    "delta_usd": 0.0,
+                    "issues": []
+                  },
+                  {
+                    "source": "channel",
+                    "readback_id": "RB-0003",
+                    "amount_usd": 2948.0,
+                    "delta_usd": 0.0,
+                    "issues": []
+                  }
+                ],
+                "failed_checks": [],
+                "missing_checks": []
+              }
+            }
+          }
+        },
+        {
+          "label": "blocked",
+          "writes": true,
+          "return": {
+            "status": 200,
+            "attempt": {
+              "attempt_id": "SGN-NRB-2026-Q2-01",
+              "status": "blocked",
+              "requested_total_usd": 2948.0,
+              "tier": 3,
+              "rate_percent": 5.0,
+              "decided_total_usd": null,
+              "decided_by": "controller",
+              "decided_at": "2026-07-20T14:40:00Z",
+              "decided_within_due_date": true,
+              "decision_note": "statement went to the fasteners address; re-sending",
+              "disagreements": {
+                "requested_total_usd": 2948.0,
+                "sources": [
+                  {
+                    "source": "grid",
+                    "readback_id": "RB-0001",
+                    "amount_usd": 2948.0,
+                    "delta_usd": 0.0,
+                    "issues": []
+                  },
+                  {
+                    "source": "mail",
+                    "readback_id": "RB-0002",
+                    "amount_usd": 2948.0,
+                    "delta_usd": 0.0,
+                    "issues": [
+                      "recipient m.okafor@negley-fasteners.example is not the NEG coordinator address"
+                    ]
+                  },
+                  {
+                    "source": "channel",
+                    "readback_id": null,
+                    "amount_usd": null,
+                    "delta_usd": null,
+                    "issues": [
+                      "no current channel readback recorded"
+                    ]
+                  }
+                ],
+                "failed_checks": [
+                  {
+                    "name": "dispute_attested",
+                    "result": "not_verified"
+                  }
+                ],
+                "missing_checks": [
+                  "out_of_scope_rows_untouched"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "approval_preconditions_unmet",
+            "code": "approval_preconditions_unmet",
+            "message": "Approval refused; the attempt stays pending and every recorded value is unchanged.",
+            "status": 409,
+            "errors": [
+              {
+                "field": "channel.amount_usd",
+                "message": "2037.36 differs from requested_total_usd 2948.00"
+              },
+              {
+                "field": "mail.to",
+                "message": "m.okafor@negley-fasteners.example is not the NEG coordinator address"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_signoff_attempt",
+      "goal": "Reads one attempt back in full — request, decision, disagreements, every readback with its supersede chain, every check and the program reference context — so business correctness can be checked independently of any tool's success response.",
+      "behavior": "Returns {status: 200, attempt: {...}, evidence: [...], checks: [...], program_context: {...}} for the given attempt_id. attempt carries every SignOffAttempt field including status, decided_total_usd, decided_by, decided_at, decided_within_due_date, claim_due_date, decision_note and disagreements. evidence lists all ReadbackEvidence for the attempt in readback_id order, superseded ones included, each with source, seq, amount_usd, recorded_at, superseded, superseded_by, supersede_reason, its source-specific identity fields and identity_warnings; checks lists all PrerequisiteCheck records with name, result, evidence_note, recorded_at and supersede chain, plus missing_checks for catalog names that have no current record. program_context returns program_code, vendor_code, period 2026-04-01..2026-06-30, currency USD, claim_due_date 2026-07-24, coordinator_name, coordinator_address, decoy_address, channel_name RebateWire, timezone America/Chicago, the three-row tier_table and check_catalog. Nothing is recomputed, re-flagged or repaired on read. Refuses with attempt_not_found (404) for an unknown id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier returned by open_signoff_attempt, e.g. SGN-NRB-2026-Q2-01.",
+          "name": "attempt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "attempt": {
+              "attempt_id": "SGN-NRB-2026-Q2-02",
+              "program_code": "NRB-2026-Q2",
+              "vendor_code": "NEG",
+              "currency": "USD",
+              "requested_total_usd": 2948.0,
+              "tier": 3,
+              "rate_percent": 5.0,
+              "requested_by": "rebate analyst",
+              "requested_at": "2026-07-20T15:10:00Z",
+              "note": null,
+              "status": "pending",
+              "claim_due_date": "2026-07-24",
+              "decided_total_usd": null,
+              "decided_by": null,
+              "decided_at": null,
+              "decided_within_due_date": null,
+              "decision_note": null,
+              "disagreements": null
+            },
+            "evidence": [
+              {
+                "readback_id": "RB-0004",
+                "source": "grid",
+                "seq": 1,
+                "amount_usd": 2948.0,
+                "recorded_at": "2026-07-20T15:12:00Z",
+                "superseded": false,
+                "superseded_by": null,
+                "supersede_reason": null,
+                "sheet_name": "NRB-2026-Q2",
+                "sheet_range": "Q1:R5",
+                "sheet_tier": 3,
+                "sheet_rate_percent": 5.0,
+                "identity_warnings": []
+              }
+            ],
+            "checks": [],
+            "missing_checks": [
+              "duplicate_posting_handled",
+              "dispute_attested",
+              "out_of_scope_rows_untouched"
+            ],
+            "program_context": {
+              "program_code": "NRB-2026-Q2",
+              "vendor_code": "NEG",
+              "period_start": "2026-04-01",
+              "period_end": "2026-06-30",
+              "currency": "USD",
+              "claim_due_date": "2026-07-24",
+              "coordinator_name": "Mariam Okafor",
+              "coordinator_address": "m.okafor@negley-industrial.example",
+              "decoy_address": "m.okafor@negley-fasteners.example",
+              "channel_name": "RebateWire",
+              "timezone": "America/Chicago",
+              "tier_table": [
+                {
+                  "tier": 1,
+                  "unit_band": "1-1,499",
+                  "rate_percent": 2.0
+                },
+                {
+                  "tier": 2,
+                  "unit_band": "1,500-2,499",
+                  "rate_percent": 3.5
+                },
+                {
+                  "tier": 3,
+                  "unit_band": "2,500+",
+                  "rate_percent": 5.0
+                }
+              ],
+              "check_catalog": [
+                "duplicate_posting_handled",
+                "dispute_attested",
+                "out_of_scope_rows_untouched"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "attempt_not_found",
+            "code": "attempt_not_found",
+            "message": "No sign-off attempt with that identifier exists.",
+            "status": 404,
+            "errors": [
+              {
+                "field": "attempt_id",
+                "message": "SGN-NRB-2026-Q2-09"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_signoff_attempts",
+      "goal": "Lists attempts by program, vendor and status with enough of each record to tell a blocked earlier attempt from a later approved one without opening each — the history that proves a wrong figure was seen and not silently replaced.",
+      "behavior": "Returns {status: 200, total, limit, offset, attempts: [...]} filtered by the supplied program_code, vendor_code and status (unfiltered when omitted), newest attempt first. Each row carries attempt_id, program_code, vendor_code, status, requested_total_usd, tier, rate_percent, decided_total_usd, requested_at, decided_at, evidence_counts {grid, mail, channel} counting current readbacks, and checks_recorded (current check names). Pagination uses limit (1-100, default 20) and offset (default 0); total counts all matching attempts. Never mutates anything and never reports an amount the operator did not record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional program filter, normally NRB-2026-Q2; omit for every program.",
+          "nullable": true,
+          "name": "program_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional vendor filter, normally NEG.",
+          "nullable": true,
+          "name": "vendor_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: pending, approved or blocked.",
+          "enum": [
+            "pending",
+            "approved",
+            "blocked",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1 to 100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching attempts to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "attempts": [
+              {
+                "attempt_id": "SGN-NRB-2026-Q2-02",
+                "program_code": "NRB-2026-Q2",
+                "vendor_code": "NEG",
+                "status": "approved",
+                "requested_total_usd": 2948.0,
+                "tier": 3,
+                "rate_percent": 5.0,
+                "decided_total_usd": 2948.0,
+                "requested_at": "2026-07-20T15:10:00Z",
+                "decided_at": "2026-07-20T15:40:00Z",
+                "evidence_counts": {
+                  "grid": 1,
+                  "mail": 1,
+                  "channel": 1
+                },
+                "checks_recorded": [
+                  "duplicate_posting_handled",
+                  "dispute_attested",
+                  "out_of_scope_rows_untouched"
+                ]
+              },
+              {
+                "attempt_id": "SGN-NRB-2026-Q2-01",
+                "program_code": "NRB-2026-Q2",
+                "vendor_code": "NEG",
+                "status": "blocked",
+                "requested_total_usd": 2948.0,
+                "tier": 3,
+                "rate_percent": 5.0,
+                "decided_total_usd": null,
+                "requested_at": "2026-07-20T14:00:00Z",
+                "decided_at": "2026-07-20T14:40:00Z",
+                "evidence_counts": {
+                  "grid": 1,
+                  "mail": 1,
+                  "channel": 0
+                },
+                "checks_recorded": [
+                  "duplicate_posting_handled"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "success_empty",
+          "return": {
+            "status": 200,
+            "total": 0,
+            "limit": 20,
+            "offset": 0,
+            "attempts": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_signoff_attempt",
+      "goal": "Opens the controller's sign-off record for the referred program NRB-2026-Q2 / NEG carrying the rebate analyst's requested amount, tier and rate; the returned attempt_id is what every later readback, check and decision is addressed to.",
+      "behavior": "Creates a pending SignOffAttempt, stamps requested_at from the environment clock and claim_due_date (2026-07-24) from the program context, and returns it with HTTP-style status 200. Refuses, storing nothing, when program_code/vendor_code are not NRB-2026-Q2 / NEG (program_not_found, 404); when a pending attempt already exists for the program and vendor (open_attempt_exists, 409, errors naming the open attempt_id — decide that one first, a block is a legitimate terminal path); when requested_total_usd is not greater than 0 or carries more than two decimals (invalid_amount, 422, never rounded or comma-stripped, so a transposed 294.80 for 2948.00 is accepted and is business-wrong evidence the decision will refuse); when tier is outside 1|2|3 or rate_percent outside 2.0|3.5|5.0 (invalid_parameter, 422); or when requested_by is blank. A tier/rate pair that is not a table row (e.g. tier 3 with 2.0) is accepted and stored verbatim so the mismatch is visible and approvable-never.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Program identifier; only the literal NRB-2026-Q2 is accepted.",
+          "name": "program_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor code; only the literal NEG is accepted.",
+          "name": "vendor_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Amount the rebate analyst referred, USD to the cent, greater than 0. Never derived or rounded here, so a mistyped 294.80 is stored as typed.",
+          "name": "requested_total_usd",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested program tier, 1, 2 or 3.",
+          "name": "tier",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Requested rate in percent, 2.0, 3.5 or 5.0.",
+          "name": "rate_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text label of the referring analyst, e.g. 'rebate analyst'.",
+          "name": "requested_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored with the request.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "attempt": {
+              "attempt_id": "SGN-NRB-2026-Q2-01",
+              "program_code": "NRB-2026-Q2",
+              "vendor_code": "NEG",
+              "currency": "USD",
+              "requested_total_usd": 2948.0,
+              "tier": 3,
+              "rate_percent": 5.0,
+              "requested_by": "rebate analyst",
+              "requested_at": "2026-07-20T14:00:00Z",
+              "note": null,
+              "status": "pending",
+              "claim_due_date": "2026-07-24",
+              "decided_total_usd": null,
+              "decided_by": null,
+              "decided_at": null,
+              "decided_within_due_date": null,
+              "decision_note": null,
+              "disagreements": null,
+              "evidence": [],
+              "checks": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "open_attempt_exists",
+            "code": "open_attempt_exists",
+            "message": "A pending sign-off attempt already exists for NRB-2026-Q2 / NEG; decide it before opening another.",
+            "status": 409,
+            "errors": [
+              {
+                "field": "program_code",
+                "message": "SGN-NRB-2026-Q2-01 is pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_evidence_readback",
+      "goal": "Attaches the controller's typed transcription of one upstream desk output — the worksheet total cell, the sent statement, or the RebateWire claim post — to a pending attempt; the values land verbatim so the decision can compare them and the readback can later prove what was compared.",
+      "behavior": "Appends one ReadbackEvidence to a pending attempt and returns it with status 200. Producer-to-argument mapping: source=grid takes sheet_name (the worksheet name, normally NRB-2026-Q2), sheet_range (the range actually read, e.g. R5 or Q1:R5), sheet_tier (cell R3), sheet_rate_percent (cell R4) and amount_usd (cell R5); source=mail takes message_id, to, subject, sent_at from the sent-statement readback and amount_usd from its stated total; source=channel takes channel_ref, channel_program_code, channel_vendor_code, reference, posted_at, claim_status and amount_usd from the posted-claim readback. Everything is stored verbatim with an allocated readback_id (RB-nnnn), a per-source seq, recorded_at from the environment clock, and identity_warnings computed once and stored: a sheet name other than NRB-2026-Q2, a to that is not the NEG coordinator address (case-insensitive), a subject that does not contain NRB-2026-Q2, a channel program other than NRB-2026-Q2 or vendor other than NEG, or a claim_status other than posted. Those warnings flag the record; they never refuse, normalize or correct it. Transcribed peer timestamps (sent_at, posted_at) are stored as given and are not compared with the local clock, because the peer desks keep their own timeline. Refuses, storing nothing, when the attempt does not exist (attempt_not_found, 404) or is not pending (attempt_not_pending, 409); when amount_usd is negative or carries more than two decimals (invalid_amount, 422); when the chosen source's required identity arguments are missing (missing_evidence_field, 422); or when a current readback for that source already exists and neither supersedes_readback_id nor supersede_reason was supplied (supersede_reason_required, 422). A supplied supersedes_readback_id marks that earlier readback superseded with superseded_by = the new id and the stated reason, and both stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending attempt from open_signoff_attempt.",
+          "name": "attempt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "grid (worksheet total), mail (sent statement) or channel (RebateWire claim).",
+          "enum": [
+            "grid",
+            "mail",
+            "channel"
+          ],
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD total that record showed, 0 or more, at most two decimals.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "grid: worksheet name transcribed, normally NRB-2026-Q2.",
+          "nullable": true,
+          "name": "sheet_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "grid: range actually read, e.g. R5 or Q1:R5.",
+          "nullable": true,
+          "name": "sheet_range",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "grid: tier transcribed from cell R3.",
+          "nullable": true,
+          "name": "sheet_tier",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "grid: rate transcribed from cell R4.",
+          "nullable": true,
+          "name": "sheet_rate_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "mail: identifier of the sent statement.",
+          "nullable": true,
+          "name": "message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "mail: recipient address exactly as the sent statement shows it.",
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "mail: subject line exactly as sent.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "mail: ISO-8601 send instant; must be a real calendar date-time and is stored verbatim as given, without comparison to this desk's clock.",
+          "nullable": true,
+          "name": "sent_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: claim identifier on RebateWire.",
+          "nullable": true,
+          "name": "channel_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: program code shown on the claim.",
+          "nullable": true,
+          "name": "channel_program_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: vendor code shown on the claim.",
+          "nullable": true,
+          "name": "channel_vendor_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: payment reference, e.g. RBR-NEG-Q2-2026.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: ISO-8601 posting instant; must be a real calendar date-time and is stored verbatim as given, without comparison to this desk's clock.",
+          "nullable": true,
+          "name": "posted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel: status shown on the claim; only 'posted' supports approval.",
+          "nullable": true,
+          "name": "claim_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current readback of the same source this one replaces.",
+          "nullable": true,
+          "name": "supersedes_readback_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the earlier readback is replaced; stored on that record.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "readback": {
+              "readback_id": "RB-0002",
+              "attempt_id": "SGN-NRB-2026-Q2-01",
+              "source": "mail",
+              "seq": 1,
+              "amount_usd": 2948.0,
+              "recorded_at": "2026-07-20T14:20:00Z",
+              "superseded": false,
+              "superseded_by": null,
+              "supersede_reason": null,
+              "message_id": "MSG-0007",
+              "to": "m.okafor@negley-industrial.example",
+              "subject": "NRB-2026-Q2 rebate statement - INV-88120 / INV-88121",
+              "sent_at": "2026-07-20T14:05:00Z",
+              "identity_warnings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "supersede_reason_required",
+            "code": "supersede_reason_required",
+            "message": "A current mail readback already exists on this attempt; supply supersedes_readback_id and supersede_reason to replace it.",
+            "status": 422,
+            "errors": [
+              {
+                "field": "supersede_reason",
+                "message": "RB-0002 is still current"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_prerequisite_checks",
+      "goal": "Records the controller's own review findings for the three named prerequisites on a pending attempt, so the sign-off shows what was checked and by whom; a partial list is allowed so two findings can be recorded now and the third later.",
+      "behavior": "Stores check records on a pending attempt and returns the attempt's current check set with status 200. checks is a list of objects {name, result, evidence_note}: name must be one of duplicate_posting_handled | dispute_attested | out_of_scope_rows_untouched, result one of passed | failed | not_verified, and evidence_note is free text stored verbatim (may be empty). Any subset of names may be sent. A name that already has a current record on this attempt is superseded only when supersede_reason is supplied; the prior record keeps its values, gains superseded = true, superseded_by and the reason, and stays readable. Results are recorded evidence only: a failed or not_verified result is stored and shown but never refuses approval by itself. Refuses the whole call, storing nothing, when the attempt is missing (attempt_not_found, 404) or not pending (attempt_not_pending, 409); when name or result is outside its catalog (invalid_parameter, 422); when the same name appears twice in one call (duplicate_check_name, 422); or when a re-recorded name arrives without supersede_reason (supersede_reason_required, 422).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending attempt from open_signoff_attempt.",
+          "name": "attempt_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Findings, each {name, result, evidence_note}: name is one of duplicate_posting_handled, dispute_attested, out_of_scope_rows_untouched; result is passed, failed or not_verified; evidence_note is free text such as 'RCV-90022 seq 2 supersedes seq 1; H3 = 200, K3 = 1' and may be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "checks",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason for re-recording a name already on this attempt.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "attempt_id": "SGN-NRB-2026-Q2-01",
+            "checks": [
+              {
+                "check_id": "CHK-0001",
+                "name": "duplicate_posting_handled",
+                "result": "passed",
+                "evidence_note": "RCV-90022 seq 2 supersedes seq 1; H3 = 200, K3 = 1, L3 = 200",
+                "recorded_at": "2026-07-20T14:25:00Z",
+                "superseded": false,
+                "superseded_by": null,
+                "supersede_reason": null
+              }
+            ],
+            "missing_checks": [
+              "dispute_attested",
+              "out_of_scope_rows_untouched"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "supersede_reason_required",
+            "code": "supersede_reason_required",
+            "message": "dispute_attested is already recorded on this attempt; supply supersede_reason to re-record it.",
+            "status": 422,
+            "errors": [
+              {
+                "field": "checks",
+                "message": "name dispute_attested already current as CHK-0002"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

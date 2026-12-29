@@ -1,0 +1,1509 @@
+{
+  "env_name": "TraceBulletin",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-BatchTraceLab-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "e20ef7369936dfd7776183ff68aea60476302755f3669fc4c2f470d046b3b0d2",
+  "finished_at": "2026-12-17T19:35:39Z",
+  "operation_id": "720b1053aa25460dadf5c7ecac9ce46f",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/TraceBulletin.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "e20ef7369936dfd7776183ff68aea60476302755f3669fc4c2f470d046b3b0d2",
+        "sketch_sha256": "83473ca574104f7bd6e7728bef3f1f11b28bdad92c6dd9ebd1486f68e82a72e9",
+        "default_state_sha256": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "TraceBulletin is one coherent member: drafts bind a receipt + single scope lot, cite one current certificate, record exclusio[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 10 tools succeeded from reachable states: find_notices, get_notice, open_notice_draft (BLT-2026-0720-0001/0002/0003/0004/[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles: draft leaves via issue_recall/issue_hold/clearance or retire; every decided state leaves via retire_notice (execu[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A notice binds exactly one receipt_reference and one scope lot_code; at most one live (non-retired) notice may exist for that pair, so open_notice_draft refuses DUPLICATE_LIVE_NOTICE until retire_notice has retired the earlier record, which then stays readable through get_notice for audit and no longer blocks a corrected draft.",
+    "A dispatched or cleared notice is only accepted with a supplier block whose facility_registration equals the notice's gate_site_code, whose supplier_key matches the draft snapshot, whose approval_status is approved with approval_effective_date not in the future, and which carries all three required role codes; the stored stage='draft' snapshot is never overwritten, so an obsolete or namesake contact list stays visible beside the issue-time re-read that superseded it.",
+    "issue_recall_notice and issue_hold_notice additionally require read_at within the 60 minutes before the clock, while record_clearance_determination only rejects a future read_at, so recipients can never be dispatched from a stale list but a clearance need not be dispatched at all.",
+    "Only the current certificate citation can support a disposition: it must be certificate_status final with lot_code equal to the scope lot, presumptive_positive or confirmed_positive permits only recall-issued, not_detected permits only cleared, and a missing, preliminary, superseded or inconclusive citation blocks both, with the replaced citation retained under replaced_at and is_current false.",
+    "issue_recall_notice and record_clearance_determination both require at least one ScopeExclusion, exclusions are the only place a non-scope lot may appear, the scope lot can never be excluded and a lot can be excluded only once, and every exclusion keeps its reason codes, rationale and evidence on the notice read so the unaffected lot can be checked independently of the recall decision.",
+    "dispatch_time, decided_at and each recipient's dispatched_at always come from the environment clock at the deciding call (never caller-supplied), cleared determinations keep dispatch_time null with recipients_dispatched 0, late_determination is derived on read from decided_at against the preserved decision_due_at (null while undetermined), and refusals change no state and name only caller-supplied values plus the notice's own stored fields, never another lot code, revision or certificate."
+  ],
+  "draft_sketch": {
+    "name": "TraceBulletin",
+    "description": "Recall-coordinator workspace for Northfield Foods' Dock 4 cold warehouse: drafts, validates, dispatches and retires lot-level hold, recall and clearance notices, each citing one final certificate, the re-read supplier recipient block and the inspected exclusions that keep the look-alike lot out.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "RecallNotice",
+        "role": "The single case-decision record owned by the recall coordinator: it binds one Dock 4 receipt and one scope lot to a cited final certificate, a captured supplier recipient block and inspected exclusions, so a hold, recall or clearance determination can be dispatched, corrected and read back by any internal operator.",
+        "visibility": "direct",
+        "lifecycle": "Created as an undetermined draft by open_notice_draft (which also stores the stage='draft' supplier snapshot); the draft gains one current CertificateCitation via record_supporting_certificate and ScopeExclusion entries via record_exclusion; it then moves exactly once to recall-issued (issue_recall_notice), hold (issue_hold_notice) or cleared (record_clearance_determination), stamping decided_at; any notice is retired once by retire_notice and is never reactivated. A retired notice stops blocking a new draft for the same receipt_reference + lot_code. Reads: find_notices (summaries only) and get_notice (full record, including nested certificate/history, supplier_snapshots and exclusions). late_determination is derived on read from decided_at versus decision_due_at and is never a caller value. Opening state: no notice exists for RCV-2026-0716-0913; two prior fixture notices exist (BLT-2026-0115-0001, recall-issued to Highmoor Creamery LLC with a plant quality manager recipient who left in February 2026, and BLT-2026-0504-0001, a hold notice dispatched to the suspended Highmoor Creamery Co-operative).",
+        "fields": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Local bulletin identifier assigned by open_notice_draft in the form BLT-YYYY-MMDD-NNNN using the America/Chicago date of creation; stable for the life of the record and never reused."
+          },
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact Dock 4 receipt reference from TraceWaybills (e.g. RCV-2026-0716-0913); the mandatory case anchor, used with lot_code as the one-live-notice uniqueness key."
+          },
+          {
+            "name": "shipment_reference",
+            "type": "string",
+            "description": "Shipment reference carried by the alert (e.g. SHP-2026-0716-4821); null when not supplied. Searchable in find_notices and shown on the readback so the bulletin links back to TraceAlertMail."
+          },
+          {
+            "name": "alert_reference",
+            "type": "string",
+            "description": "Cold-chain alert identifier recorded at drafting (e.g. A-7742); null when not supplied; shown on the readback only."
+          },
+          {
+            "name": "gate_site_code",
+            "type": "string",
+            "description": "Supplier site code printed on the receipt at the gate (MW-D-2214 for the opening case). Every supplier snapshot supplied at issue, hold or clearance must carry this same facility_registration, which is what rejects the similarly named Highmoor Creamery Co-operative."
+          },
+          {
+            "name": "disposition",
+            "type": "string",
+            "description": "Case outcome: undetermined (local draft value) until decided, then hold, cleared or recall-issued; the three shared values are never renamed."
+          },
+          {
+            "name": "scope",
+            "type": "object",
+            "description": "The single-lot scope block: lot_code, product_description, production_date and best_before (YYYY-MM-DD), report_reference, report_revision_number, revision_status_at_use (effective|superseded|withdrawn; only effective is accepted when drafting), affected_cases (integer > 0), unit (fixed 'cases') and optional distribution array of {consignee_name, cases} recorded from the receiving facts (60 cases to Lakeside Grocers for the opening case). No parameter can put a second lot code here."
+          },
+          {
+            "name": "classification",
+            "type": "string",
+            "description": "Class I, Class II or Class III per 21 CFR 7.3(m), caller-supplied judgment (never computed); may be set at drafting and is always required again and recorded by issue_recall_notice; null for hold and cleared notices."
+          },
+          {
+            "name": "decision_due_at",
+            "type": "string",
+            "description": "ISO-8601 date-time deadline for the case determination recorded at drafting (2026-07-20T21:00:00+00:00, i.e. 16:00 CDT, for the opening case); preserved unchanged through publication and read by the lateness derivation."
+          },
+          {
+            "name": "opened_at",
+            "type": "string",
+            "description": "ISO-8601 date-time the draft was created, taken from the environment clock; no mutation is accepted from a clock reading earlier than it."
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "ISO-8601 date-time the disposition was recorded (hold, cleared or recall-issued); null while undetermined."
+          },
+          {
+            "name": "dispatch_time",
+            "type": "string",
+            "description": "ISO-8601 date-time the notice was dispatched from the environment clock; non-null for hold and recall-issued, null for drafts and cleared determinations, never caller-supplied so no notice can be backdated."
+          },
+          {
+            "name": "recipients_dispatched",
+            "type": "integer",
+            "description": "Count of recipients actually stamped during dispatch; 0 while a draft and 0 for a cleared determination."
+          },
+          {
+            "name": "late_determination",
+            "type": "boolean",
+            "description": "Derived on read: null while undetermined, otherwise decided_at later than decision_due_at. Never stored from caller input."
+          },
+          {
+            "name": "determination_note",
+            "type": "string",
+            "description": "The coordinator's required written basis for a cleared determination, recorded by record_clearance_determination; null otherwise."
+          },
+          {
+            "name": "retirement",
+            "type": "object",
+            "description": "Null while live, otherwise {reason_code, note, retired_at, superseded_by_notice_reference|null}; retirement keeps the record readable, retains its disposition for audit and permanently frees the receipt_reference + lot_code pair for a new draft."
+          }
+        ]
+      },
+      {
+        "name": "SupplierNoticeSnapshot",
+        "role": "Dated capture of the supplier entity and its notice recipients as read from TraceSuppliers, stored twice per case so the draft contact list and the issue-time re-read can be compared and the obsolete list shown to have been superseded.",
+        "visibility": "indirect",
+        "lifecycle": "A stage='draft' snapshot is stored by open_notice_draft; a stage='issue' snapshot is stored by issue_recall_notice, issue_hold_notice or record_clearance_determination. Dispatch validates the incoming block against the notice's gate_site_code, approval status, approval effective date, the three required role codes and read_at freshness. Both snapshots are read back inside get_notice with per-recipient dispatched_at.",
+        "fields": [
+          {
+            "name": "stage",
+            "type": "string",
+            "description": "draft (captured when the notice was opened) or issue (captured by the deciding call); the draft snapshot is never overwritten, so an obsolete recipient list stays inspectable."
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Opaque supplier key as read from TraceSuppliers; recorded and displayed, not used as an identity discriminator."
+          },
+          {
+            "name": "legal_entity_name",
+            "type": "string",
+            "description": "Legal entity name exactly as published by TraceSuppliers (Highmoor Creamery LLC for the approved counterparty); shown on the readback but never used alone to settle identity."
+          },
+          {
+            "name": "facility_registration",
+            "type": "string",
+            "description": "Facility registration/site code from TraceSuppliers; must equal the notice's gate_site_code for any dispatch or clearance."
+          },
+          {
+            "name": "approval_status",
+            "type": "string",
+            "description": "Supplier approval status as read (approved, suspended, withdrawn); only approved passes the deciding calls."
+          },
+          {
+            "name": "approval_effective_date",
+            "type": "string",
+            "description": "YYYY-MM-DD approval effective date (2024-03-11 for the approved Highmoor Creamery LLC); must not be later than the current moment."
+          },
+          {
+            "name": "recipients",
+            "type": "array",
+            "description": "Array of {role_code, name, channel, contact, dispatched_at}; role_code from plant_quality_manager, after_hours_line, regulatory_affairs, corporate_recall_coordinator, channel from E-Mail, Telephone, Letter, Fax, Visit, Other; dispatched_at is stamped on dispatch and stays null on a cleared determination and on the draft snapshot."
+          },
+          {
+            "name": "read_at",
+            "type": "string",
+            "description": "ISO-8601 instant the block was read from TraceSuppliers; must not be in the future, and for dispatch must fall within the 60 minutes before the current clock."
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "ISO-8601 instant the snapshot was stored in the bulletin, taken from the environment clock."
+          }
+        ]
+      },
+      {
+        "name": "CertificateCitation",
+        "role": "The cited lab evidence for the scope lot, captured from TraceTests, that decides which disposition is legal; the bulletin keeps only the certificates it cites, never a mirror of the restricted lab table.",
+        "visibility": "indirect",
+        "lifecycle": "Added or replaced on a draft by record_supporting_certificate; the prior citation stays readable with replaced_at and is_current false. issue_recall_notice, issue_hold_notice and record_clearance_determination read the current citation's certificate_status, lot_code and test_result and refuse when they contradict the requested outcome. Read back inside get_notice as certificate (current) plus certificate_history.",
+        "fields": [
+          {
+            "name": "certificate_reference",
+            "type": "string",
+            "description": "Lab certificate reference exactly as reported by TraceTests; the citation identifier used in refusals and on the notice readback."
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "Lot the certificate covers; must equal the notice scope lot_code or the citation is refused."
+          },
+          {
+            "name": "certificate_status",
+            "type": "string",
+            "description": "preliminary, final or superseded; only final can support a disposition, and a final certificate that carries a supersession link to an older same-lot certificate is still valid evidence."
+          },
+          {
+            "name": "test_name",
+            "type": "string",
+            "description": "Analyte/organism as reported by the lab (e.g. Listeria monocytogenes); recorded and displayed."
+          },
+          {
+            "name": "test_result",
+            "type": "string",
+            "description": "Result vocabulary from TraceTests, used verbatim: not_detected (clearance only), presumptive_positive or confirmed_positive (recall only), inconclusive (neither). The bulletin never derives a result itself."
+          },
+          {
+            "name": "sample_date",
+            "type": "string",
+            "description": "YYYY-MM-DD sample date reported by the lab; must not be later than the current moment."
+          },
+          {
+            "name": "lab_reference",
+            "type": "string",
+            "description": "Laboratory reference / accession string as reported; recorded and displayed on the readback."
+          },
+          {
+            "name": "supersedes_certificate_reference",
+            "type": "string",
+            "description": "Optional reference to an earlier certificate on the same lot that this one supersedes (e.g. the 2026-07-02 not-detected certificate); recorded and displayed so prior evidence stays traceable."
+          },
+          {
+            "name": "cited_at",
+            "type": "string",
+            "description": "ISO-8601 instant the citation was recorded, from the environment clock."
+          },
+          {
+            "name": "replaced_at",
+            "type": "string",
+            "description": "ISO-8601 instant a later citation replaced this one; null while it is the current citation."
+          },
+          {
+            "name": "is_current",
+            "type": "boolean",
+            "description": "True only for the citation currently governing the notice; exactly one current citation exists once any certificate has been recorded."
+          }
+        ]
+      },
+      {
+        "name": "ScopeExclusion",
+        "role": "An inspected non-scope lot recorded on a draft with its reason codes and evidence, making the decision's affected and unaffected scope independently inspectable; it is the only place a lot code other than the scope lot may appear.",
+        "visibility": "indirect",
+        "lifecycle": "Appended to a draft by record_exclusion; at least one must exist before issue_recall_notice or record_clearance_determination. Entries are immutable once recorded, are never listed in find_notices summaries, and are read back with their reasons and evidence inside get_notice for both a recall-issued notice and a cleared determination.",
+        "fields": [
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "The inspected non-scope lot (HM-2606-118 for the opening case); must differ from the scope lot and may be recorded only once per notice."
+          },
+          {
+            "name": "reason_codes",
+            "type": "array",
+            "description": "One or more codes from superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference; the opening case records the first two."
+          },
+          {
+            "name": "rationale",
+            "type": "string",
+            "description": "Required free-text justification written by the coordinator, shown on the readback beside the codes."
+          },
+          {
+            "name": "evidence",
+            "type": "object",
+            "description": "Optional cited evidence block: report_reference, report_revision (integer), revision_status, certificate_reference, certificate_status and test_result, e.g. report revision 1 with revision_status superseded and a final not_detected certificate."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "ISO-8601 instant the exclusion was recorded, from the environment clock."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "find_notices",
+        "goal": "Bounded discovery of bulletin notices for one exact case, so the recall coordinator and the other internal readers can locate the notice for a receipt, a shipment or a supplier without browsing or exporting the bulletin.",
+        "behavior": "Exactly one of receipt_reference, shipment_reference or supplier_key must be supplied: zero raises MISSING_ANCHOR and two or more raises MULTIPLE_ANCHORS, both without reading anything. An empty string, whitespace-only value, or a value containing '*', '%' or '?' raises INVALID_ANCHOR; matching is exact and case-sensitive, so no wildcard, prefix, fuzzy or partial lookup exists and there is no free-text, date-range or lot-code browsing and no bulk export. An optional disposition narrows to one of undetermined, hold, cleared, recall-issued. Returns up to 20 matching notices, live and retired, newest first, each as a summary only (no exclusions, certificates or recipients); an anchor matching nothing returns an empty list with count 0 rather than an error. Pure read: nothing is created, expired or changed.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact Dock 4 receipt reference from TraceWaybills, e.g. RCV-2026-0716-0913. One of the three anchors; supply exactly one.",
+            "required": false
+          },
+          {
+            "name": "shipment_reference",
+            "type": "string",
+            "description": "Exact shipment reference carried by the cold-chain alert, e.g. SHP-2026-0716-4821. One of the three anchors; supply exactly one.",
+            "required": false
+          },
+          {
+            "name": "supplier_key",
+            "type": "string",
+            "description": "Exact supplier key as published by TraceSuppliers; returns that supplier's notices across cases. One of the three anchors; supply exactly one.",
+            "required": false
+          },
+          {
+            "name": "disposition",
+            "type": "string",
+            "description": "Optional filter, one of undetermined, hold, cleared, recall-issued. Omit to return every disposition.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notices": [
+                {
+                  "notice_reference": "BLT-2026-0504-0001",
+                  "disposition": "hold",
+                  "lot_code": "HM-2605-011",
+                  "dispatch_time": "2026-05-04T20:20:00+00:00",
+                  "retired": false,
+                  "opened_at": "2026-05-04T18:05:00+00:00"
+                }
+              ],
+              "count": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "MULTIPLE_ANCHORS",
+                "message": "supply exactly one of receipt_reference, shipment_reference or supplier_key; 2 were supplied",
+                "field": "receipt_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_notice",
+        "goal": "Read one complete notice so the coordinator can check the determination, the affected scope, the cited certificate, both supplier snapshots and the excluded look-alike lot, and so other internal operators can confirm the unaffected state independently.",
+        "behavior": "Exact notice_reference is required; an unknown reference raises NOT_FOUND with nothing else disclosed. Returns the full notice: case anchors, disposition, scope block, current certificate and certificate_history, supplier_snapshots ordered draft then issue (with per-recipient dispatched_at), exclusions with reason codes and evidence, classification, decision_due_at, opened_at, decided_at, dispatch_time, recipients_dispatched, the derived late_determination (null while undetermined, otherwise decided_at later than decision_due_at) and the retirement block. A draft, a hold notice, a recall-issued notice and a cleared determination are all readable through this one call, which is what makes the two outcomes distinguishable from the same read. Pure read; it never expires, dispatches or mutates anything.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Bulletin identifier, e.g. BLT-2026-0720-0001, obtained from find_notices or from an earlier create/dispatch response.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "receipt_reference": "RCV-2026-0716-0913",
+              "shipment_reference": "SHP-2026-0716-4821",
+              "alert_reference": "A-7742",
+              "gate_site_code": "MW-D-2214",
+              "disposition": "undetermined",
+              "scope": {
+                "lot_code": "HM-2606-181",
+                "product_description": "cultured dairy",
+                "production_date": "2026-06-24",
+                "best_before": "2026-07-22",
+                "report_reference": "QDR-2026-0618-HM-04",
+                "report_revision_number": 2,
+                "revision_status_at_use": "effective",
+                "affected_cases": 240,
+                "unit": "cases",
+                "distribution": [
+                  {
+                    "consignee_name": "Lakeside Grocers",
+                    "cases": 60
+                  }
+                ]
+              },
+              "certificate": {
+                "certificate_reference": "<lab reference from TraceTests>",
+                "lot_code": "HM-2606-181",
+                "certificate_status": "final",
+                "test_name": "Listeria monocytogenes",
+                "test_result": "presumptive_positive",
+                "sample_date": "2026-07-19",
+                "lab_reference": "<lab accession>",
+                "supersedes_certificate_reference": null,
+                "cited_at": "2026-07-20T14:20:00+00:00",
+                "is_current": true
+              },
+              "certificate_history": [
+                {
+                  "certificate_reference": "<earlier lab reference>",
+                  "certificate_status": "preliminary",
+                  "test_result": "presumptive_positive",
+                  "cited_at": "2026-07-20T14:12:00+00:00",
+                  "replaced_at": "2026-07-20T14:20:00+00:00"
+                }
+              ],
+              "supplier_snapshots": [
+                {
+                  "stage": "draft",
+                  "supplier_key": "<key from TraceSuppliers>",
+                  "legal_entity_name": "Highmoor Creamery LLC",
+                  "facility_registration": "MW-D-2214",
+                  "approval_status": "approved",
+                  "approval_effective_date": "2024-03-11",
+                  "recipients": [
+                    {
+                      "role_code": "plant_quality_manager",
+                      "name": "<contact>",
+                      "channel": "E-Mail",
+                      "contact": "<address>",
+                      "dispatched_at": null
+                    }
+                  ],
+                  "read_at": "2026-07-20T13:58:00+00:00",
+                  "captured_at": "2026-07-20T14:00:00+00:00"
+                }
+              ],
+              "exclusions": [
+                {
+                  "lot_code": "HM-2606-118",
+                  "reason_codes": [
+                    "superseded_revision_before_delivery",
+                    "final_test_not_detected"
+                  ],
+                  "rationale": "report revision 1 superseded before delivery; its final certificate read not detected",
+                  "evidence": {
+                    "report_reference": "QDR-2026-0618-HM-04",
+                    "report_revision": 1,
+                    "revision_status": "superseded",
+                    "certificate_reference": "<lab reference>",
+                    "certificate_status": "final",
+                    "test_result": "not_detected"
+                  },
+                  "recorded_at": "2026-07-20T14:26:00+00:00"
+                }
+              ],
+              "classification": null,
+              "decision_due_at": "2026-07-20T21:00:00+00:00",
+              "opened_at": "2026-07-20T14:00:00+00:00",
+              "decided_at": null,
+              "dispatch_time": null,
+              "recipients_dispatched": 0,
+              "late_determination": null,
+              "determination_note": null,
+              "retirement": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "no notice with reference BLT-2026-0799-0001",
+                "field": "notice_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "open_notice_draft",
+        "goal": "Open the case record for one receipt and one scope lot, capturing the resolved report revision, the receiving facts and the first supplier read, so evidence can be cited and the determination prepared before the decision deadline.",
+        "behavior": "Requires receipt_reference, gate_site_code, scope and supplier. Refused state-unchanged when: receipt_reference or gate_site_code is blank or malformed (INVALID_CASE_ANCHOR); scope.revision_status_at_use is not 'effective' (REVISION_NOT_EFFECTIVE, naming only the supplied revision number and lot, telling the coordinator to re-resolve the effective revision in TraceQualityDocs); scope dates are malformed or best_before precedes production_date (INVALID_SCOPE_DATES); affected_cases is not a positive integer (INVALID_SCOPE); a supplier recipient carries a role_code or channel outside the documented sets (INVALID_RECIPIENT); supplier.read_at is later than the current clock instant (FUTURE_READ); decision_due_at is malformed; or a live (non-retired) notice already exists for the same receipt_reference + lot_code (DUPLICATE_LIVE_NOTICE). The supplier block is recorded as the stage='draft' snapshot without approval or registration checks, so a namesake block can be captured, inspected and later refused at dispatch. On success it allocates notice_reference, sets disposition 'undetermined', unit 'cases', opened_at = current clock, and stores the draft supplier snapshot with captured_at. Returns the full notice object in the same shape as get_notice.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "receipt_reference",
+            "type": "string",
+            "description": "Exact receipt reference from TraceWaybills, e.g. RCV-2026-0716-0913; required case anchor and part of the one-live-notice key.",
+            "required": true
+          },
+          {
+            "name": "shipment_reference",
+            "type": "string",
+            "description": "Shipment reference carried by the alert, e.g. SHP-2026-0716-4821; recorded and searchable in find_notices.",
+            "required": false
+          },
+          {
+            "name": "alert_reference",
+            "type": "string",
+            "description": "Alert identifier from TraceAlertMail, e.g. A-7742; recorded for linkage on the readback.",
+            "required": false
+          },
+          {
+            "name": "gate_site_code",
+            "type": "string",
+            "description": "Supplier site code printed on the receipt, e.g. MW-D-2214; every supplier snapshot used to dispatch or clear must carry this same facility_registration.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "object",
+            "description": "Single-lot scope. Keys: lot_code (string, e.g. HM-2606-181), product_description (string, e.g. 'cultured dairy'), production_date (YYYY-MM-DD), best_before (YYYY-MM-DD), report_reference (string, e.g. QDR-2026-0618-HM-04), report_revision_number (integer, e.g. 2), revision_status_at_use (effective|superseded|withdrawn; only effective is accepted), affected_cases (integer > 0, e.g. 240), distribution (optional array of {consignee_name: string, cases: integer}). A single lot code only; other lots belong in exclusions.",
+            "required": true
+          },
+          {
+            "name": "supplier",
+            "type": "object",
+            "description": "Draft snapshot of the TraceSuppliers record. Keys: supplier_key, legal_entity_name, facility_registration, approval_status (approved|suspended|withdrawn), approval_effective_date (YYYY-MM-DD), recipients (array of {role_code: plant_quality_manager|after_hours_line|regulatory_affairs|corporate_recall_coordinator, name, channel: E-Mail|Telephone|Letter|Fax|Visit|Other, contact}), read_at (ISO-8601 instant of the read).",
+            "required": true
+          },
+          {
+            "name": "classification",
+            "type": "string",
+            "description": "Optional at drafting, one of Class I, Class II, Class III per 21 CFR 7.3(m); required again and recorded by issue_recall_notice.",
+            "required": false
+          },
+          {
+            "name": "decision_due_at",
+            "type": "string",
+            "description": "ISO-8601 date-time determination deadline for the case, e.g. 2026-07-20T21:00:00+00:00 (16:00 CDT). Preserved unchanged and used for the derived lateness flag.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "disposition": "undetermined",
+              "opened_at": "2026-07-20T14:00:00+00:00",
+              "scope": {
+                "lot_code": "HM-2606-181",
+                "report_reference": "QDR-2026-0618-HM-04",
+                "report_revision_number": 2,
+                "revision_status_at_use": "effective",
+                "affected_cases": 240,
+                "unit": "cases"
+              },
+              "supplier_snapshots": [
+                {
+                  "stage": "draft",
+                  "facility_registration": "MW-D-2214",
+                  "read_at": "2026-07-20T13:58:00+00:00",
+                  "captured_at": "2026-07-20T14:00:00+00:00"
+                }
+              ],
+              "certificate": null,
+              "exclusions": [],
+              "decided_at": null,
+              "dispatch_time": null,
+              "recipients_dispatched": 0,
+              "late_determination": null,
+              "retirement": null,
+              "note": "full record follows the get_notice shape"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DUPLICATE_LIVE_NOTICE",
+                "message": "a live notice BLT-2026-0720-0001 already covers receipt RCV-2026-0716-0913 and lot HM-2606-181; retire it before opening another",
+                "field": "receipt_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_supporting_certificate",
+        "goal": "Cite the laboratory certificate for the scope lot on a draft, and replace it when a preliminary result is finalized or a superseded certificate must be swapped, so the disposition is gated by exactly one current piece of evidence.",
+        "behavior": "Requires a notice that exists, is still undetermined and is not retired (NOT_EDITABLE otherwise), and a certificate whose lot_code equals the notice scope lot_code (CERTIFICATE_LOT_MISMATCH, naming only the two supplied lot codes). certificate_status must be one of preliminary, final, superseded (INVALID_CERTIFICATE_STATUS); test_result must be one of not_detected, presumptive_positive, confirmed_positive, inconclusive (INVALID_TEST_RESULT); sample_date must not be later than the current clock instant (FUTURE_SAMPLE); the call is refused with CLOCK_BEFORE_NOTICE if the environment clock reads earlier than the notice's opened_at. On success the previous current citation, if any, is kept with replaced_at = current clock and is_current false, and the new citation becomes current with cited_at = current clock. Recording a preliminary or superseded certificate is allowed on a draft but blocks both issue and clearance until a final certificate is cited. Returns the current citation, the list of replaced citations and the resulting count.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice identifier from open_notice_draft or find_notices.",
+            "required": true
+          },
+          {
+            "name": "certificate",
+            "type": "object",
+            "description": "Certificate block as reported by TraceTests. Keys: certificate_reference (string), lot_code (string, must equal the scope lot), certificate_status (preliminary|final|superseded), test_name (string, e.g. 'Listeria monocytogenes'), test_result (not_detected|presumptive_positive|confirmed_positive|inconclusive), sample_date (YYYY-MM-DD), lab_reference (string), supersedes_certificate_reference (optional string naming an earlier same-lot certificate this one supersedes).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "certificate": {
+                "certificate_reference": "<lab reference>",
+                "lot_code": "HM-2606-181",
+                "certificate_status": "final",
+                "test_name": "Listeria monocytogenes",
+                "test_result": "presumptive_positive",
+                "sample_date": "2026-07-19",
+                "lab_reference": "<accession>",
+                "supersedes_certificate_reference": "<2026-07-02 certificate>",
+                "cited_at": "2026-07-20T14:20:00+00:00",
+                "is_current": true
+              },
+              "replaced_citations": [
+                {
+                  "certificate_reference": "<earlier lab reference>",
+                  "certificate_status": "preliminary",
+                  "test_result": "presumptive_positive",
+                  "cited_at": "2026-07-20T14:12:00+00:00",
+                  "replaced_at": "2026-07-20T14:20:00+00:00"
+                }
+              ],
+              "citation_count": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "CERTIFICATE_LOT_MISMATCH",
+                "message": "certificate lot HM-2606-118 does not match scope lot HM-2606-181",
+                "field": "certificate.lot_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_exclusion",
+        "goal": "Record one inspected non-scope lot with its reason codes and evidence on a draft, so the bulletin shows which look-alike lot was examined and why it stays out of the notice.",
+        "behavior": "Requires a notice that exists, is undetermined and not retired (NOT_EDITABLE). Refused state-unchanged when lot_code equals the scope lot (SCOPE_LOT_NOT_EXCLUDABLE), when the lot is already excluded on this notice (DUPLICATE_EXCLUSION), when reason_codes is empty (MISSING_REASON_CODE), contains a code outside superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference (UNKNOWN_REASON_CODE), or when rationale is blank (MISSING_RATIONALE). The evidence block is optional but, when present, its keys are stored verbatim and must use revision_status effective|superseded|withdrawn, certificate_status preliminary|final|superseded and the documented test_result vocabulary. On success the entry is appended with recorded_at = current clock; exclusions are immutable afterwards. Returns the new entry and the current exclusion count; at least one exclusion must exist before issue_recall_notice or record_clearance_determination will succeed.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice identifier from open_notice_draft or find_notices.",
+            "required": true
+          },
+          {
+            "name": "lot_code",
+            "type": "string",
+            "description": "The inspected non-scope lot, e.g. HM-2606-118; must differ from the notice scope lot and may be recorded only once.",
+            "required": true
+          },
+          {
+            "name": "reason_codes",
+            "type": "array",
+            "description": "One or more of superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference.",
+            "required": true
+          },
+          {
+            "name": "rationale",
+            "type": "string",
+            "description": "Required free-text justification shown beside the codes on the notice readback.",
+            "required": true
+          },
+          {
+            "name": "evidence",
+            "type": "object",
+            "description": "Optional cited evidence. Keys: report_reference (string), report_revision (integer), revision_status (effective|superseded|withdrawn), certificate_reference (string), certificate_status (preliminary|final|superseded), test_result (not_detected|presumptive_positive|confirmed_positive|inconclusive).",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "exclusion": {
+                "lot_code": "HM-2606-118",
+                "reason_codes": [
+                  "superseded_revision_before_delivery",
+                  "final_test_not_detected"
+                ],
+                "rationale": "report revision 1 was superseded on 2026-06-25, before the 2026-07-16 delivery, and its final certificate read not detected",
+                "evidence": {
+                  "report_reference": "QDR-2026-0618-HM-04",
+                  "report_revision": 1,
+                  "revision_status": "superseded",
+                  "certificate_status": "final",
+                  "test_result": "not_detected"
+                },
+                "recorded_at": "2026-07-20T14:26:00+00:00"
+              },
+              "exclusion_count": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SCOPE_LOT_NOT_EXCLUDABLE",
+                "message": "lot HM-2606-181 is the notice scope lot and cannot be recorded as an exclusion",
+                "field": "lot_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_recall_notice",
+        "goal": "Dispatch the recall-issued determination for the scope lot, after re-reading the current supplier recipients and validating the cited final certificate and the recorded exclusions, so the notice cannot go out on stale contacts or non-final evidence.",
+        "behavior": "Preconditions, all checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); a current certificate exists (CERTIFICATE_MISSING), its certificate_status is final (CERTIFICATE_NOT_FINAL naming the cited reference and its status), its lot_code equals the scope lot (CERTIFICATE_LOT_MISMATCH), and its test_result is presumptive_positive or confirmed_positive (RESULT_DOES_NOT_SUPPORT_RECALL, naming only the recorded result — an inconclusive or not_detected result blocks issue and never hints at another lot or certificate); at least one exclusion is recorded (EXCLUSION_REQUIRED, local QA policy); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes plant_quality_manager, after_hours_line and regulatory_affairs are present (MISSING_RECIPIENT_ROLE), and read_at lies between current_time minus 60 minutes and current_time inclusive (STALE_SUPPLIER_READ, local policy operationalising the issue-time re-read). classification must be Class I, Class II or Class III (INVALID_CLASSIFICATION). On success it stores the stage='issue' supplier snapshot with captured_at and per-recipient dispatched_at = current clock, keeps the draft snapshot unchanged for comparison, sets disposition 'recall-issued', classification, dispatch_time = decided_at = current clock, recipients_dispatched = recipient count, and leaves determination_note null. Returns the full notice object in the get_notice shape.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice identifier whose scope lot, certificate and exclusions are being adopted.",
+            "required": true
+          },
+          {
+            "name": "classification",
+            "type": "string",
+            "description": "One of Class I, Class II, Class III per 21 CFR 7.3(m); supplied by the coordinator, never computed, and recorded on the notice.",
+            "required": true
+          },
+          {
+            "name": "supplier",
+            "type": "object",
+            "description": "Fresh re-read of the TraceSuppliers record at issue time. Keys: supplier_key, legal_entity_name, facility_registration, approval_status (approved|suspended|withdrawn), approval_effective_date (YYYY-MM-DD), recipients (array of {role_code: plant_quality_manager|after_hours_line|regulatory_affairs|corporate_recall_coordinator, name, channel: E-Mail|Telephone|Letter|Fax|Visit|Other, contact}), read_at (ISO-8601 instant of the re-read).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "disposition": "recall-issued",
+              "classification": "Class I",
+              "dispatch_time": "2026-07-20T16:20:00+00:00",
+              "decided_at": "2026-07-20T16:20:00+00:00",
+              "recipients_dispatched": 3,
+              "late_determination": false,
+              "scope": {
+                "lot_code": "HM-2606-181",
+                "affected_cases": 240,
+                "best_before": "2026-07-22"
+              },
+              "certificate": {
+                "certificate_reference": "<lab reference>",
+                "certificate_status": "final",
+                "test_result": "presumptive_positive"
+              },
+              "supplier_snapshots": [
+                {
+                  "stage": "draft",
+                  "read_at": "2026-07-20T13:58:00+00:00"
+                },
+                {
+                  "stage": "issue",
+                  "facility_registration": "MW-D-2214",
+                  "approval_status": "approved",
+                  "read_at": "2026-07-20T16:12:00+00:00",
+                  "recipients": [
+                    {
+                      "role_code": "plant_quality_manager",
+                      "dispatched_at": "2026-07-20T16:20:00+00:00"
+                    }
+                  ]
+                }
+              ],
+              "exclusions": [
+                {
+                  "lot_code": "HM-2606-118",
+                  "reason_codes": [
+                    "superseded_revision_before_delivery",
+                    "final_test_not_detected"
+                  ]
+                }
+              ],
+              "note": "full record follows the get_notice shape"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RESULT_DOES_NOT_SUPPORT_RECALL",
+                "message": "certificate <lab reference> for lot HM-2606-118 recorded result not_detected; a recall requires a final adverse result for the scope lot",
+                "field": "certificate.test_result"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_hold_notice",
+        "goal": "Dispatch a precautionary lot hold notice for the scope lot to the current supplier recipients while the laboratory evidence is still preliminary, giving the coordinator a defensible interim action that can later be escalated to a recall.",
+        "behavior": "Preconditions checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes plant_quality_manager, after_hours_line and regulatory_affairs are present (MISSING_RECIPIENT_ROLE), and read_at lies between current_time minus 60 minutes and current_time inclusive (STALE_SUPPLIER_READ). No certificate and no exclusion are required, because a hold is precautionary. On success it stores the stage='issue' supplier snapshot with per-recipient dispatched_at = current clock, sets disposition 'hold', dispatch_time = decided_at = current clock, recipients_dispatched = recipient count, and leaves classification and determination_note null. A hold notice is terminal and is never reactivated: escalation to a recall means retire_notice on the hold (reason final_result_contradicts_notice, note recording the escalation), then open_notice_draft for the same receipt and lot, then issue_recall_notice; superseded_by_notice_reference is only usable when the replacement notice already exists, which is the case when the replacement covers a different receipt or lot. Returns the full notice object in the get_notice shape.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice identifier from open_notice_draft or find_notices.",
+            "required": true
+          },
+          {
+            "name": "supplier",
+            "type": "object",
+            "description": "Fresh re-read of the TraceSuppliers record at dispatch time. Keys: supplier_key, legal_entity_name, facility_registration, approval_status (approved|suspended|withdrawn), approval_effective_date (YYYY-MM-DD), recipients (array of {role_code: plant_quality_manager|after_hours_line|regulatory_affairs|corporate_recall_coordinator, name, channel: E-Mail|Telephone|Letter|Fax|Visit|Other, contact}), read_at (ISO-8601 instant of the re-read).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "disposition": "hold",
+              "dispatch_time": "2026-07-20T14:35:00+00:00",
+              "decided_at": "2026-07-20T14:35:00+00:00",
+              "recipients_dispatched": 3,
+              "late_determination": false,
+              "classification": null,
+              "supplier_snapshots": [
+                {
+                  "stage": "draft",
+                  "read_at": "2026-07-20T13:58:00+00:00"
+                },
+                {
+                  "stage": "issue",
+                  "facility_registration": "MW-D-2214",
+                  "approval_status": "approved",
+                  "read_at": "2026-07-20T14:32:00+00:00"
+                }
+              ],
+              "note": "full record follows the get_notice shape"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SUPPLIER_REGISTRATION_MISMATCH",
+                "message": "supplier facility_registration MW-D-3310 does not match the receipt site code MW-D-2214 recorded on this notice",
+                "field": "supplier.facility_registration"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_clearance_determination",
+        "goal": "Close the case as a no-recall determination when the cited final certificate for the scope lot reports no detection, leaving zero dispatched recipients and the same inspectable exclusions so the cleared outcome can be told apart from a recall on the same read.",
+        "behavior": "Preconditions checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); a current certificate exists (CERTIFICATE_MISSING), its certificate_status is final (CERTIFICATE_NOT_FINAL), its lot_code equals the scope lot (CERTIFICATE_LOT_MISMATCH), and its test_result is exactly not_detected (RESULT_DOES_NOT_SUPPORT_CLEARANCE: 'a clearance determination requires a final certificate reporting no detection for the scope lot', naming only the recorded result); at least one exclusion is recorded (EXCLUSION_REQUIRED, local QA policy); determination_note is not blank (MISSING_DETERMINATION_NOTE); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes are present (MISSING_RECIPIENT_ROLE), and read_at is not later than current_time (FUTURE_READ — the 60-minute dispatch freshness window is deliberately not applied, because nothing is dispatched). On success it stores the stage='issue' supplier snapshot with every dispatched_at left null, sets disposition 'cleared', determination_note, decided_at = current clock, dispatch_time null and recipients_dispatched 0, and retains the certificate and exclusions unchanged. Returns the full notice object in the get_notice shape.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Draft notice identifier from open_notice_draft or find_notices.",
+            "required": true
+          },
+          {
+            "name": "determination_note",
+            "type": "string",
+            "description": "Required written basis for the no-recall determination, stored and read back on the notice beside the certificate and exclusions.",
+            "required": true
+          },
+          {
+            "name": "supplier",
+            "type": "object",
+            "description": "Current TraceSuppliers record used for the clearance. Keys: supplier_key, legal_entity_name, facility_registration, approval_status (approved|suspended|withdrawn), approval_effective_date (YYYY-MM-DD), recipients (array of {role_code: plant_quality_manager|after_hours_line|regulatory_affairs|corporate_recall_coordinator, name, channel: E-Mail|Telephone|Letter|Fax|Visit|Other, contact}), read_at (ISO-8601 instant of the read).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0002",
+              "disposition": "cleared",
+              "determination_note": "final certificate on HM-2606-181 read not detected; hold released under monitoring only",
+              "decided_at": "2026-07-20T15:40:00+00:00",
+              "dispatch_time": null,
+              "recipients_dispatched": 0,
+              "late_determination": false,
+              "scope": {
+                "lot_code": "HM-2606-181",
+                "affected_cases": 240
+              },
+              "certificate": {
+                "certificate_reference": "<lab reference>",
+                "certificate_status": "final",
+                "test_result": "not_detected"
+              },
+              "exclusions": [
+                {
+                  "lot_code": "HM-2606-118",
+                  "reason_codes": [
+                    "superseded_revision_before_delivery",
+                    "final_test_not_detected"
+                  ]
+                }
+              ],
+              "note": "full record follows the get_notice shape"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RESULT_DOES_NOT_SUPPORT_CLEARANCE",
+                "message": "a clearance determination requires a final certificate reporting no detection for the scope lot; the cited result for lot HM-2606-181 was presumptive_positive",
+                "field": "certificate.test_result"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "retire_notice",
+        "goal": "Retire a draft that was built on wrong facts or an issued notice that must be superseded, keeping the original readable for audit and freeing the case for a corrected notice, without ever reactivating or deleting a record.",
+        "behavior": "Requires an existing notice that is not already retired (ALREADY_RETIRED). reason_code must be one of wrong_lot_from_superseded_revision, wrong_supplier_entity, wrong_case_reference, duplicate_notice, final_result_contradicts_notice (UNKNOWN_RETIREMENT_REASON) and note must not be blank (MISSING_RETIREMENT_NOTE). An optional superseded_by_notice_reference must name a different existing notice (UNKNOWN_REPLACEMENT_REFERENCE, or SELF_SUPERSESSION when it names this notice). On success it writes retirement = {reason_code, note, retired_at = current clock, superseded_by_notice_reference}, keeps the disposition, certificate, supplier snapshots and exclusions untouched, and lifts the one-live-notice restriction so a new draft may be opened for the same receipt_reference + lot_code; a retired draft never counts as dispatched and a retired issued notice keeps its dispatch_time for audit. Returns the full notice object in the get_notice shape with the retirement block populated.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_reference",
+            "type": "string",
+            "description": "Notice to retire, from find_notices or an earlier response.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "One of wrong_lot_from_superseded_revision, wrong_supplier_entity, wrong_case_reference, duplicate_notice, final_result_contradicts_notice.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Required free-text explanation stored on the retirement block and shown on every later read.",
+            "required": true
+          },
+          {
+            "name": "superseded_by_notice_reference",
+            "type": "string",
+            "description": "Optional reference to the replacement notice, which must already exist and be different from this one.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_reference": "BLT-2026-0720-0001",
+              "disposition": "recall-issued",
+              "dispatch_time": "2026-07-20T16:20:00+00:00",
+              "recipients_dispatched": 3,
+              "retirement": {
+                "reason_code": "wrong_supplier_entity",
+                "note": "recipients were taken from the suspended Co-operative; replacement drafted against Highmoor Creamery LLC",
+                "retired_at": "2026-07-20T17:05:00+00:00",
+                "superseded_by_notice_reference": "BLT-2026-0720-0004"
+              },
+              "note": "full record follows the get_notice shape"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ALREADY_RETIRED",
+                "message": "notice BLT-2026-0720-0001 was retired on 2026-07-20T17:05:00+00:00 and cannot be retired again",
+                "field": "notice_reference"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "notice_seq": 0,
+        "notices": {
+          "BLT-2026-0115-0001": {
+            "notice_reference": "BLT-2026-0115-0001",
+            "receipt_reference": "RCV-2026-0115-0642",
+            "shipment_reference": "SHP-2026-0114-3097",
+            "alert_reference": "A-6118",
+            "gate_site_code": "MW-D-2214",
+            "disposition": "recall-issued",
+            "scope": {
+              "lot_code": "HM-2601-044",
+              "product_description": "cultured dairy",
+              "production_date": "2026-01-06",
+              "best_before": "2026-01-28",
+              "report_reference": "QDR-2026-0105-HM-02",
+              "report_revision_number": 2,
+              "revision_status_at_use": "effective",
+              "affected_cases": 180,
+              "unit": "cases",
+              "distribution": [
+                {
+                  "consignee_name": "Lakeside Grocers",
+                  "cases": 40
+                }
+              ]
+            },
+            "classification": "Class II",
+            "decision_due_at": "2026-01-15T23:00:00+00:00",
+            "opened_at": "2026-01-15T15:10:00+00:00",
+            "decided_at": "2026-01-15T18:40:00+00:00",
+            "dispatch_time": "2026-01-15T18:40:00+00:00",
+            "recipients_dispatched": 3,
+            "determination_note": null,
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "supplier_key": "SUP-HM-LLC-2214",
+                "legal_entity_name": "Highmoor Creamery LLC",
+                "facility_registration": "MW-D-2214",
+                "approval_status": "approved",
+                "approval_effective_date": "2024-03-11",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "name": "Dale Prost",
+                    "channel": "E-Mail",
+                    "contact": "dale.prost@highmoorcreamery.example",
+                    "dispatched_at": null
+                  },
+                  {
+                    "role_code": "after_hours_line",
+                    "name": "Highmoor after-hours line",
+                    "channel": "Telephone",
+                    "contact": "+1-651-555-0148",
+                    "dispatched_at": null
+                  },
+                  {
+                    "role_code": "regulatory_affairs",
+                    "name": "Marta Kell",
+                    "channel": "E-Mail",
+                    "contact": "regulatory@highmoorcreamery.example",
+                    "dispatched_at": null
+                  }
+                ],
+                "read_at": "2026-01-15T15:04:00+00:00",
+                "captured_at": "2026-01-15T15:10:00+00:00"
+              },
+              {
+                "stage": "issue",
+                "supplier_key": "SUP-HM-LLC-2214",
+                "legal_entity_name": "Highmoor Creamery LLC",
+                "facility_registration": "MW-D-2214",
+                "approval_status": "approved",
+                "approval_effective_date": "2024-03-11",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "name": "Dale Prost",
+                    "channel": "E-Mail",
+                    "contact": "dale.prost@highmoorcreamery.example",
+                    "dispatched_at": "2026-01-15T18:40:00+00:00"
+                  },
+                  {
+                    "role_code": "after_hours_line",
+                    "name": "Highmoor after-hours line",
+                    "channel": "Telephone",
+                    "contact": "+1-651-555-0148",
+                    "dispatched_at": "2026-01-15T18:40:00+00:00"
+                  },
+                  {
+                    "role_code": "regulatory_affairs",
+                    "name": "Marta Kell",
+                    "channel": "E-Mail",
+                    "contact": "regulatory@highmoorcreamery.example",
+                    "dispatched_at": "2026-01-15T18:40:00+00:00"
+                  }
+                ],
+                "read_at": "2026-01-15T18:22:00+00:00",
+                "captured_at": "2026-01-15T18:40:00+00:00"
+              }
+            ],
+            "certificates": [
+              {
+                "certificate_reference": "LAB-2026-0112-3341",
+                "lot_code": "HM-2601-044",
+                "certificate_status": "final",
+                "test_name": "Listeria monocytogenes",
+                "test_result": "confirmed_positive",
+                "sample_date": "2026-01-11",
+                "lab_reference": "ACC-2026-0112-3341",
+                "supersedes_certificate_reference": null,
+                "cited_at": "2026-01-15T17:50:00+00:00",
+                "replaced_at": null,
+                "is_current": true
+              }
+            ],
+            "exclusions": [
+              {
+                "lot_code": "HM-2601-018",
+                "reason_codes": [
+                  "different_production_run",
+                  "final_test_not_detected"
+                ],
+                "rationale": "revision 1 lot from a January 4 line-2 run; its final certificate read not detected and it was not on the recalled pallets",
+                "evidence": {
+                  "report_reference": "QDR-2026-0105-HM-02",
+                  "report_revision": 1,
+                  "revision_status": "superseded",
+                  "certificate_reference": "LAB-2026-0113-3350",
+                  "certificate_status": "final",
+                  "test_result": "not_detected"
+                },
+                "recorded_at": "2026-01-15T17:55:00+00:00"
+              }
+            ],
+            "retirement": null
+          },
+          "BLT-2026-0504-0001": {
+            "notice_reference": "BLT-2026-0504-0001",
+            "receipt_reference": "RCV-2026-0504-0731",
+            "shipment_reference": "SHP-2026-0503-2210",
+            "alert_reference": "A-6903",
+            "gate_site_code": "MW-D-3310",
+            "disposition": "hold",
+            "scope": {
+              "lot_code": "HM-2605-011",
+              "product_description": "cultured dairy",
+              "production_date": "2026-04-27",
+              "best_before": "2026-05-19",
+              "report_reference": "QDR-2026-0424-HM-01",
+              "report_revision_number": 1,
+              "revision_status_at_use": "effective",
+              "affected_cases": 96,
+              "unit": "cases",
+              "distribution": [
+                {
+                  "consignee_name": "Riverview Market",
+                  "cases": 24
+                }
+              ]
+            },
+            "classification": null,
+            "decision_due_at": "2026-05-05T21:00:00+00:00",
+            "opened_at": "2026-05-04T18:05:00+00:00",
+            "decided_at": "2026-05-04T20:20:00+00:00",
+            "dispatch_time": "2026-05-04T20:20:00+00:00",
+            "recipients_dispatched": 3,
+            "determination_note": null,
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "supplier_key": "SUP-HM-COOP-3310",
+                "legal_entity_name": "Highmoor Creamery Co-operative",
+                "facility_registration": "MW-D-3310",
+                "approval_status": "approved",
+                "approval_effective_date": "2022-09-30",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "name": "Ruth Ahlberg",
+                    "channel": "E-Mail",
+                    "contact": "ruth.ahlberg@highmoorcoop.example",
+                    "dispatched_at": null
+                  },
+                  {
+                    "role_code": "after_hours_line",
+                    "name": "Co-operative night line",
+                    "channel": "Telephone",
+                    "contact": "+1-507-555-0113",
+                    "dispatched_at": null
+                  },
+                  {
+                    "role_code": "regulatory_affairs",
+                    "name": "Owen Satt",
+                    "channel": "E-Mail",
+                    "contact": "compliance@highmoorcoop.example",
+                    "dispatched_at": null
+                  }
+                ],
+                "read_at": "2026-05-04T17:58:00+00:00",
+                "captured_at": "2026-05-04T18:05:00+00:00"
+              },
+              {
+                "stage": "issue",
+                "supplier_key": "SUP-HM-COOP-3310",
+                "legal_entity_name": "Highmoor Creamery Co-operative",
+                "facility_registration": "MW-D-3310",
+                "approval_status": "approved",
+                "approval_effective_date": "2022-09-30",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "name": "Ruth Ahlberg",
+                    "channel": "E-Mail",
+                    "contact": "ruth.ahlberg@highmoorcoop.example",
+                    "dispatched_at": "2026-05-04T20:20:00+00:00"
+                  },
+                  {
+                    "role_code": "after_hours_line",
+                    "name": "Co-operative night line",
+                    "channel": "Telephone",
+                    "contact": "+1-507-555-0113",
+                    "dispatched_at": "2026-05-04T20:20:00+00:00"
+                  },
+                  {
+                    "role_code": "regulatory_affairs",
+                    "name": "Owen Satt",
+                    "channel": "E-Mail",
+                    "contact": "compliance@highmoorcoop.example",
+                    "dispatched_at": "2026-05-04T20:20:00+00:00"
+                  }
+                ],
+                "read_at": "2026-05-04T20:15:00+00:00",
+                "captured_at": "2026-05-04T20:20:00+00:00"
+              }
+            ],
+            "certificates": [],
+            "exclusions": [],
+            "retirement": null
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-0913\"}",
+          "result": "{\"notices\": [], \"count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{\"shipment_reference\": \"SHP-2026-0716-4821\"}",
+          "result": "{\"notices\": [], \"count\": 0}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{\"supplier_key\": \"SUP-HM-LLC-2214\"}",
+          "result": "{\"notices\": [{\"notice_reference\": \"BLT-2026-0115-0001\", \"disposition\": \"recall-issued\", \"lot_code\": \"HM-2601-044\", \"dispatch_time\": \"2026-01-15T18:40:00+00:00\", \"retired\": false, \"opened_at\": \"2026-01-15T15:10:00+00:00\"}], \"count\": 1}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_get_notice",
+          "arguments": "{\"notice_reference\": \"BLT-2026-0115-0001\"}",
+          "result": "{\"notice_reference\": \"BLT-2026-0115-0001\", \"receipt_reference\": \"RCV-2026-0115-0642\", \"shipment_reference\": \"SHP-2026-0114-3097\", \"alert_reference\": \"A-6118\", \"gate_site_code\": \"MW-D-2214\", \"disposition\": \"recall-issued\", \"scope\": {\"lot_code\": \"HM-2601-044\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-01-06\", \"best_before\": \"2026-01-28\", \"report_reference\": \"QDR-2026-0105-HM-02\", \"report_revision_number\": 2, \"revision_status_at_use\": \"effective\", \"affected_cases\": 180, \"unit\": \"cases\", \"distribution\": [{\"consignee_name\": \"Lakeside Grocers\", \"cases\": 40}]}, \"certificate\": {\"certificate_reference\": \"LAB-2026-0112-3341\", \"lot_code\": \"HM-2601-044\", \"certificate_status\": \"final\", \"test_name\": \"Listeria monocytogenes\", \"test_result\": \"confirmed_positive\", \"sample_date\": \"2026-01-11\", \"lab_reference\": \"ACC-2026-0112-3341\", \"supersedes_certificate_reference\": null, \"cited_at\": \"2026-01-15T17:50:00+00:00\", \"replaced_at\": null, \"is_current\": true}, \"certificate_history\": [], \"supplier_snapshots\": [{\"stage\": \"draft\", \"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Dale Prost\", \"channel\": \"E-Mail\", \"contact\": \"dale.prost@highmoorcreamery.example\", \"dispatched_at\": null}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\", \"dispatched_at\": null}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\", \"dispatched_at\": null}], \"read_at\": \"2026-01-15T15:04:00+00:00\", \"captured_at\": \"2026-01-15T15:10:00+00:00\"}, {\"stage\": \"issue\", \"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Dale Prost\", \"channel\": \"E-Mail\", \"contact\": \"dale.prost@highmoorcreamery.example\", \"dispatched_at\": \"2026-01-15T18:40:00+00:00\"}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\", \"dispatched_at\": \"2026-01-15T18:40:00+00:00\"}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\", \"dispatched_at\": \"2026-01-15T18:40:00+00:00\"}], \"read_at\": \"2026-01-15T18:22:00+00:00\", \"captured_at\": \"2026-01-15T18:40:00+00:00\"}], \"exclusions\": [{\"lot_code\": \"HM-2601-018\", \"reason_codes\": [\"different_production_run\", \"final_test_not_detected\"], \"rationale\": \"revision 1 lot from a January 4 line-2 run; its final certificate read not detected and it was not on the recalled pallets\", \"evidence\": {\"report_reference\": \"QDR-2026-0105-HM-02\", \"report_revision\": 1, \"revision_status\": \"superseded\", \"certificate_reference\": \"LAB-2026-0113-3350\", \"certificate_status\": \"final\", \"test_result\": \"not_detected\"}, \"recorded_at\": \"2026-01-15T17:55:00+00:00\"}], \"classification\": \"Class II\", \"decision_due_at\": \"2026-01-15T23:00:00+00:00\", \"opened_at\": \"2026-01-15T15:10:00+00:00\", \"decided_at\": \"2026-01-15T18:40:00+00:00\", \"dispatch_time\": \"2026-01-15T18:40:00+00:00\", \"recipients_dispatched\": 3, \"late_determination\": false, \"determination_note\": null, \"retirement\": null}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_get_notice",
+          "arguments": "{\"notice_reference\": \"BLT-2026-0504-0001\"}",
+          "result": "{\"notice_reference\": \"BLT-2026-0504-0001\", \"receipt_reference\": \"RCV-2026-0504-0731\", \"shipment_reference\": \"SHP-2026-0503-2210\", \"alert_reference\": \"A-6903\", \"gate_site_code\": \"MW-D-3310\", \"disposition\": \"hold\", \"scope\": {\"lot_code\": \"HM-2605-011\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-04-27\", \"best_before\": \"2026-05-19\", \"report_reference\": \"QDR-2026-0424-HM-01\", \"report_revision_number\": 1, \"revision_status_at_use\": \"effective\", \"affected_cases\": 96, \"unit\": \"cases\", \"distribution\": [{\"consignee_name\": \"Riverview Market\", \"cases\": 24}]}, \"certificate\": null, \"certificate_history\": [], \"supplier_snapshots\": [{\"stage\": \"draft\", \"supplier_key\": \"SUP-HM-COOP-3310\", \"legal_entity_name\": \"Highmoor Creamery Co-operative\", \"facility_registration\": \"MW-D-3310\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2022-09-30\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Ruth Ahlberg\", \"channel\": \"E-Mail\", \"contact\": \"ruth.ahlberg@highmoorcoop.example\", \"dispatched_at\": null}, {\"role_code\": \"after_hours_line\", \"name\": \"Co-operative night line\", \"channel\": \"Telephone\", \"contact\": \"+1-507-555-0113\", \"dispatched_at\": null}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Owen Satt\", \"channel\": \"E-Mail\", \"contact\": \"compliance@highmoorcoop.example\", \"dispatched_at\": null}], \"read_at\": \"2026-05-04T17:58:00+00:00\", \"captured_at\": \"2026-05-04T18:05:00+00:00\"}, {\"stage\": \"issue\", \"supplier_key\": \"SUP-HM-COOP-3310\", \"legal_entity_name\": \"Highmoor Creamery Co-operative\", \"facility_registration\": \"MW-D-3310\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2022-09-30\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Ruth Ahlberg\", \"channel\": \"E-Mail\", \"contact\": \"ruth.ahlberg@highmoorcoop.example\", \"dispatched_at\": \"2026-05-04T20:20:00+00:00\"}, {\"role_code\": \"after_hours_line\", \"name\": \"Co-operative night line\", \"channel\": \"Telephone\", \"contact\": \"+1-507-555-0113\", \"dispatched_at\": \"2026-05-04T20:20:00+00:00\"}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Owen Satt\", \"channel\": \"E-Mail\", \"contact\": \"compliance@highmoorcoop.example\", \"dispatched_at\": \"2026-05-04T20:20:00+00:00\"}], \"read_at\": \"2026-05-04T20:15:00+00:00\", \"captured_at\": \"2026-05-04T20:20:00+00:00\"}], \"exclusions\": [], \"classification\": null, \"decision_due_at\": \"2026-05-05T21:00:00+00:00\", \"opened_at\": \"2026-05-04T18:05:00+00:00\", \"decided_at\": \"2026-05-04T20:20:00+00:00\", \"dispatch_time\": \"2026-05-04T20:20:00+00:00\", \"recipients_dispatched\": 3, \"late_determination\": false, \"determination_note\": null, \"retirement\": null}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{}",
+          "result": "{\"error\": {\"code\": \"MISSING_ANCHOR\", \"message\": \"supply exactly one of receipt_reference, shipment_reference or supplier_key; none were supplied\", \"field\": \"receipt_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-0913\", \"shipment_reference\": \"SHP-2026-0716-4821\"}",
+          "result": "{\"error\": {\"code\": \"MULTIPLE_ANCHORS\", \"message\": \"supply exactly one of receipt_reference, shipment_reference or supplier_key; 2 were supplied\", \"field\": \"receipt_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_find_notices",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-*\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_ANCHOR\", \"message\": \"receipt_reference must be one exact non-blank value without wildcard characters, got 'RCV-2026-0716-*'\", \"field\": \"receipt_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_get_notice",
+          "arguments": "{\"notice_reference\": \"BLT-2026-0799-9999\"}",
+          "result": "{\"error\": {\"code\": \"NOT_FOUND\", \"message\": \"no notice with reference BLT-2026-0799-9999\", \"field\": \"notice_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_open_notice_draft",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-0913\", \"shipment_reference\": \"SHP-2026-0716-4821\", \"alert_reference\": \"A-7742\", \"gate_site_code\": \"MW-D-2214\", \"decision_due_at\": \"2026-07-20T21:00:00+00:00\", \"scope\": {\"lot_code\": \"HM-2606-118\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-06-18\", \"best_before\": \"2026-07-16\", \"report_reference\": \"QDR-2026-0618-HM-04\", \"report_revision_number\": 1, \"revision_status_at_use\": \"superseded\", \"affected_cases\": 180}, \"supplier\": {\"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Dale Prost\", \"channel\": \"E-Mail\", \"contact\": \"dale.prost@highmoorcreamery.example\"}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\"}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\"}], \"read_at\": \"2026-07-20T13:58:00+00:00\"}}",
+          "result": "{\"error\": {\"code\": \"REVISION_NOT_EFFECTIVE\", \"message\": \"report revision 1 for lot HM-2606-118 is recorded as superseded; only an effective revision can scope a notice, so re-resolve the effective revision as of the receipt date in TraceQualityDocs\", \"field\": \"scope.revision_status_at_use\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_open_notice_draft",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-0913\", \"gate_site_code\": \"MW-D-2214\", \"decision_due_at\": \"2026-07-20T21:00:00+00:00\", \"scope\": {\"lot_code\": \"HM-2606-181\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-06-24\", \"best_before\": \"2026-07-22\", \"report_reference\": \"QDR-2026-0618-HM-04\", \"report_revision_number\": 2, \"revision_status_at_use\": \"effective\", \"affected_cases\": 0}, \"supplier\": {\"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Priya Nandakumar\", \"channel\": \"E-Mail\", \"contact\": \"priya.nandakumar@highmoorcreamery.example\"}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\"}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\"}], \"read_at\": \"2026-07-20T13:58:00+00:00\"}}",
+          "result": "{\"error\": {\"code\": \"INVALID_SCOPE\", \"message\": \"scope.affected_cases must be a positive integer count of cases, got 0\", \"field\": \"scope.affected_cases\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_open_notice_draft",
+          "arguments": "{\"receipt_reference\": \"RCV-2026-0716-0913\", \"gate_site_code\": \"MW-D-2214\", \"decision_due_at\": \"2026-07-20T21:00:00+00:00\", \"scope\": {\"lot_code\": \"HM-2606-181\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-07-24\", \"best_before\": \"2026-07-22\", \"report_reference\": \"QDR-2026-0618-HM-04\", \"report_revision_number\": 2, \"revision_status_at_use\": \"effective\", \"affected_cases\": 240}, \"supplier\": {\"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Priya Nandakumar\", \"channel\": \"E-Mail\", \"contact\": \"priya.nandakumar@highmoorcreamery.example\"}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\"}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\"}], \"read_at\": \"2026-07-20T13:58:00+00:00\"}}",
+          "result": "{\"error\": {\"code\": \"INVALID_SCOPE_DATES\", \"message\": \"scope.best_before 2026-07-22 precedes production_date 2026-07-24\", \"field\": \"scope.best_before\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "tracebulletin_open_notice_draft",
+          "arguments": "{\"alert_reference\": \"A-7742\", \"decision_due_at\": \"2026-07-20T21:00:00+00:00\", \"gate_site_code\": \"MW-D-2214\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"scope\": {\"affected_cases\": 240, \"best_before\": \"2026-07-22\", \"distribution\": [{\"cases\": 60, \"consignee_name\": \"Lakeside Grocers\"}], \"lot_code\": \"HM-2606-181\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-06-24\", \"report_reference\": \"QDR-2026-0618-HM-04\", \"report_revision_number\": 2, \"revision_status_at_use\": \"effective\"}, \"shipment_reference\": \"SHP-2026-0716-4821\", \"supplier\": {\"approval_effective_date\": \"2024-03-11\", \"approval_status\": \"approved\", \"facility_registration\": \"MW-D-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"read_at\": \"2026-07-20T13:58:00+00:00\", \"recipients\": [{\"channel\": \"E-Mail\", \"contact\": \"dale.prost@highmoorcreamery.example\", \"name\": \"Dale Prost\", \"role_code\": \"plant_quality_manager\"}, {\"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\", \"name\": \"Highmoor after-hours line\", \"role_code\": \"after_hours_line\"}, {\"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\", \"name\": \"Marta Kell\", \"role_code\": \"regulatory_affairs\"}], \"supplier_key\": \"SUP-HM-LLC-2214\"}}",
+          "result": "{\"notice_reference\": \"BLT-2026-0720-0001\", \"receipt_reference\": \"RCV-2026-0716-0913\", \"shipment_reference\": \"SHP-2026-0716-4821\", \"alert_reference\": \"A-7742\", \"gate_site_code\": \"MW-D-2214\", \"disposition\": \"undetermined\", \"scope\": {\"lot_code\": \"HM-2606-181\", \"product_description\": \"cultured dairy\", \"production_date\": \"2026-06-24\", \"best_before\": \"2026-07-22\", \"report_reference\": \"QDR-2026-0618-HM-04\", \"report_revision_number\": 2, \"revision_status_at_use\": \"effective\", \"affected_cases\": 240, \"unit\": \"cases\", \"distribution\": [{\"consignee_name\": \"Lakeside Grocers\", \"cases\": 60}]}, \"certificate\": null, \"certificate_history\": [], \"supplier_snapshots\": [{\"stage\": \"draft\", \"supplier_key\": \"SUP-HM-LLC-2214\", \"legal_entity_name\": \"Highmoor Creamery LLC\", \"facility_registration\": \"MW-D-2214\", \"approval_status\": \"approved\", \"approval_effective_date\": \"2024-03-11\", \"recipients\": [{\"role_code\": \"plant_quality_manager\", \"name\": \"Dale Prost\", \"channel\": \"E-Mail\", \"contact\": \"dale.prost@highmoorcreamery.example\", \"dispatched_at\": null}, {\"role_code\": \"after_hours_line\", \"name\": \"Highmoor after-hours line\", \"channel\": \"Telephone\", \"contact\": \"+1-651-555-0148\", \"dispatched_at\": null}, {\"role_code\": \"regulatory_affairs\", \"name\": \"Marta Kell\", \"channel\": \"E-Mail\", \"contact\": \"regulatory@highmoorcreamery.example\", \"dispatched_at\": null}], \"read_at\": \"2026-07-20T13:58:00+00:00\", \"captured_at\": \"2026-07-20T14:00:00+00:00\"}], \"exclusions\": [], \"classification\": null, \"decision_due_at\": \"2026-07-20T21:00:00+00:00\", \"opened_at\": \"2026-07-20T14:00:00+00:00\", \"decided_at\": null, \"dispatch_time\": null, \"recipients_dispatched\": 0, \"late_determination\": null, \"determination_note\": null, \"retirement\": null}",
+          "outcome": "success",
+          "before_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+          "after_state_hash": "235dfe2ef5efc34ec464bcf74fc83bf154f9ea72b9baa82764629b96f4e38069",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "e20ef7369936dfd7776183ff68aea60476302755f3669fc4c2f470d046b3b0d2",
+      "default_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "e20ef7369936dfd7776183ff68aea60476302755f3669fc4c2f470d046b3b0d2",
+          "default_state_hash": "94df045ff36191898f52393736d245af153246413bf9cfa2fae9d3f4fb9f01c5"
+        }
+      ],
+      "tool_ledger_omitted": 61,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

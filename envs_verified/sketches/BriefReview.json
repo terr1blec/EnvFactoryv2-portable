@@ -1,0 +1,850 @@
+{
+  "name": "BriefReview",
+  "description": "Consistency-review desk at Penrose Arbitration Services for grievance ARB-2026-014. The reviewer files the delivered brief revision and pinned testimony, exhibit and hearing pictures, then seals dated immutable check runs of one named revision, returning sourced findings and a READY_FOR_HEARING or NOT_READY verdict with capacity readback.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "ReviewCase"
+    },
+    {
+      "name": "BriefArtifact"
+    },
+    {
+      "name": "SourceSnapshot"
+    },
+    {
+      "name": "EffectiveTestimonyRecord"
+    },
+    {
+      "name": "ExhibitRecord"
+    },
+    {
+      "name": "HearingRecord"
+    },
+    {
+      "name": "DocketRecord"
+    },
+    {
+      "name": "TimelineAnchor"
+    },
+    {
+      "name": "CheckRun"
+    },
+    {
+      "name": "Finding"
+    }
+  ],
+  "tools": [
+    {
+      "name": "file_source_snapshot",
+      "goal": "Store the peer picture the reviewer received — BriefWitnesses' effective testimony, BriefTags' exhibit index, or BriefHearings' docket and hearing rows — as an immutable dated snapshot, so checks derive findings from pinned upstream evidence rather than from the brief's own assertions.",
+      "behavior": "Preconditions: case_key is ARB-2026-014; source is TESTIMONY, EXHIBITS or HEARINGS; as_of is a valid RFC 3339 instant, not later than current_time (refused SOURCE_AS_OF_IN_FUTURE) and not earlier than the newest snapshot already filed for that source (refused SNAPSHOT_OUT_OF_ORDER, since history cannot be back-filled). records is validated against the closed catalogs and refused whole, changing nothing, on the first problem: any witness_key outside W-01..W-05 or exhibit_key outside E-01..E-12, hearing_key outside H-1 and H-2, a topic code outside SAFETY, DISCIPLINE, POLICY, RECORDING, a status_label other than CORRECTED, REVOKED or UNCHANGED (CORROBORATED is refused as witness status), a record whose effective_at is later than as_of (EFFECTIVE_AT_AFTER_SNAPSHOT), or a TESTIMONY snapshot that does not carry every witness W-01 through W-05 with exactly one is_effective entry each (TESTIMONY_ROSTER_INCOMPLETE or MULTIPLE_EFFECTIVE_ENTRIES). Computes the canonical digest, sets supersedes_snapshot_id to the previous head of the same source (null on the first) and makes this the new head. Nothing else is written and no sealed run is touched; a later snapshot makes earlier sealed runs report sources_superseded. Returns the stored snapshot envelope with is_head true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Which peer picture this is: TESTIMONY, EXHIBITS or HEARINGS.",
+          "enum": [
+            "TESTIMONY",
+            "EXHIBITS",
+            "HEARINGS"
+          ],
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC instant at which the peer state was read; it may not be later than the environment clock nor earlier than the newest snapshot for the source.",
+          "format": "date-time",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Pinned peer rows. TESTIMONY needs all of W-01..W-05 with exactly one is_effective entry each (witness_key, witness_label, entry_id, statement_date, effective_at, status_label, text, topic_codes, filing_reference, supersedes_entry_id, withdrawn_at, is_effective). EXHIBITS rows carry exhibit_key, title, exhibit_date, filed_date, filing_reference, topic_codes, status, anchor_local_date, anchor_local_time and supported_facts. HEARINGS rows carry record_type HEARING (hearing_key, hearing_type, status, scheduled_start_utc, scheduled_start_local) or DOCKET (filing_reference, event_date, event_type, filing_party, filers, subject_refs, recorded_at, record_status).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "records",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC instant for the future guard and the received_at stamp; defaults to the environment clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "current_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot": {
+              "snapshot_id": "SNAP-T-0002",
+              "case_key": "ARB-2026-014",
+              "source": "TESTIMONY",
+              "as_of": "2026-07-20T13:40:00Z",
+              "received_at": "2026-07-20T13:52:00Z",
+              "digest": "e093...71b6",
+              "record_count": 5,
+              "supersedes_snapshot_id": "SNAP-T-0001",
+              "is_head": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SNAPSHOT_OUT_OF_ORDER",
+              "message": "A snapshot for source TESTIMONY is already filed as of 2026-07-20T14:00:00Z; a corrected picture must arrive at a later as_of.",
+              "field": "as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "intake_brief_revision",
+      "goal": "File one brief revision exactly as delivered by BriefDigest, recounting its Unicode code points and hashing its UTF-8 bytes independently, so the artifact a check will judge is fixed and readable back later without trusting the editor's report.",
+      "behavior": "Preconditions: case_key is ARB-2026-014; text is non-empty well-formed Unicode (a lone surrogate is refused with ILL_FORMED_TEXT); accepted_at is a valid RFC 3339 instant not later than current_time (refused with ACCEPTED_AT_IN_FUTURE); revision_number is a positive integer. Recounts code points itself (Unicode scalar values as in Python len on str: no trimming, no NFC/NFD normalization, an astral character counts 1), computes SHA-256 over the exact UTF-8 bytes, and stores an immutable BriefArtifact with delivery_sequence = previous + 1. If code_points is 0 the text is refused as EMPTY_TEXT. If code_points exceeds the case cap the artifact is stored with intake_state OVER_CAP_UNACCEPTED, reported with remaining_code_points 0, and never becomes current; it is refused by no tool and does not disturb the current revision. If an ACCEPTED artifact already exists for the same revision_number with identical text and digest, the existing artifact is returned unchanged with replayed true and nothing is written. If it exists with different text, the call is refused with REDELIVERY_REASON_REQUIRED unless redelivery_reason is supplied, in which case the new copy supersedes the earlier one via supersedes_artifact_id and becomes current when the superseded copy was current; the superseded copy and any run keyed to its digest stay readable. A newly accepted artifact becomes current and does not alter any sealed run. Returns the artifact summary, capacity and current flag; used and remaining code points are always reported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "BriefDigest's revision number for the delivered text.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full brief text exactly as delivered, untrimmed and unnormalized.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC instant BriefDigest accepted the revision; it must not be later than the environment clock and bounds every later check as_of.",
+          "format": "date-time",
+          "name": "accepted_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The editor's reported used count, kept only for the advisory capacity-readback comparison.",
+          "name": "declared_used_code_points",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The editor's reported remaining count.",
+          "name": "declared_remaining_code_points",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who handed the revision over.",
+          "name": "delivered_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required only to replace an existing delivery of the same revision number with different text.",
+          "nullable": true,
+          "name": "redelivery_reason",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC instant used for the future guard and the received_at stamp; defaults to the environment clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "current_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "artifact": {
+              "artifact_id": "ART-0002",
+              "case_key": "ARB-2026-014",
+              "revision_number": 5,
+              "delivery_sequence": 2,
+              "code_points": 2996,
+              "remaining_code_points": 4,
+              "digest": "6b81...4af0",
+              "accepted_at": "2026-07-20T15:10:00Z",
+              "received_at": "2026-07-20T15:18:00Z",
+              "delivered_by": "Noor Haddad, case manager",
+              "declared_used_code_points": 2996,
+              "declared_remaining_code_points": 4,
+              "intake_state": "ACCEPTED",
+              "is_current": true,
+              "redelivery_reason": null,
+              "supersedes_artifact_id": null
+            },
+            "capacity": {
+              "cap_code_points": 3000,
+              "used_code_points": 2996,
+              "remaining_code_points": 4
+            },
+            "replayed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REDELIVERY_REASON_REQUIRED",
+              "message": "Revision 5 is already filed with different text; supply redelivery_reason to replace it.",
+              "field": "redelivery_reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Cold-session entry point: a reviewer or colleague with no prior dialogue reads the case card, the current delivered brief revision with its independent capacity recount and digest, the three pinned source heads, the sealed run bound to the current revision (or null), prior runs, and a derived release gate for the H-2 packet.",
+      "behavior": "Precondition: case_key is ARB-2026-014; any other key is refused with UNKNOWN_CASE and no state change. Reads only. Returns the case card; current_brief as the highest-delivery_sequence ACCEPTED BriefArtifact (revision_number, artifact_id, code_points, remaining_code_points, cap_code_points, digest, accepted_at, received_at, delivered_by, intake_state, is_current, redelivery_reason, supersedes_artifact_id — the text is not returned here, read_brief_revision serves it); source_heads with the newest TESTIMONY, EXHIBITS and HEARINGS snapshot ids, as_of, digests and record_counts, or null per source if none is filed; current_revision_run as the latest SEALED run whose artifact_digest equals the current brief's digest, else null; prior_runs ascending by sealed_at with run_id, revision_number, verdict, sealed_at, blocking_count and bound_to_current_revision. release_gate is derived, never stored: state CLEARED only when current_revision_run exists, its blocking_count is 0, and every basis snapshot id is still the newest snapshot for its source; otherwise BLOCKED with reason_code NO_SEALED_RUN_FOR_CURRENT_REVISION, RUN_VERDICT_NOT_READY or SOURCES_SUPERSEDED_SINCE_SEAL and the bound_run_id that failed to clear.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC instant used only to label the read; defaults to the environment clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "current_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_key": "ARB-2026-014",
+              "provider": "Penrose Arbitration Services",
+              "venue": "400 Byrd Street, Richmond, Virginia, USA",
+              "respondent": "Tidewater Transit Authority",
+              "grievant": "Tessa Marlowe, track-equipment operator, Hollis Yard",
+              "filing_party": "Local 218",
+              "cap_code_points": 3000,
+              "core_window": {
+                "from": "2026-05-28",
+                "to": "2026-06-30"
+              },
+              "filing_window": {
+                "from": "2026-07-13",
+                "to": "2026-07-20"
+              },
+              "business_timezone": "America/New_York",
+              "utc_offset_at_opening": "-04:00"
+            },
+            "current_brief": {
+              "artifact_id": "ART-0001",
+              "revision_number": 4,
+              "delivery_sequence": 1,
+              "code_points": 2884,
+              "remaining_code_points": 116,
+              "cap_code_points": 3000,
+              "digest": "9f2c...be71",
+              "accepted_at": "2026-07-16T19:05:00Z",
+              "received_at": "2026-07-20T14:00:00Z",
+              "delivered_by": "Noor Haddad, case manager",
+              "intake_state": "ACCEPTED",
+              "is_current": true,
+              "redelivery_reason": null,
+              "supersedes_artifact_id": null
+            },
+            "source_heads": {
+              "TESTIMONY": {
+                "snapshot_id": "SNAP-T-0001",
+                "as_of": "2026-07-20T14:00:00Z",
+                "digest": "41ab...0c9d",
+                "record_count": 5
+              },
+              "EXHIBITS": {
+                "snapshot_id": "SNAP-E-0001",
+                "as_of": "2026-07-20T14:00:00Z",
+                "digest": "7d10...33fe",
+                "record_count": 12
+              },
+              "HEARINGS": {
+                "snapshot_id": "SNAP-H-0001",
+                "as_of": "2026-07-20T14:00:00Z",
+                "digest": "c5e2...9a18",
+                "record_count": 6
+              }
+            },
+            "current_revision_run": null,
+            "prior_runs": [
+              {
+                "run_id": "RUN-0001",
+                "revision_number": 3,
+                "verdict": "READY_FOR_HEARING",
+                "sealed_at": "2026-07-14T15:20:00Z",
+                "blocking_count": 0,
+                "bound_to_current_revision": false
+              }
+            ],
+            "release_gate": {
+              "state": "BLOCKED",
+              "reason_code": "NO_SEALED_RUN_FOR_CURRENT_REVISION",
+              "bound_run_id": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_CASE",
+              "message": "No review case exists for the supplied case key.",
+              "field": "case_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_brief_revision",
+      "goal": "Independent readback of a delivered brief revision — exact stored text, recounted used and remaining code points, digest, delivery history and the sealed runs bound to it — so a later session can verify the artifact and its capacity without any prior conversation.",
+      "behavior": "Reads only. Resolves the artifact by revision_number plus delivery_sequence when given (default: the newest delivery of that revision), or the case's current ACCEPTED artifact when revision_number is omitted. An unknown revision resolves to UNKNOWN_BRIEF_REVISION and an unknown delivery_sequence to UNKNOWN_DELIVERY_SEQUENCE, never to an empty success. Returns the exact stored text, code_points, remaining_code_points, cap_code_points, digest, accepted_at, received_at, delivered_by, intake_state, is_current, declared_used_code_points, declared_remaining_code_points, redelivery_reason and supersedes_artifact_id; include_history adds every other delivery_sequence stored for the same revision_number with its digest, intake_state and supersedes_artifact_id. Also returns the sealed runs whose artifact_digest matches this artifact, each with run_id, revision_number, as_of, verdict, sealed_at, blocking_count and sources_superseded, so an earlier verdict is visibly bound to the artifact it judged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Revision to read; omit to read the current accepted revision.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific 1-based delivery copy of that revision; omit for the newest copy.",
+          "nullable": true,
+          "name": "delivery_sequence",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, also list the other delivery copies stored for the same revision number. Default false.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "artifact": {
+              "artifact_id": "ART-0002",
+              "case_key": "ARB-2026-014",
+              "revision_number": 5,
+              "delivery_sequence": 2,
+              "text": "ARB-2026-014 ... Timeline 2026-05-28: 14:05 shift handover; 14:12 yard movement; 14:20 supervisor contact; 14:35 work stop. ...",
+              "code_points": 2996,
+              "remaining_code_points": 4,
+              "cap_code_points": 3000,
+              "digest": "6b81...4af0",
+              "accepted_at": "2026-07-20T15:10:00Z",
+              "received_at": "2026-07-20T15:18:00Z",
+              "delivered_by": "Noor Haddad, case manager",
+              "declared_used_code_points": 2996,
+              "declared_remaining_code_points": 4,
+              "intake_state": "ACCEPTED",
+              "is_current": true,
+              "redelivery_reason": null,
+              "supersedes_artifact_id": null
+            },
+            "delivery_history": [],
+            "sealed_runs": [
+              {
+                "run_id": "RUN-0002",
+                "revision_number": 5,
+                "as_of": "2026-07-20T15:40:00Z",
+                "verdict": "READY_FOR_HEARING",
+                "sealed_at": "2026-07-20T15:41:12Z",
+                "blocking_count": 0,
+                "sources_superseded": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_BRIEF_REVISION",
+              "message": "No brief revision has been delivered under that revision number.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_check_run",
+      "goal": "Immutable readback of a sealed check run — verdict, findings, basis snapshot heads and capacity at seal — that a colleague with no prior conversation opens cold to confirm the same verdict and to see whether it still clears the current brief.",
+      "behavior": "Reads only. Resolves by run_id when supplied (unknown run is refused UNKNOWN_RUN), otherwise the latest sealed run for revision_number, otherwise the latest sealed run for the case's current revision; no run available is refused NO_SEALED_RUN_FOR_REVISION rather than an empty success. Returns the complete sealed run unchanged (run_id, case_key, revision_number, artifact_digest, as_of, sealed_at, rules_version, verdict, basis, capacity_at_seal, finding_count, blocking_count, findings with every field, note, status SEALED) plus derived currency flags: bound_to_current_revision (the artifact_digest equals the current brief's digest), artifact_superseded (a later ACCEPTED artifact exists for the same revision_number or the case has moved on), and sources_superseded (any basis snapshot id is no longer the newest snapshot for its source). Flags are computed at read time and never alter the stored run.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Specific sealed run, e.g. RUN-0002; omit to read the latest run for the revision.",
+          "nullable": true,
+          "name": "run_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Read the latest sealed run for this revision; omit to use the current brief revision.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_id": "RUN-0002",
+              "case_key": "ARB-2026-014",
+              "revision_number": 5,
+              "artifact_digest": "6b81...4af0",
+              "as_of": "2026-07-20T15:40:00Z",
+              "sealed_at": "2026-07-20T15:41:12Z",
+              "rules_version": "2026-07-r1",
+              "verdict": "READY_FOR_HEARING",
+              "basis": {
+                "testimony_snapshot_id": "SNAP-T-0001",
+                "testimony_digest": "41ab...0c9d",
+                "exhibit_snapshot_id": "SNAP-E-0001",
+                "exhibit_digest": "7d10...33fe",
+                "hearing_snapshot_id": "SNAP-H-0001",
+                "hearing_digest": "c5e2...9a18"
+              },
+              "capacity_at_seal": {
+                "used_code_points": 2996,
+                "remaining_code_points": 4,
+                "cap_code_points": 3000
+              },
+              "finding_count": 0,
+              "blocking_count": 0,
+              "findings": [],
+              "note": null,
+              "status": "SEALED"
+            },
+            "currency": {
+              "bound_to_current_revision": true,
+              "artifact_superseded": false,
+              "sources_superseded": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_SEALED_RUN_FOR_REVISION",
+              "message": "No sealed run exists for the requested revision.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_review_sources",
+      "goal": "Re-derivation read: show exactly which snapshot version a check would resolve at a stated instant and the records inside it — effective witness entries with status and effective dates, tagged exhibits with dates and anchored facts, hearings, docket events and the four timeline anchors — so the reviewer can substantiate a finding against upstream truth.",
+      "behavior": "Reads only. Requires case_key ARB-2026-014 and a source of TESTIMONY, EXHIBITS or HEARINGS. as_of defaults to current_time; the resolution is the newest snapshot for that source whose as_of is at or before the requested instant, reported with snapshot_id, as_of, digest, record_count, supersedes_snapshot_id and is_head. If no snapshot qualifies the call is refused with SOURCE_SNAPSHOT_MISSING naming the source. Returns the records of that source only: for TESTIMONY the effective entries (witness_key, witness_label, entry_id, statement_date, effective_at, status_label, text, topic_codes, filing_reference, supersedes_entry_id, withdrawn_at, is_effective), filtered by witness_keys and topic_codes when supplied, plus retired or superseded entries in a separate retired_testimony list labelled out of active use only when include_retired is true; for EXHIBITS the exhibit rows with exhibit_date, filed_date, filing_reference, topic_codes, status, anchor date and time and supported_facts, filtered by topic_codes and by exhibit_date between date_from and date_to inclusive; for HEARINGS the hearing rows, the docket rows with event_date between date_from and date_to inclusive and matching hearing_key when supplied, and the four TimelineAnchor rows (anchor_id, anchor_local_date, anchor_local_time, event_label, supporting_exhibit_key). Fields of other sources are returned as empty arrays, never omitted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Snapshot source to read: TESTIMONY, EXHIBITS or HEARINGS.",
+          "enum": [
+            "TESTIMONY",
+            "EXHIBITS",
+            "HEARINGS"
+          ],
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Resolve the newest snapshot at or before this RFC 3339 instant; defaults to the environment clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "TESTIMONY only: restrict to these witness keys, e.g. [\"W-03\",\"W-04\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "witness_keys",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "TESTIMONY and EXHIBITS topic filter; items are SAFETY, DISCIPLINE, POLICY or RECORDING.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower civil date for exhibit_date (EXHIBITS) or event_date (HEARINGS), e.g. 2026-05-28.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper civil date for exhibit_date or event_date.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HEARINGS only: restrict hearing rows and docket rows whose subject_refs name H-1 or H-2.",
+          "nullable": true,
+          "name": "hearing_key",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "TESTIMONY only: when true, also return withdrawn and superseded wording in retired_testimony, labelled out of active use. Default false.",
+          "nullable": true,
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "source": "TESTIMONY",
+            "resolution": {
+              "snapshot_id": "SNAP-T-0001",
+              "as_of": "2026-07-20T14:00:00Z",
+              "digest": "41ab...0c9d",
+              "record_count": 5,
+              "supersedes_snapshot_id": null,
+              "is_head": true
+            },
+            "effective_testimony": [
+              {
+                "witness_key": "W-03",
+                "witness_label": "Renata Silvestri, yard supervisor",
+                "entry_id": "WST-W03-2026-07-17",
+                "statement_date": "2026-07-17",
+                "effective_at": "2026-07-17T18:20:00Z",
+                "status_label": "CORRECTED",
+                "text": "The yard signal was steady red at the handover.",
+                "topic_codes": [
+                  "SAFETY"
+                ],
+                "filing_reference": "DKT-0006",
+                "supersedes_entry_id": "WST-W03-2026-06-10",
+                "withdrawn_at": null,
+                "is_effective": true
+              }
+            ],
+            "retired_testimony": [],
+            "exhibits": [],
+            "hearings": [],
+            "docket": [],
+            "timeline_anchors": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SOURCE_SNAPSHOT_MISSING",
+              "message": "No EXHIBITS snapshot is filed at or before the requested instant.",
+              "field": "source"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_consistency_check",
+      "goal": "Core operation: seal one dated, immutable check of one named brief revision against the resolved effective testimony, effective exhibit tags and hearing/docket dates, returning every sourced finding plus a derived READY_FOR_HEARING or NOT_READY_FOR_HEARING verdict the case manager uses to release the H-2 packet.",
+      "behavior": "All-or-nothing: either a complete sealed CheckRun with all findings is stored, or nothing is written. Preconditions and refusals (no state change): case_key must be ARB-2026-014 (UNKNOWN_CASE); revision_number must have a delivered artifact (UNKNOWN_BRIEF_REVISION); as_of must be at or after that artifact's accepted_at (AS_OF_BEFORE_REVISION_ACCEPTED) and not after current_time (AS_OF_IN_FUTURE); a snapshot must exist for each of TESTIMONY, EXHIBITS and HEARINGS at or before as_of (SOURCE_SNAPSHOT_MISSING naming the source); when expected_source_heads is supplied as {TESTIMONY, EXHIBITS, HEARINGS} snapshot ids, each must still be the resolved head (SNAPSHOT_HEAD_MISMATCH, naming the source). Resolution: the judged artifact is the newest delivery of revision_number; the case's current artifact as of as_of is the ACCEPTED artifact with the greatest delivery_sequence among those with accepted_at at or before as_of; each source resolves to its newest snapshot with as_of at or before the run as_of. Derivation uses only the resolved snapshots and the case reference data, never the brief's own claims. Capacity: code points are recounted from the exact text; code_points above 3000 yields blocking CAPACITY_EXCEEDED, an intake_state of OVER_CAP_UNACCEPTED yields blocking REVISION_NOT_CURRENT, and a declared used or remaining count that differs from the recount yields advisory CAPACITY_READBACK_MISMATCH. Extraction (documented simulator rule, not vendor behavior): split the text into sentences on '.', '!', '?', ';' and newline, numbered 0-based, and keep only stable tokens — witness keys W-01..W-05, exhibit keys E-01..E-12, hearing keys H-1 and H-2, DKT-nnnn, ISO dates, HH:MM times, the four status words, the four topic codes and double-quoted fragments; a claim carrying no case key falls outside every code. A sentence is exhibit-backed when it carries an exhibit key or the word CORROBORATED, and witness-status when it carries a witness key together with CORRECTED or UNCHANGED. Findings: any sentence crediting a witness key whose effective entry as of as_of is REVOKED or missing yields blocking REVOKED_FACT_PRESENT (kinds CITED_WITNESS_WITHDRAWN or CITED_WITNESS_NO_EFFECTIVE_ENTRY); for a witness-status sentence, a stated effective date other than the effective entry's effective date (America/New_York civil date) yields blocking STALE_FACT/EFFECTIVE_DATE_MISMATCH, a stated status other than the entry's status_label yields STALE_FACT/STATUS_LABEL_MISMATCH, and a quoted fragment absent from the entry text yields STALE_FACT/SUPERSEDED_WORDING; for an exhibit-backed sentence, no exhibit key yields blocking UNCITED_EXHIBIT/NO_EXHIBIT_CITED, an unknown key EXHIBIT_UNKNOWN, a WITHDRAWN exhibit EXHIBIT_NOT_ACTIVE, an exhibit_date outside the core window or an anchor date or HH:MM time in the sentence that disagrees with the exhibit row yields blocking DATE_CONFLICT/EXHIBIT_DATE_MISMATCH, and a cited DKT-nnnn that is not that exhibit's filing_reference or not an ACTIVE docket row yields DATE_CONFLICT/FILING_REFERENCE_MISMATCH; each of the four TimelineAnchor rows missing its 2026-05-28 date-plus-time token yields DATE_CONFLICT/ANCHOR_MISSING and a time token appearing only under another date yields ANCHOR_MISMATCH; a sentence citing H-2 with a date or start time other than 2026-07-22 09:30 EDT yields DATE_CONFLICT/HEARING_DATE_MISMATCH, and H-2 not SCHEDULED for that instant as of as_of yields blocking HEARING_NOT_CALENDARED; a judged artifact that is not the current artifact as of as_of yields blocking REVISION_NOT_CURRENT. Every finding carries finding_id, code, severity, kind, subject_ref, sentence_index, brief_excerpt, source_member (BriefWitnesses, BriefTags, BriefHearings or BriefDigest), source_reference, expected, observed and recovery_hint. Verdict is derived and cannot be supplied: READY_FOR_HEARING only when blocking_count is 0, otherwise NOT_READY_FOR_HEARING. Seals the run with run_id, sealed_at = current_time, as_of, rules_version 2026-07-r1, artifact_digest, basis snapshot ids and digests, capacity_at_seal and status SEALED. An exact replay of the same revision_number, artifact_digest, as_of, basis heads and rules_version returns the existing sealed run with replayed true and mints nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; must be ARB-2026-014.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The delivered revision to judge (newest delivery of that number).",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC instant the check is dated at; each source resolves to its newest snapshot at or before it, it must be at or after the artifact's accepted_at and may not be later than the environment clock.",
+          "format": "date-time",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional pins such as {\"TESTIMONY\":\"SNAP-T-0001\"}; a pin that is no longer the resolved head refuses the seal.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "expected_source_heads",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reviewer note stored with the seal; it never affects the verdict.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC instant used as sealed_at and the future guard; defaults to the environment clock.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "current_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_id": "RUN-0003",
+              "case_key": "ARB-2026-014",
+              "revision_number": 5,
+              "artifact_digest": "6b81...4af0",
+              "as_of": "2026-07-20T15:40:00Z",
+              "sealed_at": "2026-07-20T15:41:12Z",
+              "rules_version": "2026-07-r1",
+              "verdict": "NOT_READY_FOR_HEARING",
+              "basis": {
+                "testimony_snapshot_id": "SNAP-T-0002",
+                "testimony_digest": "e093...71b6",
+                "exhibit_snapshot_id": "SNAP-E-0001",
+                "exhibit_digest": "7d10...33fe",
+                "hearing_snapshot_id": "SNAP-H-0001",
+                "hearing_digest": "c5e2...9a18"
+              },
+              "capacity_at_seal": {
+                "used_code_points": 2996,
+                "remaining_code_points": 4,
+                "cap_code_points": 3000
+              },
+              "finding_count": 1,
+              "blocking_count": 1,
+              "findings": [
+                {
+                  "finding_id": "F-01",
+                  "code": "STALE_FACT",
+                  "severity": "BLOCKING",
+                  "kind": "EFFECTIVE_DATE_MISMATCH",
+                  "subject_ref": "W-03",
+                  "sentence_index": 7,
+                  "brief_excerpt": "Renata Silvestri's signal account is CORRECTED, effective 2026-07-17.",
+                  "source_member": "BriefWitnesses",
+                  "source_reference": "WST-W03-2026-07-20",
+                  "expected": "effective 2026-07-20 (WST-W03-2026-07-20, CORRECTED)",
+                  "observed": "effective 2026-07-17",
+                  "recovery_hint": "Rewrite the signal sentence in BriefDigest against the 2026-07-20 amendment, then seal a fresh run."
+                }
+              ],
+              "note": "Re-check after the 09:40 EDT amendment.",
+              "status": "SEALED"
+            },
+            "replayed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SNAPSHOT_HEAD_MISMATCH",
+              "message": "The TESTIMONY snapshot pin SNAP-T-0001 is no longer the resolved head; re-read the source before sealing.",
+              "field": "expected_source_heads"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

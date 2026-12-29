@@ -251,7 +251,7 @@ async def test_stage_failure_is_recorded_in_summary(tmp_path, fail_at):
     row = summary["chains"][0]
     if fail_at is None:
         assert row["stage"] == "QueryGen" and summary["lifecycles_completed"] == 1
-        assert summary["valid_tasks"] == summary["qualified_graders"] == 1
+        assert summary["valid_tasks"] == summary["qualified_graders"] == summary["exportable_tasks"] == 1
     else:
         assert row["stage"] == fail_at and summary["lifecycles_completed"] == 0
         assert {"planning": "unavailable capability", "seeding": "missing_counter"}[fail_at] in row["error"]
@@ -310,7 +310,7 @@ async def test_gen_returns_failed_chains_and_preserves_committed_prefix_on_inter
     gen.query_gen.gen.assert_awaited_once_with(context=chains[0], finalize=True)
     assert len(chains[0].turns) == 1
     assert gen.last_batch_summary["valid_tasks"] == 1
-    assert gen.last_batch_summary["qualified_graders"] == 0
+    assert gen.last_batch_summary["qualified_graders"] == gen.last_batch_summary["exportable_tasks"] == 0
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,1358 @@
+{
+  "name": "WarehouseTraceVerifier",
+  "description": "Audit-only verification for Ridgeway Annex's Unit 14 run: the quality engineer seals robot-returned observations and accepted-action trace plus planner route lineage, then independently recomputes adjacency, tick-and-revision occupancy, energy, payload order and final delivery against a pinned 6x4 reference. Reports are version-bound but not cryptographically signed.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "VerificationCase",
+      "role": "One audit subject binding the T-208/order 8842/Unit 14 run to an immutable evidence version.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_evidence with status received; verify_case transitions it to verified and attaches a report; a later submit_evidence with supersedes_case_ref transitions it to superseded and sets superseded_by_case_ref; read by get_verification_report and list_cases.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Verifier-local identifier such as VC-0001, allocated by submit_evidence."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business order identity; must be 8842."
+        },
+        {
+          "name": "tote_id",
+          "type": "string",
+          "description": "Payload identity; must be T-208."
+        },
+        {
+          "name": "unit_id",
+          "type": "string",
+          "description": "Robot identity; must be Unit 14."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Site identity; must be Ridgeway Annex."
+        },
+        {
+          "name": "evidence_version",
+          "type": "integer",
+          "description": "1 for a new case; predecessor evidence_version plus 1 when superseding."
+        },
+        {
+          "name": "supersedes_case_ref",
+          "type": "string",
+          "description": "case_ref of the prior case in this audit chain, or null."
+        },
+        {
+          "name": "superseded_by_case_ref",
+          "type": "string",
+          "description": "case_ref of the later case that superseded this one, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "received, verified, or superseded. submit_evidence creates received; verify_case sets verified; a later superseding submission sets superseded."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC receipt time from current_time."
+        },
+        {
+          "name": "latest_report_version",
+          "type": "integer",
+          "description": "report_version of the current report, or null before verification."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceBasis",
+      "role": "Immutable sealed copy of what the robot and planner returned, treated as untrusted input.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_evidence as an immutable evidence version; never updated; read by get_verification_report and inspect_replay; consumed by verify_case.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "evidence_version",
+          "type": "integer",
+          "description": "Copied from the case."
+        },
+        {
+          "name": "opening_observation",
+          "type": "object",
+          "description": "Robot-returned opening snapshot with keys observation_version:int, tick:int, pose:{x:int,y:int,cell:string}, load:{state:'empty'|'carrying', tote_id:string|null}, battery_percent:int, map_revision:int, battery_reserve_percent:int."
+        },
+        {
+          "name": "final_observation",
+          "type": "object",
+          "description": "Robot-returned final snapshot with the same keys, or null when the submitted evidence stops before a final observation."
+        },
+        {
+          "name": "trace_version",
+          "type": "integer",
+          "description": "Robot's successful-action trace version; bound in the integrity block."
+        },
+        {
+          "name": "trace_entries",
+          "type": "array",
+          "description": "Ordered TraceEntry objects; only accepted pickup/move/drop actions."
+        },
+        {
+          "name": "route_lineage",
+          "type": "array",
+          "description": "Ordered RouteLineage objects from the planner."
+        },
+        {
+          "name": "evidence_digest",
+          "type": "string",
+          "description": "Lowercase SHA-256 digest of the canonical evidence bundle; used for version binding and duplicate detection."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC receipt time copied from the case."
+        }
+      ]
+    },
+    {
+      "name": "TraceEntry",
+      "role": "One accepted robot action supplied in the successful-action trace.",
+      "visibility": "direct",
+      "lifecycle": "Created inside EvidenceBasis by submit_evidence; read by get_verification_report and inspect_replay; consumed by verify_case for sequence, adjacency, occupancy, energy, payload and route checks.",
+      "fields": [
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "1-based contiguous position in the successful-action trace."
+        },
+        {
+          "name": "tick_after",
+          "type": "integer",
+          "description": "Robot tick after the accepted action; opening tick 0 plus sequence."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "pickup, move, or drop."
+        },
+        {
+          "name": "from_pose",
+          "type": "object",
+          "description": "Pose before the action: {x:int,y:int,cell:string}."
+        },
+        {
+          "name": "to_pose",
+          "type": "object",
+          "description": "Destination pose after the action."
+        },
+        {
+          "name": "pose_after",
+          "type": "object",
+          "description": "Robot-reported pose after the action; must equal to_pose."
+        },
+        {
+          "name": "load_after",
+          "type": "string",
+          "description": "empty or the carried tote id T-208."
+        },
+        {
+          "name": "battery_after",
+          "type": "integer",
+          "description": "Reported battery percentage after the action."
+        },
+        {
+          "name": "map_revision_after",
+          "type": "integer",
+          "description": "Reported map revision after the action."
+        },
+        {
+          "name": "claimed_route_version",
+          "type": "integer",
+          "description": "Planner route version the operator claims the step came from."
+        },
+        {
+          "name": "claimed_route_map_revision",
+          "type": "integer",
+          "description": "Map revision stated by that claimed route version."
+        },
+        {
+          "name": "step_index",
+          "type": "integer",
+          "description": "1-based step index within the claimed route's ordered_steps."
+        }
+      ]
+    },
+    {
+      "name": "RouteLineage",
+      "role": "Planner-supplied route evidence used for alignment and route binding, never as proof of the run.",
+      "visibility": "direct",
+      "lifecycle": "Created inside EvidenceBasis by submit_evidence; read by get_verification_report; consumed by verify_case for route binding and step alignment; estimated energy is reported but does not affect the verdict.",
+      "fields": [
+        {
+          "name": "route_version",
+          "type": "integer",
+          "description": "Planner route version, such as 3 or 4."
+        },
+        {
+          "name": "map_revision",
+          "type": "integer",
+          "description": "Map revision the route was planned for."
+        },
+        {
+          "name": "source_pose",
+          "type": "object",
+          "description": "Pose from which the route starts: {x:int,y:int,cell:string}."
+        },
+        {
+          "name": "ordered_steps",
+          "type": "array",
+          "description": "Array of {step_index:int, kind:'pickup'|'move'|'drop', target_pose:{x:int,y:int,cell:string}}."
+        },
+        {
+          "name": "estimated_energy_pp",
+          "type": "integer",
+          "description": "Planner estimate in battery percentage points; stored and reported, never used as proof."
+        }
+      ]
+    },
+    {
+      "name": "CheckResult",
+      "role": "One independently recomputed audit check for a case.",
+      "visibility": "direct",
+      "lifecycle": "Created by verify_case as derived per-case data; read by get_verification_report; not a shared catalogue with peers.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "One of opening_basis, trace_sequence_ticks, pose_consistency, movement_adjacency, occupancy_tick_revision, map_revision_consistency, energy_recomputation, battery_reserve, payload_lifecycle, final_delivery, route_lineage_binding, dispatch_window."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "pass, fail, not_applicable, or unknown."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Typed failure code such as non_adjacent, closed_cell_entered, shelf_cell_entered, energy_mismatch, battery_reserve_breach, payload_lifecycle, wrong_dock, final_delivery_mismatch, route_binding_mismatch, trace_sequence_invalid, pose_mismatch, map_revision_unexplained, opening_mismatch, or dispatch_window_exceeded."
+        },
+        {
+          "name": "first_failing_sequence",
+          "type": "integer",
+          "description": "First trace sequence that failed this check, or null."
+        },
+        {
+          "name": "first_failing_tick",
+          "type": "integer",
+          "description": "Tick of the first failing sequence, or null."
+        },
+        {
+          "name": "reported_value",
+          "type": "string",
+          "description": "Value asserted by the submitted evidence for this check, or null."
+        },
+        {
+          "name": "recomputed_value",
+          "type": "string",
+          "description": "Value independently recomputed from sealed evidence and PinnedReference, or null."
+        }
+      ]
+    },
+    {
+      "name": "VerificationReport",
+      "role": "Append-only audit result for one evidence version.",
+      "visibility": "direct",
+      "lifecycle": "Created by verify_case; a superseding evidence version marks it superseded without rewriting it; read by get_verification_report.",
+      "fields": [
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Equals the case evidence_version: 1 for the first evidence version, 2 after a supersession."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "certified, rejected, or incomplete."
+        },
+        {
+          "name": "certified_route_version",
+          "type": "integer",
+          "description": "Route version of the final D2 drop when certified, otherwise null."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "CheckResult objects for this evidence version."
+        },
+        {
+          "name": "replay_summary",
+          "type": "array",
+          "description": "Per-tick recomputed state: {tick:int, pose:{x:int,y:int,cell:string}, load:string, battery_percent:int, map_revision:int}."
+        },
+        {
+          "name": "run_window",
+          "type": "object",
+          "description": "{started_at:string, ended_at:string, within_dispatch_window:boolean} computed from the pinned shift window and tick_seconds."
+        },
+        {
+          "name": "first_failure",
+          "type": "object",
+          "description": "{code:string, trace_sequence:int|null, tick:int|null} for the first failing check in check order, or null."
+        },
+        {
+          "name": "incomplete_reason",
+          "type": "string",
+          "description": "Why the verdict is incomplete, such as no terminal drop before evidence end, or null."
+        },
+        {
+          "name": "integrity",
+          "type": "object",
+          "description": "Version binding with algorithm:'sha256', evidence_digest:string, evidence_version:int, opening_observation_version:int, final_observation_version:int|null, trace_version:int, version_bound:true, authentication:{status:'none', method:'version_binding_only', signed:false}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC report creation time from current_time."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True once a later evidence version supersedes this report; content is never rewritten."
+        }
+      ]
+    },
+    {
+      "name": "PinnedReference",
+      "role": "Verifier-owned static site reference used instead of trusting echoed robot or planner configuration.",
+      "visibility": "internal",
+      "lifecycle": "Loaded from self.config at startup; never mutated by a case; consumed by verify_case and inspect_replay for grid, weights, occupancy, energy, reserve, docks, closure schedule and shift window.",
+      "fields": [
+        {
+          "name": "grid_width",
+          "type": "integer",
+          "description": "6."
+        },
+        {
+          "name": "grid_height",
+          "type": "integer",
+          "description": "4."
+        },
+        {
+          "name": "cell_labels",
+          "type": "object",
+          "description": "Cell id to label mapping: P1 at (0,0) dock, D2 at (5,0) dock, A3 at (3,0) free in revision 7 and closed in revision 8, designated shelf cells (0,2), (1,2), (5,2), all other cells free."
+        },
+        {
+          "name": "cell_weights",
+          "type": "object",
+          "description": "Geometric move weight by destination: (0,0), (1,0), (4,0), (5,0) weight 2; all other cells weight 1."
+        },
+        {
+          "name": "pickup_dock",
+          "type": "object",
+          "description": "P1 at (0,0)."
+        },
+        {
+          "name": "delivery_dock",
+          "type": "object",
+          "description": "D2 at (5,0)."
+        },
+        {
+          "name": "closure_cell",
+          "type": "object",
+          "description": "A3 at (3,0)."
+        },
+        {
+          "name": "closure_activation_tick",
+          "type": "integer",
+          "description": "3."
+        },
+        {
+          "name": "revision_before",
+          "type": "integer",
+          "description": "7."
+        },
+        {
+          "name": "revision_after",
+          "type": "integer",
+          "description": "8."
+        },
+        {
+          "name": "move_base_pp",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "move_energy_pp_per_weight",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "pickup_energy_pp",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "drop_energy_pp",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "battery_reserve_percent",
+          "type": "integer",
+          "description": "15."
+        },
+        {
+          "name": "payload_limit_kg",
+          "type": "number",
+          "description": "10."
+        },
+        {
+          "name": "tote_mass_kg",
+          "type": "number",
+          "description": "3.2."
+        },
+        {
+          "name": "tick_seconds",
+          "type": "integer",
+          "description": "2, a simulator-local pinned tick duration used only for the dispatch-window summary."
+        },
+        {
+          "name": "shift_start",
+          "type": "string",
+          "description": "2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "shift_end",
+          "type": "string",
+          "description": "2026-07-20T14:20:00Z."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "UTC."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_verification_report",
+      "goal": "Read the sealed evidence, case status and report for a case; used by the engineer to see the current certification or retained superseded report.",
+      "behavior": "Looks up case_ref; refusal case_not_found leaves state unchanged. Returns the case summary, the immutable EvidenceBasis including opening and final observations, trace_version, all trace_entries, route_lineage and evidence_digest, and the report for this evidence version with its superseded flag, or null before verification. Pure read; never recomputes, never mutates, and never follows the case to a successor. Returns full arrays; the example below is abridged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verification case identifier returned by submit_evidence or list_cases.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "case": {
+              "case_ref": "VC-0001",
+              "status": "verified",
+              "evidence_version": 1,
+              "supersedes_case_ref": null,
+              "superseded_by_case_ref": null,
+              "identity": {
+                "order_id": "8842",
+                "tote_id": "T-208",
+                "unit_id": "Unit 14",
+                "site": "Ridgeway Annex"
+              },
+              "received_at": "2026-07-20T14:00:00Z",
+              "latest_report_version": 1
+            },
+            "evidence": {
+              "opening_observation": {
+                "observation_version": 118,
+                "tick": 0,
+                "pose": {
+                  "x": 0,
+                  "y": 0,
+                  "cell": "P1"
+                },
+                "load": {
+                  "state": "empty",
+                  "tote_id": null
+                },
+                "battery_percent": 42,
+                "map_revision": 7,
+                "battery_reserve_percent": 15
+              },
+              "final_observation": {
+                "observation_version": 129,
+                "tick": 11,
+                "pose": {
+                  "x": 5,
+                  "y": 0,
+                  "cell": "D2"
+                },
+                "load": {
+                  "state": "empty",
+                  "tote_id": null
+                },
+                "battery_percent": 19,
+                "map_revision": 8,
+                "battery_reserve_percent": 15
+              },
+              "trace_version": 11,
+              "trace_entries": [
+                {
+                  "sequence": 1,
+                  "tick_after": 1,
+                  "kind": "pickup",
+                  "from_pose": {
+                    "x": 0,
+                    "y": 0,
+                    "cell": "P1"
+                  },
+                  "to_pose": {
+                    "x": 0,
+                    "y": 0,
+                    "cell": "P1"
+                  },
+                  "pose_after": {
+                    "x": 0,
+                    "y": 0,
+                    "cell": "P1"
+                  },
+                  "load_after": "T-208",
+                  "battery_after": 41,
+                  "map_revision_after": 7,
+                  "claimed_route_version": 3,
+                  "claimed_route_map_revision": 7,
+                  "step_index": 1
+                }
+              ],
+              "route_lineage": [
+                {
+                  "route_version": 3,
+                  "map_revision": 7,
+                  "source_pose": {
+                    "x": 0,
+                    "y": 0,
+                    "cell": "P1"
+                  },
+                  "ordered_steps": [
+                    {
+                      "step_index": 1,
+                      "kind": "pickup",
+                      "target_pose": {
+                        "x": 0,
+                        "y": 0,
+                        "cell": "P1"
+                      }
+                    }
+                  ],
+                  "estimated_energy_pp": 15
+                }
+              ],
+              "evidence_digest": "9f2c6a1b7d4e8f0a3c5b2d1e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a",
+              "received_at": "2026-07-20T14:00:00Z"
+            },
+            "report": {
+              "report_version": 1,
+              "verdict": "certified",
+              "certified_route_version": 4,
+              "created_at": "2026-07-20T14:00:00Z",
+              "superseded": false,
+              "first_failure": null,
+              "incomplete_reason": null,
+              "checks": [],
+              "replay_summary": [],
+              "run_window": {
+                "started_at": "2026-07-20T14:00:00Z",
+                "ended_at": "2026-07-20T14:00:22Z",
+                "within_dispatch_window": true
+              },
+              "integrity": {
+                "algorithm": "sha256",
+                "evidence_digest": "9f2c6a1b7d4e8f0a3c5b2d1e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a",
+                "evidence_version": 1,
+                "opening_observation_version": 118,
+                "final_observation_version": 129,
+                "trace_version": 11,
+                "version_bound": true,
+                "authentication": {
+                  "status": "none",
+                  "method": "version_binding_only",
+                  "signed": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "message": "No verification case with that case_ref.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_replay",
+      "goal": "Cite unit-level recomputed evidence for one accepted step or tick in a case; used when a trace is rejected or when the engineer needs to see occupancy, battery and route alignment at that point.",
+      "behavior": "Looks up case_ref; requires exactly one of trace_sequence or tick. Refuses case_not_found, invalid_parameter when both or neither are supplied, or replay_target_not_found when no matching entry or tick 0 exists. Recomputes from the sealed EvidenceBasis and PinnedReference only: pose before and after, four-neighbor adjacency, runtime occupancy in force for that action using the revision before the action, battery before and after with cost, load before and after, the matching route lineage step, and any check codes. Pure read; works before or after verify_case; never creates a report or mutates the robot or case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verification case identifier returned by submit_evidence or list_cases.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based accepted-action sequence to inspect.",
+          "nullable": true,
+          "name": "trace_sequence",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Robot tick to inspect, including tick 0 for the opening state.",
+          "nullable": true,
+          "name": "tick",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "case_ref": "VC-0001",
+            "evidence_version": 1,
+            "trace_sequence": 4,
+            "tick": 4,
+            "kind": "move",
+            "from_pose": {
+              "x": 2,
+              "y": 0,
+              "cell": "(2,0)"
+            },
+            "to_pose": {
+              "x": 2,
+              "y": 1,
+              "cell": "(2,1)"
+            },
+            "pose_after": {
+              "x": 2,
+              "y": 1,
+              "cell": "(2,1)"
+            },
+            "load_before": "T-208",
+            "load_after": "T-208",
+            "battery_before": 36,
+            "battery_after": 34,
+            "battery_cost_recomputed": 2,
+            "adjacency": "pass",
+            "occupancy_in_force": {
+              "map_revision": 8,
+              "destination_label": "free",
+              "closed_cells": [
+                "A3"
+              ]
+            },
+            "route_lineage_step": {
+              "route_version": 4,
+              "step_index": 1,
+              "kind": "move",
+              "target_pose": {
+                "x": 2,
+                "y": 1,
+                "cell": "(2,1)"
+              }
+            },
+            "check_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "replay_target_not_found",
+              "message": "No accepted step or tick matches the requested replay target.",
+              "field": "trace_sequence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Discover verification cases for the shift, especially after a supersession, so the engineer can select the correct case_ref for report or replay reads.",
+      "behavior": "Returns cases sorted by received_at descending, then case_ref descending, with optional status filter and limit/offset pagination. Each row includes case_ref, identity, evidence_version, status, latest verdict or null, received_at, supersedes_case_ref and superseded_by_case_ref. Pure read; invalid status, limit or offset returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: received, verified or superseded.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip, 0 or greater. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "cases": [
+              {
+                "case_ref": "VC-0001",
+                "evidence_version": 1,
+                "status": "verified",
+                "verdict": "certified",
+                "received_at": "2026-07-20T14:00:00Z",
+                "supersedes_case_ref": null,
+                "superseded_by_case_ref": null,
+                "identity": {
+                  "order_id": "8842",
+                  "tote_id": "T-208",
+                  "unit_id": "Unit 14",
+                  "site": "Ridgeway Annex"
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "status must be one of received, verified, superseded; limit must be 1-100; offset must be 0 or greater.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_evidence",
+      "goal": "Seal one evidence bundle from WarehouseRobotSim and WarehouseRoutePlanner so the quality engineer can audit the same T-208/order 8842/Unit 14 run; returns the new case_ref and integrity binding used by verify_case.",
+      "behavior": "Validates the bundle shape, exact business identity, contiguous 1..N trace sequences with strictly increasing ticks, non-empty opening observation and trace_version, and unique route versions per lineage. Refuses identity mismatch, missing opening basis, malformed trace, duplicate route version, or an exact digest already sealed by another case; no case is created on refusal. On success, assigns case_ref, sets evidence_version 1 or predecessor_evidence_version+1 when supersedes_case_ref is supplied, stores an immutable EvidenceBasis with a canonical SHA-256 digest, sets received_at from current_time, and returns the case summary plus integrity. If superseding, the predecessor must be the latest non-superseded case; it becomes superseded and its report is marked superseded while remaining readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Bundle with identity, opening_observation, final_observation (or null), trace_version, trace_entries and route_lineage. Observations use pose {x,y,cell}, load {state,tote_id}, observation_version, tick, battery_percent, map_revision and battery_reserve_percent. Trace entries add sequence, tick_after, kind, from_pose, to_pose, pose_after, load_after, battery_after, map_revision_after, claimed_route_version, claimed_route_map_revision and step_index. Route lineage rows add route_version, map_revision, source_pose, ordered_steps and estimated_energy_pp.",
+          "properties": {
+            "identity": {
+              "type": "object",
+              "properties": {
+                "order_id": {
+                  "type": "string"
+                },
+                "tote_id": {
+                  "type": "string"
+                },
+                "unit_id": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id",
+                "tote_id",
+                "unit_id",
+                "site"
+              ]
+            },
+            "opening_observation": {
+              "type": "object",
+              "properties": {
+                "observation_version": {
+                  "type": "integer"
+                },
+                "tick": {
+                  "type": "integer"
+                },
+                "pose": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    },
+                    "cell": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "cell"
+                  ]
+                },
+                "load": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string"
+                    },
+                    "tote_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "tote_id"
+                  ]
+                },
+                "battery_percent": {
+                  "type": "integer"
+                },
+                "map_revision": {
+                  "type": "integer"
+                },
+                "battery_reserve_percent": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "observation_version",
+                "tick",
+                "pose",
+                "load",
+                "battery_percent",
+                "map_revision",
+                "battery_reserve_percent"
+              ]
+            },
+            "final_observation": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "observation_version": {
+                  "type": "integer"
+                },
+                "tick": {
+                  "type": "integer"
+                },
+                "pose": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    },
+                    "cell": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "cell"
+                  ]
+                },
+                "load": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string"
+                    },
+                    "tote_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "tote_id"
+                  ]
+                },
+                "battery_percent": {
+                  "type": "integer"
+                },
+                "map_revision": {
+                  "type": "integer"
+                },
+                "battery_reserve_percent": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "observation_version",
+                "tick",
+                "pose",
+                "load",
+                "battery_percent",
+                "map_revision",
+                "battery_reserve_percent"
+              ],
+              "nullable": true
+            },
+            "trace_version": {
+              "type": "integer"
+            },
+            "trace_entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sequence": {
+                    "type": "integer"
+                  },
+                  "tick_after": {
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "from_pose": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "cell": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "cell"
+                    ]
+                  },
+                  "to_pose": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "cell": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "cell"
+                    ]
+                  },
+                  "pose_after": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "cell": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "cell"
+                    ]
+                  },
+                  "load_after": {
+                    "type": "string"
+                  },
+                  "battery_after": {
+                    "type": "integer"
+                  },
+                  "map_revision_after": {
+                    "type": "integer"
+                  },
+                  "claimed_route_version": {
+                    "type": "integer"
+                  },
+                  "claimed_route_map_revision": {
+                    "type": "integer"
+                  },
+                  "step_index": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "sequence",
+                  "tick_after",
+                  "kind",
+                  "from_pose",
+                  "to_pose",
+                  "pose_after",
+                  "load_after",
+                  "battery_after",
+                  "map_revision_after",
+                  "claimed_route_version",
+                  "claimed_route_map_revision",
+                  "step_index"
+                ]
+              }
+            },
+            "route_lineage": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "route_version": {
+                    "type": "integer"
+                  },
+                  "map_revision": {
+                    "type": "integer"
+                  },
+                  "source_pose": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "cell": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "cell"
+                    ]
+                  },
+                  "ordered_steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "step_index": {
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "target_pose": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "integer"
+                            },
+                            "y": {
+                              "type": "integer"
+                            },
+                            "cell": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y",
+                            "cell"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "step_index",
+                        "kind",
+                        "target_pose"
+                      ]
+                    }
+                  },
+                  "estimated_energy_pp": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "route_version",
+                  "map_revision",
+                  "source_pose",
+                  "ordered_steps",
+                  "estimated_energy_pp"
+                ]
+              }
+            }
+          },
+          "required": true,
+          "name": "evidence"
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "case_ref of the immediately preceding case in the same audit chain, or null/omitted for a new case.",
+          "nullable": true,
+          "name": "supersedes_case_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "case_ref": "VC-0001",
+            "status": "received",
+            "evidence_version": 1,
+            "supersedes_case_ref": null,
+            "identity": {
+              "order_id": "8842",
+              "tote_id": "T-208",
+              "unit_id": "Unit 14",
+              "site": "Ridgeway Annex"
+            },
+            "received_at": "2026-07-20T14:00:00Z",
+            "trace_version": 11,
+            "trace_entry_count": 11,
+            "route_versions": [
+              3,
+              4
+            ],
+            "integrity": {
+              "algorithm": "sha256",
+              "evidence_digest": "9f2c6a1b7d4e8f0a3c5b2d1e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a",
+              "version_bound": true,
+              "authentication": {
+                "status": "none",
+                "method": "version_binding_only",
+                "signed": false
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "identity_mismatch",
+              "message": "Evidence identity must be order 8842, tote T-208, unit Unit 14 at Ridgeway Annex.",
+              "field": "evidence.identity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_case",
+      "goal": "Run the independent audit for a sealed case and store a report; the quality engineer uses the returned verdict, checks and replay summary to certify or reject the run.",
+      "behavior": "Looks up case_ref; refusal case_not_found leaves state unchanged. If a report already exists for this evidence_version, returns it unchanged and does not create another. If the case is superseded and has no report, refuses case_superseded. Otherwise recomputes from PinnedReference and the sealed EvidenceBasis: opening basis, sequence and ticks, pose consistency, four-neighbor adjacency, occupancy under the map revision in force immediately before each action, map-revision transitions (7 to 8 only at tick 3, or 7 throughout for the cancellation variant), energy with move cost 1 plus destination weight and pickup/drop costs 1, 15 percent reserve, payload order and docks, final D2 drop, and route-lineage binding by pre-action revision. Ignores any success flag or planner estimate. Sets case status verified and stores an append-only VerificationReport with verdict certified, rejected or incomplete; rejected and incomplete are successful domain results, not refusals. created_at is current_time. certified_route_version is the route version of the final D2 drop when certified. Returns full checks and per-tick replay arrays; the examples below are abridged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verification case identifier returned by submit_evidence or list_cases.",
+          "name": "case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "certified",
+          "writes": true,
+          "return": {
+            "case_ref": "VC-0001",
+            "evidence_version": 1,
+            "report_version": 1,
+            "verdict": "certified",
+            "certified_route_version": 4,
+            "created_at": "2026-07-20T14:00:00Z",
+            "superseded": false,
+            "first_failure": null,
+            "incomplete_reason": null,
+            "checks": [
+              {
+                "check_id": "movement_adjacency",
+                "outcome": "pass",
+                "code": null,
+                "first_failing_sequence": null,
+                "first_failing_tick": null,
+                "reported_value": null,
+                "recomputed_value": "9 moves are four-neighbor"
+              }
+            ],
+            "replay_summary": [
+              {
+                "tick": 0,
+                "pose": {
+                  "x": 0,
+                  "y": 0,
+                  "cell": "P1"
+                },
+                "load": "empty",
+                "battery_percent": 42,
+                "map_revision": 7
+              },
+              {
+                "tick": 11,
+                "pose": {
+                  "x": 5,
+                  "y": 0,
+                  "cell": "D2"
+                },
+                "load": "empty",
+                "battery_percent": 19,
+                "map_revision": 8
+              }
+            ],
+            "run_window": {
+              "started_at": "2026-07-20T14:00:00Z",
+              "ended_at": "2026-07-20T14:00:22Z",
+              "within_dispatch_window": true
+            },
+            "integrity": {
+              "algorithm": "sha256",
+              "evidence_digest": "9f2c6a1b7d4e8f0a3c5b2d1e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a",
+              "evidence_version": 1,
+              "opening_observation_version": 118,
+              "final_observation_version": 129,
+              "trace_version": 11,
+              "version_bound": true,
+              "authentication": {
+                "status": "none",
+                "method": "version_binding_only",
+                "signed": false
+              }
+            }
+          }
+        },
+        {
+          "label": "rejected_run",
+          "writes": true,
+          "return": {
+            "case_ref": "VC-0002",
+            "evidence_version": 1,
+            "report_version": 1,
+            "verdict": "rejected",
+            "certified_route_version": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "superseded": false,
+            "first_failure": {
+              "code": "closed_cell_entered",
+              "trace_sequence": 5,
+              "tick": 4
+            },
+            "incomplete_reason": null,
+            "checks": [
+              {
+                "check_id": "occupancy_tick_revision",
+                "outcome": "fail",
+                "code": "closed_cell_entered",
+                "first_failing_sequence": 5,
+                "first_failing_tick": 4,
+                "reported_value": "free",
+                "recomputed_value": "closed"
+              }
+            ],
+            "replay_summary": [
+              {
+                "tick": 4,
+                "pose": {
+                  "x": 3,
+                  "y": 0,
+                  "cell": "A3"
+                },
+                "load": "T-208",
+                "battery_percent": 34,
+                "map_revision": 8
+              }
+            ],
+            "run_window": {
+              "started_at": "2026-07-20T14:00:00Z",
+              "ended_at": "2026-07-20T14:00:26Z",
+              "within_dispatch_window": true
+            },
+            "integrity": {
+              "algorithm": "sha256",
+              "evidence_digest": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+              "evidence_version": 1,
+              "opening_observation_version": 118,
+              "final_observation_version": 129,
+              "trace_version": 11,
+              "version_bound": true,
+              "authentication": {
+                "status": "none",
+                "method": "version_binding_only",
+                "signed": false
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "message": "No verification case with that case_ref.",
+              "field": "case_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

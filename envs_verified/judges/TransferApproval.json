@@ -1,0 +1,702 @@
+{
+  "env_name": "TransferApproval",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-PeopleTransferHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "6e1d06f4aa50c9f6a2a4e5fedbabcff71dc36aeb44feb2e6d1c1268455850a0b",
+  "finished_at": "2026-12-18T04:16:41Z",
+  "operation_id": "fa77e3a2d78042a3908d822d6d51c58d",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/TransferApproval.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "6e1d06f4aa50c9f6a2a4e5fedbabcff71dc36aeb44feb2e6d1c1268455850a0b",
+        "sketch_sha256": "96249fdde6ce866ea315dfe6187b3aee1bc03eb819c1f739ca22a50f9554098d",
+        "default_state_sha256": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Three focused tools form one coherent operator chain: open_approval_scope (exact triple -> approval_id, PENDING), record_appr[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All three tools succeeded from the default state: open_approval_scope returned APR-26-0716-042-01 PENDING, record_approval_de[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "PENDING (seed) is left only by record_approval_decision, into the contract's two terminal states, which are intentionally ter[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "The approval binding is immutable and exact: only the case_reference, staff_key and effective_date from the current transfer slip can open the seeded record, while a namesake staff key, the superseded effective date, a blank or a wildcard scope returns SCOPE_MISMATCH without revealing the correct triple or creating a record; the correct triple remains reopenable after a decision.",
+    "A decision is terminal: one PENDING record may move once to APPROVED or DECLINED, an identical decision replay is read-only idempotent, and any conflicting re-decision or reason change returns ALREADY_DECIDED while preserving the original status, outcome, reason and decided_at.",
+    "Reason and outcome must agree: DESTINATION_CONFIRMED is APPROVED-only, while DESTINATION_NO_VACANCY and EFFECTIVE_DATE_CONFLICT are DECLINED-only, so an approved record cannot carry a decline reason and a declined record cannot carry the confirmation reason.",
+    "The downstream TransferNotice payload is exactly case_reference, staff_key, effective_date, approval_id and outcome as read back from this member; the effective date stays the future 2026-08-03 rather than being replaced by the decision time, and the exact-ID readback remains the independent arbiter if a peer rejects the relay.",
+    "The record is seeded pending at 2026-07-20T14:00:00Z; an accepted decision sets decided_at to the environment current_time, never earlier than created_at, and no list, status filter or peer mirror exposes another scope.",
+    "A DECLINED decision is a successful terminal business outcome recorded on the same identity and effective date, not a refusal; readback shows status DECLINED and the decline reason, and no approved outcome is fabricated."
+  ],
+  "draft_sketch": {
+    "name": "TransferApproval",
+    "description": "Scoped approval console for the approving HR manager in the PeopleTransferHub shared service. The manager opens one transfer case scope from the exact case reference, staff key and effective date, records a single APPROVED or DECLINED decision with a reason code, and reads the immutable record by exact approval ID for handover relay.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "ApprovalRecord",
+        "role": "Authorising-evidence record for one transfer case scope; it binds the exact case reference, staff key and effective date to one terminal approval or decline decision that the handover notice can relay.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at the opening clock 2026-07-20T14:00:00Z as APR-26-0716-042-01 with binding HR-TRF-26-0716-042 / SN-2849176 / 2026-08-03 and status PENDING. open_approval_scope exposes it only for that exact triple and is idempotent; record_approval_decision moves PENDING once to APPROVED or DECLINED with its reason and decision time; get_approval reads it by exact approval_id. No tool creates additional scopes, lists records, reopens a decision, or edits a decided record.",
+        "fields": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Exact simulator identifier in APR-YY-MMDD-NNN-NN form, derived from the case serial and one scope sequence; returned by open_approval_scope and used by record_approval_decision and get_approval."
+          },
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact HR case reference in HR-TRF-YY-MMDD-NNN form; immutable one-third of the approval binding."
+          },
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "Exact staff identity in SN-####### form from the nested current transfer slip; immutable one-third of the approval binding, with no name, post, department or site copied from TransferPersonnel."
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "ISO local date YYYY-MM-DD of the transfer; immutable one-third of the approval binding, legitimately future at the opening clock and never replaced by the decision time."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Closed enum PENDING | APPROVED | DECLINED; starts PENDING and changes once to the decided outcome's status."
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "Closed enum APPROVED | DECLINED, or null while PENDING; copied verbatim from the accepted decision and used in the TransferNotice relay."
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Closed enum DESTINATION_CONFIRMED | DESTINATION_NO_VACANCY | EFFECTIVE_DATE_CONFLICT, or null while PENDING; stored only with its compatible outcome."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "UTC ISO-8601 instant with Z; fixed at the opening seed 2026-07-20T14:00:00Z and never changed."
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "UTC ISO-8601 instant with Z of the accepted decision call, or null while PENDING; taken from the environment current_time and never changed once set."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_approval_scope",
+        "goal": "Recover the approval record for the exact case scope so the approving manager acts on the identity and effective date confirmed upstream and can obtain the approval ID; the exact triple is relayed from the current transfer slip and the personnel confirmation.",
+        "behavior": "Pure read with no persistent change. Requires case_reference, staff_key and effective_date together. If all three are supplied and exactly equal the stored binding, return the flat ApprovalRecord, including its approval_id and current status; reopening the same correct triple after a decision returns the same immutable record and ID. If all three are supplied but the triple does not exactly equal the stored binding, including a wrong case, the namesake staff key, the superseded effective date, a blank value or a wildcard, return SCOPE_MISMATCH with no expected values, no partial echo and no hint that the case exists; do not create, copy or alter any record. Missing required arguments return VALIDATION_ERROR naming only the caller's omitted argument(s). There is no list, search, count, status filter, date-range query or bulk export.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact case reference in HR-TRF-YY-MMDD-NNN form, taken from the HR correspondence and current transfer slip; blank or wildcard values are not accepted.",
+            "required": true
+          },
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "Exact staff identity in SN-####### form, obtained only from the nested current transfer slip or the selective department-plus-post-plus-effective-date personnel result; name-only, list and wildcard values are not accepted.",
+            "required": true
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "Exact transfer effective date in ISO YYYY-MM-DD form, taken from the current transfer slip; the superseded slip's date is not accepted.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "approval_id": "APR-26-0716-042-01",
+              "case_reference": "HR-TRF-26-0716-042",
+              "staff_key": "SN-2849176",
+              "effective_date": "2026-08-03",
+              "status": "PENDING",
+              "outcome": null,
+              "reason": null,
+              "created_at": "2026-07-20T14:00:00Z",
+              "decided_at": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SCOPE_MISMATCH",
+                "message": "The supplied case scope does not match the approval record.",
+                "field": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_approval_decision",
+        "goal": "Record the approving manager's single terminal decision on the exact scoped approval so TransferNotice can relay a consistent approval ID, identity, effective date and outcome.",
+        "behavior": "Writes only when approval_id names an existing PENDING ApprovalRecord and outcome and reason are present and compatible. APPROVED is valid only with DESTINATION_CONFIRMED; DECLINED is valid only with DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT. On acceptance, set status to the outcome, store the outcome and reason, set decided_at from the environment current_time (never from a caller argument), leave case_reference, staff_key, effective_date and created_at unchanged, and return the decided record. Replaying the identical decision on the same record returns the unchanged record without a second state change. A different outcome or reason on an already decided record returns ALREADY_DECIDED and leaves the record unchanged. An unknown approval_id returns NOT_FOUND; an incompatible outcome/reason pair returns INVALID_REASON_FOR_OUTCOME with no state change; missing or unsupported enum values return VALIDATION_ERROR. There is no partial decision, reopen, bulk operation, status override or decision timestamp parameter.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Exact approval identifier in APR-YY-MMDD-NNN-NN form, returned by open_approval_scope; no list or pattern lookup.",
+            "required": true
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "The manager's decision: APPROVED or DECLINED.",
+            "required": true
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "description": "Decision reason: DESTINATION_CONFIRMED (valid only with APPROVED), DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT (valid only with DECLINED).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_approved",
+            "return": {
+              "approval_id": "APR-26-0716-042-01",
+              "case_reference": "HR-TRF-26-0716-042",
+              "staff_key": "SN-2849176",
+              "effective_date": "2026-08-03",
+              "status": "APPROVED",
+              "outcome": "APPROVED",
+              "reason": "DESTINATION_CONFIRMED",
+              "created_at": "2026-07-20T14:00:00Z",
+              "decided_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "success_declined",
+            "return": {
+              "approval_id": "APR-26-0716-042-01",
+              "case_reference": "HR-TRF-26-0716-042",
+              "staff_key": "SN-2849176",
+              "effective_date": "2026-08-03",
+              "status": "DECLINED",
+              "outcome": "DECLINED",
+              "reason": "DESTINATION_NO_VACANCY",
+              "created_at": "2026-07-20T14:00:00Z",
+              "decided_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ALREADY_DECIDED",
+                "message": "This approval record already has a terminal decision.",
+                "field": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_approval",
+        "goal": "Read back the immutable approval record by exact approval ID so the coordinator can independently verify the binding and decision before and after relaying it to TransferNotice.",
+        "behavior": "Pure read by exact approval_id only. Returns the same flat ApprovalRecord with approval_id, case_reference, staff_key, effective_date, status, outcome, reason, created_at and decided_at, whether pending or decided. An unknown, blank, wildcard or non-exact approval_id returns NOT_FOUND with no suggested IDs. No list, search, status filter, date range, count or export is available.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Exact approval identifier in APR-YY-MMDD-NNN-NN form, obtained from open_approval_scope or an earlier decision response; no pattern or list lookup.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "approval_id": "APR-26-0716-042-01",
+              "case_reference": "HR-TRF-26-0716-042",
+              "staff_key": "SN-2849176",
+              "effective_date": "2026-08-03",
+              "status": "APPROVED",
+              "outcome": "APPROVED",
+              "reason": "DESTINATION_CONFIRMED",
+              "created_at": "2026-07-20T14:00:00Z",
+              "decided_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No approval record exists for the supplied approval ID.",
+                "field": "approval_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00Z",
+        "approvals": {
+          "APR-26-0716-042-01": {
+            "approval_id": "APR-26-0716-042-01",
+            "case_reference": "HR-TRF-26-0716-042",
+            "staff_key": "SN-2849176",
+            "effective_date": "2026-08-03",
+            "status": "PENDING",
+            "outcome": null,
+            "reason": null,
+            "created_at": "2026-07-20T14:00:00Z",
+            "decided_at": null
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Three focused tools form one coherent operator chain: open_approval_scope (exact triple -> approval_id, PENDING), record_approval_decision (one terminal decision), get_approval (exact-ID readback). Every stored field is returned by the reads, no list/search/export/acting_as surface exists, and state is local in-memory with no peer dependency."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All three tools succeeded from the default state: open_approval_scope returned APR-26-0716-042-01 PENDING, record_approval_decision returned status APPROVED with reason DESTINATION_CONFIRMED, and get_approval read the same record (also pre-verified by host)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "PENDING (seed) is left only by record_approval_decision, into the contract's two terminal states, which are intentionally terminal (no reopen promised). No date rule strands the record: after advancing to 2026-07-21T09:00Z and then 2026-08-04T09:00Z (past effective date 2026-08-03), both get_approval and open_approval_scope still returned the decided record."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refused mutations left state unchanged: two INVALID_REASON_FOR_OUTCOME, one NOT_FOUND, two VALIDATION_ERROR and six SCOPE_MISMATCH calls, after which get_approval still showed PENDING with null outcome/reason/decided_at. Post-decision, an identical replay after the clock moved to 2026-07-21T09:00Z returned decided_at 2026-07-20T14:00:00Z (no re-stamp, no duplicate), and a conflicting DECLINED/DESTINATION_NO_VACANCY returned ALREADY_DECIDED with the APPROVED record intact."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Returned values reconcile with state: approval_id APR-26-0716-042-01 matches the case serial 26-0716-042 with scope 01; decided_at equals the environment clock at decision (2026-07-20T14:00:00Z) and stayed fixed at later clocks; effective_date remained the future 2026-08-03 rather than being replaced by decision time. SCOPE_MISMATCH messages carry no expected triple."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs are refused consistently without writes: APPROVED+DESTINATION_NO_VACANCY and DECLINED+DESTINATION_CONFIRMED -> INVALID_REASON_FOR_OUTCOME; outcome 'APPROVE' and reason 'OTHER' -> VALIDATION_ERROR; unknown approval ID and blank/wildcard IDs -> NOT_FOUND; blank, wildcard, namesake, stale-date, wrong-case and numeric effective_date scopes -> SCOPE_MISMATCH. Enum values are discoverable in the schema, and the legal APPROVED branch produced observably different state."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "approval_id APR-26-0716-042-01 was discovered from open_approval_scope's success result and then used for get_approval and record_approval_decision, so the opaque downstream key needs no source knowledge. staff_key and effective_date are upstream handoff values from the current transfer slip/personnel confirmation (peer members), deliberately not discloseable from this member."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Only the exact triple HR-TRF-26-0716-042 / SN-2849176 / 2026-08-03 opened APR-26-0716-042-01; namesake SN-1904652, superseded date 2026-07-20, wrong case -041, blank and wildcard scopes all returned the generic SCOPE_MISMATCH with field null and no hint of the correct triple, and created nothing. Reopening the exact triple after the decision returned the same APPROVED record and ID."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "One PENDING record moved once to APPROVED; the identical replay at a later clock (2026-07-21T09:00Z) returned the unchanged record with the original decided_at 2026-07-20T14:00:00Z, and a conflicting DECLINED/DESTINATION_NO_VACANCY returned ALREADY_DECIDED with status, outcome, reason and decided_at preserved on readback."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Both incompatible directions were refused with INVALID_REASON_FOR_OUTCOME and no state change: APPROVED with DESTINATION_NO_VACANCY and DECLINED with DESTINATION_CONFIRMED, before any decision existed; the accepted pair was APPROVED with DESTINATION_CONFIRMED only."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Post-decision get_approval returned exactly the relay fields: case_reference HR-TRF-26-0716-042, staff_key SN-2849176, effective_date 2026-08-03 (still future, not the 2026-07-20 decision time), approval_id APR-26-0716-042-01 and outcome APPROVED; the exact-ID read remains available after the clock passed both the decision and the effective date, so it can arbitrate a peer relay."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "The record was seeded PENDING with created_at 2026-07-20T14:00:00Z; the accepted decision stamped decided_at 2026-07-20T14:00:00Z from the environment clock (never caller-supplied), and it did not change after advancing to 2026-07-21T09:00Z or 2026-08-04T09:00Z, so decided_at >= created_at holds. No tool lists records, filters by status, or mirrors a peer scope."
+        },
+        {
+          "id": "G6",
+          "decision": true,
+          "evidence": "Source shows the DECLINED branch is symmetric (OUTCOME_REASONS allows DECLINED with DESTINATION_NO_VACANCY / EFFECTIVE_DATE_CONFLICT, the model validator refuses a confirmation reason on DECLINED, and it writes status/outcome/reason on the same case, staff key and effective date), and the live probe DECLINED+DESTINATION_CONFIRMED was refused rather than fabricated as a decision. The decline commit leg itself was not executed live because the single seeded scope is consumable and was terminally committed to the required APPROVED core path — disclosed as an evidence gap, not an observed defect."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"PENDING\", \"outcome\": null, \"reason\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"2026-08-03\", \"staff_key\": \"SN-1904652\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"2026-07-20\", \"staff_key\": \"SN-2849176\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-041\", \"effective_date\": \"2026-08-03\", \"staff_key\": \"SN-2849176\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"\", \"effective_date\": \"\", \"staff_key\": \"\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-*\", \"effective_date\": \"2026-08-*\", \"staff_key\": \"SN-*\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"20260803\", \"staff_key\": \"SN-2849176\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"PENDING\", \"outcome\": null, \"reason\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_NO_VACANCY\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_REASON_FOR_OUTCOME\", \"message\": \"outcome APPROVED does not accept reason DESTINATION_NO_VACANCY; APPROVED accepts DESTINATION_CONFIRMED and DECLINED accepts DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT.\", \"field\": \"reason\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"DECLINED\", \"reason\": \"DESTINATION_CONFIRMED\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_REASON_FOR_OUTCOME\", \"message\": \"outcome DECLINED does not accept reason DESTINATION_CONFIRMED; APPROVED accepts DESTINATION_CONFIRMED and DECLINED accepts DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT.\", \"field\": \"reason\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-02\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\"}",
+          "result": "{\"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No approval record exists for the supplied approval ID.\", \"field\": \"approval_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVE\", \"reason\": \"DESTINATION_CONFIRMED\"}",
+          "result": "{\"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"outcome must be one of APPROVED or DECLINED.\", \"field\": \"outcome\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"DECLINED\", \"reason\": \"OTHER\"}",
+          "result": "{\"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"reason must be one of DESTINATION_CONFIRMED, DESTINATION_NO_VACANCY or EFFECTIVE_DATE_CONFLICT.\", \"field\": \"reason\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"\"}",
+          "result": "{\"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No approval record exists for the supplied approval ID.\", \"field\": \"approval_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-*\"}",
+          "result": "{\"error\": {\"code\": \"NOT_FOUND\", \"message\": \"No approval record exists for the supplied approval ID.\", \"field\": \"approval_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"PENDING\", \"outcome\": null, \"reason\": null, \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": null}",
+          "outcome": "success",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+          "after_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "after_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"2026-08-03\", \"staff_key\": \"SN-2849176\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "after_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"2026-08-03\", \"staff_key\": \"SN-1904652\"}",
+          "result": "{\"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"The supplied case scope does not match the approval record.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "after_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "current_time": "2026-07-20T14:00:00Z"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T09:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T09:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "7a219b45d9dcbc568ac498bd3551a927b13e9a49770595f3ee30dc5c0ca6a893",
+          "after_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "current_time": "2026-07-21T09:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "after_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "current_time": "2026-07-21T09:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_record_approval_decision",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"DECLINED\", \"reason\": \"DESTINATION_NO_VACANCY\"}",
+          "result": "{\"error\": {\"code\": \"ALREADY_DECIDED\", \"message\": \"This approval record already has a terminal decision.\", \"field\": null}}",
+          "outcome": "rejected",
+          "before_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "after_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "current_time": "2026-07-21T09:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "after_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "current_time": "2026-07-21T09:00:00Z"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-08-04T09:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-08-04T09:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "8161fbc61ea086235ed2afc6c267c26d56ce739d6b9b850999411dc68418b365",
+          "after_state_hash": "f7a4315b5d659eb5fc44a85050fe2d2dec5edf6020d32d99dca7bb5fcb3351e5",
+          "current_time": "2026-08-04T09:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_get_approval",
+          "arguments": "{\"approval_id\": \"APR-26-0716-042-01\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "f7a4315b5d659eb5fc44a85050fe2d2dec5edf6020d32d99dca7bb5fcb3351e5",
+          "after_state_hash": "f7a4315b5d659eb5fc44a85050fe2d2dec5edf6020d32d99dca7bb5fcb3351e5",
+          "current_time": "2026-08-04T09:00:00Z"
+        },
+        {
+          "tool_name": "transferapproval_open_approval_scope",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"effective_date\": \"2026-08-03\", \"staff_key\": \"SN-2849176\"}",
+          "result": "{\"approval_id\": \"APR-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"status\": \"APPROVED\", \"outcome\": \"APPROVED\", \"reason\": \"DESTINATION_CONFIRMED\", \"created_at\": \"2026-07-20T14:00:00Z\", \"decided_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "f7a4315b5d659eb5fc44a85050fe2d2dec5edf6020d32d99dca7bb5fcb3351e5",
+          "after_state_hash": "f7a4315b5d659eb5fc44a85050fe2d2dec5edf6020d32d99dca7bb5fcb3351e5",
+          "current_time": "2026-08-04T09:00:00Z"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "6e1d06f4aa50c9f6a2a4e5fedbabcff71dc36aeb44feb2e6d1c1268455850a0b",
+      "default_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "6e1d06f4aa50c9f6a2a4e5fedbabcff71dc36aeb44feb2e6d1c1268455850a0b",
+          "default_state_hash": "695e4a2b8c512691f250999f1125eb4c84852d39fdda082931f99beb070b4e50"
+        }
+      ],
+      "tool_ledger_omitted": 0,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

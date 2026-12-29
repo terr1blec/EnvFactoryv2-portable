@@ -1,0 +1,848 @@
+{
+  "name": "TrialRegister",
+  "description": "Read-only FHIR-shaped participant-status ledger for study RIDGE-204 at site LV-018 of the fictional Lakeview Clinical Research Unit. Site research coordinators resolve the study and its 2026-M07 reporting window, search participants by status, site or key, and read FUP-M3 visit facts and status history to build the eligible follow-up denominator.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Study",
+      "role": "Resolves the one study, its site scope and its reporting periods so the coordinator obtains RIDGE-204, LV-018, period 2026-M07 and the inclusive 2026-07-01..2026-07-31 window from one authoritative record before any eligibility read.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at the opening instant and read only by search_studies; no tool creates, edits or retires it, so every read returns the same status, site list and reporting periods.",
+      "fields": [
+        {
+          "name": "study_key",
+          "type": "string",
+          "description": "Business identifier RIDGE-204, carried as identifier[].value with system urn:clinicTrialOps:study; matched exactly and never normalized."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "FHIR resource id for the study, \"RIDGE-204\"."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Fictional study title for RIDGE-204, unchanged over the record's life."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ResearchStudy.status; \"active\" at opening and never changed by any read."
+        },
+        {
+          "name": "sponsor",
+          "type": "object",
+          "description": "{display: \"Wexford Cancer Institute\"} — the fictional sponsor institution."
+        },
+        {
+          "name": "sites",
+          "type": "array",
+          "description": "Ordered list of site objects {siteKey, name, address{city,state,country}, timezone}; contains only LV-018 (Lakeview Clinical Research Unit, Naperville, Illinois, US, America/Chicago)."
+        },
+        {
+          "name": "reporting_periods",
+          "type": "array",
+          "description": "Local adaptation, not FHIR: list of {periodKey, startDate, endDate, label, timezone}. 2026-M07 = 2026-07-01 to 2026-07-31 inclusive local calendar dates, label \"Month 3 follow-up\", timezone America/Chicago."
+        }
+      ]
+    },
+    {
+      "name": "Site",
+      "role": "Scopes the ledger to Lakeview Clinical Research Unit and supplies the America/Chicago time zone in which visit date bounds and the reporting window are interpreted.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening and observable only inside the study's sites list; no search or read tool targets a site directly and no workflow changes it.",
+      "fields": [
+        {
+          "name": "site_key",
+          "type": "string",
+          "description": "Site identifier LV-018, matched exactly in the site parameter of participant and visit reads."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "\"Lakeview Clinical Research Unit\"."
+        },
+        {
+          "name": "address",
+          "type": "object",
+          "description": "{city: \"Naperville\", state: \"IL\", country: \"US\"}."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "\"America/Chicago\"; the zone used to site date-only search bounds and reporting-period dates."
+        }
+      ]
+    },
+    {
+      "name": "Patient",
+      "role": "Holds the participant display name seen in name search; returned only as an included resource on participant search so that identity stays keyed on the participant key and a shared display name can never select a record.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with the participant at enrollment and read only through search_participants with _include=ResearchSubject:individual; no tool creates or edits a Patient, and display text is deliberately duplicated by the same-name decoy.",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "FHIR resource id such as pt-018-047, referenced from the participant's individual reference."
+        },
+        {
+          "name": "name",
+          "type": "array",
+          "description": "List of FHIR HumanName objects {use, given[], family, text}; text carries the display name such as \"Jordan Vale\". Not unique within RIDGE-204 at LV-018."
+        },
+        {
+          "name": "managing_organization",
+          "type": "object",
+          "description": "{reference: \"Organization/LV-018\"}."
+        }
+      ]
+    },
+    {
+      "name": "Participant",
+      "role": "Authoritative participant-status ledger: supplies the exact participant key and the ELIGIBLE / WITHDRAWN / PENDING_VERIFICATION status that decides whether a participant enters the follow-up denominator.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at enrollment and changed only in the source CTMS, outside this pack; read by search_participants and read_participant. No tool writes a status, so meta.versionId and meta.lastUpdated are the evidence that a reporting pack did not edit a row. Opening ledger for RIDGE-204/LV-018 holds seven participants: eligible R204-018-047 (Jordan Vale), R204-018-033, R204-018-056 (cancelled FUP-M3) and R204-018-049 (future FUP-M3); PENDING_VERIFICATION R204-018-052 (second \"Jordan Vale\", the same-name decoy) and R204-018-060 (completed FUP-M3 but excluded); WITHDRAWN R204-018-041. A suspected wrong status blocks the pack and is corrected at the source system, never patched here.",
+      "fields": [
+        {
+          "name": "participant_key",
+          "type": "string",
+          "description": "Business identifier on identifier[].value, e.g. R204-018-047; opaque, matched exactly, never fuzzy or normalized."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "FHIR resource id such as rs-018-047."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed local status vocabulary ELIGIBLE | WITHDRAWN | PENDING_VERIFICATION (adaptation of FHIR research-subject-status). Only ELIGIBLE enters the denominator; unchanged by every read."
+        },
+        {
+          "name": "status_effective_at",
+          "type": "string",
+          "description": "Local adaptation: instant with -05:00/-06:00 offset at which the current status took effect, at or before 2026-07-20T09:00:00-05:00."
+        },
+        {
+          "name": "enrollment_date",
+          "type": "string",
+          "description": "Calendar date the participant enrolled at LV-018."
+        },
+        {
+          "name": "assigned_arm",
+          "type": "string",
+          "description": "Optional fictional arm label; omitted when the participant has no assignment."
+        },
+        {
+          "name": "study_reference",
+          "type": "object",
+          "description": "{reference: \"ResearchStudy/RIDGE-204\"}."
+        },
+        {
+          "name": "individual_reference",
+          "type": "object",
+          "description": "{reference: \"Patient/pt-018-047\"}; the link that _include resolves to the display name."
+        },
+        {
+          "name": "site_key",
+          "type": "string",
+          "description": "Site scope of the participant record, LV-018."
+        },
+        {
+          "name": "meta_version_id",
+          "type": "string",
+          "description": "meta.versionId; compared before and after downstream pack work to prove the status was not edited."
+        },
+        {
+          "name": "meta_last_updated",
+          "type": "string",
+          "description": "meta.lastUpdated, UTC instant at or before the opening instant."
+        }
+      ]
+    },
+    {
+      "name": "Visit",
+      "role": "Authoritative schedule, completion and cancellation facts for FUP-M3 visits, so the coordinator can distinguish a completed Month-3 visit from a cancelled or still-future one instead of trusting a spreadsheet cell.",
+      "visibility": "direct",
+      "lifecycle": "Seeded from the site scheduling system at the opening instant and read by search_visits with participant, visit code, visit status and date filters. No tool creates, reschedules or cancels a visit during a pack; cancelled and future-scheduled rows are returned truthfully and never filtered out as \"not completed\". A wrong visit fact blocks the pack and is corrected at the source system.",
+      "fields": [
+        {
+          "name": "visit_id",
+          "type": "string",
+          "description": "Appointment resource id such as ap-018-047-m3."
+        },
+        {
+          "name": "participant_key",
+          "type": "string",
+          "description": "Local projection field participantKey linking the visit to its exact participant key, e.g. R204-018-047."
+        },
+        {
+          "name": "participant_reference",
+          "type": "object",
+          "description": "FHIR participant[0].actor.reference, e.g. Patient/pt-018-047."
+        },
+        {
+          "name": "study_key",
+          "type": "string",
+          "description": "RIDGE-204."
+        },
+        {
+          "name": "site_key",
+          "type": "string",
+          "description": "LV-018."
+        },
+        {
+          "name": "visit_code",
+          "type": "string",
+          "description": "Local visit taxonomy, closed to FUP-M3 (Month-3 follow-up)."
+        },
+        {
+          "name": "scheduled_start",
+          "type": "string",
+          "description": "Appointment start instant with -05:00 offset; the value that date-bounded searches compare against."
+        },
+        {
+          "name": "scheduled_end",
+          "type": "string",
+          "description": "Appointment end instant with -05:00 offset."
+        },
+        {
+          "name": "actual_start",
+          "type": "string",
+          "description": "Instant the visit actually began; present only for completed visits and omitted (not null) otherwise."
+        },
+        {
+          "name": "visit_status",
+          "type": "string",
+          "description": "Closed local projection scheduled | completed | cancelled (FHIR booked | fulfilled | cancelled). Only completed, with actual_start inside the window, counts as a completed visit; the grid label CANCELLED equals cancelled here."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "object",
+          "description": "{text: PARTICIPANT_UNAVAILABLE | INTERCURRENT_ILLNESS | SCHEDULING_ERROR}, present only when visit_status is cancelled and omitted otherwise."
+        },
+        {
+          "name": "meta_version_id",
+          "type": "string",
+          "description": "meta.versionId; unchanged by any pack read."
+        },
+        {
+          "name": "meta_last_updated",
+          "type": "string",
+          "description": "meta.lastUpdated, UTC instant at or before the opening instant."
+        }
+      ]
+    },
+    {
+      "name": "StatusHistoryEntry",
+      "role": "Shows how a participant reached its current status, so the coordinator can see whether a withdrawal or pending verification predates the reporting window and can prove the pack added no status change.",
+      "visibility": "direct",
+      "lifecycle": "Seeded up to the opening instant (latest changedAt at or before 2026-07-20T09:00:00-05:00) and read only by read_participant_status_history, ordered by changedAt ascending; no tool appends or edits an entry.",
+      "fields": [
+        {
+          "name": "participant_key",
+          "type": "string",
+          "description": "Exact participant key the entry belongs to, e.g. R204-018-041."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "Instant of the transition, with -05:00/-06:00 offset, never later than the opening instant."
+        },
+        {
+          "name": "from_status",
+          "type": "string",
+          "description": "Status before the transition, from the same closed vocabulary; null on the enrollment entry."
+        },
+        {
+          "name": "to_status",
+          "type": "string",
+          "description": "Status after the transition: ELIGIBLE | WITHDRAWN | PENDING_VERIFICATION."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Short free-text reason recorded by the source system, e.g. \"participant withdrew consent\"."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Fictional source-system or coordinator label for who recorded the transition."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_participant",
+      "goal": "Confirm one participant's exact status and version by participant key: the per-row unchanged check and the pre-send eligibility confirmation for R204-018-047 that gates clinician-specific correspondence in TrialMail.",
+      "behavior": "Conditional read by exact identifier within the supplied study and site scope. Returns the bare ResearchSubject resource with id, identifier, status, statusEffectiveAt, enrollmentDate, assignedArm, study and individual references, siteKey and meta.versionId/meta.lastUpdated; no included Patient is returned. An unknown key, a near-miss key (R204-018-47) or a key belonging to another study or site returns an OperationOutcome with status 404 and issue code \"not-found\" whose diagnostics name the requested key and scope; it never returns a closest match or a normalized key. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact participant key, e.g. R204-018-047 (opaque, case-sensitive).",
+          "name": "participant_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Study business identifier scope, RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site key scope, LV-018.",
+          "name": "site",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "ResearchSubject",
+            "id": "rs-018-047",
+            "identifier": [
+              {
+                "system": "urn:clinicTrialOps:ridge-204:participant",
+                "value": "R204-018-047"
+              }
+            ],
+            "status": "ELIGIBLE",
+            "study": {
+              "reference": "ResearchStudy/RIDGE-204"
+            },
+            "individual": {
+              "reference": "Patient/pt-018-047"
+            },
+            "siteKey": "LV-018",
+            "statusEffectiveAt": "2026-06-02T09:10:00-05:00",
+            "enrollmentDate": "2026-04-14",
+            "assignedArm": "ARM-B",
+            "meta": {
+              "versionId": "3",
+              "lastUpdated": "2026-07-14T14:12:00.000Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "status": 404,
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "No ResearchSubject with identifier R204-018-47 at study RIDGE-204 / site LV-018"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_participant_status_history",
+      "goal": "Justify why a participant sits outside the eligible denominator by showing the dated status transitions, and prove the reporting pack added no status change.",
+      "behavior": "Inherits the participant read's exact-key scoping: an unknown, near-miss or other-study/other-site key returns an OperationOutcome with status 404 and issue code \"not-found\". For a valid key it returns an FHIR searchset Bundle whose entry[].resource is a StatusHistoryEntry (participantKey, changedAt, fromStatus, toStatus, reason, recordedBy), ordered by changedAt ascending, with total and a self link; fromStatus is null on the enrollment entry. No tool appends or edits entries, so a history with no entry after the opening instant is the evidence that no status changed during the pack. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact participant key, e.g. R204-018-041.",
+          "name": "participant_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Study business identifier scope, RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site key scope, LV-018.",
+          "name": "site",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "timestamp": "2026-07-20T14:00:00.000Z",
+            "total": 2,
+            "link": [
+              {
+                "relation": "self",
+                "url": "StatusHistoryEntry?participant=R204-018-041&study=RIDGE-204&site=LV-018"
+              }
+            ],
+            "entry": [
+              {
+                "resource": {
+                  "resourceType": "StatusHistoryEntry",
+                  "participantKey": "R204-018-041",
+                  "changedAt": "2026-04-02T10:05:00-05:00",
+                  "fromStatus": null,
+                  "toStatus": "ELIGIBLE",
+                  "reason": "enrollment",
+                  "recordedBy": "CTMS enrollment"
+                }
+              },
+              {
+                "resource": {
+                  "resourceType": "StatusHistoryEntry",
+                  "participantKey": "R204-018-041",
+                  "changedAt": "2026-06-18T15:40:00-05:00",
+                  "fromStatus": "ELIGIBLE",
+                  "toStatus": "WITHDRAWN",
+                  "reason": "participant withdrew consent",
+                  "recordedBy": "site research coordinator"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "status": 404,
+            "issue": [
+              {
+                "severity": "error",
+                "code": "not-found",
+                "diagnostics": "No ResearchSubject with identifier R204-018-047 at study RIDGE-204 / site LV-018"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_participants",
+      "goal": "Derive the eligible participant-key set (status ELIGIBLE at LV-018 in RIDGE-204) and re-read the withdrawn, pending-verification and same-name records that must stay out of the follow-up denominator.",
+      "behavior": "Requires study and site scope; filters seeded ResearchSubject resources by exact identifier, by any of the repeatable status codes (values are OR-ed), and by advisory name. Results are ordered by identifier value ascending so paging is stable. With _include=ResearchSubject:individual the Bundle also carries each participant's Patient resource, whose name[].text is the display name. The name filter is a case-insensitive substring over display text: it may return two different keys for the same name and the tool never ranks, dedupes or picks one. A study or site with no matching records returns an empty bundle with total 0 rather than an error, and a key from another study or site is never returned under a mismatched scope. An unknown status code, an _include value other than ResearchSubject:individual, or an out-of-range page parameter returns an OperationOutcome with status 400 naming the offending field. Read-only: nothing is corrected, normalized or written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study business identifier scope, RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site key scope, LV-018.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of codes, each ELIGIBLE, WITHDRAWN or PENDING_VERIFICATION; multiple values are OR-ed.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact participant key, e.g. R204-018-047; a near-miss key returns no entry.",
+          "nullable": true,
+          "name": "identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring of the display name, e.g. Jordan Vale. Advisory only; it may match several distinct participant keys.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional; only ResearchSubject:individual is supported and adds each participant's Patient resource (name[].text is the display name).",
+          "nullable": true,
+          "name": "_include",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, integer 1..100 (default 20).",
+          "name": "_count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index of the first returned entry (default 0).",
+          "name": "_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "timestamp": "2026-07-20T14:00:00.000Z",
+            "total": 4,
+            "link": [
+              {
+                "relation": "self",
+                "url": "ResearchSubject?study=RIDGE-204&site=LV-018&status=ELIGIBLE&_include=ResearchSubject:individual&_count=20"
+              }
+            ],
+            "entry": [
+              {
+                "resource": {
+                  "resourceType": "ResearchSubject",
+                  "id": "rs-018-047",
+                  "identifier": [
+                    {
+                      "system": "urn:clinicTrialOps:ridge-204:participant",
+                      "value": "R204-018-047"
+                    }
+                  ],
+                  "status": "ELIGIBLE",
+                  "study": {
+                    "reference": "ResearchStudy/RIDGE-204"
+                  },
+                  "individual": {
+                    "reference": "Patient/pt-018-047"
+                  },
+                  "siteKey": "LV-018",
+                  "statusEffectiveAt": "2026-06-02T09:10:00-05:00",
+                  "enrollmentDate": "2026-04-14",
+                  "assignedArm": "ARM-B",
+                  "meta": {
+                    "versionId": "3",
+                    "lastUpdated": "2026-07-14T14:12:00.000Z"
+                  }
+                }
+              },
+              {
+                "resource": {
+                  "resourceType": "Patient",
+                  "id": "pt-018-047",
+                  "name": [
+                    {
+                      "use": "official",
+                      "given": [
+                        "Jordan"
+                      ],
+                      "family": "Vale",
+                      "text": "Jordan Vale"
+                    }
+                  ],
+                  "managingOrganization": {
+                    "reference": "Organization/LV-018"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "status": 400,
+            "issue": [
+              {
+                "severity": "error",
+                "code": "value",
+                "diagnostics": "Invalid value for status: expected one of ELIGIBLE, WITHDRAWN, PENDING_VERIFICATION"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_studies",
+      "goal": "Resolve the study, its site scope and its reporting periods before any participant read, yielding RIDGE-204, LV-018, period 2026-M07 and the inclusive 2026-07-01..2026-07-31 window the coordinator carries into TrialGrid and TrialEthics.",
+      "behavior": "Filters seeded ResearchStudy resources by exact identifier.value (case-sensitive, no normalization). Returns an FHIR searchset Bundle whose entry[].resource carries resourceType, id, identifier[], title, status, sponsor, site[] and reportingPeriods[], plus total and a self link; link.next appears only when another page exists and Bundle.timestamp is the current clock. An identifier with no match returns an empty bundle with total 0, not an error. A negative _offset or a _count outside 1..100 returns an OperationOutcome with status 400 and issue code \"value\". Read-only: it never edits the study, its sites or its periods.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact study business identifier, normally RIDGE-204 (case-sensitive, no normalization). Omit to return every seeded study.",
+          "nullable": true,
+          "name": "identifier",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, integer 1..100 (default 20).",
+          "name": "_count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index of the first returned entry (default 0).",
+          "name": "_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "timestamp": "2026-07-20T14:00:00.000Z",
+            "total": 1,
+            "link": [
+              {
+                "relation": "self",
+                "url": "ResearchStudy?identifier=RIDGE-204&_count=20"
+              }
+            ],
+            "entry": [
+              {
+                "resource": {
+                  "resourceType": "ResearchStudy",
+                  "id": "RIDGE-204",
+                  "identifier": [
+                    {
+                      "system": "urn:clinicTrialOps:study",
+                      "value": "RIDGE-204"
+                    }
+                  ],
+                  "title": "RIDGE-204 Adjuvant Therapy Follow-up",
+                  "status": "active",
+                  "sponsor": {
+                    "display": "Wexford Cancer Institute"
+                  },
+                  "site": [
+                    {
+                      "siteKey": "LV-018",
+                      "name": "Lakeview Clinical Research Unit",
+                      "address": {
+                        "city": "Naperville",
+                        "state": "IL",
+                        "country": "US"
+                      },
+                      "timezone": "America/Chicago"
+                    }
+                  ],
+                  "reportingPeriods": [
+                    {
+                      "periodKey": "2026-M07",
+                      "startDate": "2026-07-01",
+                      "endDate": "2026-07-31",
+                      "label": "Month 3 follow-up",
+                      "timezone": "America/Chicago"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "status": 400,
+            "issue": [
+              {
+                "severity": "error",
+                "code": "value",
+                "diagnostics": "Invalid value for _count: must be an integer between 1 and 100"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_visits",
+      "goal": "Read the FUP-M3 visit facts for the eligible participant keys so completed Month-3 visits can be counted while cancelled and still-future visits are visibly not completed.",
+      "behavior": "Filters seeded Appointment resources by study, site, participant key, visit code and any of the repeatable visit_status codes (OR-ed), plus date bounds supplied as prefixed strings such as \"ge2026-07-01\" and \"le2026-07-31\". Date bounds are inclusive America/Chicago calendar dates compared against the stored start instant, so the July window is 2026-07-01T00:00:00-05:00 through 2026-07-31T23:59:59-05:00. Results are ordered by start ascending then visit id. Every matching visit is returned with its own visit_status: cancelled visits appear normally with cancellationReason, and future scheduled visits keep their status and are never read as completed. actualStart is present only for completed visits and cancellationReason only for cancelled ones; both are omitted rather than null. A date element without a ge/le prefix or with a malformed date, an unknown visit code (closed to FUP-M3), an unknown visit_status, or an out-of-range page parameter returns an OperationOutcome with status 400 naming the offending field; no matching records returns an empty bundle with total 0. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study business identifier scope, RIDGE-204.",
+          "name": "study",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site key scope, LV-018.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact participant key, e.g. R204-018-047; omit to read every participant's visits in scope.",
+          "nullable": true,
+          "name": "participant",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional visit taxonomy code, closed to FUP-M3.",
+          "nullable": true,
+          "name": "visit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of codes, each scheduled, completed or cancelled; multiple values are OR-ed.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "visit_status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of prefixed bounds, e.g. [\"ge2026-07-01\",\"le2026-07-31\"]; only ge and le prefixes with YYYY-MM-DD dates are accepted.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, integer 1..100 (default 20).",
+          "name": "_count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based index of the first returned entry (default 0).",
+          "name": "_offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "timestamp": "2026-07-20T14:00:00.000Z",
+            "total": 2,
+            "link": [
+              {
+                "relation": "self",
+                "url": "Appointment?study=RIDGE-204&site=LV-018&visit_code=FUP-M3&date=ge2026-07-01&date=le2026-07-31"
+              }
+            ],
+            "entry": [
+              {
+                "resource": {
+                  "resourceType": "Appointment",
+                  "id": "ap-018-047-m3",
+                  "studyKey": "RIDGE-204",
+                  "siteKey": "LV-018",
+                  "participantKey": "R204-018-047",
+                  "visitCode": "FUP-M3",
+                  "visit_status": "completed",
+                  "start": "2026-07-14T08:45:00-05:00",
+                  "end": "2026-07-14T09:45:00-05:00",
+                  "actualStart": "2026-07-14T08:52:00-05:00",
+                  "participant": [
+                    {
+                      "actor": {
+                        "reference": "Patient/pt-018-047"
+                      },
+                      "status": "accepted"
+                    }
+                  ],
+                  "meta": {
+                    "versionId": "2",
+                    "lastUpdated": "2026-07-14T14:12:00.000Z"
+                  }
+                }
+              },
+              {
+                "resource": {
+                  "resourceType": "Appointment",
+                  "id": "ap-018-056-m3",
+                  "studyKey": "RIDGE-204",
+                  "siteKey": "LV-018",
+                  "participantKey": "R204-018-056",
+                  "visitCode": "FUP-M3",
+                  "visit_status": "cancelled",
+                  "start": "2026-07-09T13:00:00-05:00",
+                  "end": "2026-07-09T14:00:00-05:00",
+                  "cancelationReason": {
+                    "text": "PARTICIPANT_UNAVAILABLE"
+                  },
+                  "participant": [
+                    {
+                      "actor": {
+                        "reference": "Patient/pt-018-056"
+                      },
+                      "status": "declined"
+                    }
+                  ],
+                  "meta": {
+                    "versionId": "3",
+                    "lastUpdated": "2026-07-09T18:20:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "resourceType": "OperationOutcome",
+            "status": 400,
+            "issue": [
+              {
+                "severity": "error",
+                "code": "invalid",
+                "diagnostics": "Invalid value for date: expected geYYYY-MM-DD or leYYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

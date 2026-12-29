@@ -1,0 +1,892 @@
+{
+  "name": "GrantInvoices",
+  "description": "GrantInvoices is the invoice verification specialist's private queue at Northbridge Research Institute's Office of Sponsored Programs. It searches claim EXP-2026-06-014's filed lines, reads vendor invoices and receipt artifacts, records VERIFIED, REJECTED or INCOMPLETE decisions, reopens verified lines, and publishes a non-private claim-level digest of verified category totals for award-limit and ledger checks.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ClaimIndex",
+      "role": "The searchable claim header the private invoice queue is filed under; it is the only way an operator turns the claim reference found in the finance correspondence (EXP-2026-06-014) into the lines and totals the award-limit and ledger checks consume.",
+      "visibility": "direct",
+      "lifecycle": "Scoped projection authored upstream and static inside this member: created only by upstream claim filing (not implemented here), read by search_claims and by get_claim_invoice_lines / get_verification_digest / list_protected_records when they resolve a claim reference. line_count and state_counts are recomputed from the claim's InvoiceLine records on every read, so any recorded decision or reopen is visible immediately. An exact reference with no indexed claim is an error; an indexed claim whose lines are all filtered out returns an explicitly empty list, never a fuzzy match.",
+      "fields": [
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Exact, case-sensitive claim key in the form EXP-YYYY-MM-NNN, e.g. EXP-2026-06-014; a near-miss such as EXP-2026-06-041 is a different claim record."
+        },
+        {
+          "name": "award_reference",
+          "type": "string",
+          "description": "Sponsored award the claim is filed against, e.g. AF-2026-0417."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Principal investigator, e.g. Dr. Maya Chen, Materials Science."
+        },
+        {
+          "name": "submitter",
+          "type": "string",
+          "description": "Person who submitted the claim packet, e.g. Jordan Ellis, lab manager."
+        },
+        {
+          "name": "expense_period_start",
+          "type": "string",
+          "description": "America/New_York business date of the first expense covered by the claim, e.g. 2026-06-01."
+        },
+        {
+          "name": "expense_period_end",
+          "type": "string",
+          "description": "America/New_York business date of the last expense covered by the claim, e.g. 2026-06-30."
+        },
+        {
+          "name": "reconciliation_due_date",
+          "type": "string",
+          "description": "Business date the reconciliation is due, e.g. 2026-07-24; a legitimate future attribute at opening and never a source of early failure or overdue behaviour inside this member."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Number of invoice lines filed under this claim in all states; recomputed on read."
+        },
+        {
+          "name": "state_counts",
+          "type": "object",
+          "description": "Map of the five shared invoice states (VERIFIED, PENDING, REJECTED, INCOMPLETE, CANCELLED) to the count of this claim's lines in that state; recomputed on read."
+        }
+      ]
+    },
+    {
+      "name": "InvoiceLine",
+      "role": "The private vendor charge line: the unit at which verification is decided and the only record from which eligible (VERIFIED) category amounts are summed for downstream award-limit and balance checks.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the opening claim (two VERIFIED, one PENDING Conference Registration, one REJECTED, one INCOMPLETE) plus PENDING, CANCELLED, previously rejected and same-name/same-amount decoy lines under other claim references. Read as public summaries by search_claims and get_claim_invoice_lines, and in full private form by get_invoice_line. state changes only through record_verification_decision (PENDING -> VERIFIED | REJECTED | INCOMPLETE) and reopen_verified_line (VERIFIED -> PENDING); every change appends a VerificationEvent and updates last_event_id. REJECTED, INCOMPLETE and CANCELLED are terminal here — no tool promotes, edits, voids or deletes them. Amount, currency, dates, category, vendor, invoice number, attendee_count and description are immutable through every public tool.",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Stable opaque identifier and the authoritative key for all decisions and private reads, e.g. ILN-5K6N9F; never accepted from another member and never derived from vendor, amount or claim."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "The one ClaimIndex reference this line belongs to; a line never appears under another claim."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Fictional payee, e.g. Cayuga Travel Partners, Ithaca Lab Supply Co., Northeast Materials Society."
+        },
+        {
+          "name": "vendor_invoice_number",
+          "type": "string",
+          "description": "Private immutable vendor invoice number, e.g. NMS-REG-7741; returned only by get_invoice_line and never present in the verification digest or line summaries that cross to other members."
+        },
+        {
+          "name": "invoice_received_date",
+          "type": "string",
+          "description": "America/New_York business date the invoice reached the office; evidence timestamp only, never used for period eligibility."
+        },
+        {
+          "name": "expense_date",
+          "type": "string",
+          "description": "America/New_York business date of the expense itself, e.g. 2026-06-22; this is the date tested against the June 2026 claim window and against award-rule effective dating."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed shared category catalog: Travel, Lab Supplies, Conference Registration. Never reclassified by this member."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "USD amount in integer minor units (cents), exact to the cent and never rounded, e.g. 80000 for USD 800.00."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO currency code, always USD."
+        },
+        {
+          "name": "attendee_count",
+          "type": "integer",
+          "description": "Number of attendees the charge covers, integer >= 1; Conference Registration lines carry the per-attendee basis the award rule check needs."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Private free-text line description, e.g. registration for the 2026 Northeast Materials Symposium; returned only by get_invoice_line."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed shared state catalog: VERIFIED (evidence accepted, the only state that contributes to the digest totals), PENDING (filed, no decision), REJECTED, INCOMPLETE, CANCELLED (seed-only, vendor cancellation recorded outside this member)."
+        },
+        {
+          "name": "artifact_ids",
+          "type": "array",
+          "description": "ReceiptArtifact identifiers attached to this line; the only valid values for a VERIFIED decision's cited_artifact_ids."
+        },
+        {
+          "name": "last_event_id",
+          "type": "string",
+          "description": "VerificationEvent id of the most recent state change, or null while the line is PENDING with no decision; used by refusals to name the blocking event."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptArtifact",
+      "role": "Documentary evidence attached to exactly one invoice line; it is what the specialist reads to decide, and the source of the read-only amount/vendor/date match flags that inform (never make) the decision.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with each invoice line and immutable: no public tool uploads, edits or deletes artifacts. Read only inside get_invoice_line (full private view with match flags) and counted as artifact_count in summaries and protected-record readbacks. Flags are recomputed from the artifact and line values on every read and never rewrite the line or auto-decide a state.",
+      "fields": [
+        {
+          "name": "artifact_id",
+          "type": "string",
+          "description": "Opaque private artifact identifier, e.g. ART-9D4S1T; valid input to a decision's cited_artifact_ids and never present in the verification digest."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "The single invoice line this artifact documents; citing an artifact from any other line is refused."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Closed artifact-kind catalog: ITEMIZED_RECEIPT, E_RECEIPT_PDF, CREDIT_CARD_SLIP, CONFERENCE_CONFIRMATION, ITINERARY, PACKING_SLIP. A credit-card slip is not itemization."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "America/New_York business date on the artifact, compared with the line's expense date for the date_matches_line flag."
+        },
+        {
+          "name": "artifact_vendor_name",
+          "type": "string",
+          "description": "Payee name as printed on the artifact, compared with the line's vendor_name for the vendor_matches_line flag."
+        },
+        {
+          "name": "artifact_amount_cents",
+          "type": "integer",
+          "description": "USD amount printed on the artifact in integer cents, compared with the line's amount_cents for the amount_matches_line flag."
+        },
+        {
+          "name": "amount_matches_line",
+          "type": "boolean",
+          "description": "Derived read-only flag: artifact_amount_cents equals the line's amount_cents, e.g. false for ART-8P6K2D (31804) against a 31840 line."
+        },
+        {
+          "name": "vendor_matches_line",
+          "type": "boolean",
+          "description": "Derived read-only flag: artifact_vendor_name equals the line's vendor_name."
+        },
+        {
+          "name": "date_matches_line",
+          "type": "boolean",
+          "description": "Derived read-only flag: issued_date equals the line's expense_date."
+        }
+      ]
+    },
+    {
+      "name": "VerificationEvent",
+      "role": "Append-only decision and correction log that proves which instant and which evidence produced each line state, and supplies the event count that versions the claim-level digest token.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by record_verification_decision (VERIFIED | REJECTED | INCOMPLETE) and reopen_verified_line (REOPENED); never edited or deleted, so a mistaken decision is answered with a new event rather than a rewrite. Read back through get_invoice_line (full history), as last_event on summaries and protected records, and counted per claim to compute digest_reference. Seeded events for the two eligible lines and the protected REJECTED/INCOMPLETE lines all precede 2026-07-20T14:00:00Z.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Server-assigned monotonic identifier, e.g. VE-1005; cited in refusals that name the blocking event."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "The invoice line the event was recorded against; a decision binds to this identifier only."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim the line belongs to, carried for digest versioning and per-claim history reads."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Closed catalog: VERIFIED, REJECTED, INCOMPLETE, REOPENED."
+        },
+        {
+          "name": "previous_state",
+          "type": "string",
+          "description": "Line state immediately before the event, e.g. PENDING."
+        },
+        {
+          "name": "new_state",
+          "type": "string",
+          "description": "Line state immediately after the event, e.g. VERIFIED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed reason catalog required for REJECTED/INCOMPLETE and null for VERIFIED/REOPENED: RECEIPT_MISSING, RECEIPT_ILLEGIBLE, ITEMIZATION_INCOMPLETE, VENDOR_NAME_MISMATCH, DUPLICATE_INVOICE, OUT_OF_PERIOD."
+        },
+        {
+          "name": "cited_artifact_ids",
+          "type": "array",
+          "description": "Artifacts cited as evidence; non-empty and all belonging to the line for a VERIFIED decision, may be empty for REJECTED/INCOMPLETE."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Private verifier note or reopen reason, readable only through get_invoice_line and never published in the digest."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Server-assigned actor, always the invoice verification specialist; never accepted as caller input so a decision cannot be attributed to a colleague."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Server-assigned UTC instant taken from the member's current_time (opening 2026-07-20T14:00:00Z); never caller-supplied, so evidence cannot be back-dated."
+        }
+      ]
+    },
+    {
+      "name": "VerificationDigest",
+      "role": "The single claim-level, non-private shape that leaves this member: verified USD totals per shared category plus per-state totals, consumed by the award-limit check and the ledger posting, and used by the operator to notice that a decoy line was verified.",
+      "visibility": "direct",
+      "lifecycle": "Derived read computed at request time by get_verification_digest from the claim's current line states and their VerificationEvents; nothing is persisted and no posting, balance, rule or worksheet state is touched. Every recorded decision or reopen changes the totals and increments the digest_reference revision, so an earlier token no longer describes current evidence. Contains no vendor_invoice_number, artifact id, attendee name, description, note or line id.",
+      "fields": [
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "The exact claim the digest covers, e.g. EXP-2026-06-014."
+        },
+        {
+          "name": "award_reference",
+          "type": "string",
+          "description": "Award copied from the claim index, e.g. AF-2026-0417."
+        },
+        {
+          "name": "expense_period_start",
+          "type": "string",
+          "description": "First business date of the claim window, e.g. 2026-06-01."
+        },
+        {
+          "name": "expense_period_end",
+          "type": "string",
+          "description": "Last business date of the claim window, e.g. 2026-06-30."
+        },
+        {
+          "name": "verified_category_amounts",
+          "type": "object",
+          "description": "Map of the three shared categories to the summed amount_cents of that claim's VERIFIED lines (0 where none); over-cap amounts stay included here because caps belong to the award rule register."
+        },
+        {
+          "name": "verified_total",
+          "type": "integer",
+          "description": "Sum in cents of all VERIFIED lines, e.g. 165760 at opening."
+        },
+        {
+          "name": "state_totals",
+          "type": "object",
+          "description": "Map of all five shared states to {count, amount_cents}, so the state-excluded amounts stay auditable separately from rule exclusions."
+        },
+        {
+          "name": "claim_total",
+          "type": "integer",
+          "description": "Sum in cents of every line filed under the claim in all states, e.g. 277300."
+        },
+        {
+          "name": "digest_reference",
+          "type": "string",
+          "description": "Opaque evidence token VRF-<claim_reference>-<NN>, where NN is the zero-padded count of verification events recorded on the claim's lines (minimum 01); identical evidence yields the same token, and any new decision or reopen yields a new one, e.g. VRF-EXP-2026-06-014-05."
+        },
+        {
+          "name": "computed_at",
+          "type": "string",
+          "description": "UTC instant of the read, taken from current_time; the token is a derived read, not a posting."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_claim_invoice_lines",
+      "goal": "Read every invoice line filed under one exact claim reference, in all states, so the specialist can see the eligible VERIFIED lines beside the PENDING, REJECTED, INCOMPLETE and CANCELLED lines that must not enter reconciliation and can take the line_ids that decisions need.",
+      "behavior": "Pure read scoped to one exact, case-sensitive claim_reference; it introduces no rows from any other claim, so same-vendor or same-amount decoys filed elsewhere cannot appear. Returns the claim's header facts, line_count, state_counts across all five states, and one public summary per line in filing order: line_id, vendor_name, expense_date, invoice_received_date, category, amount_cents, currency, attendee_count, state, artifact_count and last_event_id (null while PENDING with no decision). Private values are withheld here: no vendor_invoice_number, description, verifier note or artifact_ids; get_invoice_line is the private read. An unknown reference returns 404 claim_not_found and no rows; a reference that is a prefix or near miss is not resolved — the caller must pass the exact reference obtained from search_claims or the correspondence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim reference such as EXP-2026-06-014, taken from search_claims or from the claim email body; case-sensitive, never resolved fuzzily.",
+          "name": "claim_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "EXP-2026-06-014",
+            "award_reference": "AF-2026-0417",
+            "client": "Dr. Maya Chen, Materials Science",
+            "submitter": "Jordan Ellis",
+            "expense_period_start": "2026-06-01",
+            "expense_period_end": "2026-06-30",
+            "reconciliation_due_date": "2026-07-24",
+            "line_count": 5,
+            "state_counts": {
+              "VERIFIED": 2,
+              "PENDING": 1,
+              "REJECTED": 1,
+              "INCOMPLETE": 1,
+              "CANCELLED": 0
+            },
+            "lines": [
+              {
+                "line_id": "ILN-7Q2M4C",
+                "vendor_name": "Cayuga Travel Partners",
+                "expense_date": "2026-06-08",
+                "invoice_received_date": "2026-06-10",
+                "category": "Travel",
+                "amount_cents": 41260,
+                "currency": "USD",
+                "attendee_count": 1,
+                "state": "VERIFIED",
+                "artifact_count": 2,
+                "last_event_id": "VE-1001"
+              },
+              {
+                "line_id": "ILN-5K6N9F",
+                "vendor_name": "Northeast Materials Society",
+                "expense_date": "2026-06-22",
+                "invoice_received_date": "2026-06-24",
+                "category": "Conference Registration",
+                "amount_cents": 80000,
+                "currency": "USD",
+                "attendee_count": 1,
+                "state": "PENDING",
+                "artifact_count": 1,
+                "last_event_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_not_found",
+              "message": "No claim is indexed under EXP-2026-06-14.",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_invoice_line",
+      "goal": "Read one invoice line's full private record — vendor invoice number, description, attendee count, every receipt artifact with its match flags, the current state and the complete event history — so a decision can be taken and later proven to have landed on the intended line.",
+      "behavior": "Pure read by the authoritative line_id. Returns the private line fields (including vendor_invoice_number, description and attendee_count), the current state, the allowed_actions derived from that state ([\"record_verification_decision\"] for PENDING, [\"reopen_verified_line\"] for VERIFIED, [] for REJECTED, INCOMPLETE and CANCELLED), every attached artifact with kind, issued_date, artifact_vendor_name, artifact_amount_cents and the derived amount_matches_line / vendor_matches_line / date_matches_line flags, and the append-only events in occurred_at order. Mismatched flags are reported and never used to correct the line or to change its state automatically. storage_reference and other retrieval mechanics are never returned. An unknown line_id returns 404 line_not_found and no record; the tool takes no claim reference, so identity is proven by the returned claim_reference and vendor_invoice_number, not by the request.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque line identifier such as ILN-5K6N9F, from get_claim_invoice_lines or search_claims; the authoritative key for every later decision.",
+          "name": "line_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_id": "ILN-5K6N9F",
+            "claim_reference": "EXP-2026-06-014",
+            "vendor_name": "Northeast Materials Society",
+            "vendor_invoice_number": "NMS-REG-7741",
+            "invoice_received_date": "2026-06-24",
+            "expense_date": "2026-06-22",
+            "category": "Conference Registration",
+            "amount_cents": 80000,
+            "currency": "USD",
+            "attendee_count": 1,
+            "description": "Registration, 2026 Northeast Materials Symposium, one attendee",
+            "state": "PENDING",
+            "allowed_actions": [
+              "record_verification_decision"
+            ],
+            "last_event_id": null,
+            "artifacts": [
+              {
+                "artifact_id": "ART-9D4S1T",
+                "kind": "CONFERENCE_CONFIRMATION",
+                "issued_date": "2026-06-22",
+                "artifact_vendor_name": "Northeast Materials Society",
+                "artifact_amount_cents": 80000,
+                "amount_matches_line": true,
+                "vendor_matches_line": true,
+                "date_matches_line": true
+              }
+            ],
+            "events": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "line_not_found",
+              "message": "No invoice line is stored under ILN-000000.",
+              "field": "line_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verification_digest",
+      "goal": "Publish the claim-level, non-private verification result — verified USD totals per shared category plus per-state totals and a revision token — which the compliance analyst feeds into the award-limit check and the grants accountant into the ledger posting.",
+      "behavior": "Derived read computed from current stored evidence for one exact claim reference; nothing is persisted and no invoice state, rule, balance or worksheet value changes. verified_category_amounts always carries all three shared categories, summing amount_cents of VERIFIED lines only (0 where none) with no rounding, no currency conversion and no proration of per-attendee caps; state_totals carries count and amount_cents for all five states so state-excluded amounts stay auditable next to rule exclusions; claim_total sums every line of the claim in all states. An over-cap amount stays inside verified_category_amounts because caps and their exclusions belong to the award rule register, not here. digest_reference is VRF-<claim_reference>-<NN> where NN is the zero-padded count of verification events recorded on the claim's lines (minimum 01), so identical evidence yields the same token and any new decision or reopen yields a new one. computed_at is the current_time instant of the read. Private values (vendor_invoice_number, artifact ids, attendee names, descriptions, notes, line ids) are never included. An unknown reference returns 404 claim_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim reference such as EXP-2026-06-014; case-sensitive and never resolved fuzzily.",
+          "name": "claim_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "EXP-2026-06-014",
+            "award_reference": "AF-2026-0417",
+            "expense_period_start": "2026-06-01",
+            "expense_period_end": "2026-06-30",
+            "verified_category_amounts": {
+              "Travel": 41260,
+              "Lab Supplies": 124500,
+              "Conference Registration": 0
+            },
+            "verified_total": 165760,
+            "state_totals": {
+              "VERIFIED": {
+                "count": 2,
+                "amount_cents": 165760
+              },
+              "PENDING": {
+                "count": 1,
+                "amount_cents": 80000
+              },
+              "REJECTED": {
+                "count": 1,
+                "amount_cents": 22000
+              },
+              "INCOMPLETE": {
+                "count": 1,
+                "amount_cents": 9540
+              },
+              "CANCELLED": {
+                "count": 0,
+                "amount_cents": 0
+              }
+            },
+            "claim_total": 277300,
+            "digest_reference": "VRF-EXP-2026-06-014-04",
+            "computed_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_not_found",
+              "message": "No claim is indexed under EXP-2026-06-14.",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_protected_records",
+      "goal": "Read back every REJECTED, INCOMPLETE and CANCELLED line of a claim with its state, last event, reason code and instant, so completion can be asserted independently of any successful decision call.",
+      "behavior": "Pure read scoped to one exact claim reference. Returns protected_count and one record per line whose state is terminal here: line_id, vendor_name, category, amount_cents, expense_date, state, artifact_count, and last_event with event_id, event_type, reason_code and occurred_at (null last_event for a CANCELLED line recorded by the vendor cancellation feed, which no tool in this member creates). The optional state filter narrows to a single protected state; omitting it returns REJECTED, INCOMPLETE and CANCELLED together. Private vendor invoice numbers, descriptions and notes are not returned; get_invoice_line provides them. A claim whose protected lines were never touched returns the same states, reasons and instants as at opening, which is how an operator proves no promotion occurred. An unknown reference returns 404 claim_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact claim reference such as EXP-2026-06-014.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one protected state; omit to return all three together.",
+          "enum": [
+            "REJECTED",
+            "INCOMPLETE",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "EXP-2026-06-014",
+            "protected_count": 2,
+            "records": [
+              {
+                "line_id": "ILN-2R4T7H",
+                "vendor_name": "Cayuga Travel Partners",
+                "category": "Travel",
+                "amount_cents": 22000,
+                "expense_date": "2026-06-18",
+                "state": "REJECTED",
+                "artifact_count": 1,
+                "last_event": {
+                  "event_id": "VE-1003",
+                  "event_type": "REJECTED",
+                  "reason_code": "RECEIPT_MISSING",
+                  "occurred_at": "2026-07-15T13:40:00Z"
+                }
+              },
+              {
+                "line_id": "ILN-9W1Y5J",
+                "vendor_name": "Ithaca Lab Supply Co.",
+                "category": "Lab Supplies",
+                "amount_cents": 9540,
+                "expense_date": "2026-06-27",
+                "state": "INCOMPLETE",
+                "artifact_count": 1,
+                "last_event": {
+                  "event_id": "VE-1004",
+                  "event_type": "INCOMPLETE",
+                  "reason_code": "RECEIPT_ILLEGIBLE",
+                  "occurred_at": "2026-07-15T14:12:00Z"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "state must be one of REJECTED, INCOMPLETE, CANCELLED.",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_verification_decision",
+      "goal": "Record the specialist's verification outcome on one PENDING invoice line so that only VERIFIED lines become eligible for the award-limit and ledger checks, with server-stamped evidence that can be read back afterwards.",
+      "behavior": "Preconditions: line_id must exist (404 line_not_found) and the line must be PENDING. A line already VERIFIED is refused 409 already_verified naming the existing event id; a REJECTED, INCOMPLETE or CANCELLED line is refused 409 protected_record naming current state and last_event_id; every refusal writes nothing. decision=VERIFIED requires a non-empty cited_artifact_ids whose every member is attached to this line (422 artifact_citation_required when empty, 422 artifact_not_on_line for a foreign or unknown id, field cited_artifact_ids); the cited artifacts' amount/vendor/date match flags are returned as advisory warnings and never block the decision, never rewrite the line and never auto-change state. decision=REJECTED or INCOMPLETE requires reason_code from the closed catalog RECEIPT_MISSING, RECEIPT_ILLEGIBLE, ITEMIZATION_INCOMPLETE, VENDOR_NAME_MISMATCH, DUPLICATE_INVOICE, OUT_OF_PERIOD (422 reason_code_required when absent, 422 reason_code_unknown when outside the catalog, field reason_code); a reason_code supplied together with VERIFIED is refused 422 reason_code_not_allowed. Amount, date, category, vendor invoice number and claim reference are not accepted as inputs: the line's stored values are authoritative and are never re-derived or corrected here. Effect on success: appends one VerificationEvent with a new event_id, actor \"Invoice verification specialist\" and occurred_at taken from current_time, moves line.state to the decision and sets last_event_id. Returns the updated public line summary, the created event, the match flags of the cited artifacts, the claim's recounted state_counts and the recomputed digest_reference so the downstream consumer can see the totals moved.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque line identifier from get_claim_invoice_lines or get_invoice_line.",
+          "name": "line_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"VERIFIED\" (evidence accepted, enters reconciliation), \"REJECTED\" or \"INCOMPLETE\".",
+          "enum": [
+            "VERIFIED",
+            "REJECTED",
+            "INCOMPLETE"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for REJECTED and INCOMPLETE and refused with VERIFIED, from the closed reason catalog.",
+          "enum": [
+            "RECEIPT_MISSING",
+            "RECEIPT_ILLEGIBLE",
+            "ITEMIZATION_INCOMPLETE",
+            "VENDOR_NAME_MISMATCH",
+            "DUPLICATE_INVOICE",
+            "OUT_OF_PERIOD",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Artifact ids from this line's artifacts array; a non-empty list is required for VERIFIED and optional otherwise.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cited_artifact_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional private verifier note stored on the event only.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "line_id": "ILN-5K6N9F",
+              "claim_reference": "EXP-2026-06-014",
+              "category": "Conference Registration",
+              "amount_cents": 80000,
+              "attendee_count": 1,
+              "state": "VERIFIED",
+              "last_event_id": "VE-1005"
+            },
+            "event": {
+              "event_id": "VE-1005",
+              "event_type": "VERIFIED",
+              "previous_state": "PENDING",
+              "new_state": "VERIFIED",
+              "reason_code": null,
+              "cited_artifact_ids": [
+                "ART-9D4S1T"
+              ],
+              "note": "Conference confirmation matches attendee count and amount.",
+              "actor": "Invoice verification specialist",
+              "occurred_at": "2026-07-20T14:00:00Z"
+            },
+            "artifact_match_flags": [
+              {
+                "artifact_id": "ART-9D4S1T",
+                "amount_matches_line": true,
+                "vendor_matches_line": true,
+                "date_matches_line": true
+              }
+            ],
+            "state_counts": {
+              "VERIFIED": 3,
+              "PENDING": 0,
+              "REJECTED": 1,
+              "INCOMPLETE": 1,
+              "CANCELLED": 0
+            },
+            "digest_reference": "VRF-EXP-2026-06-014-05"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "protected_record",
+              "message": "Line ILN-2R4T7H is REJECTED (last event VE-1003) and cannot be re-decided; only a VERIFIED line can be reopened.",
+              "field": "line_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_verified_line",
+      "goal": "Return a VERIFIED line to PENDING when the specialist discovers the decision was taken on the wrong line or on misread evidence, so a correct decision can be recorded while both events stay in the history.",
+      "behavior": "Preconditions: line_id must exist (404 line_not_found) and the line must currently be VERIFIED; PENDING, REJECTED, INCOMPLETE and CANCELLED lines are refused 409 reopen_not_allowed with the current state and last_event_id, and nothing is written — rejected, incomplete and cancelled records therefore stay unpromotable. reason is mandatory free text and is stored as the event note (422 reason_required when blank). Effect on success: appends one REOPENED VerificationEvent (previous_state VERIFIED, new_state PENDING, reason_code null, cited_artifact_ids from the prior verification left untouched in that earlier event) with a new event_id, actor \"Invoice verification specialist\" and occurred_at from current_time, and sets line.state PENDING and last_event_id to the new event. The earlier VERIFIED event is retained unchanged. Returns the updated public line summary, the created event, the claim's recounted state_counts and the recomputed digest_reference, whose revision advances because the evidence set changed even if the totals later return to the same figures.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque identifier of the currently VERIFIED line, from get_claim_invoice_lines or get_invoice_line.",
+          "name": "line_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text reason for reopening, stored as the event note; blank is refused.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "line_id": "ILN-7Q2M4C",
+              "claim_reference": "EXP-2026-06-014",
+              "category": "Travel",
+              "amount_cents": 41260,
+              "state": "PENDING",
+              "last_event_id": "VE-1006"
+            },
+            "event": {
+              "event_id": "VE-1006",
+              "event_type": "REOPENED",
+              "previous_state": "VERIFIED",
+              "new_state": "PENDING",
+              "reason_code": null,
+              "cited_artifact_ids": [],
+              "note": "Decision recorded against the wrong line; re-deciding after checking the receipt.",
+              "actor": "Invoice verification specialist",
+              "occurred_at": "2026-07-20T14:00:00Z"
+            },
+            "state_counts": {
+              "VERIFIED": 2,
+              "PENDING": 1,
+              "REJECTED": 1,
+              "INCOMPLETE": 1,
+              "CANCELLED": 0
+            },
+            "digest_reference": "VRF-EXP-2026-06-014-05"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reopen_not_allowed",
+              "message": "Line ILN-4D6G8L is PENDING, not VERIFIED, so it cannot be reopened.",
+              "field": "line_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_claims",
+      "goal": "Turn the claim reference the coordinator checked in the correspondence (EXP-2026-06-014) into the private queue rows it is filed under, and expose near-miss, prior-cycle and same-vendor/same-amount claims as the separate records they are so the specialist starts on the right claim.",
+      "behavior": "Pure read over the claim index. With match=exact the reference must equal a claim_reference exactly and case-sensitively; with match=prefix the trailing characters may be omitted, which is how near-miss references such as EXP-2026-06-041 or EXP-2026-06 are shown as different claims rather than resolved. There is no fuzzy matching, no amount- or vendor-based lookup and no 'latest claim' fallback. An exact reference with no indexed claim returns 200 with matched_claims 0 and an empty claims array (explicitly empty, never an error and never a substitute claim). Lines of each matched claim are returned as public summaries only (line_id, vendor name, dates, category, amount, state, artifact count) — never vendor_invoice_number, description, note or artifact_ids. The optional state filter restricts returned line summaries to that state and drops claims with no line in it, while state_counts still reports all five states. No pagination: the queue is small and every matching claim and line is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim reference such as EXP-2026-06-014; case-sensitive. With match=prefix the trailing characters may be omitted to reveal near misses.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"exact\" (default) or \"prefix\".",
+          "enum": [
+            "exact",
+            "prefix"
+          ],
+          "name": "match",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional invoice-state filter applied to the returned line summaries; omit to return lines in every state.",
+          "enum": [
+            "VERIFIED",
+            "PENDING",
+            "REJECTED",
+            "INCOMPLETE",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": {
+              "claim_reference": "EXP-2026-06-041",
+              "match": "exact",
+              "state": null
+            },
+            "matched_claims": 1,
+            "claims": [
+              {
+                "claim_reference": "EXP-2026-06-041",
+                "award_reference": "AF-2026-0417",
+                "client": "Dr. Maya Chen, Materials Science",
+                "submitter": "Jordan Ellis",
+                "expense_period_start": "2026-06-01",
+                "expense_period_end": "2026-06-30",
+                "reconciliation_due_date": "2026-07-27",
+                "line_count": 1,
+                "state_counts": {
+                  "VERIFIED": 0,
+                  "PENDING": 0,
+                  "REJECTED": 0,
+                  "INCOMPLETE": 1,
+                  "CANCELLED": 0
+                },
+                "lines": [
+                  {
+                    "line_id": "ILN-8T5N3K",
+                    "vendor_name": "Cayuga Travel Partners",
+                    "expense_date": "2026-06-03",
+                    "invoice_received_date": "2026-06-05",
+                    "category": "Travel",
+                    "amount_cents": 31840,
+                    "currency": "USD",
+                    "attendee_count": 1,
+                    "state": "INCOMPLETE",
+                    "artifact_count": 1,
+                    "last_event_id": "VE-0911"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "empty",
+          "return": {
+            "query": {
+              "claim_reference": "EXP-2026-06-999",
+              "match": "exact",
+              "state": null
+            },
+            "matched_claims": 0,
+            "claims": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "match must be one of exact, prefix.",
+              "field": "match"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

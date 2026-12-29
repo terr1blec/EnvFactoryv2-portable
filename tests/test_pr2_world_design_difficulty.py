@@ -20,7 +20,7 @@ def test_tier_options():
         assert cls().difficulty_tier == "standard"
         with pytest.raises(ValueError, match="difficulty_tier"):
             cls(difficulty_tier="Hard")
-    assert run_gen.parser().parse_args([]).difficulty_tier == "standard"
+    assert run_gen.parser().parse_args([]).difficulty_tier is None  # No CLI override of the selected YAML tier.
     with pytest.raises(SystemExit):
         run_gen.parser().parse_args(["--difficulty-tier", "medium"])
 
@@ -75,6 +75,26 @@ async def test_world_prompts(tier):
 MIX = (*WORLD_LEVERS[:2], REQUEST_LEVERS[0])
 
 
+def test_only_hard_retrieval_opening_uses_readonly_path():
+    from src.gen.query_gen.execute import is_readonly_variant
+    from src.gen.query_gen.query import Phase, Scenario
+    from src.gen.scen_gen.goals import GOAL_KINDS
+    from src.gen.scen_gen.prompts import goal_hard_mode_addendum
+
+    assert len({goal_hard_mode_addendum(kind) for kind in GOAL_KINDS}) == len(GOAL_KINDS)
+    phase = Phase(goal_kind="retrieve_explain")
+    ctx = NS(config=NS(difficulty_tier="hard"), current_scenario=Scenario(phases=[phase]))
+    assert is_readonly_variant(ctx)
+    ctx.family = {"expected_action_mode": "mutate"}
+    assert not is_readonly_variant(ctx)
+    ctx.family = None
+    ctx.config.difficulty_tier = "standard"
+    assert not is_readonly_variant(ctx)
+    ctx.config.difficulty_tier = "hard"
+    ctx.current_scenario.turns.append(object())
+    assert not is_readonly_variant(ctx)
+
+
 def spec(names=MIX, states=2, preserved=1):
     return dict(goal="Resolve the exceptions", rationale="Distinct branches require separate handling",
                 levers=[dict(lever=n, realization="Trace the active rule") for n in names],
@@ -96,7 +116,7 @@ def test_accepted_contracts(count):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier,count", [("hard", 1), ("hard", 3), ("hard", 6), ("hard", 7), ("standard", 1)])
+@pytest.mark.parametrize("tier,count", [("hard", 1), ("hard", 3), ("hard", 4), ("hard", 5), ("standard", 1)])
 async def test_design_contract(monkeypatch, tier, count):
     module = import_module("src.gen.query_gen.design")
     context = NS(id="test", start_turn=Mock(), turns=[], current_scenario=NS(seed_receipt={}, pending_phases=[1]))
@@ -107,7 +127,7 @@ async def test_design_contract(monkeypatch, tier, count):
         return {"spec": spec(MIX if count > 1 else MIX[:2], count, 0)}
     gen = NS(config=NS(difficulty_tier=tier), _prepare_context=Mock(), _run_stage=stage, design_agent=None, logger=Mock())
     call = module.design.__wrapped__(gen, context, sub_id="design")
-    if tier == "hard" and count not in range(3, 7):
+    if tier == "hard" and count not in range(3, 5):
         with pytest.raises(ModelOutputValidationError):
             await call
     else:

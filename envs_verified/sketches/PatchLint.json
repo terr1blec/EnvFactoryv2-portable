@@ -1,0 +1,943 @@
+{
+  "name": "PatchLint",
+  "description": "Style-review gate of Halcyon Systems' CodePatchBench: a reviewer opens lint reviews bound to one 40-hex revision digest and a file scope, imports bounded halcyon/pricing-core file pages, finalizes E501/F401 findings under lint-policy-v3, and pages the citations the author must fix and the release manager cites as merge evidence.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "LintPolicy",
+      "role": "Holds the single in-force style rule catalogue and line-length threshold the reviewer judges against; its id and fingerprint are the provenance values each review stores and downstream consumers can re-check.",
+      "visibility": "direct",
+      "lifecycle": "Ships active in PatchLint's isolated store at the opening clock; read by read_lint_policy, required in force by open_lint_review (which copies max_line_length, the rule catalogue and policy_fingerprint into the review's policy snapshot), applied by finalize_lint_review and compared by get_lint_review's policy_drift check. No tool creates, edits or supersedes a policy: a policy change would ship as a different policy_id.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Fixed join value `lint-policy-v3`; an unknown id is refused by read_lint_policy and open_lint_review."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "`halcyon/pricing-core`, the only repository this policy applies to."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`active` — the single in-force state; no superseded record exists and no tool changes it."
+        },
+        {
+          "name": "max_line_length",
+          "type": "integer",
+          "description": "88 characters, counted excluding the line's trailing newline, with a tab counting as one character."
+        },
+        {
+          "name": "rules",
+          "type": "array",
+          "description": "Closed two-entry catalogue of objects {rule, severity, waivable, description}: E501/error/false/`line longer than max_line_length` and F401/error/false/`imported name never used`; no other code is ever evaluated."
+        },
+        {
+          "name": "policy_fingerprint",
+          "type": "string",
+          "description": "16-hex lowercase prefix of sha256 over the canonical policy record; copied into each review at open and compared on every review readback for policy_drift."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the policy text in force, 2026-07-20T14:00:00Z at the opening clock."
+        }
+      ]
+    },
+    {
+      "name": "LintReview",
+      "role": "The review record that binds one operator-named lint gate to one revision digest, one policy snapshot and one file scope, and carries the resulting findings, counts and verdict that PatchDiff corrects against and PatchMerge cites as lint evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft by open_lint_review, fed by import_snapshot_page until every scope path reaches EOF, given findings, counts, verdict and finalized_at by finalize_lint_review, read by get_lint_review, list_lint_findings and read_snapshot_page, and removed only while still draft by discard_lint_review. Once finalized it is immutable and permanent: a corrected revision is a new review id at the new digest, never a re-label or edit of the old record.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Operator-supplied unique id (`lint-2041-a`, `lint-2041-b` in this bench); the same string is the lint_ref PatchMerge cites and the key every other PatchLint tool takes."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "`CHG-2041`, the only task ticket accepted at open, copied from the patch ticket."
+        },
+        {
+          "name": "revision_label",
+          "type": "string",
+          "description": "Opaque producer label recorded verbatim (`r-2041-a`, `r-2041-b`), or null when the caller supplies none; never used for matching."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "40-hex lowercase digest of the exact candidate revision the imported pages must come from; every page is checked against it and it never changes after open."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "`lint-policy-v3`, the policy the review was opened under."
+        },
+        {
+          "name": "policy_snapshot",
+          "type": "object",
+          "description": "{policy_id, max_line_length, rules, policy_fingerprint} captured at open so a later policy change cannot silently re-judge this review; get_lint_review compares the in-force fingerprint against it."
+        },
+        {
+          "name": "scope",
+          "type": "array",
+          "description": "Normalised, deduped, order-preserving repository-relative file paths copied from PatchRepo's revision readback; only these paths may be imported or read back."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`draft` while pages are imported, `finalized` once a verdict exists; a finalized review never changes status and can never be discarded."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "`clean` or `open_findings` after finalize, null while draft."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "The review's findings in ordinal order exactly as emitted on the outbound payload consumed by PatchDiff and cited by PatchMerge: objects {file, line, rule, severity, message, disposition}."
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "description": "{findings_total, errors, warnings, info, open, waived, fixed} integer counters derived at finalize."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the bench clock when the review was opened."
+        },
+        {
+          "name": "finalized_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the bench clock when the verdict was issued, null while draft."
+        },
+        {
+          "name": "reviewer",
+          "type": "string",
+          "description": "`style.reviewer`, the fixed operator identity this member serves."
+        }
+      ]
+    },
+    {
+      "name": "SnapshotPage",
+      "role": "The imported line-numbered file evidence a review is judged on, copied one bounded page at a time from PatchRepo's page readback so findings are derived from real text rather than from a description.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by import_snapshot_page while its review is draft, one page per (review_id, path, offset), append-only and never edited; read back through read_snapshot_page to reproduce a finding's citation; deleted only with the whole draft by discard_lint_review. A finalized review keeps its pages forever so its findings stay reproducible.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review the page was imported into."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "40-hex digest the producer page carried; must equal the review's digest."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Repository-relative path of the page, always one of the review's scope paths."
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "0-based line offset of the page's first line; pages of a path run contiguously from 0 to EOF."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Declared page size in lines, 1-200, as supplied with the page."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "16-hex lowercase whole-file content digest reported by PatchRepo for this path; pinned at the first accepted page and identical on every later page of that path."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Page lines as objects {line_no: integer 1-based absolute line number, text: string without newline characters}."
+        },
+        {
+          "name": "next_offset",
+          "type": "integer",
+          "description": "Integer equal to offset plus the page's line count when truncated is true, null on the last page of the path."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "True when more lines follow this page; false only on the page that completes the path."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "description": "Import order of the page within its review, starting at 1."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the bench clock when the page was accepted."
+        }
+      ]
+    },
+    {
+      "name": "PathCoverage",
+      "role": "Internal per-path progress that enforces the completeness gate: a verdict can only be issued after every scoped path has been imported contiguously to EOF.",
+      "visibility": "internal",
+      "lifecycle": "One row per (review_id, scope path) is created by open_lint_review with lines_imported 0, complete false and expected_next_offset 0; import_snapshot_page advances it and pins its content_sha256; finalize_lint_review refuses with incomplete_snapshot while any row is not complete. Never written directly by callers; observed through get_lint_review's coverage array and read_snapshot_page's lines_imported and complete fields.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review the coverage belongs to."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Scope path being tracked."
+        },
+        {
+          "name": "lines_imported",
+          "type": "integer",
+          "description": "Number of lines accepted so far for this path across contiguous pages."
+        },
+        {
+          "name": "complete",
+          "type": "boolean",
+          "description": "True only after a page with truncated false has been accepted for this path."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "16-hex content digest pinned by the path's first accepted page, null until then."
+        },
+        {
+          "name": "expected_next_offset",
+          "type": "integer",
+          "description": "Integer offset the next page must carry while the path is incomplete, null once complete."
+        }
+      ]
+    },
+    {
+      "name": "LintFinding",
+      "role": "A single E501 or F401 defect derived from the imported text, carrying the citation and disposition that PatchDiff needs to author the corrective revision and PatchMerge needs to see why a review is not clean.",
+      "visibility": "direct",
+      "lifecycle": "Derived by finalize_lint_review from the stored pages under the stored policy snapshot, never seeded, never edited afterwards; listed in ordinal order by list_lint_findings, returned inside the review's items payload, and reproduced by get_lint_review's recheck. disposition stays `open` for every finding because both rules are error severity and non-waivable under lint-policy-v3; clearance comes only from a new review at a new digest.",
+      "fields": [
+        {
+          "name": "ordinal",
+          "type": "integer",
+          "description": "1-based position of the finding within its review, ordered by (file, line, rule) with ties broken by the order the names appear on the import statement."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review the finding belongs to."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "description": "Scope path the finding cites, for example `pricing/discounts.py`."
+        },
+        {
+          "name": "line",
+          "type": "integer",
+          "description": "1-based line number in the imported file text."
+        },
+        {
+          "name": "rule",
+          "type": "string",
+          "description": "`E501` (line longer than max_line_length) or `F401` (imported binding never used); no other code is produced."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "`error` for both rules under lint-policy-v3."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Human-readable citation: `line too long (92 > 88 characters)` for E501, `'<name>' imported but unused` for F401 with the binding name read from the imported text."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "`open` for every finding produced under lint-policy-v3; `waived` and `fixed` are part of the shared payload enum but are never reached because both rules are error severity and non-waivable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_lint_review",
+      "goal": "Removes a mistaken draft review, for example one opened with the wrong digest, policy or scope, so the reviewer can re-open the same review_id correctly before any findings or verdict exist.",
+      "behavior": "Only a draft review can be discarded: its review record, every imported page and every coverage row are deleted and the review_id becomes available again for open_lint_review. An unknown id is refused with review_not_found; a finalized review is refused with review_finalized because its verdict, findings and the pages behind them are permanent evidence that downstream consumers must still be able to read. On success returns the review_id, discarded true and the number of snapshot pages removed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review to remove; any finalized review id is refused.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "lint-2041-a",
+            "discarded": true,
+            "pages_removed": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_finalized",
+              "message": "review lint-2041-a is finalized and its findings are permanent evidence",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_lint_review",
+      "goal": "Issues the review's verdict by evaluating the two policy rules over the fully imported text at the review's digest, producing the findings the author must fix or the clean result the release manager cites as lint evidence.",
+      "behavior": "Requires an existing draft review (review_not_found; review_finalized when a verdict already exists and nothing is changed). Every scope path must be complete: a path never imported or whose last accepted page had truncated true refuses with incomplete_snapshot and the message names each unfinished path with its expected_next_offset. On success every stored line of every scope path is evaluated under the review's stored policy snapshot: E501 for each line whose length excluding the trailing newline is greater than max_line_length, with message `line too long (92 > 88 characters)`; F401 once per imported binding that appears nowhere else in the file as a whole word and is not listed in __all__, with message `'<name>' imported but unused` reported on the import statement's first line, multi-line parenthesised imports folded until brackets balance and `from m import *` skipped. Findings are ordered by (file, line, rule), ties broken by the order names appear on the statement, and numbered with 1-based ordinals; counts findings_total, errors, warnings, info, open, waived, fixed are derived; every disposition stays `open`. verdict is `open_findings` when at least one open error finding exists, otherwise `clean`. finalized_at comes from the bench clock and each path's content_sha256 is recorded; review, findings and verdict are immutable afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review created by `open_lint_review` and fully imported through `import_snapshot_page`.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_id": "lint-2041-a",
+              "ticket_id": "CHG-2041",
+              "revision_label": "r-2041-a",
+              "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "policy_id": "lint-policy-v3",
+              "policy_fingerprint": "4b1d7c09a2e83f56",
+              "max_line_length": 88,
+              "scope": [
+                "pricing/discounts.py",
+                "tests/test_discounts.py"
+              ],
+              "status": "finalized",
+              "verdict": "open_findings",
+              "items": [
+                {
+                  "file": "pricing/discounts.py",
+                  "line": 9,
+                  "rule": "F401",
+                  "severity": "error",
+                  "message": "'<name>' imported but unused",
+                  "disposition": "open"
+                },
+                {
+                  "file": "pricing/discounts.py",
+                  "line": 42,
+                  "rule": "E501",
+                  "severity": "error",
+                  "message": "line too long (92 > 88 characters)",
+                  "disposition": "open"
+                }
+              ],
+              "counts": {
+                "findings_total": 2,
+                "errors": 2,
+                "warnings": 0,
+                "info": 0,
+                "open": 2,
+                "waived": 0,
+                "fixed": 0
+              },
+              "created_at": "2026-07-20T14:00:00Z",
+              "finalized_at": "2026-07-20T14:00:00Z",
+              "reviewer": "style.reviewer"
+            },
+            "recheck": {
+              "match": true,
+              "stored_counts": {
+                "findings_total": 2,
+                "errors": 2,
+                "warnings": 0,
+                "info": 0,
+                "open": 2,
+                "waived": 0,
+                "fixed": 0
+              },
+              "recomputed_counts": {
+                "findings_total": 2,
+                "errors": 2,
+                "warnings": 0,
+                "info": 0,
+                "open": 2,
+                "waived": 0,
+                "fixed": 0
+              },
+              "policy_drift": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "incomplete_snapshot",
+              "message": "cannot finalize: pricing/discounts.py expects offset 80, tests/test_discounts.py expects offset 0",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lint_review",
+      "goal": "Reads one review back with its per-path coverage and an independent recomputation, so reviewer, author and release manager can confirm exactly what was judged at which digest even after an apparently clean verdict.",
+      "behavior": "Returns review (the outbound object with review_id, ticket_id, revision_label, revision_digest, policy_id, policy_fingerprint, max_line_length, scope, status, verdict, items, counts, created_at, finalized_at, reviewer), coverage (one object per scope path with lines_imported, complete, content_sha256, expected_next_offset) and recheck. For a finalized review recheck recomputes E501 and F401 from the stored pages under the review's stored policy snapshot and reports match (recomputed findings and counts equal the stored ones), stored_counts, recomputed_counts and policy_drift (true only when the in-force policy fingerprint differs from the snapshot). recheck is null while the review is draft. The call never mutates, re-finalizes or advances anything. An unknown review_id is refused with review_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review to read, for example `lint-2041-a` or `lint-2041-b`.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_id": "lint-2041-b",
+              "ticket_id": "CHG-2041",
+              "revision_label": "r-2041-b",
+              "revision_digest": "b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14",
+              "policy_id": "lint-policy-v3",
+              "policy_fingerprint": "4b1d7c09a2e83f56",
+              "max_line_length": 88,
+              "scope": [
+                "pricing/discounts.py",
+                "tests/test_shipping.py",
+                "tests/test_discounts.py"
+              ],
+              "status": "finalized",
+              "verdict": "clean",
+              "items": [],
+              "counts": {
+                "findings_total": 0,
+                "errors": 0,
+                "warnings": 0,
+                "info": 0,
+                "open": 0,
+                "waived": 0,
+                "fixed": 0
+              },
+              "created_at": "2026-07-20T14:00:00Z",
+              "finalized_at": "2026-07-20T14:00:00Z",
+              "reviewer": "style.reviewer"
+            },
+            "coverage": [
+              {
+                "path": "pricing/discounts.py",
+                "lines_imported": 118,
+                "complete": true,
+                "content_sha256": "5c81e0b7a4d29f36",
+                "expected_next_offset": null
+              },
+              {
+                "path": "tests/test_shipping.py",
+                "lines_imported": 64,
+                "complete": true,
+                "content_sha256": "7a30bd19c2f845e1",
+                "expected_next_offset": null
+              },
+              {
+                "path": "tests/test_discounts.py",
+                "lines_imported": 57,
+                "complete": true,
+                "content_sha256": "e21c4d7f6b9038a5",
+                "expected_next_offset": null
+              }
+            ],
+            "recheck": {
+              "match": true,
+              "stored_counts": {
+                "findings_total": 0,
+                "errors": 0,
+                "warnings": 0,
+                "info": 0,
+                "open": 0,
+                "waived": 0,
+                "fixed": 0
+              },
+              "recomputed_counts": {
+                "findings_total": 0,
+                "errors": 0,
+                "warnings": 0,
+                "info": 0,
+                "open": 0,
+                "waived": 0,
+                "fixed": 0
+              },
+              "policy_drift": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_not_found",
+              "message": "no lint review with id lint-2041-z",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_snapshot_page",
+      "goal": "Copies one bounded page of a scoped repository file, exactly as PatchRepo's page readback returns it, into the draft review so lint findings are derived from real imported text at one exact digest.",
+      "behavior": "Checks in order: review exists (review_not_found); review still draft (review_finalized); revision_digest equals the review digest (digest_mismatch); path is a normalised scope path (scope_violation); limit is 1-200 (invalid_limit); content_sha256 is 16 lowercase hex (invalid_content_digest); item count does not exceed limit or 200 (page_limit_exceeded); page shape holds line_no equals offset plus index plus 1, text carries no newline character, truncated true with next_offset equal to offset plus item count or truncated false with next_offset null (invalid_page_shape); the path's pinned content_sha256 still matches when already set (content_conflict). An existing page at the same path and offset with identical text, digest, truncated and next_offset returns imported=false and stores nothing; the same offset with different content returns content_conflict; any offset that is not the path's expected_next_offset returns page_sequence_mismatch. On success the page is appended with a seq and imported_at, the coverage row advances (lines_imported, pinned content_sha256, complete when truncated is false, expected_next_offset), and the updated coverage is returned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review receiving the page, from `open_lint_review`.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-hex digest carried by the producer page; must equal the review's digest.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repository-relative path of the page, one of the review's scope paths.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based line offset of the page's first line; the first page is 0 and each later page equals the previous page's next_offset.",
+          "name": "offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared page size in lines, 1-200.",
+          "name": "limit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "16-hex lowercase whole-file content digest reported by PatchRepo for this path; pinned at the first page of the path.",
+          "name": "content_sha256",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Page lines as objects `{\"line_no\": int, \"text\": str}` where line_no equals offset plus the item index plus 1 and text carries no newline.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "offset plus the item count when `truncated` is true, otherwise null.",
+          "nullable": true,
+          "name": "next_offset",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the producer reported more lines after this page.",
+          "name": "truncated",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "imported": true,
+            "review_id": "lint-2041-a",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "path": "pricing/discounts.py",
+            "offset": 0,
+            "limit": 80,
+            "lines_imported": 80,
+            "complete": false,
+            "content_sha256": "9f2b7c1d4e8a6035",
+            "expected_next_offset": 80
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "digest_mismatch",
+              "message": "page digest b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14 does not match review lint-2041-a at 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "field": "revision_digest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lint_findings",
+      "goal": "Pages the findings a finalized review recorded so the author can fix exactly the cited lines and the release manager can see why a review is not clean, without ever loading a whole finding set at once.",
+      "behavior": "Requires a finalized review (review_not_found when the id is unknown, review_not_finalized while the review is still draft). Returns the review's findings in ordinal order, optionally filtered by rule (E501 or F401) and disposition (open, waived or fixed), starting at offset for at most limit items. total is the number of findings matching the filters; next_offset is offset plus the returned item count when more remain and null otherwise; truncated is true only when next_offset is not null. An offset below 0 or greater than total is refused with offset_out_of_range; an offset equal to total, and any clean review, returns the ordinary empty page items [], total 0 or remaining count, next_offset null, truncated false. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Finalized review whose findings are listed; a draft is refused with `review_not_finalized`.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based index into the filtered list, default 0; may equal the total.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size in findings, 1-50, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional rule filter, one of `E501` or `F401`.",
+          "nullable": true,
+          "name": "rule",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional disposition filter, one of `open`, `waived` or `fixed`.",
+          "nullable": true,
+          "name": "disposition",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "lint-2041-a",
+            "items": [
+              {
+                "ordinal": 1,
+                "file": "pricing/discounts.py",
+                "line": 9,
+                "rule": "F401",
+                "severity": "error",
+                "message": "'<name>' imported but unused",
+                "disposition": "open"
+              }
+            ],
+            "total": 2,
+            "next_offset": 1,
+            "truncated": true
+          }
+        },
+        {
+          "label": "success_empty",
+          "return": {
+            "review_id": "lint-2041-b",
+            "items": [],
+            "total": 0,
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_not_finalized",
+              "message": "review lint-2041-a is still a draft and records no findings",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_lint_review",
+      "goal": "Binds an operator-named review to one candidate revision digest, one policy and one file scope copied from PatchRepo's revision readback, creating the draft that collects imported pages and becomes the lint evidence PatchDiff corrects against and PatchMerge cites.",
+      "behavior": "Checks in order: review_id matches ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ (invalid_review_id); ticket_id is CHG-2041 (ticket_not_found); revision_digest is 40 lowercase hex (invalid_digest); policy_id is the in-force policy (policy_not_found); scope holds 1-20 entries that, after stripping whitespace, are non-empty, not absolute and contain no '..' segment, with later duplicates dropped and order kept (invalid_scope). revision_label is stored verbatim or as null. Replaying an existing review_id with identical ticket, digest, policy and normalised scope returns the stored review with created=false and writes nothing; any differing field returns duplicate_conflict. Otherwise a draft review is created with status `draft`, verdict null, items [], all counts 0, reviewer `style.reviewer`, the current policy snapshot (max_line_length, rules, policy_fingerprint), created_at from the bench clock, finalized_at null, and one coverage row per scope path at lines_imported 0, complete false, expected_next_offset 0 and no content digest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Operator-chosen id matching ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$, for example `lint-2041-a`; the same string is the lint_ref peers cite.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task ticket; only `CHG-2041` is accepted.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-hex lowercase digest of the judged revision, copied from PatchRepo's revision readback, e.g. `b41d7e0a92c3f586d0e1a4b7c9f2d8365a0e7c14`.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Policy to judge under; only `lint-policy-v3` is in force.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1-20 repository-relative file paths copied from PatchRepo's revision scope; whitespace is stripped, duplicates dropped keeping first order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque producer label such as `r-2041-a`, recorded verbatim and never used for matching.",
+          "nullable": true,
+          "name": "revision_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "review": {
+              "review_id": "lint-2041-a",
+              "ticket_id": "CHG-2041",
+              "revision_label": "r-2041-a",
+              "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "policy_id": "lint-policy-v3",
+              "policy_fingerprint": "4b1d7c09a2e83f56",
+              "max_line_length": 88,
+              "scope": [
+                "pricing/discounts.py",
+                "tests/test_discounts.py"
+              ],
+              "status": "draft",
+              "verdict": null,
+              "items": [],
+              "counts": {
+                "findings_total": 0,
+                "errors": 0,
+                "warnings": 0,
+                "info": 0,
+                "open": 0,
+                "waived": 0,
+                "fixed": 0
+              },
+              "created_at": "2026-07-20T14:00:00Z",
+              "finalized_at": null,
+              "reviewer": "style.reviewer"
+            },
+            "coverage": [
+              {
+                "path": "pricing/discounts.py",
+                "lines_imported": 0,
+                "complete": false,
+                "content_sha256": null,
+                "expected_next_offset": 0
+              },
+              {
+                "path": "tests/test_discounts.py",
+                "lines_imported": 0,
+                "complete": false,
+                "content_sha256": null,
+                "expected_next_offset": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_conflict",
+              "message": "review id lint-2041-a already exists with digest 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_lint_policy",
+      "goal": "Tells the reviewer which rules and line limit are in force before opening a review and returns the policy fingerprint a review stores and later re-checks; repeating it after the workflow proves the policy text never changed.",
+      "behavior": "Looks up the shipped policy by policy_id and returns the policy record with policy_id, service, status `active`, max_line_length, the closed two-rule catalogue, policy_fingerprint and updated_at. Read-only: no record is created or modified. An unknown policy_id is refused with policy_not_found and the offending field 'policy_id'; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Policy to read; only the shipped in-force policy `lint-policy-v3` exists, and it is used when the argument is omitted.",
+          "name": "policy_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy_id": "lint-policy-v3",
+            "service": "halcyon/pricing-core",
+            "status": "active",
+            "max_line_length": 88,
+            "rules": [
+              {
+                "rule": "E501",
+                "severity": "error",
+                "waivable": false,
+                "description": "line longer than max_line_length"
+              },
+              {
+                "rule": "F401",
+                "severity": "error",
+                "waivable": false,
+                "description": "imported name never used"
+              }
+            ],
+            "policy_fingerprint": "4b1d7c09a2e83f56",
+            "updated_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "policy_not_found",
+              "message": "no in-force lint policy with id lint-policy-v9",
+              "field": "policy_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_snapshot_page",
+      "goal": "Returns numbered lines of a file page already imported into a review so a finding's citation can be reproduced from PatchLint's own store without re-importing or trusting the producer's original page.",
+      "behavior": "Checks: review exists (review_not_found); path is one of the review's scope paths after normalisation (scope_violation); limit is 1-200 (invalid_limit); offset is 0 or more and not greater than the path's lines_imported (offset_out_of_range). Returns the page items [{line_no (1-based absolute), text}], the path's pinned content_sha256, next_offset (offset plus returned count when more imported lines remain, else null), truncated, lines_imported and complete for that path. Works for draft and finalized reviews and never mutates, extends or re-finalizes anything; an offset equal to lines_imported returns the ordinary empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review whose stored page is read, draft or finalized.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repository-relative path that is one of the review's scope paths, for example `pricing/discounts.py`.",
+          "name": "path",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based offset into the lines imported so far for this path, default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size in lines, 1-200, default 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "lint-2041-a",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "path": "pricing/discounts.py",
+            "offset": 40,
+            "limit": 3,
+            "content_sha256": "9f2b7c1d4e8a6035",
+            "items": [
+              {
+                "line_no": 41,
+                "text": "    if rate > 1.0:"
+              },
+              {
+                "line_no": 42,
+                "text": "        raise ValueError('discount_rate must be between 0.0 and 1.0 inclusive')"
+              },
+              {
+                "line_no": 43,
+                "text": "    return cents"
+              }
+            ],
+            "next_offset": 43,
+            "truncated": true,
+            "lines_imported": 118,
+            "complete": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "scope_violation",
+              "message": "path pricing/quotes.py is not in the scope of review lint-2041-a",
+              "field": "path"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

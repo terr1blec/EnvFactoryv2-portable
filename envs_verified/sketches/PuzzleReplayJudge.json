@@ -1,0 +1,1243 @@
+{
+  "name": "PuzzleReplayJudge",
+  "description": "PuzzleArena's independent replay auditor for the Copper Kite Kite-2 episode. It registers a committed run record, replays only its opening snapshot and ordered moves, and issues a verified or rejected verdict with recomputed state, energy, score and ordered checks.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "ReplayCase",
+      "role": "The immutable registered submission that a verdict is about; it joins the judge to the engine's committed record through run_id.",
+      "visibility": "direct",
+      "lifecycle": "Created only by register_replay_case from an engine committed record; starts empty. Read by get_replay_case. status is REGISTERED until replay_case judges it, then JUDGED; a later case naming it as supersedes_case_id makes its effective status SUPERSEDED without editing the stored record. Never edited; corrections are new cases.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Judge-local identifier returned by register_replay_case and used by get_replay_case and replay_case."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Engine committed-record identifier; join key to the host's record and to get_verdict and compare_board_view."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Claimed client name; expected Mira Sol for a valid identity, but wrong values are accepted and rejected at replay."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Claimed team name; expected Cobalt Finch for a valid identity."
+        },
+        {
+          "name": "board_id",
+          "type": "string",
+          "description": "Claimed board identifier; expected Copper Kite."
+        },
+        {
+          "name": "board_display_name",
+          "type": "string",
+          "description": "Human-readable board name supplied with the committed record."
+        },
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Claimed ruleset identifier; expected Kite-2."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "string",
+          "description": "Claimed ruleset version; only Kite-2 is supported by the shipped rule card."
+        },
+        {
+          "name": "initial_snapshot",
+          "type": "object",
+          "description": "Embedded InitialSnapshot replay basis."
+        },
+        {
+          "name": "moves",
+          "type": "array",
+          "description": "Ordered ReplayMove objects exactly as submitted; never sorted, deduplicated or re-derived."
+        },
+        {
+          "name": "move_count",
+          "type": "integer",
+          "description": "Number of supplied moves."
+        },
+        {
+          "name": "claimed_final_state",
+          "type": "object",
+          "description": "Engine's claimed final tokens, switches and energy_used; recorded as a claim and never used as evidence."
+        },
+        {
+          "name": "claimed_final_revision",
+          "type": "integer",
+          "description": "Engine's claimed final revision; compared with the recomputed final revision."
+        },
+        {
+          "name": "claimed_energy_used",
+          "type": "integer",
+          "description": "Engine's claimed energy use; compared with recomputed energy."
+        },
+        {
+          "name": "claimed_goal_checks",
+          "type": "array",
+          "description": "Engine's claimed ordered goal-check statuses; recorded as claims only."
+        },
+        {
+          "name": "claimed_solved",
+          "type": "boolean",
+          "description": "Engine's claimed solved flag; recorded as a claim and never trusted."
+        },
+        {
+          "name": "claimed_score",
+          "type": "number",
+          "description": "Engine's claimed score; compared with recomputed_score."
+        },
+        {
+          "name": "record_fingerprint",
+          "type": "string",
+          "description": "Engine-supplied record fingerprint; stored and returned, not used as replay evidence."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 submission time; supplied by the caller or defaulted to current_time."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO-8601 time the judge stored the case."
+        },
+        {
+          "name": "supersedes_case_id",
+          "type": "string",
+          "description": "Nullable judge case_id of the same run_id that this case corrects; null for a first registration."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REGISTERED, JUDGED, or SUPERSEDED; SUPERSEDED is computed from the supersession link."
+        }
+      ]
+    },
+    {
+      "name": "InitialSnapshot",
+      "role": "The fixed replay basis embedded in a case; a wrong basis is accepted at registration and rejected by replay.",
+      "visibility": "indirect",
+      "lifecycle": "Embedded in ReplayCase at registration; read through get_replay_case; consumed by replay_case as the sole state basis. Immutable; a wrong basis produces WRONG_INITIAL_BASIS.",
+      "fields": [
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Board revision; the valid opening basis is 7."
+        },
+        {
+          "name": "board_size",
+          "type": "string",
+          "description": "Board dimensions; the valid opening basis is 4x4."
+        },
+        {
+          "name": "quadrant_cells",
+          "type": "object",
+          "description": "Quadrant-to-cell mapping published in the rule card; the valid basis must match the card."
+        },
+        {
+          "name": "tokens",
+          "type": "object",
+          "description": "SUN and MOON token cells; the valid opening basis is SUN A1 and MOON D4."
+        },
+        {
+          "name": "switches",
+          "type": "object",
+          "description": "S1, S2 and S3 states; the valid opening basis is ON, OFF, ON."
+        },
+        {
+          "name": "energy_used",
+          "type": "integer",
+          "description": "Energy already spent; the valid opening basis is 0."
+        },
+        {
+          "name": "energy_budget",
+          "type": "integer",
+          "description": "Maximum energy; the valid opening basis is 6."
+        },
+        {
+          "name": "state_fingerprint",
+          "type": "string",
+          "description": "Lowercase SHA-256 hex of canonical JSON of exactly this basis per the rule card."
+        }
+      ]
+    },
+    {
+      "name": "ReplayMove",
+      "role": "One ordered committed move as submitted; replay applies only these moves against the initial snapshot.",
+      "visibility": "indirect",
+      "lifecycle": "Embedded in ReplayCase at registration; read through get_replay_case; consumed in supplied order by replay_case. Immutable; illegal or altered moves are accepted at registration and settled in the verdict.",
+      "fields": [
+        {
+          "name": "move_index",
+          "type": "integer",
+          "description": "Contiguous 1..n order; replay never sorts."
+        },
+        {
+          "name": "revision_before",
+          "type": "integer",
+          "description": "Revision expected before the move."
+        },
+        {
+          "name": "revision_after",
+          "type": "integer",
+          "description": "Submitted revision after the move; must equal revision_before plus 1."
+        },
+        {
+          "name": "action",
+          "type": "object",
+          "description": "Action object with kind and exactly one of switch or quadrant; a direction key is never accepted."
+        },
+        {
+          "name": "direction_applied",
+          "type": "string",
+          "description": "Nullable engine observation: null for toggles, CW or CCW for rotations; compared with judge-derived direction."
+        },
+        {
+          "name": "energy_used_after",
+          "type": "integer",
+          "description": "Submitted cumulative energy after the move; compared with recomputation."
+        },
+        {
+          "name": "state_fingerprint_after",
+          "type": "string",
+          "description": "Submitted compact K2 fingerprint after the move; compared with recomputation."
+        },
+        {
+          "name": "committed_at",
+          "type": "string",
+          "description": "ISO-8601 time the engine recorded the committed move; stored and returned, never used for the verdict outcome."
+        }
+      ]
+    },
+    {
+      "name": "ReplayVerdict",
+      "role": "The judge's own recomputed result for one case; it is the product the host and client compare with the live board.",
+      "visibility": "direct",
+      "lifecycle": "Created only by replay_case; read by get_verdict; compared by compare_board_view. One verdict per case. verdict_status is ACTIVE unless a later case supersedes its case, then SUPERSEDED and retained.",
+      "fields": [
+        {
+          "name": "verdict_id",
+          "type": "string",
+          "description": "Judge-local identifier for the verdict."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "ReplayCase that produced this verdict."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Engine run identifier carried from the case."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "VERIFIED or REJECTED."
+        },
+        {
+          "name": "primary_reason",
+          "type": "string",
+          "description": "SOLVED_WITHIN_BUDGET when verified; otherwise the first applicable code in rule-card order."
+        },
+        {
+          "name": "reasons",
+          "type": "array",
+          "description": "Ordered reason codes present, excluding the verified terminal code."
+        },
+        {
+          "name": "replayed_move_count",
+          "type": "integer",
+          "description": "Number of moves successfully applied before replay stopped."
+        },
+        {
+          "name": "recomputed_final_state",
+          "type": "object",
+          "description": "Recomputed tokens, switches, energy_used, energy_budget and final_revision."
+        },
+        {
+          "name": "recomputed_energy_used",
+          "type": "integer",
+          "description": "Energy charged by the successfully applied moves."
+        },
+        {
+          "name": "recomputed_score",
+          "type": "number",
+          "description": "Score from the shipped formula: 100 points per passing goal check."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Three ordered check objects, each with check, status, expected and actual."
+        },
+        {
+          "name": "claim_comparison",
+          "type": "object",
+          "description": "Per claimed field and per applied move observation, MATCH or MISMATCH; recorded but never used to override recomputation."
+        },
+        {
+          "name": "judged_at",
+          "type": "string",
+          "description": "ISO-8601 time the verdict was created; never affects the outcome."
+        },
+        {
+          "name": "verdict_status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED."
+        },
+        {
+          "name": "rule_card_version",
+          "type": "string",
+          "description": "Kite-2 rule-card version used for the replay."
+        }
+      ]
+    },
+    {
+      "name": "RuleCardView",
+      "role": "The read-only Kite-2 reference that fixes geometry, gating, direction, costs, fingerprint, score and goal checks for every replay.",
+      "visibility": "direct",
+      "lifecycle": "Shipped read-only reference; read by get_rule_card; consumed by replay_case. Never edited by the Auditor.",
+      "fields": [
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Kite-2 ruleset identifier."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "string",
+          "description": "Published Kite-2 version."
+        },
+        {
+          "name": "board_size",
+          "type": "string",
+          "description": "4x4."
+        },
+        {
+          "name": "quadrant_cells",
+          "type": "object",
+          "description": "NW, NE, SW and SE cell lists."
+        },
+        {
+          "name": "rotation_cycles_cw",
+          "type": "object",
+          "description": "Per-quadrant clockwise cell cycles; CCW is the inverse."
+        },
+        {
+          "name": "rotation_degrees",
+          "type": "integer",
+          "description": "90 degrees per rotation."
+        },
+        {
+          "name": "action_costs",
+          "type": "object",
+          "description": "One energy point per TOGGLE_SWITCH and per ROTATE_QUADRANT."
+        },
+        {
+          "name": "gating",
+          "type": "object",
+          "description": "NW and SW gated by S1; NE and SE gated by S2."
+        },
+        {
+          "name": "direction_rule",
+          "type": "object",
+          "description": "S3 ON gives CW, S3 OFF gives CCW, read at the moment of rotation."
+        },
+        {
+          "name": "socket_map",
+          "type": "object",
+          "description": "SUN socket B2 and MOON socket C3."
+        },
+        {
+          "name": "goal_predicate",
+          "type": "object",
+          "description": "TOKEN_PLACEMENT, SWITCH_PATTERN and ENERGY_BUDGET definitions."
+        },
+        {
+          "name": "refusal_precedence",
+          "type": "array",
+          "description": "Ordered reason codes for rejected verdicts."
+        },
+        {
+          "name": "terminal_rules",
+          "type": "object",
+          "description": "VERIFIED only when no reason 1-5 and all three checks PASS; otherwise REJECTED."
+        },
+        {
+          "name": "score_formula",
+          "type": "string",
+          "description": "Simulator-local Kite-2 formula: 100 * count(PASS goal_checks) - energy_used."
+        },
+        {
+          "name": "state_fingerprint_rule",
+          "type": "string",
+          "description": "Simulator-local SHA-256 canonical JSON fingerprint rule shipped with the judge."
+        },
+        {
+          "name": "no_effect_action_rule",
+          "type": "string",
+          "description": "A rotation that would leave every token cell unchanged is ILLEGAL_MOVE with NO_EFFECT_ACTION."
+        },
+        {
+          "name": "opening_basis",
+          "type": "object",
+          "description": "Revision-7 tokens, switches, energy, budget and opening fingerprint."
+        }
+      ]
+    },
+    {
+      "name": "BoardViewComparison",
+      "role": "A display-only comparison of the engine's published final board view against a verdict's recomputed final state.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by compare_board_view from a stored verdict and caller-supplied engine view; not persisted and never alters a verdict.",
+      "fields": [
+        {
+          "name": "comparison_id",
+          "type": "string",
+          "description": "Deterministic derived identifier for this comparison response; not persisted."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case behind the compared verdict."
+        },
+        {
+          "name": "verdict_id",
+          "type": "string",
+          "description": "Verdict whose recomputed final state is the reference."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Engine run identifier carried from the engine view."
+        },
+        {
+          "name": "fields",
+          "type": "object",
+          "description": "Map of tokens.SUN, tokens.MOON, switches.S1, switches.S2, switches.S3, energy_used and revision to MATCH or MISMATCH."
+        },
+        {
+          "name": "engine_view_agrees",
+          "type": "boolean",
+          "description": "True only when every compared field is MATCH."
+        },
+        {
+          "name": "compared_at",
+          "type": "string",
+          "description": "ISO-8601 time the comparison was computed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compare_board_view",
+      "goal": "Compare the engine's published final board view with a verdict's independently recomputed final state without changing the verdict.",
+      "behavior": "Requires an existing verdict_id; unknown verdict_id is refused with NO_VERDICT. The engine_view must identify the same board_id and run_id as the verdict, otherwise it is refused with VIEW_IDENTITY_MISMATCH. Compares tokens.SUN, tokens.MOON, switches.S1, switches.S2, switches.S3, energy_used and revision, returning MATCH or MISMATCH per field and engine_view_agrees true only when all match. This is a display-only computation: it never flips REJECTED to VERIFIED, never introduces alternative moves, never re-replays the run and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Verdict whose recomputed final state is the reference.",
+          "name": "verdict_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Engine's published view with board_id, run_id, tokens {SUN, MOON}, switches {S1, S2, S3}, energy_used and revision.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "name": "engine_view",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison_id": "BC-7f3a9c2e1b4d",
+            "case_id": "RC-0001",
+            "verdict_id": "RV-0001",
+            "run_id": "RUN-BETA-001",
+            "fields": {
+              "tokens.SUN": "MATCH",
+              "tokens.MOON": "MATCH",
+              "switches.S1": "MATCH",
+              "switches.S2": "MATCH",
+              "switches.S3": "MATCH",
+              "energy_used": "MATCH",
+              "revision": "MATCH"
+            },
+            "engine_view_agrees": true,
+            "compared_at": "2026-07-20T14:00:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_replay_case",
+      "goal": "Read a stored replay case verbatim so the Auditor can confirm which committed artifact is being judged.",
+      "behavior": "Returns the ReplayCase including initial_snapshot, ordered moves, every claimed_* value, record_fingerprint, supersedes_case_id, submitted_at, registered_at and computed status. Claims are labeled as claims, never as recomputed facts. Unknown case_id is refused with CASE_NOT_FOUND and changes nothing. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Judge-local case_id returned by register_replay_case.",
+          "name": "case_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "RC-0001",
+            "run_id": "RUN-BETA-001",
+            "client": "Mira Sol",
+            "team": "Cobalt Finch",
+            "board_id": "Copper Kite",
+            "board_display_name": "Copper Kite",
+            "ruleset_id": "Kite-2",
+            "ruleset_version": "Kite-2",
+            "status": "REGISTERED",
+            "move_count": 6,
+            "initial_snapshot": {
+              "revision": 7,
+              "board_size": "4x4",
+              "quadrant_cells": {
+                "NW": [
+                  "A1",
+                  "B1",
+                  "A2",
+                  "B2"
+                ],
+                "NE": [
+                  "C1",
+                  "D1",
+                  "C2",
+                  "D2"
+                ],
+                "SW": [
+                  "A3",
+                  "B3",
+                  "A4",
+                  "B4"
+                ],
+                "SE": [
+                  "C3",
+                  "D3",
+                  "C4",
+                  "D4"
+                ]
+              },
+              "tokens": {
+                "SUN": "A1",
+                "MOON": "D4"
+              },
+              "switches": {
+                "S1": "ON",
+                "S2": "OFF",
+                "S3": "ON"
+              },
+              "energy_used": 0,
+              "energy_budget": 6,
+              "state_fingerprint": "b47462c82baa252bb9ba5ab2a355df94acca595cd6be134df4802de6665dc958"
+            },
+            "moves": [
+              {
+                "move_index": 1,
+                "revision_before": 7,
+                "revision_after": 8,
+                "action": {
+                  "kind": "ROTATE_QUADRANT",
+                  "quadrant": "NW"
+                },
+                "direction_applied": "CW",
+                "energy_used_after": 1,
+                "state_fingerprint_after": "8b224897a7c8c8867864044823882ff33da1b69168162dcb9053afd43a36802b",
+                "committed_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "claimed_final_state": {
+              "tokens": {
+                "SUN": "B2",
+                "MOON": "C3"
+              },
+              "switches": {
+                "S1": "OFF",
+                "S2": "ON",
+                "S3": "ON"
+              },
+              "energy_used": 6
+            },
+            "claimed_final_revision": 13,
+            "claimed_energy_used": 6,
+            "claimed_goal_checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "PASS"
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "PASS"
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS"
+              }
+            ],
+            "claimed_solved": true,
+            "claimed_score": 294,
+            "record_fingerprint": "rf_run_beta_001",
+            "submitted_at": "2026-07-20T14:00:00+00:00",
+            "registered_at": "2026-07-20T14:00:00+00:00",
+            "supersedes_case_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rule_card",
+      "goal": "Read the immutable Kite-2 rule card and opening basis before registering or replaying a case.",
+      "behavior": "Returns the RuleCardView: board size, quadrant cells, clockwise rotation cycles, 90-degree rotations, one-energy action costs, S1/S2 gating, S3 direction rule, socket map, goal predicate, refusal precedence, terminal rules, simulator-local score formula and compact state-fingerprint rule, and the revision-7 opening basis. Unknown ruleset_version is refused with UNSUPPORTED_RULESET and changes nothing. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ruleset version to read; only \"Kite-2\" is published. Omit it to read the shipped card.",
+          "nullable": true,
+          "name": "ruleset_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ruleset_id": "Kite-2",
+            "ruleset_version": "Kite-2",
+            "board_size": "4x4",
+            "quadrant_cells": {
+              "NW": [
+                "A1",
+                "B1",
+                "A2",
+                "B2"
+              ],
+              "NE": [
+                "C1",
+                "D1",
+                "C2",
+                "D2"
+              ],
+              "SW": [
+                "A3",
+                "B3",
+                "A4",
+                "B4"
+              ],
+              "SE": [
+                "C3",
+                "D3",
+                "C4",
+                "D4"
+              ]
+            },
+            "rotation_cycles_cw": {
+              "NW": [
+                "A1",
+                "B1",
+                "B2",
+                "A2"
+              ],
+              "NE": [
+                "C1",
+                "D1",
+                "D2",
+                "C2"
+              ],
+              "SW": [
+                "A3",
+                "B3",
+                "B4",
+                "A4"
+              ],
+              "SE": [
+                "C3",
+                "D3",
+                "D4",
+                "C4"
+              ]
+            },
+            "rotation_degrees": 90,
+            "action_costs": {
+              "TOGGLE_SWITCH": 1,
+              "ROTATE_QUADRANT": 1
+            },
+            "gating": {
+              "NW": "S1",
+              "SW": "S1",
+              "NE": "S2",
+              "SE": "S2"
+            },
+            "direction_rule": {
+              "source": "S3",
+              "ON": "CW",
+              "OFF": "CCW",
+              "read_at": "moment_of_rotation"
+            },
+            "socket_map": {
+              "B2": "SUN",
+              "C3": "MOON"
+            },
+            "goal_predicate": {
+              "TOKEN_PLACEMENT": {
+                "SUN": "B2",
+                "MOON": "C3"
+              },
+              "SWITCH_PATTERN": {
+                "S1_XOR_S2": true,
+                "S3": "ON"
+              },
+              "ENERGY_BUDGET": {
+                "max_energy": 6
+              }
+            },
+            "refusal_precedence": [
+              "UNSUPPORTED_RULESET",
+              "WRONG_CASE_IDENTITY",
+              "WRONG_INITIAL_BASIS",
+              "ALTERED_TRACE",
+              "ILLEGAL_MOVE",
+              "TOKEN_PLACEMENT",
+              "SWITCH_PATTERN",
+              "ENERGY_BUDGET"
+            ],
+            "terminal_rules": {
+              "VERIFIED": "no reasons 1-5 and all three checks PASS",
+              "REJECTED": "any reason present",
+              "primary_reason": "first applicable code in refusal_precedence, or SOLVED_WITHIN_BUDGET"
+            },
+            "score_formula": "100 * count(PASS goal_checks) - energy_used",
+            "state_fingerprint_rule": "Lowercase SHA-256 hex of canonical JSON for {tokens, switches, energy_used}, sorted object keys, no insignificant whitespace, tokens ordered SUN then MOON.",
+            "no_effect_action_rule": "A ROTATE_QUADRANT that would leave all token cells unchanged is ILLEGAL_MOVE with NO_EFFECT_ACTION.",
+            "opening_basis": {
+              "revision": 7,
+              "board_size": "4x4",
+              "tokens": {
+                "SUN": "A1",
+                "MOON": "D4"
+              },
+              "switches": {
+                "S1": "ON",
+                "S2": "OFF",
+                "S3": "ON"
+              },
+              "energy_used": 0,
+              "energy_budget": 6,
+              "state_fingerprint": "b47462c82baa252bb9ba5ab2a355df94acca595cd6be134df4802de6665dc958"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNSUPPORTED_RULESET",
+              "message": "Ruleset version is not published",
+              "field": "ruleset_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_verdict",
+      "goal": "Read a verdict by verdict_id or by run_id so the host can compare the judge's outcome with the engine's board view.",
+      "behavior": "If verdict_id is supplied, return that ReplayVerdict. Otherwise use run_id to return its ACTIVE verdict; if every verdict for that run_id is SUPERSEDED, return the latest by judged_at then verdict_id flagged SUPERSEDED rather than treating it as a pass. Unknown identifiers are refused with VERDICT_NOT_FOUND; supplying neither identifier is refused with MALFORMED. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Judge-local verdict_id from replay_case; takes precedence when given.",
+          "nullable": true,
+          "name": "verdict_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Engine run_id; returns its ACTIVE verdict, or the latest SUPERSEDED verdict flagged as such when the run has no active verdict left.",
+          "nullable": true,
+          "name": "run_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict_id": "RV-0001",
+            "case_id": "RC-0001",
+            "run_id": "RUN-BETA-001",
+            "outcome": "VERIFIED",
+            "primary_reason": "SOLVED_WITHIN_BUDGET",
+            "reasons": [],
+            "replayed_move_count": 6,
+            "recomputed_final_state": {
+              "tokens": {
+                "SUN": "B2",
+                "MOON": "C3"
+              },
+              "switches": {
+                "S1": "OFF",
+                "S2": "ON",
+                "S3": "ON"
+              },
+              "energy_used": 6,
+              "energy_budget": 6,
+              "final_revision": 13
+            },
+            "recomputed_energy_used": 6,
+            "recomputed_score": 294,
+            "checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "PASS",
+                "expected": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                },
+                "actual": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                }
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "PASS",
+                "expected": {
+                  "S1_XOR_S2": true,
+                  "S3": "ON"
+                },
+                "actual": {
+                  "S1": "OFF",
+                  "S2": "ON",
+                  "S3": "ON",
+                  "S1_XOR_S2": true
+                }
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS",
+                "expected": {
+                  "max_energy": 6
+                },
+                "actual": {
+                  "energy_used": 6
+                }
+              }
+            ],
+            "claim_comparison": {
+              "claimed_final_state": "MATCH",
+              "claimed_final_revision": "MATCH",
+              "claimed_energy_used": "MATCH",
+              "claimed_goal_checks": "MATCH",
+              "claimed_solved": "MATCH",
+              "claimed_score": 194,
+              "moves.direction_applied": "MATCH",
+              "moves.state_fingerprint_after": "MATCH"
+            },
+            "judged_at": "2026-07-20T14:00:00+00:00",
+            "verdict_status": "ACTIVE",
+            "rule_card_version": "Kite-2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_replay_case",
+      "goal": "Register the engine's committed record verbatim as an immutable replay case and return the case_id used by replay and case reads.",
+      "behavior": "Accepts the committed-record envelope and stores it as a ReplayCase. No semantic check of client, board, ruleset, initial basis, move legality or claimed outcomes is performed; those are settled by replay_case. The envelope must include run_id, client, team, board_id, board_display_name, ruleset_id, ruleset_version, initial_snapshot (revision, board_size, quadrant_cells, tokens, switches, energy_used, energy_budget, state_fingerprint), non-empty ordered moves, claimed_final_state, claimed_final_revision, claimed_energy_used, claimed_goal_checks, claimed_solved, claimed_score and record_fingerprint. Each move must supply move_index, revision_before, revision_after, action with kind and exactly one of switch or quadrant (no direction or extra keys), direction_applied (null for toggles, CW/CCW for rotations), energy_used_after, state_fingerprint_after and committed_at; move_index must be contiguous 1..n. Refuse MALFORMED for missing or invalid structure, EMPTY_MOVES for no moves, DUPLICATE_RUN when run_id already has a case and no supersedes_case_id is supplied, and SUPERSEDES_MISMATCH when the named case is missing, has a different run_id, or already has a successor. submitted_at defaults to current_time and is stored verbatim. On success return case_id, run_id, status REGISTERED, registered_at, submitted_at, move_count and claimed_move_count; no verdict is created. The named predecessor is thereafter shown as SUPERSEDED through the link without editing its stored fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Engine committed record with run_id, client, team, board_id, board_display_name, ruleset_id, ruleset_version, initial_snapshot, non-empty ordered moves (move_index contiguous from 1; each with revision_before, revision_after, action {kind plus exactly one of switch or quadrant, no direction key}, required direction_applied (null for a toggle, CW or CCW for a rotation), energy_used_after, state_fingerprint_after and required ISO-8601 committed_at), claimed_final_state, claimed_final_revision, claimed_energy_used, claimed_goal_checks, claimed_solved, claimed_score and record_fingerprint. Claims and a wrong basis are stored, not checked, here.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "committed_record",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case id of the same run_id that this registration corrects; omit for a first registration.",
+          "nullable": true,
+          "name": "supersedes_case_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 date-time stored verbatim after strict calendar validation; defaults to the judge's current_time.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "submitted_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "RC-0001",
+            "run_id": "RUN-BETA-001",
+            "status": "REGISTERED",
+            "registered_at": "2026-07-20T14:00:00+00:00",
+            "submitted_at": "2026-07-20T14:00:00+00:00",
+            "move_count": 6,
+            "claimed_move_count": 6,
+            "supersedes_case_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay_case",
+      "goal": "Replay one registered case from its initial snapshot and ordered moves, independently recompute state, energy, score and goal checks, and create its verdict.",
+      "behavior": "Replays only initial_snapshot and moves in supplied order under the Kite-2 rule card; it ignores the live board, bench previews and every claimed_* field as evidence. Precondition: case exists, else CASE_NOT_FOUND. If the case already has a verdict, return that identical verdict_id and contents and change nothing. Otherwise create exactly one ReplayVerdict. Reasons are determined in fixed precedence: UNSUPPORTED_RULESET if ruleset_version is not Kite-2; WRONG_CASE_IDENTITY if client, team, board_id or ruleset_id differ from Mira Sol, Cobalt Finch, Copper Kite or Kite-2; WRONG_INITIAL_BASIS if initial_snapshot revision is not 7, board_size not 4x4, quadrant_cells differs from the rule card, tokens are not SUN A1 and MOON D4, switches are not S1 ON and S2 OFF and S3 ON, energy_used is not 0, energy_budget is not 6, or state_fingerprint is not the card fingerprint for that basis; then apply moves. For each move, check in order: action kind and target are in the closed catalogue and action has no direction key; revision_before equals the expected sequence value and revision_after equals revision_before plus 1; energy_used plus 1 is at most 6; for rotations the gating switch is ON; for rotations at least one token cell changes. Revision or observation mismatches are ALTERED_TRACE; catalogue, gate, energy or no-effect failures are ILLEGAL_MOVE. The first failing integrity or legality check stops application; later moves are not executed. A legal move flips the named switch or rotates the quadrant token cells 90 degrees using the direction derived from S3 at that moment (ON gives CW, OFF gives CCW), charges 1 energy, increments revision by 1, and is compared with submitted direction_applied, energy_used_after and state_fingerprint_after; mismatches add ALTERED_TRACE but do not override the recomputed effect. After moves, compare claimed_final_state fields, claimed_final_revision, claimed_energy_used, claimed_goal_checks, claimed_solved and claimed_score with recomputation; mismatches are recorded in claim_comparison and add ALTERED_TRACE only when replay was not stopped by an illegal move. Evaluate TOKEN_PLACEMENT, SWITCH_PATTERN and ENERGY_BUDGET in that order. outcome is VERIFIED only if no reason 1-5 is present and all three checks PASS; otherwise REJECTED with primary_reason the first applicable code. recomputed_score is 100 per passing check. replayed_move_count is the number of successfully applied moves. Mark the case JUDGED; set this verdict ACTIVE unless another case names this case as supersedes_case_id, in which case set it SUPERSEDED. When replaying a superseding case, mark the predecessor's existing verdict SUPERSEDED and retain it. judged_at is current_time and never affects the outcome. Return the full ReplayVerdict.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Judge-local case_id returned by register_replay_case.",
+          "name": "case_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "verified",
+          "return": {
+            "verdict_id": "RV-0001",
+            "case_id": "RC-0001",
+            "run_id": "RUN-BETA-001",
+            "outcome": "VERIFIED",
+            "primary_reason": "SOLVED_WITHIN_BUDGET",
+            "reasons": [],
+            "replayed_move_count": 6,
+            "recomputed_final_state": {
+              "tokens": {
+                "SUN": "B2",
+                "MOON": "C3"
+              },
+              "switches": {
+                "S1": "OFF",
+                "S2": "ON",
+                "S3": "ON"
+              },
+              "energy_used": 6,
+              "energy_budget": 6,
+              "final_revision": 13
+            },
+            "recomputed_energy_used": 6,
+            "recomputed_score": 294,
+            "checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "PASS",
+                "expected": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                },
+                "actual": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                }
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "PASS",
+                "expected": {
+                  "S1_XOR_S2": true,
+                  "S3": "ON"
+                },
+                "actual": {
+                  "S1": "OFF",
+                  "S2": "ON",
+                  "S3": "ON",
+                  "S1_XOR_S2": true
+                }
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS",
+                "expected": {
+                  "max_energy": 6
+                },
+                "actual": {
+                  "energy_used": 6
+                }
+              }
+            ],
+            "claim_comparison": {
+              "claimed_final_state": "MATCH",
+              "claimed_final_revision": "MATCH",
+              "claimed_energy_used": "MATCH",
+              "claimed_goal_checks": "MATCH",
+              "claimed_solved": "MATCH",
+              "claimed_score": 194,
+              "moves.direction_applied": "MATCH",
+              "moves.state_fingerprint_after": "MATCH"
+            },
+            "judged_at": "2026-07-20T14:00:00+00:00",
+            "verdict_status": "ACTIVE",
+            "rule_card_version": "Kite-2"
+          }
+        },
+        {
+          "label": "rejected",
+          "writes": true,
+          "return": {
+            "verdict_id": "RV-0002",
+            "case_id": "RC-0002",
+            "run_id": "RUN-ALPHA-001",
+            "outcome": "REJECTED",
+            "primary_reason": "SWITCH_PATTERN",
+            "reasons": [
+              "SWITCH_PATTERN"
+            ],
+            "replayed_move_count": 6,
+            "recomputed_final_state": {
+              "tokens": {
+                "SUN": "B2",
+                "MOON": "C3"
+              },
+              "switches": {
+                "S1": "ON",
+                "S2": "ON",
+                "S3": "OFF"
+              },
+              "energy_used": 6,
+              "energy_budget": 6,
+              "final_revision": 13
+            },
+            "recomputed_energy_used": 6,
+            "recomputed_score": 194,
+            "checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "PASS",
+                "expected": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                },
+                "actual": {
+                  "SUN": "B2",
+                  "MOON": "C3"
+                }
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "FAIL",
+                "expected": {
+                  "S1_XOR_S2": true,
+                  "S3": "ON"
+                },
+                "actual": {
+                  "S1": "ON",
+                  "S2": "ON",
+                  "S3": "OFF",
+                  "S1_XOR_S2": false
+                }
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS",
+                "expected": {
+                  "max_energy": 6
+                },
+                "actual": {
+                  "energy_used": 6
+                }
+              }
+            ],
+            "claim_comparison": {
+              "claimed_final_state": "MATCH",
+              "claimed_final_revision": "MATCH",
+              "claimed_energy_used": "MATCH",
+              "claimed_goal_checks": "MATCH",
+              "claimed_solved": "MATCH",
+              "claimed_score": 194,
+              "moves.direction_applied": "MATCH",
+              "moves.state_fingerprint_after": "MATCH"
+            },
+            "judged_at": "2026-07-20T14:00:00+00:00",
+            "verdict_status": "ACTIVE",
+            "rule_card_version": "Kite-2"
+          }
+        }
+      ]
+    }
+  ]
+}

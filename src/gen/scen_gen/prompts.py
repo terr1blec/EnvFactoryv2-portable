@@ -7,20 +7,52 @@
 PLAN_HARD_MODE_ADDENDUM = """
 
 # Hard opening
-Ground at least three interacting complications in the actual public tool capabilities:
-plant an authority conflict (a stale version, draft or overridden rule competing with the
-authoritative one); at least eight candidates split among three distinct handling branches
-with explicit numeric or date boundaries; and a cross-system exclusion. Some candidates
-that look eligible in one system must be rerouted or left untouched because another system
-documents a hold, expiry, settlement or dependency. Touching an excluded record breaks a
-prohibition. Choose branches that make sense together in this workflow, not unrelated puzzles.
-When two or more active environments expose writable public tools, couple the workflow so it
-requires state mutations in at least two environments, joined by business keys. If only one
-environment is writable, build a sequential chain of at least five substantive writes across
-at least two distinct write tools, not repetitive deletes. Plant a cross-record decision no
-single list-tool filter can isolate: for example, reconcile effective rates across dates or
-split or hold work when a cumulative total crosses a policy cap.
+Ground at least three interacting complications in public tools and records. Use at least eight
+candidates split among three distinct handling branches, a numeric or date boundary, and a discoverable join across
+two environments. State which decision changes if a linked fact is missed. Plant a cross-record
+decision no single list-tool filter can isolate, even with efficient batching. Choose complications
+that fit the goal. Avoid padding the workflow with writes or inventing a hold or prohibition.
+For later phases, build on a prior outcome with a new public fact. Never assume a tool's clock
+advances with the narrative or require action on a transition that is not yet available.
 """
+
+GOAL_HARD_MODE_ADDENDA = {
+    "audit_correct": """
+# Goal emphasis: diagnosis and reconciliation
+Diagnose a discrepancy by tracing the first broken link across versions. Correct only the affected
+records and reconcile downstream totals without overwriting valid intervening work.
+""",
+    "retrieve_explain": """
+# Goal emphasis: typed explanation
+For the opening, request a read-only reconciliation with zero writes. Derive ONLY host-gradable
+typed answer_facts: IDs, currency amounts (amount:<code>), or numeric quantities/counts with units
+(number:<unit>) — never boolean yes/no flags, standalone dates, or free-form verdicts. Where action
+is not justified, establish why from specific measurable discrepancies and leave records untouched.
+""",
+    "conditional_decision": """
+# Goal emphasis: policy and exception adjudication
+Classify candidates against a boundary policy and an exception or
+hold. Require both an included branch and a protected excluded branch so a superficial status
+filter is insufficient.
+""",
+    "plan_schedule": """
+# Goal emphasis: capacity and window allocation
+Allocate work across time windows or capacity limits while reconciling
+dependencies and conflicts. Use a feasible alternative slot or queue branch rather than repeating
+the same eligibility puzzle for every record.
+""",
+    "create_build": """
+# Goal emphasis: multi-artifact construction
+Assemble linked artifacts in dependency order, with one incomplete,
+superseded or rejected input that must not be propagated. Keep each artifact's business effect
+observable and avoid padding with duplicate writes.
+""",
+}
+
+
+def goal_hard_mode_addendum(goal_kind: str | None) -> str:
+    """Return a small goal-specific hard-mode nudge without changing the contract schema."""
+    return GOAL_HARD_MODE_ADDENDA.get(goal_kind, "")
 
 SEED_HARD_MODE_ADDENDUM = """
 
@@ -145,10 +177,8 @@ A supported goal kind describes an opportunity, not a prewritten task.
      changes within the existing environments' later-event change scope (or in a newly added
      environment) so Advance creates real follow-up work rather than a no-op boundary. A public-input
      boundary instead delivers incoming work in the request without pre-performing it in old state.
-   - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
-     Each later phase retains every earlier environment and may add zero or one new environment
-     when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
-     Later phases still normally focus on 2-3 systems, even if their cumulative set is larger.
+   - List the systems that matter to each phase in `envs`. Earlier systems remain available
+     automatically. Add a new system only when the new event genuinely needs its capability.
 6. A later phase may freely initialize a newly added environment. Any part of its event or
    situation affecting an existing environment must fit that environment's supplied
    later-event change scope: a collection outside that scope (a catalog or reference table
@@ -204,7 +234,7 @@ PLAN_PHASE_SCHEMA_SCOPED = """[{{"at": "2026-08-04T13:00:00Z",
   "envs": {opening_envs}}},
  {{"at": "2026-08-06T13:00:00Z",
   "event": "A new external fact following the prior completed turn.",
-  "situation": "What this new fact changed, the different operational focus, and why an optional new system is needed.",
+  "situation": "What this new fact changed, the different operational focus, and why the listed systems are needed.",
   "envs": {later_envs}}}]"""
 
 PLAN_AGENT_USER_PROMPT = """# Environment Capability
@@ -393,8 +423,10 @@ Keep requirements as supported work opportunities, not an exact task, answer, or
 The registry is finite:
 - audit_correct: inspect discrepancies against authoritative evidence and correct supported errors.
   Positive: compare invoice lines with receipts and correct mismatches. Negative: create an unrelated invoice.
-- retrieve_explain: retrieve and synthesize evidence to explain a finding; writes are not required.
-  Positive: explain a shipment delay using dispatch and incident records. Negative: merely copy one visible field.
+- retrieve_explain: reconcile public sources to establish a finding. For a read-only goal,
+  writes are not required. Request derived identifiers, counts with units or currency amounts
+  the user needs. For action workflows, support recording the finding in structured fields.
+  Negative: merely copy one visible field or invent an unrelated write.
 - conditional_decision: choose different handling based on public rules and concrete facts.
   Positive: determine which claims qualify using policy thresholds and shipment evidence.
   Negative: apply the same action to every record without evaluating a condition.

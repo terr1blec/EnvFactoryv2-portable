@@ -53,8 +53,8 @@ async def test_binding_repair_reuses_reference_without_tools(monkeypatch, drift)
         return [{"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
 
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="binding")
-    assert modes == ([False, False] if drift else [False])
+    result = await propose.propose(gen, context, task, sub_id="binding")
+    assert modes == [False]
     assert result["task"] == parent["task"] and result["tool_calls"] == parent["tool_calls"]
     assert task.reference is reference
     assert task.construction["exploration"]["tool_calls"] == 0

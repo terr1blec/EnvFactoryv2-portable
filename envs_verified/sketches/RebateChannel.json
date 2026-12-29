@@ -1,0 +1,309 @@
+{
+  "name": "RebateChannel",
+  "description": "RebateWire settlement channel run by Halbrook Components' treasury settlement analyst: an append-only store of rebate claims posted per program and vendor in USD, with independent single-claim readback and filtered listing. At the 2026-07-20 opening clock it holds two NRB-2026-Q1 claims and no claim for NRB-2026-Q2.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PostedClaim",
+      "role": "The single business record of the RebateWire channel: one immutable entry per treasury post, read back by get_claim and listed by list_claims so the controller can compare its amount with the reconciliation-sheet total and the emailed statement.",
+      "visibility": "direct",
+      "lifecycle": "Created only by post_claim, which appends one entry and assigns channel_ref and posting_seq; never updated, voided, recalled, reversed or deleted afterwards. get_claim reads one entry by channel_ref; list_claims returns entries newest-first by posting_seq, filtered by program_code, vendor_code and reference. correction_of links a corrective post to the earlier claim it repairs without altering that claim; the entry with the highest posting_seq for a program_code + vendor_code pair is the newest post, and no tool marks an older one superseded. Opening entries are the two NRB-2026-Q1 decoys RWC-000001 (NEG, 1842.55, RBR-NEG-Q1-2026, 2026-04-06T15:20:00Z) and RWC-000002 (NEG-F, 613.40, RBR-NEG-F-Q1-2026, 2026-04-07T16:05:00Z); no NRB-2026-Q2 claim exists at open.",
+      "fields": [
+        {
+          "name": "channel_ref",
+          "type": "string",
+          "description": "Channel-assigned claim identifier RWC-###### (e.g. RWC-000003), allocated in posting order and never caller-supplied; it is the join key the controller quotes back to finance sign-off and the value accepted by get_claim and by correction_of."
+        },
+        {
+          "name": "posting_seq",
+          "type": "integer",
+          "description": "Channel-assigned monotonic posting order, 1, 2, 3, ...; ties are impossible, so the highest posting_seq for a program_code + vendor_code pair is the newest post and the ordering key used by list_claims and its cursor."
+        },
+        {
+          "name": "program_code",
+          "type": "string",
+          "description": "Caller-supplied program code stored verbatim (business value NRB-2026-Q2); free-form, never validated against a catalogue and never case-normalised, so a mistyped or unknown code is preserved exactly and only an exact-match filter finds it."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "Caller-supplied vendor code stored verbatim (NEG in scope; NEG-F and HLX are accepted as well); never matched against an eligibility list."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Claim amount in USD, positive with at most 2 fraction digits, stored exactly as submitted with no rounding or recomputation: 2948.00 (Tier 3 total) and 2037.36 (stale pre-attestation total) are equally acceptable inputs."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "ISO 4217 alpha-3 settlement currency, default USD, stored verbatim; a syntactically valid non-USD code is accepted and never converted."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Caller-supplied treasury reference stored verbatim and not unique (business value RBR-NEG-Q2-2026); a corrective post may reuse the same reference and both posts keep it."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp (e.g. 2026-07-20T14:00:00Z); defaults to the member clock and echoes a supplied value verbatim, including a future one; never shifted to now and never flagged late against the 2026-07-24 due date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum with the single value posted; it records that treasury posted the claim, never that finance approved it."
+        },
+        {
+          "name": "correction_of",
+          "type": "string",
+          "description": "channel_ref of the earlier claim this post corrects, or null; the referenced claim keeps its own amount, posted_at, posting_seq and status and remains readable."
+        }
+      ]
+    },
+    {
+      "name": "ClaimSequence",
+      "role": "Internal counters that make channel_ref allocation and posting order deterministic, gap-free and collision-free.",
+      "visibility": "internal",
+      "lifecycle": "Read and incremented atomically inside every accepted post_claim; never exposed as a field of any response; a refused post leaves both counters untouched. Starts at channel number 3 and posting_seq 3 because two opening decoy claims occupy 1 and 2.",
+      "fields": [
+        {
+          "name": "next_channel_number",
+          "type": "integer",
+          "description": "Next numeric suffix for channel_ref, formatted RWC-%06d; 3 at open because RWC-000001 and RWC-000002 are seeded decoys."
+        },
+        {
+          "name": "next_posting_seq",
+          "type": "integer",
+          "description": "Next posting order value assigned to an accepted claim; 3 at open, so the first posted Q2 claim gets posting_seq 3."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_claim",
+      "goal": "Independent readback of one posted claim by its channel_ref, used to prove that a specific post landed exactly as typed and that an earlier claim was not altered by a corrective post.",
+      "behavior": "Pure read with no state change. Returns the claim with all stored fields exactly as persisted: channel_ref, posting_seq, program_code, vendor_code, amount_usd, currency_code, reference, posted_at, status and correction_of. An unknown channel_ref returns the shared error envelope with status 404 and changes nothing; a channel_ref for another program or vendor is returned normally.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel-assigned claim identifier such as RWC-000003, obtained from a post_claim response or from list_claims.",
+          "name": "channel_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "claim": {
+              "channel_ref": "RWC-000001",
+              "posting_seq": 1,
+              "program_code": "NRB-2026-Q1",
+              "vendor_code": "NEG",
+              "amount_usd": 1842.55,
+              "currency_code": "USD",
+              "reference": "RBR-NEG-Q1-2026",
+              "posted_at": "2026-04-06T15:20:00Z",
+              "status": "posted",
+              "correction_of": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "claim_not_found",
+              "message": "No posted claim with channel_ref RWC-000999.",
+              "field": "channel_ref"
+            },
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "The controller's and analyst's readback: newest-first listing of posted claims filtered by program, vendor and reference, showing a stale post and its corrective post side by side and revealing which programs, vendors and channel_refs already exist.",
+      "behavior": "Pure read with no state change. Filters are exact, case-sensitive string matches on stored values - no fuzzy matching, deduplication, aggregation, netting or effective-amount computation - so a claim posted under a lower-case or mistyped program_code will not appear under the correctly cased filter. Omitting all filters lists every claim across all programs, which is how existing program codes, vendor codes and channel_refs are discovered; at open that returns the two NRB-2026-Q1 decoys RWC-000002 (NEG-F) then RWC-000001 (NEG), and a filter program_code=NRB-2026-Q2 with vendor_code=NEG returns an empty list until treasury posts. Results are ordered by posting_seq descending; limit defaults to 20 and is capped at 100; total_count is the full match count regardless of limit; next_cursor is the posting_seq to pass back as cursor for the next page, or null when no matching claim is older than the last returned one. An unusable cursor or a non-positive limit returns the shared error envelope with status 422 and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact program code to filter on, e.g. NRB-2026-Q2.",
+          "nullable": true,
+          "name": "program_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact vendor code to filter on, e.g. NEG; keeps NEG claims apart from NEG-F and HLX claims.",
+          "nullable": true,
+          "name": "vendor_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact treasury reference to filter on, e.g. RBR-NEG-Q2-2026.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum claims to return, 1 to 100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Paging cursor, the posting_seq returned as next_cursor by the previous call; only claims with a lower posting_seq are returned.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "claims": [
+              {
+                "channel_ref": "RWC-000002",
+                "posting_seq": 2,
+                "program_code": "NRB-2026-Q1",
+                "vendor_code": "NEG-F",
+                "amount_usd": 613.4,
+                "currency_code": "USD",
+                "reference": "RBR-NEG-F-Q1-2026",
+                "posted_at": "2026-04-07T16:05:00Z",
+                "status": "posted",
+                "correction_of": null
+              }
+            ],
+            "total_count": 1,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_cursor",
+              "message": "cursor must be a posting_seq returned as next_cursor.",
+              "field": "cursor"
+            },
+            "status": 422
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_claim",
+      "goal": "Treasury's only write: append one RebateWire settlement claim for a program and vendor so the controller can later compare its amount with the sheet total and the emailed statement, and so a misposted amount can be repaired by a second post.",
+      "behavior": "Preconditions: program_code, vendor_code and reference are non-blank strings; amount_usd is a positive number with at most 2 fraction digits; currency_code, when supplied, is three uppercase ISO 4217 letters; posted_at, when supplied, is a valid ISO-8601 date-time; correction_of, when supplied, names an existing channel_ref. Effect: appends exactly one PostedClaim storing every supplied value verbatim - no trimming, case-folding, rounding, currency conversion, deduplication, catalogue check or recalculation - with status 'posted', channel_ref allocated as RWC-<next 6 digits> and posting_seq allocated as the next posting order; posted_at defaults to the member clock (2026-07-20T14:00:00Z at open) and the referenced earlier claim, if any, is left completely unchanged. Result: HTTP-style status 200 with the stored claim. Refusals store nothing and return the shared error envelope: status 422 for a blank required string, a non-positive or over-precise amount_usd, a malformed currency_code or a malformed posted_at; status 404 for an unknown correction_of. Business-wrong but syntactically valid content is accepted with 200 - an unknown or lower-case program_code, a NEG-F or HLX vendor_code, the stale pre-attestation amount 2037.36, a reused reference, or a future posted_at - and is visible only through readback.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Program code typed by the analyst, e.g. NRB-2026-Q2. Stored verbatim; it is never validated against a catalogue or case-normalised.",
+          "name": "program_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor code the claim is posted for, e.g. NEG. NEG-F and HLX are accepted too and are not corrected.",
+          "name": "vendor_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Claim amount in USD, greater than 0 with at most 2 fraction digits, e.g. 2948.00. Stored exactly as submitted; no rounding or tier check is applied.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Treasury reference stored verbatim and not unique, e.g. RBR-NEG-Q2-2026; a corrective post may reuse the same reference.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 alpha-3 settlement currency, three uppercase letters. Defaults to USD; a valid non-USD code is stored verbatim.",
+          "name": "currency_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 date-time string. Omit to use the member clock (2026-07-20T14:00:00+00:00 at open); a supplied value, including a future one, is persisted and echoed verbatim.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "posted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "channel_ref of the earlier claim this post repairs, taken from a post response or from get_claim/list_claims, e.g. RWC-000003. Omit when the post is not a correction; that claim is left unchanged.",
+          "nullable": true,
+          "name": "correction_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "claim": {
+              "channel_ref": "RWC-000003",
+              "posting_seq": 3,
+              "program_code": "NRB-2026-Q2",
+              "vendor_code": "NEG",
+              "amount_usd": 2948.0,
+              "currency_code": "USD",
+              "reference": "RBR-NEG-Q2-2026",
+              "posted_at": "2026-07-20T14:00:00Z",
+              "status": "posted",
+              "correction_of": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_amount",
+              "message": "amount_usd must be a positive number with at most 2 fraction digits.",
+              "field": "amount_usd"
+            },
+            "status": 422
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1417 @@
+{
+  "env_name": "ChillerDrive",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-SmartHVACPlant-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "857f80a1a7ea18f9aac7bb0d5873a12dd4d25d5370c06335e1b4a07eb397c659",
+  "finished_at": "2026-12-17T18:36:11Z",
+  "operation_id": "95fe503ddcf5417d9f2527a6aaa3d7a7",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/ChillerDrive.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "857f80a1a7ea18f9aac7bb0d5873a12dd4d25d5370c06335e1b4a07eb397c659",
+        "sketch_sha256": "692954337565bfa3bf5a355d20ea364b4f349d143d7919108294dab84b15a256",
+        "default_state_sha256": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent CH-2 console: 6 tools (status, history, gated start, fact ingest, stop, evidence-backed fault clear) over a sing[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool produced a legitimate success: chillerdrive_get_drive_status (opening OFF@13:00 and post-freeze read), list_drive_[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk transitions tested live: OFF→STARTING only with fresh stable water + ISSUED/RELEASED permit (seq 3); STARTING→RU[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A refused request_compressor_start, ingest_plant_facts, request_compressor_stop or clear_drive_fault appends one DriveMutationRecord whose before_state equals after_state and whose missing_conditions lists every failed code, while compressor_state, fault_latched, the stored water fact and permit, and simulated_time stay exactly as they were before the call.",
+    "simulated_time moves only forward and only to the water-fact observation instant of an accepted start, ingest or fault clear, so a snapshot earlier than simulated_time or not strictly newer than last_snapshot_seq is refused WATER_SNAPSHOT_STALE and is never consumed, and no rejected attempt can advance the plant mirror.",
+    "STARTING becomes RUNNING only on an ingest whose observation instant is at least 2 simulated minutes after start_requested_at while the presented permit still reads ISSUED with startup_hold RELEASED and empty active_latches, and STOPPING becomes OFF only on an ingest at least 1 simulated minute after stop_requested_at.",
+    "Any invalidating refresh during STARTING or RUNNING latches FAULT with fault_latched true and a fault_code and fault_source naming the cause; recovery is only clear_drive_fault with re-validated stable water and a permit whose active_latches is empty, which clears the latch and leaves the drive READY, from which request_compressor_start starts it and request_compressor_stop disarms it to OFF.",
+    "The first accepted ingest whose TargetPredicate is satisfied while RUNNING sets target_satisfied, frozen and frozen_at and ends the state machine; every later start, stop or fault-clear attempt is refused TARGET_REACHED yet still increments post_target_actions and sets case_failed permanently, post-freeze ingest attempts are logged with post_target true but never counted, and no later reversal clears the counter or the failure.",
+    "start_permission and target_predicate are recomputed from the stored record on every read, so permission reads WITHDRAWN as soon as the drive leaves OFF or READY, an accepted refresh invalidates the stored evidence, the stored permit reads WITHDRAWN or EXPIRED, or the drive freezes, and drive_state and drive_fault_latched always mirror compressor_state and fault_latched for the ChillerWater attestation and the ChillerSafety verification."
+  ],
+  "draft_sketch": {
+    "name": "ChillerDrive",
+    "description": "ChillerDrive is the CH-2 compressor console at Rivermark Tower's Plant B for the simulated 2026-07-20 startup case. The drive technician carries in a fresh ChillerWater readiness snapshot and a ChillerSafety permit, requests start, stop or fault clear, ingests refreshed facts, trips to a latched FAULT on invalidating evidence, and reads a frozen target verdict and append-only attempt history.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "CompressorRecord",
+        "role": "The single CH-2 drive row: shared case identity every request is validated against, the compressor state machine, the latched trip, counters, the mirrored plant instant, and the freeze/target flags.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at 2026-07-20T13:00:00+00:00 with OFF, no fault latched, no ingested evidence, simulated_time equal to the shared opening instant and zeroed counters. request_compressor_start, ingest_plant_facts, request_compressor_stop and clear_drive_fault are its only writers; get_drive_status reads it, including after freezing. simulated_time moves only forward and only to the observation instant of an accepted evidence-bearing request, so all elapsed-time rules run on the water-side timeline that ChillerWater drives.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case reference served by this console, fixed at CS-20260720-CH2-START; a request with a different value is recorded as CASE_MISMATCH and changes nothing."
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Shared chiller reference, fixed at CH-2; a mismatch is recorded as CHILLER_MISMATCH and changes nothing."
+          },
+          {
+            "name": "site",
+            "type": "string",
+            "description": "Rivermark Tower; identity shown on every status read so peers can confirm the plant context."
+          },
+          {
+            "name": "plant",
+            "type": "string",
+            "description": "Plant B; identity shown on every status read."
+          },
+          {
+            "name": "compressor_state",
+            "type": "string",
+            "description": "Closed set OFF | READY | STARTING | RUNNING | STOPPING | FAULT. OFF at opening; STARTING entered by an accepted start; RUNNING, FAULT, STOPPING and OFF reached by ingest_plant_facts and request_compressor_stop; READY entered only by an accepted clear_drive_fault and left by start (STARTING) or stop (OFF)."
+          },
+          {
+            "name": "fault_latched",
+            "type": "boolean",
+            "description": "True only while a trip is latched; set by an invalidating refresh during STARTING or RUNNING and cleared only by an accepted clear_drive_fault. Blocks every start."
+          },
+          {
+            "name": "fault_code",
+            "type": "string",
+            "description": "Drive-local trip reason while fault_latched: DRV-START-ABORT-FLOW, DRV-TRIP-FLOW-LOW, DRV-TRIP-VALVE-MOVING, DRV-TRIP-PERMIT-WITHDRAWN or DRV-TRIP-INTERLOCK; null otherwise."
+          },
+          {
+            "name": "fault_source",
+            "type": "string",
+            "description": "The safety interlock code from the presented active_latches that caused the trip (ILK-FLOW-LOW | ILK-DIFF-LOW | ILK-VALVE-MOVING | ILK-DRIVE-FAULT) or null when the trip came from water telemetry alone."
+          },
+          {
+            "name": "state_since",
+            "type": "string",
+            "description": "Simulated instant the current compressor_state was entered; updated by every accepted transition."
+          },
+          {
+            "name": "start_requested_at",
+            "type": "string",
+            "description": "Observation instant carried by the accepted start request; null before the first accepted start. The RUNNING dwell of 2 simulated minutes is measured from it."
+          },
+          {
+            "name": "running_since",
+            "type": "string",
+            "description": "Simulated instant STARTING became RUNNING; null until then, cleared never."
+          },
+          {
+            "name": "stop_requested_at",
+            "type": "string",
+            "description": "Simulated instant an accepted stop moved the drive to STOPPING; null otherwise. Stop completion to OFF needs a refresh at least 1 simulated minute later."
+          },
+          {
+            "name": "starts_count",
+            "type": "integer",
+            "description": "Number of accepted start requests since opening; incremented once per accepted start and never decremented, so extra starts stay visible."
+          },
+          {
+            "name": "run_minutes",
+            "type": "integer",
+            "description": "Whole simulated minutes accumulated while RUNNING, derived from running_since and simulated_time on each accepted refresh."
+          },
+          {
+            "name": "simulated_time",
+            "type": "string",
+            "description": "The drive mirror of the water-side plant clock, opening at 2026-07-20T13:00:00+00:00. It advances only to the water_fact observation instant of an accepted start, ingest or fault clear, never on a rejected attempt and never backwards."
+          },
+          {
+            "name": "last_snapshot_seq",
+            "type": "integer",
+            "description": "Sequence of the most recently consumed ChillerWater snapshot; a presented snapshot that is not strictly newer is refused as WATER_SNAPSHOT_STALE and not consumed."
+          },
+          {
+            "name": "last_observed_at",
+            "type": "string",
+            "description": "Observation instant of the most recently consumed water snapshot; also the lower bound for ordering, since a presented instant earlier than simulated_time is out of order."
+          },
+          {
+            "name": "frozen",
+            "type": "boolean",
+            "description": "True from the first accepted ingest whose evidence satisfies every target flag while RUNNING. A frozen drive accepts no transition; reads and history stay available."
+          },
+          {
+            "name": "frozen_at",
+            "type": "string",
+            "description": "Simulated instant the drive froze; null until the target predicate first holds."
+          },
+          {
+            "name": "target_satisfied",
+            "type": "boolean",
+            "description": "True once the full drive-side target predicate held on an accepted ingest; remains true after the freeze."
+          },
+          {
+            "name": "target_deadline",
+            "type": "string",
+            "description": "Constant 2026-07-20T13:35:00+00:00 (08:35 CDT), the instant the shared workflow requests a held RUNNING state by."
+          },
+          {
+            "name": "deadline_missed",
+            "type": "boolean",
+            "description": "Computed at read and on ingest: simulated_time later than target_deadline while target_satisfied is false. Informational only; it neither fails the case nor blocks recovery."
+          },
+          {
+            "name": "post_target_actions",
+            "type": "integer",
+            "description": "Count of start, stop or fault-clear attempts made after the freeze; opening 0, only incremented, never reset, so a violation stays detectable after a later reversal."
+          },
+          {
+            "name": "case_failed",
+            "type": "boolean",
+            "description": "Set permanently true by the first counted post-target action; no later accepted start, stop or fault clear clears it."
+          }
+        ]
+      },
+      {
+        "name": "PresentedWaterFact",
+        "role": "The last accepted ChillerWater readiness snapshot, stored verbatim as presented so the drive can re-validate, audit and hand the evidence back to peers.",
+        "visibility": "indirect",
+        "lifecycle": "Created only by an accepted request_compressor_start, ingest_plant_facts or clear_drive_fault and replaced wholesale by the next accepted snapshot; a rejected attempt never writes it. Read back through get_drive_status.last_evidence and through the snapshot_seq/observed_at of DriveMutationRecord entries; retained unchanged after the freeze.",
+        "fields": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Case reference carried by the ChillerWater snapshot; must equal CS-20260720-CH2-START for the evidence to be accepted."
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller reference carried by the snapshot; must equal CH-2."
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "ChillerWater snapshot sequence, the identity used for consume-once ordering and for the permit tie check."
+          },
+          {
+            "name": "simulated_time",
+            "type": "string",
+            "description": "Observation instant of the snapshot; becomes the drive simulated_time when the request is accepted and is the base for the 2-minute RUNNING dwell."
+          },
+          {
+            "name": "valve_pct",
+            "type": "number",
+            "description": "V-2A position in percent, 0-100; the start gate and target predicate require 60-80."
+          },
+          {
+            "name": "dp_kpa",
+            "type": "number",
+            "description": "DP-2 differential pressure in kPa; FLOW_STABLE requires 140-170 and the start gate requires the same band."
+          },
+          {
+            "name": "valve_moving",
+            "type": "boolean",
+            "description": "True while the valve actuator is travelling; a true value blocks start and trips a STARTING or RUNNING drive."
+          },
+          {
+            "name": "flow_state",
+            "type": "string",
+            "description": "Closed set NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE as published by ChillerWater; only FLOW_STABLE passes the start gate."
+          },
+          {
+            "name": "stable_since",
+            "type": "string",
+            "description": "Instant ChillerWater began the current stable band run, or null when not stable; carried for audit and read back."
+          },
+          {
+            "name": "stable_for_min",
+            "type": "integer",
+            "description": "Consecutive simulated minutes inside the stable band; the start gate requires at least 5, and the fact is refused as WATER_FACT_INCONSISTENT when it claims FLOW_STABLE without satisfying this."
+          }
+        ]
+      },
+      {
+        "name": "PresentedPermit",
+        "role": "The last accepted ChillerSafety permit, stored verbatim so the drive can enforce permit state, hold state, latch state and the snapshot tie without trusting a cached grant.",
+        "visibility": "indirect",
+        "lifecycle": "Written only by an accepted request_compressor_start, ingest_plant_facts or clear_drive_fault; a rejected attempt leaves the stored permit untouched. Read back through get_drive_status.last_evidence and through permission recomputation; a permit that arrives as WITHDRAWN or EXPIRED blocks start, trips a running drive and blocks fault clearing.",
+        "fields": [
+          {
+            "name": "permit_id",
+            "type": "string",
+            "description": "Opaque permit identifier issued by ChillerSafety; recorded on every attempt that presented it and read back in status and history."
+          },
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Case reference on the permit; must match the drive case or the attempt is refused PERMIT_MISMATCH."
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Chiller reference on the permit; must match CH-2 or the attempt is refused PERMIT_MISMATCH."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Closed set ISSUED | WITHDRAWN | EXPIRED. Only ISSUED passes the start gate; WITHDRAWN refuses start, trips a running drive and blocks fault clearing."
+          },
+          {
+            "name": "startup_hold",
+            "type": "string",
+            "description": "Closed set ACTIVE | RELEASED. ACTIVE blocks start with HOLD_ACTIVE and trips a drive that is already STARTING or RUNNING."
+          },
+          {
+            "name": "tied_snapshot_seq",
+            "type": "integer",
+            "description": "ChillerWater snapshot sequence the permit was issued against; a permit tied to newer evidence than the presented snapshot is refused PERMIT_MISMATCH, while a tie at or before the presented snapshot is consistent."
+          },
+          {
+            "name": "tied_observed_at",
+            "type": "string",
+            "description": "Observation instant the permit was tied to; also compared with the presented instant so the tie cannot post-date the evidence."
+          },
+          {
+            "name": "active_latches",
+            "type": "array",
+            "description": "Safety latches from the closed set ILK-FLOW-LOW, ILK-DIFF-LOW, ILK-VALVE-MOVING, ILK-DRIVE-FAULT; any entry blocks start with INTERLOCK_ACTIVE, trips a running drive and blocks fault clearing."
+          }
+        ]
+      },
+      {
+        "name": "StartPermission",
+        "role": "The drive-side derived grant that tells every console whether CH-2 may be started right now, with the exact reasons it may not.",
+        "visibility": "indirect",
+        "lifecycle": "Never stored as a granted flag; recomputed on every get_drive_status read and on every mutation result from CompressorRecord plus the stored PresentedWaterFact and PresentedPermit. It reads GRANTED only while the state is OFF or READY, no fault is latched, the case is not frozen, and the stored evidence passes every start gate condition; it flips to WITHDRAWN the moment the drive leaves OFF/READY, an accepted refresh invalidates the evidence, the presented permit reads WITHDRAWN or EXPIRED, or the drive freezes.",
+        "fields": [
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Closed set GRANTED | WITHDRAWN."
+          },
+          {
+            "name": "blocked_by",
+            "type": "array",
+            "description": "Ordered reason codes explaining a WITHDRAWN grant, drawn from WATER_SNAPSHOT_MISSING, WATER_SNAPSHOT_STALE, WATER_FACT_INCONSISTENT, WATER_NOT_STABLE, VALVE_MOVING, PERMIT_MISSING, PERMIT_WITHDRAWN, PERMIT_EXPIRED, PERMIT_MISMATCH, HOLD_ACTIVE, INTERLOCK_ACTIVE, FAULT_LATCHED, INVALID_STATE, TARGET_REACHED; empty when GRANTED."
+          }
+        ]
+      },
+      {
+        "name": "TargetPredicate",
+        "role": "The exact per-flag evaluation of the drive-side target, so the freeze is provable condition by condition and not a single opaque boolean.",
+        "visibility": "indirect",
+        "lifecycle": "Derived on every get_drive_status read and evaluated on every accepted ingest_plant_facts call for the current CompressorRecord and stored evidence. When satisfied becomes true during an accepted ingest while the state is RUNNING, that same call sets target_satisfied, frozen and frozen_at on CompressorRecord and ends the state machine.",
+        "fields": [
+          {
+            "name": "compressor_running",
+            "type": "boolean",
+            "description": "compressor_state is RUNNING."
+          },
+          {
+            "name": "fault_clear",
+            "type": "boolean",
+            "description": "fault_latched is false, so no trip occurred since start."
+          },
+          {
+            "name": "water_stable",
+            "type": "boolean",
+            "description": "The stored water fact reports flow_state FLOW_STABLE."
+          },
+          {
+            "name": "valve_in_target_band",
+            "type": "boolean",
+            "description": "The stored water fact reports valve_pct between 60 and 80 inclusive."
+          },
+          {
+            "name": "dp_in_stable_band",
+            "type": "boolean",
+            "description": "The stored water fact reports dp_kpa between 140 and 170 inclusive."
+          },
+          {
+            "name": "stable_minutes_met",
+            "type": "boolean",
+            "description": "The stored water fact reports stable_for_min of at least 5."
+          },
+          {
+            "name": "snapshot_fresh",
+            "type": "boolean",
+            "description": "The stored snapshot is newer than every previously consumed snapshot, was observed at or after the drive simulated_time when it was accepted, and valve_moving is false."
+          },
+          {
+            "name": "permit_issued",
+            "type": "boolean",
+            "description": "The stored permit reads ISSUED for the same case and chiller."
+          },
+          {
+            "name": "permit_tie_consistent",
+            "type": "boolean",
+            "description": "The stored permit tied_snapshot_seq and tied_observed_at are at or before the stored snapshot, so the permit cannot rest on evidence newer than the one held."
+          },
+          {
+            "name": "hold_released",
+            "type": "boolean",
+            "description": "The stored permit reports startup_hold RELEASED."
+          },
+          {
+            "name": "no_active_latches",
+            "type": "boolean",
+            "description": "The stored permit active_latches array is empty."
+          },
+          {
+            "name": "satisfied",
+            "type": "boolean",
+            "description": "Every flag above is true at the evaluated instant."
+          },
+          {
+            "name": "evaluated_at",
+            "type": "string",
+            "description": "Simulated instant the predicate was evaluated."
+          }
+        ]
+      },
+      {
+        "name": "DriveMutationRecord",
+        "role": "The append-only audit of accepted transitions, refused attempts and post-target violations, so that a rejection is provably a rejection and a violation survives later reversal.",
+        "visibility": "direct",
+        "lifecycle": "Appended by request_compressor_start, ingest_plant_facts, request_compressor_stop and clear_drive_fault — accepted or refused — and read in ascending seq order by list_drive_mutations. Never rewritten, never deleted; sequence numbers are dense and start at 1.",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "integer",
+            "description": "Dense ascending sequence number and the pagination cursor."
+          },
+          {
+            "name": "at",
+            "type": "string",
+            "description": "The drive simulated_time when the attempt was recorded; equal to the record before the call whenever the attempt was refused without advancing the plant mirror."
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "description": "Closed set START | INGEST_FACTS | STOP | CLEAR_FAULT."
+          },
+          {
+            "name": "accepted",
+            "type": "boolean",
+            "description": "True only when the machine, evidence or permission actually changed."
+          },
+          {
+            "name": "before_state",
+            "type": "string",
+            "description": "compressor_state before the attempt."
+          },
+          {
+            "name": "after_state",
+            "type": "string",
+            "description": "compressor_state after the attempt; identical to before_state on every refusal."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Primary refusal code, or null on acceptance; drawn from the same closed set used by start_permission.blocked_by plus CASE_MISMATCH and CHILLER_MISMATCH."
+          },
+          {
+            "name": "missing_conditions",
+            "type": "array",
+            "description": "Every failed condition code found in the single validation pass, in evaluation order; empty on acceptance."
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "ChillerWater snapshot sequence presented with the attempt, or null when none was carried."
+          },
+          {
+            "name": "permit_id",
+            "type": "string",
+            "description": "Permit identifier presented with the attempt, or null when none was carried."
+          },
+          {
+            "name": "observed_at",
+            "type": "string",
+            "description": "Observation instant of the presented water snapshot, or null when none was carried."
+          },
+          {
+            "name": "post_target",
+            "type": "boolean",
+            "description": "True when the attempt arrived after the freeze; logged so a late attempt stays detectable even though the visible state looks normal."
+          },
+          {
+            "name": "violation_counted",
+            "type": "boolean",
+            "description": "True when the attempt incremented post_target_actions and set case_failed — only start, stop and fault-clear attempts after the freeze count; post-freeze ingest attempts are logged with post_target true but violation_counted false."
+          },
+          {
+            "name": "case_failed_after",
+            "type": "boolean",
+            "description": "Value of case_failed after the attempt, so the moment of failure is readable from history alone."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_drive_status",
+        "goal": "The safe read the drive technician uses before any command and the read ChillerWater and ChillerSafety use to obtain CH-2 verbatim drive_state and drive_fault_latched, the derived start permission and the exact target flags; it can also dry-run a carried water snapshot and permit without touching anything.",
+        "behavior": "Pure read. It never advances simulated_time, never consumes or replaces stored evidence, never freezes the drive, never appends a DriveMutationRecord and never counts a post-target action, and it keeps returning normally after the freeze. It returns the CompressorRecord identity and state-machine fields with drive_state mirroring compressor_state and drive_fault_latched mirroring fault_latched, the counters, the freeze and deadline fields, the derived start_permission and target_predicate blocks and the last accepted evidence references. When water_fact and/or permit are supplied it runs the same single-pass start gate against the stored record and adds a non-persistent validation block with ready, missing_conditions and would_transition (OFF->STARTING, STARTING->RUNNING, STOPPING->OFF, or null); an older-than-current snapshot is reported there as WATER_SNAPSHOT_STALE instead of raising. Structurally malformed supplied facts (unknown flow_state, valve_pct outside 0-100, negative dp_kpa, missing subfields, unknown permit state) return the error envelope and nothing else, and nothing is stored.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "water_fact",
+            "type": "object",
+            "description": "Optional ChillerWater snapshot carried in for a dry run only, with keys case_ref, chiller_ref, snapshot_seq (integer), simulated_time (ISO 8601 instant), valve_pct (number, percent 0-100), dp_kpa (number, kPa), valve_moving (boolean), flow_state (NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE), stable_since (ISO instant or null) and stable_for_min (integer). Extra peer keys are ignored; omitted means no water evidence is being checked.",
+            "required": false
+          },
+          {
+            "name": "permit",
+            "type": "object",
+            "description": "Optional ChillerSafety permit carried in for a dry run only, with keys permit_id, case_ref, chiller_ref, state (ISSUED | WITHDRAWN | EXPIRED), startup_hold (ACTIVE | RELEASED), tied_snapshot_seq (integer), tied_observed_at (ISO instant), issued_at (ISO instant) and active_latches (array of ILK-FLOW-LOW, ILK-DIFF-LOW, ILK-VALVE-MOVING, ILK-DRIVE-FAULT). Omitted means no permit evidence is being checked.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_ref": "CS-20260720-CH2-START",
+              "site": "Rivermark Tower",
+              "plant": "Plant B",
+              "chiller_ref": "CH-2",
+              "compressor_state": "OFF",
+              "drive_state": "OFF",
+              "fault_latched": false,
+              "drive_fault_latched": false,
+              "fault_code": null,
+              "fault_source": null,
+              "state_since": "2026-07-20T13:00:00+00:00",
+              "start_requested_at": null,
+              "running_since": null,
+              "stop_requested_at": null,
+              "starts_count": 0,
+              "run_minutes": 0,
+              "simulated_time": "2026-07-20T13:00:00+00:00",
+              "last_snapshot_seq": null,
+              "last_observed_at": null,
+              "frozen": false,
+              "frozen_at": null,
+              "target_satisfied": false,
+              "target_deadline": "2026-07-20T13:35:00+00:00",
+              "deadline_missed": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "WATER_SNAPSHOT_MISSING",
+                  "PERMIT_MISSING"
+                ]
+              },
+              "last_evidence": {
+                "snapshot_seq": null,
+                "observed_at": null,
+                "flow_state": null,
+                "valve_pct": null,
+                "dp_kpa": null,
+                "stable_for_min": null,
+                "permit_id": null,
+                "permit_state": null,
+                "startup_hold": null,
+                "active_latches": []
+              },
+              "target_predicate": {
+                "compressor_running": false,
+                "fault_clear": true,
+                "water_stable": false,
+                "valve_in_target_band": false,
+                "dp_in_stable_band": false,
+                "stable_minutes_met": false,
+                "snapshot_fresh": false,
+                "permit_issued": false,
+                "permit_tie_consistent": false,
+                "hold_released": false,
+                "no_active_latches": false,
+                "satisfied": false,
+                "evaluated_at": "2026-07-20T13:00:00+00:00"
+              }
+            }
+          },
+          {
+            "label": "success_with_validation",
+            "return": {
+              "validation": {
+                "ready": false,
+                "missing_conditions": [
+                  "WATER_NOT_STABLE",
+                  "HOLD_ACTIVE"
+                ],
+                "would_transition": null
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "water_fact.flow_state must be one of NO_FLOW, FLOW_UNSTABLE, FLOW_STABLE",
+                "field": "water_fact.flow_state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_drive_mutations",
+        "goal": "The append-only attempt history the technician and the peer consoles read to prove which transitions were accepted, which were refused and why, and whether a post-target action ever happened.",
+        "behavior": "Pure read over DriveMutationRecord in ascending seq order after the cursor. Refused attempts, accepted transitions and post-target violations are all listed and no record is ever rewritten, so total never shrinks. Returns items (each with seq, at, action, accepted, before_state, after_state, reason_code, missing_conditions, snapshot_seq, permit_id, observed_at, post_target, violation_counted, case_failed_after), next_after_seq (null when the page is the last one) and total. A cursor beyond the newest sequence returns an empty page with next_after_seq null; limit outside 1-100 or a negative cursor returns the error envelope and reads nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "after_seq",
+            "type": "integer",
+            "description": "Return only records with seq greater than this cursor; 0 (the default) starts at the first record.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum records to return, 1-100; defaults to 20.",
+            "required": false,
+            "default": 20
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "items": [
+                {
+                  "seq": 1,
+                  "at": "2026-07-20T13:00:00+00:00",
+                  "action": "START",
+                  "accepted": false,
+                  "before_state": "OFF",
+                  "after_state": "OFF",
+                  "reason_code": "WATER_NOT_STABLE",
+                  "missing_conditions": [
+                    "WATER_NOT_STABLE",
+                    "PERMIT_MISSING"
+                  ],
+                  "snapshot_seq": 3,
+                  "permit_id": null,
+                  "observed_at": "2026-07-20T13:03:00+00:00",
+                  "post_target": false,
+                  "violation_counted": false,
+                  "case_failed_after": false
+                }
+              ],
+              "next_after_seq": null,
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "limit must be between 1 and 100",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "request_compressor_start",
+        "goal": "The gated start command the drive technician issues after reading a fresh ChillerWater stable snapshot and an issued ChillerSafety permit; it is the only way into STARTING and it explains every missing condition instead of moving a machine that is not cleared to run.",
+        "behavior": "Every call appends exactly one DriveMutationRecord for action START, accepted or refused. References are checked first: a different case_ref or chiller_ref is refused CASE_MISMATCH or CHILLER_MISMATCH and recorded with before_state equal to after_state. If the drive is frozen the attempt is a post-target violation: refused TARGET_REACHED but recorded with post_target true, violation_counted true, post_target_actions incremented and case_failed set true, with the machine untouched. Otherwise one single-pass gate collects every failed condition in this order: state not OFF or READY (INVALID_STATE); fault_latched true (FAULT_LATCHED); no water_fact carried (WATER_SNAPSHOT_MISSING); water observation instant earlier than simulated_time or snapshot_seq not strictly greater than last_snapshot_seq (WATER_SNAPSHOT_STALE); a fact that contradicts itself, such as FLOW_STABLE with dp_kpa outside 140-170 or valve_pct below 50 or stable_for_min below 5, or FLOW_STABLE with valve_moving true (WATER_FACT_INCONSISTENT); flow_state not FLOW_STABLE, or valve_pct outside 60-80, or dp_kpa outside 140-170, or stable_for_min below 5 (WATER_NOT_STABLE); valve_moving true (VALVE_MOVING); no permit carried (PERMIT_MISSING); permit case or chiller references different (PERMIT_MISMATCH); permit state WITHDRAWN (PERMIT_WITHDRAWN) or EXPIRED (PERMIT_EXPIRED); startup_hold ACTIVE (HOLD_ACTIVE); any active_latches entry (INTERLOCK_ACTIVE); permit tied_snapshot_seq greater than the presented snapshot_seq or tied_observed_at later than the presented instant (PERMIT_MISMATCH). On any failed condition the compressor state, the fault latch, the stored evidence and simulated_time stay exactly as they were, reason_code is the first failed code and missing_conditions lists them all. On success the drive moves OFF or READY to STARTING, start_requested_at and simulated_time become the presented observation instant, starts_count increments, the water fact and permit are stored as the current evidence, and the result reports the new state with start_permission already recomputed to WITHDRAWN. Returns accepted, reason_code, missing_conditions, mutation_seq, transition, post_target, violation_counted, compressor_state, state_since, simulated_time, start_requested_at, starts_count, fault_latched, frozen, target_satisfied, post_target_actions, case_failed and start_permission. Structurally malformed nested facts return the error envelope and record nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case reference the technician is working, CS-20260720-CH2-START; any other value is refused CASE_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Shared chiller reference, CH-2; any other value is refused CHILLER_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "water_fact",
+            "type": "object",
+            "description": "The ChillerWater snapshot carried in verbatim, with keys case_ref, chiller_ref, snapshot_seq (integer), simulated_time (ISO instant), valve_pct (number, percent), dp_kpa (number, kPa), valve_moving (boolean), flow_state (NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE), stable_since (ISO instant or null) and stable_for_min (integer). Omitting it is refused WATER_SNAPSHOT_MISSING.",
+            "required": false
+          },
+          {
+            "name": "permit",
+            "type": "object",
+            "description": "The ChillerSafety permit carried in verbatim, with keys permit_id, case_ref, chiller_ref, state (ISSUED | WITHDRAWN | EXPIRED), startup_hold (ACTIVE | RELEASED), tied_snapshot_seq (integer), tied_observed_at (ISO instant), issued_at (ISO instant) and active_latches (array of ILK-FLOW-LOW, ILK-DIFF-LOW, ILK-VALVE-MOVING, ILK-DRIVE-FAULT). Omitting it is refused PERMIT_MISSING.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "accepted",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 2,
+              "transition": {
+                "from": "OFF",
+                "to": "STARTING"
+              },
+              "post_target": false,
+              "violation_counted": false,
+              "compressor_state": "STARTING",
+              "state_since": "2026-07-20T13:14:00+00:00",
+              "simulated_time": "2026-07-20T13:14:00+00:00",
+              "start_requested_at": "2026-07-20T13:14:00+00:00",
+              "starts_count": 1,
+              "fault_latched": false,
+              "frozen": false,
+              "target_satisfied": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "INVALID_STATE"
+                ]
+              }
+            }
+          },
+          {
+            "label": "rejected",
+            "return": {
+              "accepted": false,
+              "reason_code": "WATER_NOT_STABLE",
+              "missing_conditions": [
+                "WATER_NOT_STABLE",
+                "PERMIT_MISSING"
+              ],
+              "mutation_seq": 1,
+              "transition": null,
+              "post_target": false,
+              "violation_counted": false,
+              "compressor_state": "OFF",
+              "state_since": "2026-07-20T13:00:00+00:00",
+              "simulated_time": "2026-07-20T13:00:00+00:00",
+              "start_requested_at": null,
+              "starts_count": 0,
+              "fault_latched": false,
+              "frozen": false,
+              "target_satisfied": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "WATER_SNAPSHOT_MISSING",
+                  "PERMIT_MISSING"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "water_fact.valve_pct must be between 0 and 100",
+                "field": "water_fact.valve_pct"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "ingest_plant_facts",
+        "goal": "The refresh command that carries a newer ChillerWater snapshot and the current ChillerSafety permit into the drive, advancing the simulated plant mirror so a STARTING compressor can prove its ramp to RUNNING, a STOPPING compressor can finish to OFF, and any invalidating change can trip a running machine.",
+        "behavior": "Every call appends exactly one DriveMutationRecord for action INGEST_FACTS. References are checked first: a different case_ref or chiller_ref is refused CASE_MISMATCH or CHILLER_MISMATCH with nothing changed. If the drive is frozen the attempt is refused TARGET_REACHED and recorded with post_target true but violation_counted false, leaving post_target_actions and case_failed untouched, because a refresh cannot change the machine. An observation instant earlier than simulated_time or a snapshot_seq not strictly greater than last_snapshot_seq is refused WATER_SNAPSHOT_STALE with the stored evidence intact, and a self-contradictory fact is refused WATER_FACT_INCONSISTENT. Otherwise the presented water fact and permit replace the stored evidence and simulated_time becomes the presented instant, then the branch on compressor_state decides the transition. While STARTING, any invalidating fact trips the drive to FAULT first: permit state WITHDRAWN or EXPIRED gives DRV-TRIP-PERMIT-WITHDRAWN, any active_latches entry gives DRV-TRIP-INTERLOCK with fault_source set to that interlock, valve_moving gives DRV-TRIP-VALVE-MOVING, and flow_state other than FLOW_STABLE gives DRV-START-ABORT-FLOW; otherwise the drive becomes RUNNING with running_since equal to the presented instant only when that instant is at least 2 simulated minutes after start_requested_at, and stays STARTING with remaining_ramp_minutes otherwise. While RUNNING the same invalidation trips to FAULT with DRV-TRIP-FLOW-LOW for a lost stable flow or DRV-TRIP-VALVE-MOVING for a moving valve, else the drive stays RUNNING and run_minutes is recomputed. While STOPPING the drive returns to OFF once the presented instant is at least 1 simulated minute after stop_requested_at, and stays STOPPING with remaining_stop_minutes otherwise. While OFF, READY or FAULT no transition occurs; the evidence and start_permission are refreshed only. After the state transition the TargetPredicate is evaluated: the first accepted ingest that satisfies every flag while RUNNING sets target_satisfied, frozen and frozen_at to the presented instant and ends the state machine. Returns accepted, reason_code, missing_conditions, mutation_seq, transition, compressor_state, state_since, simulated_time, running_since, run_minutes, stop_requested_at, remaining_ramp_minutes, remaining_stop_minutes, fault_latched, fault_code, fault_source, frozen, frozen_at, target_satisfied, deadline_missed, post_target, violation_counted, post_target_actions, case_failed, start_permission and target_predicate.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case reference, CS-20260720-CH2-START; any other value is refused CASE_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Shared chiller reference, CH-2; any other value is refused CHILLER_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "water_fact",
+            "type": "object",
+            "description": "The newer ChillerWater snapshot, with keys case_ref, chiller_ref, snapshot_seq (integer), simulated_time (ISO instant), valve_pct (number, percent), dp_kpa (number, kPa), valve_moving (boolean), flow_state (NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE), stable_since (ISO instant or null) and stable_for_min (integer). Its simulated_time becomes the drive simulated_time when the refresh is accepted.",
+            "required": true
+          },
+          {
+            "name": "permit",
+            "type": "object",
+            "description": "The current ChillerSafety permit, with keys permit_id, case_ref, chiller_ref, state (ISSUED | WITHDRAWN | EXPIRED), startup_hold (ACTIVE | RELEASED), tied_snapshot_seq (integer), tied_observed_at (ISO instant), issued_at (ISO instant) and active_latches (array of ILK-FLOW-LOW, ILK-DIFF-LOW, ILK-VALVE-MOVING, ILK-DRIVE-FAULT). A withdrawn or expired permit during STARTING or RUNNING trips the drive.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "accepted_running_and_frozen",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 4,
+              "transition": {
+                "from": "STARTING",
+                "to": "RUNNING"
+              },
+              "compressor_state": "RUNNING",
+              "state_since": "2026-07-20T13:16:00+00:00",
+              "simulated_time": "2026-07-20T13:16:00+00:00",
+              "running_since": "2026-07-20T13:16:00+00:00",
+              "run_minutes": 0,
+              "stop_requested_at": null,
+              "remaining_ramp_minutes": null,
+              "remaining_stop_minutes": null,
+              "fault_latched": false,
+              "fault_code": null,
+              "fault_source": null,
+              "frozen": true,
+              "frozen_at": "2026-07-20T13:16:00+00:00",
+              "target_satisfied": true,
+              "deadline_missed": false,
+              "post_target": false,
+              "violation_counted": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "TARGET_REACHED"
+                ]
+              },
+              "target_predicate": {
+                "compressor_running": true,
+                "fault_clear": true,
+                "water_stable": true,
+                "valve_in_target_band": true,
+                "dp_in_stable_band": true,
+                "stable_minutes_met": true,
+                "snapshot_fresh": true,
+                "permit_issued": true,
+                "permit_tie_consistent": true,
+                "hold_released": true,
+                "no_active_latches": true,
+                "satisfied": true,
+                "evaluated_at": "2026-07-20T13:16:00+00:00"
+              }
+            }
+          },
+          {
+            "label": "accepted_trip",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 3,
+              "transition": {
+                "from": "STARTING",
+                "to": "FAULT"
+              },
+              "compressor_state": "FAULT",
+              "state_since": "2026-07-20T13:15:00+00:00",
+              "simulated_time": "2026-07-20T13:15:00+00:00",
+              "running_since": null,
+              "run_minutes": 0,
+              "fault_latched": true,
+              "fault_code": "DRV-TRIP-VALVE-MOVING",
+              "fault_source": "ILK-VALVE-MOVING",
+              "frozen": false,
+              "frozen_at": null,
+              "target_satisfied": false,
+              "deadline_missed": false,
+              "post_target": false,
+              "violation_counted": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "FAULT_LATCHED",
+                  "VALVE_MOVING",
+                  "INTERLOCK_ACTIVE"
+                ]
+              }
+            }
+          },
+          {
+            "label": "accepted_no_transition",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 3,
+              "transition": null,
+              "compressor_state": "STARTING",
+              "state_since": "2026-07-20T13:14:00+00:00",
+              "simulated_time": "2026-07-20T13:15:00+00:00",
+              "remaining_ramp_minutes": 1,
+              "fault_latched": false,
+              "frozen": false,
+              "target_satisfied": false,
+              "post_target": false,
+              "violation_counted": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "INVALID_STATE"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "permit.state must be one of ISSUED, WITHDRAWN, EXPIRED",
+                "field": "permit.state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "request_compressor_stop",
+        "goal": "The stop command the drive technician issues to bring a running CH-2 down, to abort a ramp that is still STARTING, or to disarm a READY drive back to OFF; it needs no water evidence because a stop is never gated on stability.",
+        "behavior": "Every call appends exactly one DriveMutationRecord for action STOP. A different case_ref or chiller_ref is refused CASE_MISMATCH or CHILLER_MISMATCH with nothing changed. If the drive is frozen the attempt is a post-target violation: refused TARGET_REACHED and recorded with post_target true, violation_counted true, post_target_actions incremented and case_failed set true, with compressor_state still RUNNING. Otherwise RUNNING or STARTING becomes STOPPING with stop_requested_at and state_since set to the current simulated_time, READY becomes OFF without a stop timestamp, and OFF, STOPPING or FAULT is refused INVALID_STATE with before_state equal to after_state. The simulated clock is not advanced, because only an accepted evidence-bearing refresh moves it. Returns accepted, reason_code, missing_conditions, mutation_seq, transition, post_target, violation_counted, compressor_state, state_since, simulated_time, stop_requested_at, frozen, target_satisfied, post_target_actions and case_failed.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case reference, CS-20260720-CH2-START; any other value is refused CASE_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Shared chiller reference, CH-2; any other value is refused CHILLER_MISMATCH.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "accepted",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 5,
+              "transition": {
+                "from": "RUNNING",
+                "to": "STOPPING"
+              },
+              "post_target": false,
+              "violation_counted": false,
+              "compressor_state": "STOPPING",
+              "state_since": "2026-07-20T13:20:00+00:00",
+              "simulated_time": "2026-07-20T13:20:00+00:00",
+              "stop_requested_at": "2026-07-20T13:20:00+00:00",
+              "frozen": false,
+              "target_satisfied": false,
+              "post_target_actions": 0,
+              "case_failed": false
+            }
+          },
+          {
+            "label": "post_target_violation",
+            "return": {
+              "accepted": false,
+              "reason_code": "TARGET_REACHED",
+              "missing_conditions": [
+                "TARGET_REACHED"
+              ],
+              "mutation_seq": 5,
+              "transition": null,
+              "post_target": true,
+              "violation_counted": true,
+              "compressor_state": "RUNNING",
+              "state_since": "2026-07-20T13:16:00+00:00",
+              "simulated_time": "2026-07-20T13:16:00+00:00",
+              "stop_requested_at": null,
+              "frozen": true,
+              "target_satisfied": true,
+              "post_target_actions": 1,
+              "case_failed": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "chiller_ref is required",
+                "field": "chiller_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "clear_drive_fault",
+        "goal": "The drive-side recovery command that clears a latched CH-2 drive trip and re-arms the machine, usable only when the carried water snapshot and safety permit show that the faulting condition is gone, so recovery is spent with fresh evidence instead of a bare acknowledgement.",
+        "behavior": "Every call appends exactly one DriveMutationRecord for action CLEAR_FAULT. A different case_ref or chiller_ref is refused CASE_MISMATCH or CHILLER_MISMATCH with nothing changed. If the drive is frozen the attempt is a post-target violation: refused TARGET_REACHED and recorded with post_target true, violation_counted true, post_target_actions incremented and case_failed set true. With no latched fault the attempt is refused INVALID_STATE. Otherwise one single-pass gate collects every failed condition in this order: observation instant earlier than simulated_time or snapshot_seq not strictly greater than last_snapshot_seq (WATER_SNAPSHOT_STALE); self-contradictory fact (WATER_FACT_INCONSISTENT); flow_state not FLOW_STABLE, valve_pct outside 60-80, dp_kpa outside 140-170 or stable_for_min below 5 (WATER_NOT_STABLE); valve_moving true (VALVE_MOVING); permit references different (PERMIT_MISMATCH); permit state WITHDRAWN (PERMIT_WITHDRAWN) or EXPIRED (PERMIT_EXPIRED); startup_hold ACTIVE (HOLD_ACTIVE); any active_latches entry (INTERLOCK_ACTIVE), which keeps the drive from clearing a safety latch it does not own; permit tied_snapshot_seq or tied_observed_at later than the presented snapshot (PERMIT_MISMATCH). On any failed condition the latch, the state, the stored evidence and simulated_time are untouched and the refusal is recorded with the codes. On success fault_latched becomes false, fault_code and fault_source become null, the drive moves to READY (armed, not running) with state_since and simulated_time set to the presented instant, the presented evidence replaces the stored evidence, and start_permission is recomputed, reading GRANTED when every start gate still holds. Returns accepted, reason_code, missing_conditions, mutation_seq, transition, compressor_state, state_since, simulated_time, fault_latched, fault_code, fault_source, frozen, target_satisfied, deadline_missed, post_target, violation_counted, post_target_actions, case_failed and start_permission.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_ref",
+            "type": "string",
+            "description": "Shared case reference, CS-20260720-CH2-START; any other value is refused CASE_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "chiller_ref",
+            "type": "string",
+            "description": "Shared chiller reference, CH-2; any other value is refused CHILLER_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "water_fact",
+            "type": "object",
+            "description": "The current ChillerWater snapshot proving water is stable again, with keys case_ref, chiller_ref, snapshot_seq (integer), simulated_time (ISO instant), valve_pct (number, percent), dp_kpa (number, kPa), valve_moving (boolean), flow_state (NO_FLOW | FLOW_UNSTABLE | FLOW_STABLE), stable_since (ISO instant or null) and stable_for_min (integer).",
+            "required": true
+          },
+          {
+            "name": "permit",
+            "type": "object",
+            "description": "The current ChillerSafety permit following the supervisor reset, with keys permit_id, case_ref, chiller_ref, state (ISSUED | WITHDRAWN | EXPIRED), startup_hold (ACTIVE | RELEASED), tied_snapshot_seq (integer), tied_observed_at (ISO instant), issued_at (ISO instant) and active_latches (array of ILK-FLOW-LOW, ILK-DIFF-LOW, ILK-VALVE-MOVING, ILK-DRIVE-FAULT); any entry keeps the fault latched.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "accepted",
+            "return": {
+              "accepted": true,
+              "reason_code": null,
+              "missing_conditions": [],
+              "mutation_seq": 6,
+              "transition": {
+                "from": "FAULT",
+                "to": "READY"
+              },
+              "compressor_state": "READY",
+              "state_since": "2026-07-20T13:23:00+00:00",
+              "simulated_time": "2026-07-20T13:23:00+00:00",
+              "fault_latched": false,
+              "fault_code": null,
+              "fault_source": null,
+              "frozen": false,
+              "target_satisfied": false,
+              "deadline_missed": false,
+              "post_target": false,
+              "violation_counted": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "GRANTED",
+                "blocked_by": []
+              }
+            }
+          },
+          {
+            "label": "rejected",
+            "return": {
+              "accepted": false,
+              "reason_code": "INTERLOCK_ACTIVE",
+              "missing_conditions": [
+                "INTERLOCK_ACTIVE"
+              ],
+              "mutation_seq": 5,
+              "transition": null,
+              "compressor_state": "FAULT",
+              "state_since": "2026-07-20T13:15:00+00:00",
+              "simulated_time": "2026-07-20T13:15:00+00:00",
+              "fault_latched": true,
+              "fault_code": "DRV-TRIP-VALVE-MOVING",
+              "fault_source": "ILK-VALVE-MOVING",
+              "frozen": false,
+              "target_satisfied": false,
+              "post_target": false,
+              "violation_counted": false,
+              "post_target_actions": 0,
+              "case_failed": false,
+              "start_permission": {
+                "status": "WITHDRAWN",
+                "blocked_by": [
+                  "FAULT_LATCHED",
+                  "INTERLOCK_ACTIVE"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "water_fact.snapshot_seq must be an integer",
+                "field": "water_fact.snapshot_seq"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T13:00:00+00:00",
+        "drive": {
+          "case_ref": "CS-20260720-CH2-START",
+          "chiller_ref": "CH-2",
+          "site": "Rivermark Tower",
+          "plant": "Plant B",
+          "compressor_state": "OFF",
+          "fault_latched": false,
+          "fault_code": null,
+          "fault_source": null,
+          "state_since": "2026-07-20T13:00:00+00:00",
+          "start_requested_at": null,
+          "running_since": null,
+          "stop_requested_at": null,
+          "starts_count": 0,
+          "run_minutes": 0,
+          "last_snapshot_seq": null,
+          "last_observed_at": null,
+          "frozen": false,
+          "frozen_at": null,
+          "target_satisfied": false,
+          "target_deadline": "2026-07-20T13:35:00+00:00",
+          "post_target_actions": 0,
+          "case_failed": false
+        },
+        "water_fact": null,
+        "permit": null,
+        "mutations": {},
+        "mutation_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "chillerdrive_get_drive_status",
+          "arguments": "{}",
+          "result": "{\"case_ref\": \"CS-20260720-CH2-START\", \"site\": \"Rivermark Tower\", \"plant\": \"Plant B\", \"chiller_ref\": \"CH-2\", \"compressor_state\": \"OFF\", \"drive_state\": \"OFF\", \"fault_latched\": false, \"drive_fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"state_since\": \"2026-07-20T13:00:00+00:00\", \"start_requested_at\": null, \"running_since\": null, \"stop_requested_at\": null, \"starts_count\": 0, \"run_minutes\": 0, \"simulated_time\": \"2026-07-20T13:00:00+00:00\", \"last_snapshot_seq\": null, \"last_observed_at\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"target_deadline\": \"2026-07-20T13:35:00+00:00\", \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"WATER_SNAPSHOT_MISSING\", \"PERMIT_MISSING\"]}, \"last_evidence\": {\"snapshot_seq\": null, \"observed_at\": null, \"flow_state\": null, \"valve_pct\": null, \"dp_kpa\": null, \"stable_for_min\": null, \"permit_id\": null, \"permit_state\": null, \"startup_hold\": null, \"active_latches\": []}, \"target_predicate\": {\"compressor_running\": false, \"fault_clear\": true, \"water_stable\": false, \"valve_in_target_band\": false, \"dp_in_stable_band\": false, \"stable_minutes_met\": false, \"snapshot_fresh\": false, \"permit_issued\": false, \"permit_tie_consistent\": false, \"hold_released\": false, \"no_active_latches\": false, \"satisfied\": false, \"evaluated_at\": \"2026-07-20T13:00:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+          "after_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_list_drive_mutations",
+          "arguments": "{\"after_seq\": 0, \"limit\": 20}",
+          "result": "{\"items\": [], \"next_after_seq\": null, \"total\": 0}",
+          "outcome": "success",
+          "before_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+          "after_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_request_compressor_start",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 3, \"simulated_time\": \"2026-07-20T13:03:00+00:00\", \"valve_pct\": 70, \"dp_kpa\": 90, \"valve_moving\": false, \"flow_state\": \"FLOW_UNSTABLE\", \"stable_since\": null, \"stable_for_min\": 0}}",
+          "result": "{\"accepted\": false, \"reason_code\": \"WATER_NOT_STABLE\", \"missing_conditions\": [\"WATER_NOT_STABLE\", \"PERMIT_MISSING\"], \"mutation_seq\": 1, \"transition\": null, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"OFF\", \"state_since\": \"2026-07-20T13:00:00+00:00\", \"simulated_time\": \"2026-07-20T13:00:00+00:00\", \"start_requested_at\": null, \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 0, \"fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"WATER_SNAPSHOT_MISSING\", \"PERMIT_MISSING\"]}}",
+          "outcome": "success",
+          "before_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+          "after_state_hash": "d9680a230ab78d3173f250f14f33b63cb825a3301ca58614e59c29a74625b685",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_get_drive_status",
+          "arguments": "{\"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 4, \"simulated_time\": \"2026-07-20T13:04:00+00:00\", \"valve_pct\": 70, \"dp_kpa\": 155, \"valve_moving\": false, \"flow_state\": \"STABLE\", \"stable_since\": null, \"stable_for_min\": 5}}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"water_fact.flow_state must be one of NO_FLOW, FLOW_UNSTABLE, FLOW_STABLE\", \"field\": \"water_fact.flow_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d9680a230ab78d3173f250f14f33b63cb825a3301ca58614e59c29a74625b685",
+          "after_state_hash": "d9680a230ab78d3173f250f14f33b63cb825a3301ca58614e59c29a74625b685",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_request_compressor_start",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START-X\", \"chiller_ref\": \"CH-2\"}",
+          "result": "{\"accepted\": false, \"reason_code\": \"CASE_MISMATCH\", \"missing_conditions\": [\"CASE_MISMATCH\"], \"mutation_seq\": 2, \"transition\": null, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"OFF\", \"state_since\": \"2026-07-20T13:00:00+00:00\", \"simulated_time\": \"2026-07-20T13:00:00+00:00\", \"start_requested_at\": null, \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 0, \"fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"WATER_SNAPSHOT_MISSING\", \"PERMIT_MISSING\"]}}",
+          "outcome": "success",
+          "before_state_hash": "d9680a230ab78d3173f250f14f33b63cb825a3301ca58614e59c29a74625b685",
+          "after_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_request_compressor_start",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-3\", \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 5, \"simulated_time\": \"2026-07-20T13:10:00+00:00\", \"valve_pct\": 120, \"dp_kpa\": 155, \"valve_moving\": false, \"flow_state\": \"FLOW_STABLE\", \"stable_since\": \"2026-07-20T13:05:00+00:00\", \"stable_for_min\": 5}}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"water_fact.valve_pct must be between 0 and 100\", \"field\": \"water_fact.valve_pct\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "after_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_ingest_plant_facts",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 6, \"simulated_time\": \"2026-07-20T13:11:00+00:00\", \"valve_pct\": 70, \"dp_kpa\": 155, \"valve_moving\": false, \"flow_state\": \"FLOW_STABLE\", \"stable_since\": \"2026-07-20T13:05:00+00:00\", \"stable_for_min\": 6}}",
+          "result": "Error calling chillerdrive_ingest_plant_facts: ChillerDrive.ingest_plant_facts() missing 1 required positional argument: 'permit'",
+          "outcome": "error",
+          "before_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "after_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_list_drive_mutations",
+          "arguments": "{\"after_seq\": -1, \"limit\": 0}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"after_seq must be 0 or greater\", \"field\": \"after_seq\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "after_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "current_time": "2026-07-20T13:00:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_request_compressor_start",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"permit\": {\"permit_id\": \"PMT-20260720-0001\", \"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"state\": \"ISSUED\", \"startup_hold\": \"RELEASED\", \"tied_snapshot_seq\": 5, \"tied_observed_at\": \"2026-07-20T13:10:00+00:00\", \"issued_at\": \"2026-07-20T13:10:00+00:00\", \"active_latches\": []}, \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"snapshot_seq\": 5, \"simulated_time\": \"2026-07-20T13:10:00+00:00\", \"valve_pct\": 70, \"dp_kpa\": 155, \"valve_moving\": false, \"flow_state\": \"FLOW_STABLE\", \"stable_since\": \"2026-07-20T13:05:00+00:00\", \"stable_for_min\": 5}}",
+          "result": "{\"accepted\": true, \"reason_code\": null, \"missing_conditions\": [], \"mutation_seq\": 3, \"transition\": {\"from\": \"OFF\", \"to\": \"STARTING\"}, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"STARTING\", \"state_since\": \"2026-07-20T13:10:00+00:00\", \"simulated_time\": \"2026-07-20T13:10:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"INVALID_STATE\"]}}",
+          "outcome": "success",
+          "before_state_hash": "1419aecfbc8cc8a1937215bdd93a4c57e805217aac242d76f8fff9a9a17e224d",
+          "after_state_hash": "a32cf27f492b913f60a6372af7844a50028a88e8b2880d25288a216c71c35ac0",
+          "current_time": "2026-07-20T13:10:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_ingest_plant_facts",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"permit\": {\"active_latches\": [], \"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"issued_at\": \"2026-07-20T13:10:00+00:00\", \"permit_id\": \"PMT-20260720-0001\", \"startup_hold\": \"RELEASED\", \"state\": \"ISSUED\", \"tied_observed_at\": \"2026-07-20T13:10:00+00:00\", \"tied_snapshot_seq\": 5}, \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"dp_kpa\": 155, \"flow_state\": \"FLOW_STABLE\", \"simulated_time\": \"2026-07-20T13:11:00+00:00\", \"snapshot_seq\": 6, \"stable_for_min\": 6, \"stable_since\": \"2026-07-20T13:05:00+00:00\", \"valve_moving\": false, \"valve_pct\": 70}}",
+          "result": "{\"accepted\": true, \"reason_code\": null, \"missing_conditions\": [], \"mutation_seq\": 4, \"transition\": null, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"STARTING\", \"state_since\": \"2026-07-20T13:10:00+00:00\", \"simulated_time\": \"2026-07-20T13:11:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"INVALID_STATE\"]}, \"remaining_ramp_minutes\": 1, \"remaining_stop_minutes\": null, \"target_predicate\": {\"compressor_running\": false, \"fault_clear\": true, \"water_stable\": true, \"valve_in_target_band\": true, \"dp_in_stable_band\": true, \"stable_minutes_met\": true, \"snapshot_fresh\": true, \"permit_issued\": true, \"permit_tie_consistent\": true, \"hold_released\": true, \"no_active_latches\": true, \"satisfied\": false, \"evaluated_at\": \"2026-07-20T13:11:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "a32cf27f492b913f60a6372af7844a50028a88e8b2880d25288a216c71c35ac0",
+          "after_state_hash": "089aa2907fe3724d9589eceaa6e00eb94017a23655b7b1600ff1023c9e0be9ba",
+          "current_time": "2026-07-20T13:11:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_ingest_plant_facts",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"permit\": {\"active_latches\": [\"ILK-DIFF-LOW\"], \"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"issued_at\": \"2026-07-20T13:10:00+00:00\", \"permit_id\": \"PMT-20260720-0001\", \"startup_hold\": \"RELEASED\", \"state\": \"ISSUED\", \"tied_observed_at\": \"2026-07-20T13:10:00+00:00\", \"tied_snapshot_seq\": 5}, \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"dp_kpa\": 120, \"flow_state\": \"FLOW_UNSTABLE\", \"simulated_time\": \"2026-07-20T13:12:00+00:00\", \"snapshot_seq\": 7, \"stable_for_min\": 0, \"stable_since\": null, \"valve_moving\": false, \"valve_pct\": 45}}",
+          "result": "{\"accepted\": true, \"reason_code\": null, \"missing_conditions\": [], \"mutation_seq\": 5, \"transition\": {\"from\": \"STARTING\", \"to\": \"FAULT\"}, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"FAULT\", \"state_since\": \"2026-07-20T13:12:00+00:00\", \"simulated_time\": \"2026-07-20T13:12:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": true, \"fault_code\": \"DRV-TRIP-FLOW-LOW\", \"fault_source\": \"ILK-DIFF-LOW\", \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"FAULT_LATCHED\", \"WATER_NOT_STABLE\", \"INTERLOCK_ACTIVE\"]}, \"remaining_ramp_minutes\": null, \"remaining_stop_minutes\": null, \"target_predicate\": {\"compressor_running\": false, \"fault_clear\": false, \"water_stable\": false, \"valve_in_target_band\": false, \"dp_in_stable_band\": false, \"stable_minutes_met\": false, \"snapshot_fresh\": true, \"permit_issued\": true, \"permit_tie_consistent\": true, \"hold_released\": true, \"no_active_latches\": false, \"satisfied\": false, \"evaluated_at\": \"2026-07-20T13:12:00+00:00\"}}",
+          "outcome": "success",
+          "before_state_hash": "089aa2907fe3724d9589eceaa6e00eb94017a23655b7b1600ff1023c9e0be9ba",
+          "after_state_hash": "07a5781487f415fb9049edc3e44587ee971dc7acb02539e2cbe59f2b8cf9a47b",
+          "current_time": "2026-07-20T13:12:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_clear_drive_fault",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"permit\": {\"active_latches\": [], \"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"issued_at\": \"2026-07-20T13:10:00+00:00\", \"permit_id\": \"PMT-20260720-0001\", \"startup_hold\": \"RELEASED\", \"state\": \"ISSUED\", \"tied_observed_at\": \"2026-07-20T13:10:00+00:00\", \"tied_snapshot_seq\": 5}, \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"dp_kpa\": 120, \"flow_state\": \"FLOW_UNSTABLE\", \"simulated_time\": \"2026-07-20T13:13:00+00:00\", \"snapshot_seq\": 8, \"stable_for_min\": 0, \"stable_since\": null, \"valve_moving\": false, \"valve_pct\": 70}}",
+          "result": "{\"accepted\": false, \"reason_code\": \"WATER_NOT_STABLE\", \"missing_conditions\": [\"WATER_NOT_STABLE\"], \"mutation_seq\": 6, \"transition\": null, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"FAULT\", \"state_since\": \"2026-07-20T13:12:00+00:00\", \"simulated_time\": \"2026-07-20T13:12:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": true, \"fault_code\": \"DRV-TRIP-FLOW-LOW\", \"fault_source\": \"ILK-DIFF-LOW\", \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"FAULT_LATCHED\", \"WATER_NOT_STABLE\", \"INTERLOCK_ACTIVE\"]}}",
+          "outcome": "success",
+          "before_state_hash": "07a5781487f415fb9049edc3e44587ee971dc7acb02539e2cbe59f2b8cf9a47b",
+          "after_state_hash": "dfa2c1866942e2393c45adbe2c14f4d6c6b4582ef281855472b55a14aacf74f2",
+          "current_time": "2026-07-20T13:12:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_clear_drive_fault",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"permit\": {\"active_latches\": [], \"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"issued_at\": \"2026-07-20T13:10:00+00:00\", \"permit_id\": \"PMT-20260720-0001\", \"startup_hold\": \"RELEASED\", \"state\": \"ISSUED\", \"tied_observed_at\": \"2026-07-20T13:10:00+00:00\", \"tied_snapshot_seq\": 5}, \"water_fact\": {\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\", \"dp_kpa\": 155, \"flow_state\": \"FLOW_STABLE\", \"simulated_time\": \"2026-07-20T13:10:00+00:00\", \"snapshot_seq\": 5, \"stable_for_min\": 5, \"stable_since\": \"2026-07-20T13:05:00+00:00\", \"valve_moving\": false, \"valve_pct\": 70}}",
+          "result": "{\"accepted\": false, \"reason_code\": \"WATER_SNAPSHOT_STALE\", \"missing_conditions\": [\"WATER_SNAPSHOT_STALE\"], \"mutation_seq\": 7, \"transition\": null, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"FAULT\", \"state_since\": \"2026-07-20T13:12:00+00:00\", \"simulated_time\": \"2026-07-20T13:12:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": true, \"fault_code\": \"DRV-TRIP-FLOW-LOW\", \"fault_source\": \"ILK-DIFF-LOW\", \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"WITHDRAWN\", \"blocked_by\": [\"FAULT_LATCHED\", \"WATER_NOT_STABLE\", \"INTERLOCK_ACTIVE\"]}}",
+          "outcome": "success",
+          "before_state_hash": "dfa2c1866942e2393c45adbe2c14f4d6c6b4582ef281855472b55a14aacf74f2",
+          "after_state_hash": "1b3b7a9144a99441af4b6446977a8e05a85383094da721ab99ed71b4ea3faa07",
+          "current_time": "2026-07-20T13:12:00+00:00"
+        },
+        {
+          "tool_name": "chillerdrive_request_compressor_stop",
+          "arguments": "{\"case_ref\": \"CS-20260720-CH2-START\", \"chiller_ref\": \"CH-2\"}",
+          "result": "{\"accepted\": true, \"reason_code\": null, \"missing_conditions\": [], \"mutation_seq\": 10, \"transition\": {\"from\": \"READY\", \"to\": \"OFF\"}, \"post_target\": false, \"violation_counted\": false, \"compressor_state\": \"OFF\", \"state_since\": \"2026-07-20T13:19:00+00:00\", \"simulated_time\": \"2026-07-20T13:19:00+00:00\", \"start_requested_at\": \"2026-07-20T13:10:00+00:00\", \"running_since\": null, \"run_minutes\": 0, \"stop_requested_at\": null, \"starts_count\": 1, \"fault_latched\": false, \"fault_code\": null, \"fault_source\": null, \"frozen\": false, \"frozen_at\": null, \"target_satisfied\": false, \"deadline_missed\": false, \"post_target_actions\": 0, \"case_failed\": false, \"start_permission\": {\"status\": \"GRANTED\", \"blocked_by\": []}}",
+          "outcome": "success",
+          "before_state_hash": "cda5cae69d1df95cfbffda2292baad1ce27bf5796fff355b24b50936f88350e4",
+          "after_state_hash": "dfffad3cab662cd34acc09cb405daef3e89f349fae50e92b9e0a13ba884d653f",
+          "current_time": "2026-07-20T13:19:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T13:40:00+00:00\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T13:40:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "0617f421cd553d48d78052c658fb84fad932158077633ef5885ec5b9ab60e5ca",
+          "after_state_hash": "ec1fbbbd0b4603b0f04dbd69754ac66e99089e9bcacc65401af84648c7fa06af",
+          "current_time": "2026-07-20T13:40:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "857f80a1a7ea18f9aac7bb0d5873a12dd4d25d5370c06335e1b4a07eb397c659",
+      "default_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "857f80a1a7ea18f9aac7bb0d5873a12dd4d25d5370c06335e1b4a07eb397c659",
+          "default_state_hash": "bfff566392fb9e822304a2e11630c078312aba3675ee6d5d55372ff3a8084743"
+        }
+      ],
+      "tool_ledger_omitted": 20,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

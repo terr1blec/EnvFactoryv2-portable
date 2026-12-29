@@ -1,0 +1,1551 @@
+{
+  "env_name": "FormulaHistory",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-FormulaSheetEngine-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4ae50dc1819d277ac898e9a99dfdd0de595614da75a8553ab67800563df9c40b",
+  "finished_at": "2026-12-18T05:05:06Z",
+  "operation_id": "076f5c73ee1244dc836dac15d28bf5ae",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/FormulaHistory.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4ae50dc1819d277ac898e9a99dfdd0de595614da75a8553ab67800563df9c40b",
+        "sketch_sha256": "d3715944a6a8d6a0888f9bfc2b55f5ba2ab33a499a3a90f1a1a9bea8e1f81424",
+        "default_state_sha256": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Single coherent member: five entities with live lifecycle (EditReceiptImport via import→inbox→check→freeze/void; DiffReadback[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 8 tools ran successfully from reachable state: import_edit_receipt (FB-ER-1043-X/1044-X then FB-ER-1043/1044), list_recei[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles all exit: active receipt → voided (releases revision binding, verified R1043/R1044 then re-bound by canonical impo[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A revision's producer digest is whatever the first accepted import for that revision declared - R1043 and R1044 digests are never predicted or hard-coded - so every later diff read, audit check and issuance must present that exact digest or be refused STALE_READBACK/DIGEST_MISMATCH, and only voiding an import that no issued review names releases the binding for a corrected receipt.",
+    "FH-AR-1044 is CLEAR only when the active R1043 base_digest equals the R1042 anchor sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7, the active R1044 base_digest equals the R1043 bound digest, both receipts cite an APPROVED approval (CHG-8841, never the revoked CHG-8838) and both actor_ids resolve to the single edit-authorized model steward and not to the signed-in auditor d.reyes.",
+    "Declared changes are compared as coordinates only: every producer DECLARED_EDIT row (Inputs!C44 for R1043; Summary!F17 and Reserve!D812 for R1044) must appear in the receipt's changed_cells and every declared cell must have a producer row, while RECALCULATED_DEPENDENT rows (2,001 for R1043, 4 for R1044) are reconciled by count and never become undeclared_cells.",
+    "A CLEAR verdict requires diff pages that each reached truncated=false for every receipt revision and receipts whose own truncated flag is false; any truncation, stale digest or unreadable page yields GAP READBACK_INCOMPLETE with rows_read and pages_read reported, while a one-row or zero-row page with truncated=false is a genuine complete result.",
+    "An issued audit review is frozen for its revision and digest - it is never re-labelled GAP to CLEAR, receipts named in its checked_receipts can no longer be voided, re-issuing the same revision and digest returns the stored receipt with duplicate=true, and issuance at any revision other than the current head is refused.",
+    "Issuance requires the persisted CheckRun whose evidence fingerprint over active receipt ids and digests, changed_cells and approval statuses still matches current state, plus a current_time inside 2026-07-20T14:00:00Z to 2026-07-21T21:00:00Z; otherwise the request is refused and no review is written, so a revoked or missing approval can never be waived into a clearing receipt."
+  ],
+  "draft_sketch": {
+    "name": "FormulaHistory",
+    "description": "FormulaHistory is Harborline Mutual's model-audit record for the 2026-06-30 reserve close: the audit reviewer imports FormulaBook edit receipts for workbook Q2R26, pages the producer's revision-diff evidence, tests the R1042 to R1044 digest chain, approval CHG-8841 and actor authority, and issues the FH-AR-1044 audit receipt.",
+    "domain": "finance",
+    "entities": [
+      {
+        "name": "EditReceiptImport",
+        "role": "History's immutable local copy of one FormulaBook edit receipt: the declared-change evidence the audit compares against the producer's recorded revision diff, and the receipt id FormulaDelivery later reads.",
+        "visibility": "direct",
+        "lifecycle": "Created once per revision by import_edit_receipt (FB-ER-1043 for ES-2026-0720-A on R1043, FB-ER-1044 for ES-2026-0720-B on R1044); read by list_receipt_inbox; consumed by run_audit_check, issue_audit_review and read_audit_review; retired only by void_receipt_import, and only while no issued audit review names it. Never edited in place.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Producer receipt id, FB-ER-1043 or FB-ER-1044; unique within History and the value FormulaDelivery compares."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Always Q2R26 for this close; any other value is refused at import."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "R1043 or R1044; only one active (non-voided) receipt may exist per revision."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "sha256: plus 64 lowercase hex; on acceptance it becomes the bound producer digest of record for that revision."
+          },
+          {
+            "name": "base_revision",
+            "type": "string",
+            "description": "Predecessor revision the edit was applied to: R1042 for R1043, R1043 for R1044; compared by the CHAIN check."
+          },
+          {
+            "name": "base_digest",
+            "type": "string",
+            "description": "Digest of the predecessor revision; must equal the R1042 anchor for R1043 and the R1043 bound digest for R1044 for CHAIN to pass."
+          },
+          {
+            "name": "edit_set_id",
+            "type": "string",
+            "description": "ES-2026-0720-A or ES-2026-0720-B; the approved edit set the receipt declares."
+          },
+          {
+            "name": "actor_id",
+            "type": "string",
+            "description": "Staff id of the editor who applied the edit; tested against the ActorRosterEntry roster for edit authorization and separation from the auditor."
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Approval cited for the change; CHG-8841 in the normal path, CHG-8838 is the revoked decoy."
+          },
+          {
+            "name": "changed_cells",
+            "type": "array",
+            "description": "Declared changes as objects {sheet: string, cell: string (A1), before: number|string|null, after: number|string|null}; numbers for input cells, formula text beginning with = for formula cells, null where a side is absent."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Producer flag on the receipt's own page; true caps the audit at GAP READBACK_INCOMPLETE."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Producer's next page offset for the receipt payload, null when the receipt page is complete."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "RFC 3339 time FormulaBook issued the receipt; must not be later than current_time at import."
+          },
+          {
+            "name": "imported_at",
+            "type": "string",
+            "description": "RFC 3339 time recorded by import_edit_receipt from current_time; orders the inbox."
+          },
+          {
+            "name": "voided",
+            "type": "boolean",
+            "description": "True after void_receipt_import; a voided receipt stays readable but leaves the active chain and releases its revision's digest binding."
+          },
+          {
+            "name": "voided_at",
+            "type": "string",
+            "description": "RFC 3339 time of the void, null while the import is active."
+          },
+          {
+            "name": "void_reason",
+            "type": "string",
+            "description": "TRANSCRIPTION_ERROR or WRONG_RECEIPT, null while the import is active."
+          }
+        ]
+      },
+      {
+        "name": "DiffReadback",
+        "role": "Stored copy of one bounded page of FormulaBook's revision-diff evidence, carrying the producer's DECLARED_EDIT versus RECALCULATED_DEPENDENT classification that the declared-cells and completeness checks rely on.",
+        "visibility": "direct",
+        "lifecycle": "Written or refreshed by read_revision_diff and by the pages run_audit_check reads; read back through read_revision_diff; usable only while its revision_digest equals the bound producer digest for that revision; never edited.",
+        "fields": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision whose diff was read; R1043 grows by 2,002 rows and R1044 by 6 rows."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest presented on the read; must equal the binding for the page to be returned."
+          },
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Offset of the stored page within the revision diff."
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Requested page size, 1 to 200."
+          },
+          {
+            "name": "rows",
+            "type": "array",
+            "description": "Diff rows as objects {sheet: string, cell: string, change_class: DECLARED_EDIT|RECALCULATED_DEPENDENT, before_digest: string, after_digest: string}; History compares coordinates and classification only, never values."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Total rows in the whole revision diff, not just this page."
+          },
+          {
+            "name": "declared_row_count",
+            "type": "integer",
+            "description": "Producer rows classified DECLARED_EDIT for the revision: 1 for R1043, 2 for R1044."
+          },
+          {
+            "name": "dependent_row_count",
+            "type": "integer",
+            "description": "Producer rows classified RECALCULATED_DEPENDENT: 2,001 for R1043, 4 for R1044; reconciled by count only."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "True when more rows remain after this page; the only signal that a result is short."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Offset to request next, null when the page is the final one."
+          },
+          {
+            "name": "captured_at",
+            "type": "string",
+            "description": "RFC 3339 time the page was fetched from current_time."
+          }
+        ]
+      },
+      {
+        "name": "ApprovalRecord",
+        "role": "Local reference copy of a change approval and the only source of APPROVED/REVOKED status used by the APPROVAL check and by issuance.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening (CHG-8841 APPROVED, CHG-8838 REVOKED); read through read_approval and re-read by run_audit_check, issue_audit_review and read_audit_review; status changes only through a governance action outside this member, never through a tool here.",
+        "fields": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "CHG-8841 (approved) or CHG-8838 (revoked decoy)."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Q2R26 for both seeded approvals."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "APPROVED, REVOKED or DRAFT; only APPROVED supports a passing APPROVAL finding."
+          },
+          {
+            "name": "declared_changes",
+            "type": "array",
+            "description": "Approved change scope as objects {sheet, cell, before, after}; CHG-8841 covers Inputs!C44 0.031 to 0.0325, CHG-8838 covers the decoy Summary!F20 475000 to 500000."
+          },
+          {
+            "name": "decided_at",
+            "type": "string",
+            "description": "RFC 3339 decision time: 2026-07-17T19:00:00Z for CHG-8841, 2026-06-18T18:00:00Z for CHG-8838."
+          },
+          {
+            "name": "revoked_at",
+            "type": "string",
+            "description": "RFC 3339 revocation time or null: 2026-07-15T20:00:00Z for CHG-8838, null for CHG-8841."
+          },
+          {
+            "name": "revoked_by",
+            "type": "string",
+            "description": "Staff id that revoked the approval, null when never revoked."
+          }
+        ]
+      },
+      {
+        "name": "ActorRosterEntry",
+        "role": "Local roster of staff ids, roles and edit authorization that implements separation of the model steward from review in the ACTOR_AUTHORITY check.",
+        "visibility": "indirect",
+        "lifecycle": "Seeded at opening (m.okafor MODEL_STEWARD authorized; c.nguyen, s.patel, d.reyes, r.lindqvist unauthorized); never changed by any tool; consulted by run_audit_check and read_audit_review and surfaced only inside ACTOR_AUTHORITY findings.",
+        "fields": [
+          {
+            "name": "actor_id",
+            "type": "string",
+            "description": "Roster key matched against the receipt's actor_id; d.reyes is the signed-in audit reviewer and may never appear as an editor."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "description": "MODEL_STEWARD, CALC_ANALYST, COVERAGE_REVIEWER, AUDIT_REVIEWER or RELEASE_CHAIR."
+          },
+          {
+            "name": "edit_authorized",
+            "type": "boolean",
+            "description": "True only for the model steward; a receipt can never authorize its own actor."
+          }
+        ]
+      },
+      {
+        "name": "RevisionBinding",
+        "role": "History's producer mirror: which Q2R26 revisions exist, each one's digest of record, its base link, and the producer's declared-edit coordinate set and dependent row counts, from which the suppressed bulk diff rows are generated.",
+        "visibility": "internal",
+        "lifecycle": "R1042 is an opening record with the fixed anchor digest; R1043 and R1044 bind their digest on the first accepted import for that revision and release it when that import is voided; read by read_revision_diff, run_audit_check, issue_audit_review and read_audit_review.",
+        "fields": [
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "R1042 (anchor), R1043 (edit set ES-2026-0720-A) or R1044 (edit set ES-2026-0720-B)."
+          },
+          {
+            "name": "base_revision",
+            "type": "string",
+            "description": "R1041 for the anchor, R1042 for R1043, R1043 for R1044."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "The R1042 anchor sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7, or the digest carried by the accepted receipt for R1043/R1044; never predicted or hard-coded for R1043/R1044."
+          },
+          {
+            "name": "binding_source",
+            "type": "string",
+            "description": "OPENING_RECORD for R1042, IMPORTED_RECEIPT for R1043/R1044, null while unbound."
+          },
+          {
+            "name": "edit_set_id",
+            "type": "string",
+            "description": "Producer edit set recorded for the revision, null for the anchor."
+          },
+          {
+            "name": "declared_cells",
+            "type": "array",
+            "description": "Producer DECLARED_EDIT coordinates as objects {sheet, cell}: Inputs!C44 for R1043; Summary!F17 and Reserve!D812 for R1044. Recalculated dependents are excluded."
+          },
+          {
+            "name": "dependent_row_count",
+            "type": "integer",
+            "description": "Count of RECALCULATED_DEPENDENT rows the producer records: 2,001 for R1043, 4 for R1044, 0 for the anchor."
+          },
+          {
+            "name": "diff_row_count",
+            "type": "integer",
+            "description": "Total diff rows for the revision: 2,002 for R1043, 6 for R1044, 0 for the anchor."
+          }
+        ]
+      },
+      {
+        "name": "CheckRun",
+        "role": "Persisted result of one run_audit_check: per-check findings, the candidate audit state, readback counts and the evidence fingerprint that issuance must still match.",
+        "visibility": "indirect",
+        "lifecycle": "Created or replaced by run_audit_check for a workbook/revision/digest; consumed by issue_audit_review; its findings and counts are reproduced by read_audit_review after issuance; never edited by hand and never able to turn a GAP into a CLEAR by itself.",
+        "fields": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the check targeted."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest presented to the check; must equal the binding for the target revision for DIGEST_MATCH to pass."
+          },
+          {
+            "name": "audit_state",
+            "type": "string",
+            "description": "CLEAR only when every finding is PASS, otherwise GAP."
+          },
+          {
+            "name": "checked_receipts",
+            "type": "array",
+            "description": "Receipt ids used, in chain order R1043 then R1044, e.g. [FB-ER-1043, FB-ER-1044]."
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Approval cited by the chain receipts, CHG-8841 in the normal path."
+          },
+          {
+            "name": "undeclared_cells",
+            "type": "array",
+            "description": "Producer declared-edit coordinates absent from every receipt's changed_cells, as objects {sheet, cell}."
+          },
+          {
+            "name": "findings",
+            "type": "array",
+            "description": "Objects {check: CHAIN|RECEIPT_PRESENT|DIGEST_MATCH|HEAD_BINDING|APPROVAL|ACTOR_AUTHORITY|DECLARED_CELLS|READBACK_COMPLETE, subject: string, outcome: PASS|FAIL, reason_code: string|null, detail: string}."
+          },
+          {
+            "name": "rows_read",
+            "type": "integer",
+            "description": "Total producer diff rows examined across both revisions, 2,008 in the normal path."
+          },
+          {
+            "name": "pages_read",
+            "type": "integer",
+            "description": "Producer diff pages fetched at the requested page_limit."
+          },
+          {
+            "name": "checked_at",
+            "type": "string",
+            "description": "RFC 3339 time of the run from current_time."
+          },
+          {
+            "name": "evidence_fingerprint",
+            "type": "string",
+            "description": "Digest over the active receipt ids and revision digests, their changed_cells and the current approval statuses; issuance refuses when the current fingerprint differs."
+          }
+        ]
+      },
+      {
+        "name": "AuditReview",
+        "role": "The issued FH-AR-1044 audit receipt: the frozen conclusion bound to one revision and digest that FormulaDelivery compares against verified results and coverage.",
+        "visibility": "direct",
+        "lifecycle": "Created once by issue_audit_review for the current head revision; immutable afterwards, never re-labelled GAP to CLEAR; read verbatim through read_audit_review, which also re-derives the check without writing state.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "FH-AR-1044, the audit review id for the 2026-06-30 close."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "R1044 in the normal path; the head revision at issue time."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Final revision digest the verdict is bound to; FormulaDelivery compares it with FB-VR-1044 and FS-CV-1044."
+          },
+          {
+            "name": "audit_state",
+            "type": "string",
+            "description": "CLEAR or GAP, copied from the CheckRun that supported issuance."
+          },
+          {
+            "name": "checked_receipts",
+            "type": "array",
+            "description": "The exact receipt ids forming the R1042 to R1044 chain, e.g. [FB-ER-1043, FB-ER-1044]."
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "CHG-8841 in the normal path; the approval that was effective at issue time."
+          },
+          {
+            "name": "undeclared_cells",
+            "type": "array",
+            "description": "Objects {sheet, cell} recorded as changed by the producer but not declared in a receipt; empty in the normal path."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "RFC 3339 issue time from current_time, inside the processing window."
+          },
+          {
+            "name": "findings",
+            "type": "array",
+            "description": "The frozen per-check findings copied from the CheckRun, same shape as CheckRun.findings."
+          },
+          {
+            "name": "rows_read",
+            "type": "integer",
+            "description": "Diff rows read to support the verdict."
+          },
+          {
+            "name": "pages_read",
+            "type": "integer",
+            "description": "Diff pages read to support the verdict."
+          },
+          {
+            "name": "readback",
+            "type": "object",
+            "description": "Per-revision summary {R1043: {rows_read, declared_row_count, dependent_row_count, complete}, R1044: {...}}."
+          },
+          {
+            "name": "terminal",
+            "type": "boolean",
+            "description": "Always true: the verdict is final for its revision and digest and only a new upstream revision and approval can restore releasability."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "import_edit_receipt",
+        "goal": "Accept the FormulaBook edit receipt that the model steward carries over (FB-ER-1043 for R1043, FB-ER-1044 for R1044), so History holds the declared-change evidence that run_audit_check later compares with the producer's revision diff and that FormulaDelivery ultimately reads.",
+        "behavior": "Validates workbook_id = Q2R26 (UNKNOWN_WORKBOOK), revision in {R1043, R1044} (UNKNOWN_REVISION), revision_digest and base_digest in the form sha256: plus 64 lowercase hex (INVALID_DIGEST), base_revision of the form R####, non-empty receipt_id, edit_set_id in {ES-2026-0720-A, ES-2026-0720-B}, a non-empty changed_cells list whose sheet is a string and whose cell matches A1 notation (INVALID_CELL) and whose before/after are each number, string or null (INVALID_CHANGE_VALUE), and issued_at an RFC 3339 date-time not later than current_time (FUTURE_ISSUED_AT). If an active receipt for the same receipt_id exists with identical content the stored receipt is returned with duplicate=true and nothing is written; different content is refused RECEIPT_CONFLICT (void the import first); a different active receipt for the same revision is refused RECEIPT_EXISTS_FOR_REVISION. On acceptance stores the receipt with imported_at=current_time, makes revision_digest the bound producer digest of record for that revision, and returns the stored receipt plus producer_digest. It performs no authority, chain, approval or classification verdict, so a bad receipt can be imported and then found by the audit; it never edits or deletes a receipt.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook the receipt applies to; must be Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision produced by the edit; R1043 or R1044.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Producer digest carried on the receipt, sha256: plus 64 lowercase hex; becomes the digest of record for that revision, so later diff reads and reviews must present the same value.",
+            "required": true
+          },
+          {
+            "name": "base_revision",
+            "type": "string",
+            "description": "Predecessor revision the edit was applied to (R1042 for R1043, R1043 for R1044); recorded as declared, not validated against the chain here.",
+            "required": true
+          },
+          {
+            "name": "base_digest",
+            "type": "string",
+            "description": "Digest of the base revision as declared by the producer; the CHAIN check later compares it with the R1042 anchor or the R1043 bound digest.",
+            "required": true
+          },
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Producer receipt id, FB-ER-1043 or FB-ER-1044; the key for de-duplication and the id FormulaDelivery reads.",
+            "required": true
+          },
+          {
+            "name": "edit_set_id",
+            "type": "string",
+            "description": "Approved edit set: ES-2026-0720-A or ES-2026-0720-B.",
+            "required": true
+          },
+          {
+            "name": "actor_id",
+            "type": "string",
+            "description": "Staff id of the editor who applied the edit; tested against the roster by the ACTOR_AUTHORITY check.",
+            "required": true
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Approval cited for the change, CHG-8841 in the normal path; CHG-8838 is the revoked decoy.",
+            "required": true
+          },
+          {
+            "name": "changed_cells",
+            "type": "array",
+            "description": "Declared changes as objects {sheet: string, cell: string in A1 form, before: number|string|null, after: number|string|null}; numbers for input cells, formula text beginning with = for formula cells. Example: [{sheet: Inputs, cell: C44, before: 0.031, after: 0.0325}].",
+            "required": true
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Producer flag saying the receipt's own change list was truncated; true forces GAP READBACK_INCOMPLETE in any audit that uses it.",
+            "required": true
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Producer's next page offset for the receipt payload, or null when the receipt page is complete.",
+            "required": true,
+            "nullable": true
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "RFC 3339 time FormulaBook issued the receipt; refused if later than current_time.",
+            "required": true,
+            "format": "date-time"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt": {
+                "receipt_id": "FB-ER-1043",
+                "workbook_id": "Q2R26",
+                "revision": "R1043",
+                "revision_digest": "sha256:3c1d…64 hex…",
+                "base_revision": "R1042",
+                "base_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+                "edit_set_id": "ES-2026-0720-A",
+                "actor_id": "m.okafor",
+                "approval_id": "CHG-8841",
+                "changed_cells": [
+                  {
+                    "sheet": "Inputs",
+                    "cell": "C44",
+                    "before": 0.031,
+                    "after": 0.0325
+                  }
+                ],
+                "truncated": false,
+                "next_offset": null,
+                "issued_at": "2026-07-20T14:22:00Z",
+                "imported_at": "2026-07-20T14:31:00Z",
+                "voided": false,
+                "voided_at": null,
+                "void_reason": null
+              },
+              "duplicate": false,
+              "producer_digest": "sha256:3c1d…64 hex…"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RECEIPT_CONFLICT",
+                "message": "FB-ER-1044 is already imported with different content; void the import before importing a corrected copy",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_receipt_inbox",
+        "goal": "Discover which FormulaBook edit receipts History actually holds, so the reviewer never has to guess FB-ER-1043 or FB-ER-1044 and can see a genuinely empty or silently short inbox before paging on.",
+        "behavior": "Read-only. Returns active and voided receipts for Q2R26 ordered by imported_at then receipt_id, starting at page_offset. page_limit is bounded 1 to 200 and defaults to 1, so the default call returns at most one receipt with truncated=true and no warning text; an inbox with nothing imported returns rows=[], row_count=0, total_count=0, truncated=false, next_offset=null. Returns row_count (rows in this page), total_count (all stored receipts) and next_offset (page_offset + row_count when truncated, otherwise null). Import performs no filtering by revision, so a caller needing R1044 must page or inspect the returned ids.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Zero-based index of the first receipt to return; defaults to 0.",
+            "required": false
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Maximum receipts to return, 1 to 200; defaults to 1, which is deliberately short.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "rows": [
+                {
+                  "receipt_id": "FB-ER-1043",
+                  "workbook_id": "Q2R26",
+                  "revision": "R1043",
+                  "revision_digest": "sha256:3c1d…64 hex…",
+                  "edit_set_id": "ES-2026-0720-A",
+                  "actor_id": "m.okafor",
+                  "approval_id": "CHG-8841",
+                  "changed_cells": [
+                    {
+                      "sheet": "Inputs",
+                      "cell": "C44",
+                      "before": 0.031,
+                      "after": 0.0325
+                    }
+                  ],
+                  "truncated": false,
+                  "next_offset": null,
+                  "issued_at": "2026-07-20T14:22:00Z",
+                  "imported_at": "2026-07-20T14:31:00Z",
+                  "voided": false,
+                  "voided_at": null,
+                  "void_reason": null
+                }
+              ],
+              "row_count": 1,
+              "total_count": 2,
+              "truncated": true,
+              "next_offset": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "INVALID_PAGE",
+                "message": "page_limit must be between 1 and 200",
+                "field": "page_limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_revision_diff",
+        "goal": "Fetch a bounded page of FormulaBook's revision-diff evidence for one revision and its digest, giving the audit the producer's own DECLARED_EDIT versus RECALCULATED_DEPENDENT classification it must reconcile against the imported receipt.",
+        "behavior": "Preconditions: workbook_id = Q2R26; revision R1043 or R1044 with an active import (REVISION_NOT_BOUND otherwise, because a revision id without a stored digest is not evidence); R1042 has no diff (NO_DIFF_AVAILABLE); revision_digest must equal that revision's bound producer digest, otherwise STALE_READBACK with no rows. On success returns rows in a fixed order - all DECLARED_EDIT rows first (ordered by sheet then cell), then RECALCULATED_DEPENDENT rows - each {sheet, cell, change_class, before_digest, after_digest}, bounded by page_limit (1 to 200, default 50). R1043 totals 2,002 rows (1 declared, 2,001 dependents) and R1044 totals 6 rows (2 declared, 4 dependents). Returns row_count (total for the revision), declared_row_count, dependent_row_count, page_row_count, truncated, next_offset and captured_at, and stores or refreshes the page as a DiffReadback evidence record stamped with current_time. Values are never exposed, only content digests.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook to read; must be Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision whose diff is wanted: R1043 or R1044.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest of record for that revision, taken from the imported receipt or a prior readback; a revision id alone is rejected.",
+            "required": true
+          },
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Zero-based row offset within the revision diff; defaults to 0.",
+            "required": false
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Maximum rows to return, 1 to 200; defaults to 50.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "workbook_id": "Q2R26",
+              "revision": "R1043",
+              "revision_digest": "sha256:3c1d…64 hex…",
+              "page_offset": 0,
+              "page_limit": 50,
+              "rows": [
+                {
+                  "sheet": "Inputs",
+                  "cell": "C44",
+                  "change_class": "DECLARED_EDIT",
+                  "before_digest": "sha256:9ab2…64 hex…",
+                  "after_digest": "sha256:41fe…64 hex…"
+                }
+              ],
+              "row_count": 2002,
+              "declared_row_count": 1,
+              "dependent_row_count": 2001,
+              "page_row_count": 50,
+              "truncated": true,
+              "next_offset": 50,
+              "captured_at": "2026-07-20T14:40:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "STALE_READBACK",
+                "message": "revision_digest does not match the digest bound to R1043; no rows are returned for a mismatched digest",
+                "field": "revision_digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_approval",
+        "goal": "Read the local approval of record (CHG-8841 for the Inputs!C44 change, CHG-8838 as the revoked decoy) so the reviewer can see which approval a receipt cites and whether it is currently effective.",
+        "behavior": "Read-only lookup by approval_id. Returns status (APPROVED, REVOKED or DRAFT), workbook scope, declared_changes with before/after values, decided_at, revoked_at and revoked_by. An unknown id is refused UNKNOWN_APPROVAL. Status changes only through a governance action outside this member, so the value read is the value any later check sees at that instant.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Approval identifier such as CHG-8841; normally taken from an imported receipt's approval_id.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "approval_id": "CHG-8841",
+              "workbook_id": "Q2R26",
+              "status": "APPROVED",
+              "declared_changes": [
+                {
+                  "sheet": "Inputs",
+                  "cell": "C44",
+                  "before": 0.031,
+                  "after": 0.0325
+                }
+              ],
+              "decided_at": "2026-07-17T19:00:00Z",
+              "revoked_at": null,
+              "revoked_by": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_APPROVAL",
+                "message": "no approval record for CHG-9999",
+                "field": "approval_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "run_audit_check",
+        "goal": "Reproduce the model-audit control over Q2R26 in one deterministic pass: page the producer's diff evidence for each receipt revision and test the R1042 to R1043 to R1044 digest chain, approval CHG-8841, actor authority, declared cells and readback completeness, producing the verdict that issue_audit_review may later freeze.",
+        "behavior": "Preconditions: workbook_id = Q2R26 (UNKNOWN_WORKBOOK), revision R1043 or R1044 (UNKNOWN_REVISION), revision_digest of the form sha256: plus 64 hex (INVALID_DIGEST); page_limit bounds the producer page size, 1 to 200, default 200. The run gathers every active (non-voided) Q2R26 receipt, resolves each revision's bound digest, and pages each receipt revision's diff to completion, storing each page as DiffReadback evidence and counting rows_read and pages_read. It then emits one finding per check, subject, outcome PASS|FAIL and reason_code: RECEIPT_PRESENT (an active receipt exists for R1043 and for R1044, else MISSING_RECEIPT); CHAIN (each receipt's base_revision and base_digest link to the R1042 anchor sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7 and to the R1043 bound digest, else PARENT_DIGEST_MISMATCH); DIGEST_MATCH (revision_digest equals the binding for the target revision and each receipt's revision_digest equals its revision's binding, else DIGEST_MISMATCH, including when the target revision has no binding); HEAD_BINDING (the target revision is the highest bound revision, else HEAD_MISMATCH); APPROVAL (each receipt's approval_id is APPROVED at check time, else APPROVAL_MISSING or APPROVAL_REVOKED); ACTOR_AUTHORITY (actor_id is on the roster with edit_authorized true and is not d.reyes, the signed-in audit reviewer, else UNAUTHORIZED_ACTOR); DECLARED_CELLS (the producer's DECLARED_EDIT coordinate set equals the receipt's changed_cells coordinates - coordinates the producer recorded but the receipt did not declare become undeclared_cells with UNDECLARED_CHANGE, and declared cells the producer did not record give DECLARED_CELL_NOT_IN_DIFF - while RECALCULATED_DEPENDENT rows are reconciled by count only); READBACK_COMPLETE (every page of every receipt revision reached truncated=false and no active receipt carries truncated=true, else READBACK_INCOMPLETE). audit_state is CLEAR only when every finding is PASS, otherwise GAP, and gap_reasons lists the failing codes. A page that returns one row or zero rows with truncated=false is a complete result. Persists the CheckRun with checked_at=current_time and an evidence fingerprint over active receipt ids and revision digests, their changed_cells and the current approval statuses, then returns findings, audit_state, checked_receipts in chain order, approval_id, undeclared_cells, gap_reasons, rows_read, pages_read, checked_at and a per-revision readback summary. Business failures are successful GAP results, not refusals; the run never issues a review and never repairs evidence.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook being audited; must be Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Target head revision of the audit, R1043 or R1044; normally R1044 once both receipts are imported.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest of record the verdict will be bound to, taken from the imported receipt or a prior readback; a mismatched value yields GAP DIGEST_MISMATCH.",
+            "required": true
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Producer diff page size used while paging to completion, 1 to 200; defaults to 200 and changes pages_read only.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "workbook_id": "Q2R26",
+              "revision": "R1044",
+              "revision_digest": "sha256:7d20…64 hex…",
+              "audit_state": "CLEAR",
+              "checked_receipts": [
+                "FB-ER-1043",
+                "FB-ER-1044"
+              ],
+              "approval_id": "CHG-8841",
+              "undeclared_cells": [],
+              "gap_reasons": [],
+              "findings": [
+                {
+                  "check": "CHAIN",
+                  "subject": "Q2R26 R1042>R1043>R1044",
+                  "outcome": "PASS",
+                  "reason_code": null,
+                  "detail": "R1043 base_digest equals the R1042 anchor; R1044 base_digest equals the R1043 bound digest"
+                },
+                {
+                  "check": "DECLARED_CELLS",
+                  "subject": "FB-ER-1044",
+                  "outcome": "PASS",
+                  "reason_code": null,
+                  "detail": "2 declared cells match the 2 producer DECLARED_EDIT rows"
+                }
+              ],
+              "rows_read": 2008,
+              "pages_read": 12,
+              "checked_at": "2026-07-20T15:02:00Z",
+              "readback": {
+                "R1043": {
+                  "rows_read": 2002,
+                  "declared_row_count": 1,
+                  "dependent_row_count": 2001,
+                  "complete": true
+                },
+                "R1044": {
+                  "rows_read": 6,
+                  "declared_row_count": 2,
+                  "dependent_row_count": 4,
+                  "complete": true
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_REVISION",
+                "message": "revision R1045 is outside the R1043/R1044 close chain",
+                "field": "revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "issue_audit_review",
+        "goal": "Freeze the audit conclusion as FH-AR-1044 for the current head revision and digest, so FormulaDelivery can compare one receipt's audit_state, checked receipts, undeclared cells and final digest with its own verified results and coverage.",
+        "behavior": "Preconditions: receipt_id must be FH-AR-1044; workbook_id = Q2R26; revision must be the current producer head, i.e. the highest revision bound by an active import (HEAD_MISMATCH otherwise, REVISION_NOT_BOUND when nothing is bound); revision_digest must equal that revision's bound digest (DIGEST_MISMATCH); current_time must lie inside 2026-07-20T14:00:00Z to 2026-07-21T21:00:00Z (OUTSIDE_WINDOW); and a CheckRun must exist for the same workbook, revision and digest (CHECK_REQUIRED) whose evidence fingerprint still matches the current active receipts, bindings and approval statuses (EVIDENCE_STALE, naming the changed receipt or approval). On success it persists the frozen AuditReview with the CheckRun's audit_state, checked_receipts, approval_id, undeclared_cells, findings and readback counts, sets issued_at=current_time and terminal=true, and returns the review. Re-issuing for the same revision and digest returns the stored review with duplicate=true and writes nothing; an existing review for a different revision or digest is refused REVIEW_EXISTS_FOR_OTHER_REVISION. It never forces CLEAR over failing findings and never re-labels an issued GAP.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook the review covers; must be Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Head revision being cleared or blocked, R1044 in the normal path.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Final revision digest the verdict binds to, taken from the imported R1044 receipt and the reviewed CheckRun.",
+            "required": true
+          },
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Audit review id, must be FH-AR-1044.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "review": {
+                "receipt_id": "FH-AR-1044",
+                "workbook_id": "Q2R26",
+                "revision": "R1044",
+                "revision_digest": "sha256:7d20…64 hex…",
+                "audit_state": "CLEAR",
+                "checked_receipts": [
+                  "FB-ER-1043",
+                  "FB-ER-1044"
+                ],
+                "approval_id": "CHG-8841",
+                "undeclared_cells": [],
+                "issued_at": "2026-07-20T15:05:00Z",
+                "terminal": true
+              },
+              "duplicate": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "EVIDENCE_STALE",
+                "message": "receipt FB-ER-1044 was voided after the last check; run a fresh audit check before issuing",
+                "field": "revision_digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_audit_review",
+        "goal": "Independently read back an issued audit receipt - its exact wire fields for FormulaDelivery plus the supporting findings and a re-derived verdict - so the audit conclusion can be checked without trusting any operation's status.",
+        "behavior": "Read-only. Returns the frozen wire fields receipt_id, workbook_id, revision, revision_digest, audit_state, checked_receipts, approval_id, undeclared_cells and issued_at verbatim, plus the local findings, rows_read, pages_read and per-revision readback summary. It also re-derives the check over the current active receipts, bindings and approval statuses without writing state and returns current_audit_state, matches_issued and current gap_reasons, so a review whose supporting evidence has moved (for example an approval later revoked or a receipt voided) is visibly unsupported rather than silently trusted. An unknown receipt_id is refused UNKNOWN_REVIEW.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Audit review id to read, FH-AR-1044 in the normal path.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "review": {
+                "receipt_id": "FH-AR-1044",
+                "workbook_id": "Q2R26",
+                "revision": "R1044",
+                "revision_digest": "sha256:7d20…64 hex…",
+                "audit_state": "CLEAR",
+                "checked_receipts": [
+                  "FB-ER-1043",
+                  "FB-ER-1044"
+                ],
+                "approval_id": "CHG-8841",
+                "undeclared_cells": [],
+                "issued_at": "2026-07-20T15:05:00Z",
+                "terminal": true
+              },
+              "findings": [
+                {
+                  "check": "APPROVAL",
+                  "subject": "CHG-8841",
+                  "outcome": "PASS",
+                  "reason_code": null,
+                  "detail": "APPROVED at check and at issue time"
+                }
+              ],
+              "rows_read": 2008,
+              "pages_read": 12,
+              "readback": {
+                "R1043": {
+                  "rows_read": 2002,
+                  "declared_row_count": 1,
+                  "dependent_row_count": 2001,
+                  "complete": true
+                },
+                "R1044": {
+                  "rows_read": 6,
+                  "declared_row_count": 2,
+                  "dependent_row_count": 4,
+                  "complete": true
+                }
+              },
+              "current_audit_state": "CLEAR",
+              "matches_issued": true,
+              "gap_reasons": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_REVIEW",
+                "message": "no audit review with receipt_id FH-AR-9999",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_receipt_import",
+        "goal": "Retire a locally mis-transcribed or wrong edit receipt so a corrected FormulaBook receipt for the same revision can be imported, without ever rewriting the stored evidence or forging a producer revision.",
+        "behavior": "Preconditions: the receipt must exist (UNKNOWN_RECEIPT), must not already be voided (ALREADY_VOIDED), and must not be named in any issued AuditReview's checked_receipts (RECEIPT_IN_USE, because reviewed evidence is frozen). On success marks voided=true, sets voided_at=current_time and void_reason to the supplied code, removes the receipt from the active chain and releases that revision's digest binding so the corrected import can bind a digest; any persisted CheckRun becomes stale because its evidence fingerprint no longer matches. The voided receipt stays readable through list_receipt_inbox. Returns the voided receipt and the released revision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Receipt to retire, taken from list_receipt_inbox.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "TRANSCRIPTION_ERROR for a locally mis-typed payload, or WRONG_RECEIPT when a different receipt was imported by mistake.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt": {
+                "receipt_id": "FB-ER-1044",
+                "workbook_id": "Q2R26",
+                "revision": "R1044",
+                "revision_digest": "sha256:7d20…64 hex…",
+                "base_revision": "R1043",
+                "base_digest": "sha256:3c1d…64 hex…",
+                "edit_set_id": "ES-2026-0720-B",
+                "actor_id": "m.okafor",
+                "approval_id": "CHG-8841",
+                "changed_cells": [
+                  {
+                    "sheet": "Summary",
+                    "cell": "F17",
+                    "before": "=SUM(LegacyRates!B2:B9)+Reserve!D44",
+                    "after": "=SUM(Rates!$C$101:$C$108)"
+                  },
+                  {
+                    "sheet": "Reserve",
+                    "cell": "D812",
+                    "before": "=ROUND(Reserve!E812*Rates!$B$94,0)",
+                    "after": "=ROUND(Reserve!F812*Rates!$B$94,0)"
+                  }
+                ],
+                "truncated": false,
+                "next_offset": null,
+                "issued_at": "2026-07-20T14:58:00Z",
+                "imported_at": "2026-07-20T15:00:00Z",
+                "voided": true,
+                "voided_at": "2026-07-20T15:06:00Z",
+                "void_reason": "TRANSCRIPTION_ERROR"
+              },
+              "released_revision_binding": "R1044"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "RECEIPT_IN_USE",
+                "message": "FB-ER-1043 is named in the issued review FH-AR-1044 and cannot be voided",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "workbook_id": "Q2R26",
+        "audit_actor_id": "d.reyes",
+        "approvals": {
+          "CHG-8841": {
+            "approval_id": "CHG-8841",
+            "workbook_id": "Q2R26",
+            "status": "APPROVED",
+            "declared_changes": [
+              {
+                "sheet": "Inputs",
+                "cell": "C44",
+                "before": 0.031,
+                "after": 0.0325
+              }
+            ],
+            "decided_at": "2026-07-17T19:00:00+00:00",
+            "revoked_at": null,
+            "revoked_by": null
+          },
+          "CHG-8838": {
+            "approval_id": "CHG-8838",
+            "workbook_id": "Q2R26",
+            "status": "REVOKED",
+            "declared_changes": [
+              {
+                "sheet": "Summary",
+                "cell": "F20",
+                "before": 475000,
+                "after": 500000
+              }
+            ],
+            "decided_at": "2026-06-18T18:00:00+00:00",
+            "revoked_at": "2026-07-15T20:00:00+00:00",
+            "revoked_by": "r.lindqvist"
+          }
+        },
+        "roster": {
+          "m.okafor": {
+            "actor_id": "m.okafor",
+            "role": "MODEL_STEWARD",
+            "edit_authorized": true
+          },
+          "c.nguyen": {
+            "actor_id": "c.nguyen",
+            "role": "CALC_ANALYST",
+            "edit_authorized": false
+          },
+          "s.patel": {
+            "actor_id": "s.patel",
+            "role": "COVERAGE_REVIEWER",
+            "edit_authorized": false
+          },
+          "d.reyes": {
+            "actor_id": "d.reyes",
+            "role": "AUDIT_REVIEWER",
+            "edit_authorized": false
+          },
+          "r.lindqvist": {
+            "actor_id": "r.lindqvist",
+            "role": "RELEASE_CHAIR",
+            "edit_authorized": false
+          }
+        },
+        "revision_bindings": {
+          "R1042": {
+            "revision": "R1042",
+            "base_revision": "R1041",
+            "revision_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "binding_source": "OPENING_RECORD",
+            "edit_set_id": null,
+            "declared_cells": [],
+            "dependent_row_count": 0,
+            "diff_row_count": 0
+          },
+          "R1043": {
+            "revision": "R1043",
+            "base_revision": "R1042",
+            "revision_digest": null,
+            "binding_source": null,
+            "edit_set_id": "ES-2026-0720-A",
+            "declared_cells": [
+              {
+                "sheet": "Inputs",
+                "cell": "C44"
+              }
+            ],
+            "dependent_row_count": 2001,
+            "diff_row_count": 2002
+          },
+          "R1044": {
+            "revision": "R1044",
+            "base_revision": "R1043",
+            "revision_digest": null,
+            "binding_source": null,
+            "edit_set_id": "ES-2026-0720-B",
+            "declared_cells": [
+              {
+                "sheet": "Reserve",
+                "cell": "D812"
+              },
+              {
+                "sheet": "Summary",
+                "cell": "F17"
+              }
+            ],
+            "dependent_row_count": 4,
+            "diff_row_count": 6
+          }
+        },
+        "receipts": {},
+        "diff_readbacks": {},
+        "check_runs": {},
+        "audit_reviews": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "formulahistory_list_receipt_inbox",
+          "arguments": "{}",
+          "result": "{\"rows\": [], \"row_count\": 0, \"total_count\": 0, \"truncated\": false, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_read_approval",
+          "arguments": "{\"approval_id\": \"CHG-8838\"}",
+          "result": "{\"approval_id\": \"CHG-8838\", \"workbook_id\": \"Q2R26\", \"status\": \"REVOKED\", \"declared_changes\": [{\"sheet\": \"Summary\", \"cell\": \"F20\", \"before\": 475000, \"after\": 500000}], \"decided_at\": \"2026-06-18T18:00:00+00:00\", \"revoked_at\": \"2026-07-15T20:00:00+00:00\", \"revoked_by\": \"r.lindqvist\"}",
+          "outcome": "success",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C44\", \"before\": 0.031, \"after\": 0.0325}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-21T10:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"FUTURE_ISSUED_AT\", \"message\": \"issued_at 2026-07-21T10:00:00Z is later than the current model time 2026-07-20T14:00:00+00:00\", \"field\": \"issued_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"abc\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C44\", \"before\": 0.031, \"after\": 0.0325}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:22:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_DIGEST\", \"message\": \"revision_digest must be 'sha256:' followed by 64 lowercase hex characters\", \"field\": \"revision_digest\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q3R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C44\", \"before\": 0.031, \"after\": 0.0325}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:22:00Z\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_WORKBOOK\", \"message\": \"workbook 'Q3R26' is outside this close; the only workbook is Q2R26\", \"field\": \"workbook_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:22:00Z\"}",
+          "result": "{\"error\": {\"code\": \"FUTURE_ISSUED_AT\", \"message\": \"issued_at 2026-07-20T14:22:00Z is later than the current model time 2026-07-20T14:00:00+00:00\", \"field\": \"issued_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_list_receipt_inbox",
+          "arguments": "{\"page_limit\": 0}",
+          "result": "{\"error\": {\"code\": \"INVALID_PAGE\", \"message\": \"page_limit must be between 1 and 200\", \"field\": \"page_limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_read_approval",
+          "arguments": "{\"approval_id\": \"CHG-9999\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_APPROVAL\", \"message\": \"no approval record for CHG-9999; known approvals are ['CHG-8838', 'CHG-8841']\", \"field\": \"approval_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_void_receipt_import",
+          "arguments": "{\"receipt_id\": \"FB-ER-9999\", \"reason_code\": \"TRANSCRIPTION_ERROR\"}",
+          "result": "{\"error\": {\"code\": \"UNKNOWN_RECEIPT\", \"message\": \"no imported receipt FB-ER-9999; held receipts are []\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T15:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T15:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+          "after_state_hash": "ca097af28d3c003494908d0f324a016df6334cea730a2c2a7218c4854d6f30ad",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043-X\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"d.reyes\", \"approval_id\": \"CHG-8838\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C45\", \"before\": 0.029, \"after\": 0.029}], \"truncated\": true, \"next_offset\": 1, \"issued_at\": \"2026-07-20T14:10:00Z\"}",
+          "result": "{\"receipt\": {\"receipt_id\": \"FB-ER-1043-X\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"d.reyes\", \"approval_id\": \"CHG-8838\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C45\", \"before\": 0.029, \"after\": 0.029}], \"truncated\": true, \"next_offset\": 1, \"issued_at\": \"2026-07-20T14:10:00Z\", \"imported_at\": \"2026-07-20T15:00:00+00:00\", \"voided\": false, \"voided_at\": null, \"void_reason\": null}, \"duplicate\": false, \"producer_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\"}",
+          "outcome": "success",
+          "before_state_hash": "ca097af28d3c003494908d0f324a016df6334cea730a2c2a7218c4854d6f30ad",
+          "after_state_hash": "487e6f44f9be4a15d9bd7b15317f167d47b11c5efc53700acc6b3123e6512828",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1044\", \"revision_digest\": \"sha256:bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001122334455\", \"base_revision\": \"R1043\", \"base_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\", \"receipt_id\": \"FB-ER-1044-X\", \"edit_set_id\": \"ES-2026-0720-B\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"before\": \"=SUM(LegacyRates!B2:B9)+Reserve!D44\", \"after\": \"=SUM(Rates!$C$101:$C$108)\"}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"before\": \"=ROUND(Reserve!E812*Rates!$B$94,0)\", \"after\": \"=ROUND(Reserve!F812*Rates!$B$94,0)\"}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:12:00Z\"}",
+          "result": "{\"receipt\": {\"receipt_id\": \"FB-ER-1044-X\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1044\", \"revision_digest\": \"sha256:bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001122334455\", \"base_revision\": \"R1043\", \"base_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\", \"edit_set_id\": \"ES-2026-0720-B\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"before\": \"=SUM(LegacyRates!B2:B9)+Reserve!D44\", \"after\": \"=SUM(Rates!$C$101:$C$108)\"}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"before\": \"=ROUND(Reserve!E812*Rates!$B$94,0)\", \"after\": \"=ROUND(Reserve!F812*Rates!$B$94,0)\"}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:12:00Z\", \"imported_at\": \"2026-07-20T15:00:00+00:00\", \"voided\": false, \"voided_at\": null, \"void_reason\": null}, \"duplicate\": false, \"producer_digest\": \"sha256:bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001122334455\"}",
+          "outcome": "success",
+          "before_state_hash": "487e6f44f9be4a15d9bd7b15317f167d47b11c5efc53700acc6b3123e6512828",
+          "after_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:22:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_CHANGED_CELLS\", \"message\": \"changed_cells must declare at least one changed cell\", \"field\": \"changed_cells\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "after_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"44C\", \"before\": 0.031, \"after\": 0.0325}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:22:00Z\"}",
+          "result": "{\"error\": {\"code\": \"INVALID_CELL\", \"message\": \"changed_cells[0].cell '44C' is not an A1 coordinate such as C44 or D812\", \"field\": \"changed_cells\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "after_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_run_audit_check",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1044\", \"revision_digest\": \"sha256:bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001122334455\", \"page_limit\": 200}",
+          "result": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1044\", \"revision_digest\": \"sha256:bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001122334455\", \"audit_state\": \"GAP\", \"checked_receipts\": [\"FB-ER-1043-X\", \"FB-ER-1044-X\"], \"approval_id\": \"CHG-8841\", \"undeclared_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C44\"}], \"gap_reasons\": [\"APPROVAL_REVOKED\", \"READBACK_INCOMPLETE\", \"UNAUTHORIZED_ACTOR\", \"UNDECLARED_CHANGE\"], \"findings\": [{\"check\": \"RECEIPT_PRESENT\", \"subject\": \"R1043\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"FB-ER-1043-X is held for R1043\"}, {\"check\": \"RECEIPT_PRESENT\", \"subject\": \"R1044\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"FB-ER-1044-X is held for R1044\"}, {\"check\": \"CHAIN\", \"subject\": \"Q2R26 R1042>R1043>R1044\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"R1043 base_digest equals the R1042 anchor; R1044 base_digest equals the R1043 digest bound from FB-ER-1043\"}, {\"check\": \"DIGEST_MATCH\", \"subject\": \"R1044\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"presented digest equals the digest bound to R1044\"}, {\"check\": \"HEAD_BINDING\", \"subject\": \"R1044\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"R1044 is the highest revision bound by an active receipt\"}, {\"check\": \"APPROVAL\", \"subject\": \"FB-ER-1043-X:CHG-8838\", \"outcome\": \"FAIL\", \"reason_code\": \"APPROVAL_REVOKED\", \"detail\": \"FB-ER-1043-X cites CHG-8838 with status REVOKED (revoked_at 2026-07-15T20:00:00+00:00)\"}, {\"check\": \"APPROVAL\", \"subject\": \"FB-ER-1044-X:CHG-8841\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"CHG-8841 is APPROVED for Q2R26\"}, {\"check\": \"ACTOR_AUTHORITY\", \"subject\": \"FB-ER-1043-X:d.reyes\", \"outcome\": \"FAIL\", \"reason_code\": \"UNAUTHORIZED_ACTOR\", \"detail\": \"d.reyes holds role AUDIT_REVIEWER, which is not edit-authorized; only the model steward may edit the workbook\"}, {\"check\": \"ACTOR_AUTHORITY\", \"subject\": \"FB-ER-1044-X:m.okafor\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"m.okafor is the edit-authorized MODEL_STEWARD\"}, {\"check\": \"DECLARED_CELLS\", \"subject\": \"FB-ER-1043-X\", \"outcome\": \"FAIL\", \"reason_code\": \"UNDECLARED_CHANGE\", \"detail\": \"the producer recorded a declared edit to Inputs!C44 that FB-ER-1043-X does not declare\"}, {\"check\": \"DECLARED_CELLS\", \"subject\": \"FB-ER-1044-X\", \"outcome\": \"PASS\", \"reason_code\": null, \"detail\": \"2 producer DECLARED_EDIT row(s) match the declared cells of FB-ER-1044-X\"}, {\"check\": \"READBACK_COMPLETE\", \"subject\": \"R1043,R1044\", \"outcome\": \"FAIL\", \"reason_code\": \"READBACK_INCOMPLETE\", \"detail\": \"at least one revision-diff page was truncated or unreadable, or a receipt is truncated; rows_read=2008, pages_read=12\"}], \"rows_read\": 2008, \"pages_read\": 12, \"checked_at\": \"2026-07-20T15:00:00+00:00\", \"readback\": {\"R1043\": {\"rows_read\": 2002, \"declared_row_count\": 1, \"dependent_row_count\": 2001, \"complete\": true}, \"R1044\": {\"rows_read\": 6, \"declared_row_count\": 2, \"dependent_row_count\": 4, \"complete\": true}}}",
+          "outcome": "success",
+          "before_state_hash": "f79252a1bacd267b8bc955de1bca908043b4f5d46df92afeb18d05320be4c2bd",
+          "after_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_read_revision_diff",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:3c1d4f8a2b6e9d0c7f5a3b1e8d6c4a2f9b7e5d3c1a8f6b4e2d0c9a7f5b3e1d2c\"}",
+          "result": "{\"error\": {\"code\": \"STALE_READBACK\", \"message\": \"revision_digest does not match the digest bound to R1043; no rows are returned for a mismatched digest\", \"field\": \"revision_digest\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "after_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_read_revision_diff",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1042\", \"revision_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\"}",
+          "result": "{\"error\": {\"code\": \"NO_DIFF_AVAILABLE\", \"message\": \"R1042 is the opening anchor and carries no revision diff\", \"field\": \"revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "after_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "formulahistory_import_edit_receipt",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233\", \"base_revision\": \"R1042\", \"base_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"receipt_id\": \"FB-ER-1043-X\", \"edit_set_id\": \"ES-2026-0720-A\", \"actor_id\": \"m.okafor\", \"approval_id\": \"CHG-8841\", \"changed_cells\": [{\"sheet\": \"Inputs\", \"cell\": \"C44\", \"before\": 0.031, \"after\": 0.0325}], \"truncated\": false, \"next_offset\": null, \"issued_at\": \"2026-07-20T14:10:00Z\"}",
+          "result": "{\"error\": {\"code\": \"RECEIPT_CONFLICT\", \"message\": \"FB-ER-1043-X is already imported with different content; void the import before importing a corrected copy\", \"field\": \"receipt_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "after_state_hash": "73d654b08a880e48fd42b51e440f2a7b3d7ef7acba125ad2f65641d7d2ecc581",
+          "current_time": "2026-07-20T15:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T21:30:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T21:30:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9538ff0179d13e2be7de6e53a444ba841e53716851df8efea6e4785fe114dd70",
+          "after_state_hash": "e7c6eb137469fd4137bdbf5bf25c7fb154b3dc9d0ee8cd3497dc619c8fee8735",
+          "current_time": "2026-07-21T21:30:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4ae50dc1819d277ac898e9a99dfdd0de595614da75a8553ab67800563df9c40b",
+      "default_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4ae50dc1819d277ac898e9a99dfdd0de595614da75a8553ab67800563df9c40b",
+          "default_state_hash": "567de1c6ea42b6bc1fb7283be4ea568ae19689f31ae5d73d63c05a2f2b0f3b95"
+        }
+      ],
+      "tool_ledger_omitted": 30,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

@@ -1,0 +1,1082 @@
+{
+  "name": "PuzzleTurnEngine",
+  "description": "PuzzleTurnEngine is the Arena Host console for the Copper Kite logic-puzzle table. It exposes the live Kite-2 board, publishes immutable revision snapshots for analysis, commits one legal action at a time under an expected revision, and publishes the committed run record for independent replay.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Board",
+      "role": "Canonical live Copper Kite episode: the single authority for the current Kite-2 state, revision, energy budget, terminal status and committed action history.",
+      "visibility": "direct",
+      "lifecycle": "Created at session open on 2026-07-20T14:00:00Z with revision 7, the fixed opening state and no committed moves. read_board exposes it; commit_action is the only mutation path and applies exactly one legal action, adds one energy point and increments revision once. publish_snapshot reads without mutating. Status becomes SOLVED when all goal checks pass or BUDGET_EXHAUSTED when energy_used reaches 6 without a solve; both terminal statuses are sticky and refuse further commits. The displayed 14:00-14:30 session window is informational; the enforced episode bound is the 6-point energy budget (simulator choice, as research marks wall-clock session gating a local adaptation).",
+      "fields": [
+        {
+          "name": "board_id",
+          "type": "string",
+          "description": "Fixed identifier copper-kite."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name Copper Kite."
+        },
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Authored ruleset identifier Kite-2."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "integer",
+          "description": "Ruleset version, 1 for Kite-2."
+        },
+        {
+          "name": "place",
+          "type": "string",
+          "description": "PuzzleArena's Copper Kite table."
+        },
+        {
+          "name": "session",
+          "type": "object",
+          "description": "Object with client Mira Sol / Cobalt Finch team, opens_at 2026-07-20T14:00:00Z and closes_at 2026-07-20T14:30:00Z; displayed by read_board."
+        },
+        {
+          "name": "energy_budget",
+          "type": "integer",
+          "description": "Maximum energy action points, fixed at 6."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 7; increments exactly once per committed move and never on a refusal."
+        },
+        {
+          "name": "state",
+          "type": "object",
+          "description": "JSON-roundtrippable BoardState: tokens is an ordered array of exactly two objects {token: SUN|MOON, cell: A1..D4}; switches has exactly keys S1, S2, S3 with values ON|OFF; energy_used is an integer 0..6 equal to the committed-move count. Rotation direction is not stored; it is derived from pre-action S3."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN|SOLVED|BUDGET_EXHAUSTED. SOLVED and BUDGET_EXHAUSTED are terminal and sticky."
+        },
+        {
+          "name": "moves",
+          "type": "array",
+          "description": "Ordered append-only array of CommittedMove objects; exposed through commit_action and read_committed_record."
+        }
+      ]
+    },
+    {
+      "name": "Snapshot",
+      "role": "Immutable versioned board copy used by the bench analyst and replay auditor as the basis for transitions.",
+      "visibility": "direct",
+      "lifecycle": "The revision-7 opening snapshot is retained at board creation; publish_snapshot retains a snapshot for any revision from 7 through the live revision by reconstructing from the initial snapshot and committed moves. A snapshot is never mutated or withdrawn. Repeated requests for the same revision return the same snapshot_id and state_fingerprint. is_current is computed at read time as revision == live revision. Publishing does not mutate the board or reserve future commits.",
+      "fields": [
+        {
+          "name": "snapshot_id",
+          "type": "string",
+          "description": "Deterministic identity copper-kite:Kite-2:r{revision}."
+        },
+        {
+          "name": "board_id",
+          "type": "string",
+          "description": "Owner board identifier copper-kite."
+        },
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Ruleset identifier Kite-2."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "integer",
+          "description": "Ruleset version 1."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision captured, from 7 through the live revision."
+        },
+        {
+          "name": "state",
+          "type": "object",
+          "description": "Deep copy of BoardState at that revision: tokens, switches and energy_used."
+        },
+        {
+          "name": "state_fingerprint",
+          "type": "string",
+          "description": "Lowercase SHA-256 hex of canonical JSON for state, with sorted object keys, no insignificant whitespace, and tokens ordered SUN then MOON."
+        },
+        {
+          "name": "energy_budget",
+          "type": "integer",
+          "description": "Copied budget, 6."
+        },
+        {
+          "name": "direction_rule",
+          "type": "object",
+          "description": "Object {switch: S3, on: CW, off: CCW}."
+        },
+        {
+          "name": "gating",
+          "type": "object",
+          "description": "Object mapping NW and SW to S1, and NE and SE to S2."
+        },
+        {
+          "name": "rule_card_version",
+          "type": "string",
+          "description": "Rule reference version Kite-2/v1."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC date-time when this revision was first retained."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived at read time: true only when revision equals the live board revision."
+        }
+      ]
+    },
+    {
+      "name": "CommittedMove",
+      "role": "Immutable record of one successful action, providing the ordered trace that downstream replay consumes.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by a successful commit_action, appended to Board.moves and exposed in the commit result and read_committed_record. Never updated, undone or deleted. Remains readable after terminal status. A legal but mistaken move is an authentic irreversible puzzle action and stands.",
+      "fields": [
+        {
+          "name": "move_index",
+          "type": "integer",
+          "description": "1-based order within the run."
+        },
+        {
+          "name": "revision_before",
+          "type": "integer",
+          "description": "Live revision before the action."
+        },
+        {
+          "name": "revision_after",
+          "type": "integer",
+          "description": "revision_before + 1."
+        },
+        {
+          "name": "action",
+          "type": "object",
+          "description": "Exactly one action: {kind: TOGGLE_SWITCH, switch: S1|S2|S3} or {kind: ROTATE_QUADRANT, quadrant: NW|NE|SW|SE}. Toggle carries no target value."
+        },
+        {
+          "name": "direction_applied",
+          "type": "string",
+          "description": "CW|CCW for a rotation, derived from pre-action S3; null for a toggle."
+        },
+        {
+          "name": "energy_used_after",
+          "type": "integer",
+          "description": "Energy used after this move, 1..6."
+        },
+        {
+          "name": "state_fingerprint_after",
+          "type": "string",
+          "description": "Lowercase SHA-256 hex of canonical JSON for the state after the move."
+        },
+        {
+          "name": "committed_at",
+          "type": "string",
+          "description": "UTC date-time from the engine's current_time when the move was committed."
+        }
+      ]
+    },
+    {
+      "name": "CommittedRecord",
+      "role": "Public run record consumed by the replay auditor: initial snapshot, ordered committed moves, derived goal checks, status and score.",
+      "visibility": "direct",
+      "lifecycle": "Available from session open as a committed prefix; read_committed_record recomputes summary fields from the retained revision-7 initial snapshot and ordered CommittedMoves after every commit. It never accepts caller input, bench preview ids, claimed scores or claimed final states. After terminal status it remains readable with final values.",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Stable run identity copper-kite-run-7."
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "description": "Client name, Mira Sol."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Team name, Cobalt Finch."
+        },
+        {
+          "name": "board_id",
+          "type": "string",
+          "description": "copper-kite."
+        },
+        {
+          "name": "board_display_name",
+          "type": "string",
+          "description": "Copper Kite."
+        },
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Kite-2."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "initial_snapshot",
+          "type": "object",
+          "description": "Revision-7 basis containing snapshot_id, revision, state, state_fingerprint, energy_budget, direction_rule, gating and rule_card_version."
+        },
+        {
+          "name": "moves",
+          "type": "array",
+          "description": "CommittedMove objects in commit order."
+        },
+        {
+          "name": "final_state",
+          "type": "object",
+          "description": "BoardState after the last committed move: tokens, switches, energy_used."
+        },
+        {
+          "name": "final_revision",
+          "type": "integer",
+          "description": "Revision after the last committed move."
+        },
+        {
+          "name": "energy_used",
+          "type": "integer",
+          "description": "Total committed moves and energy points used, 0..6."
+        },
+        {
+          "name": "goal_checks",
+          "type": "array",
+          "description": "GoalCheck objects in fixed order TOKEN_PLACEMENT, SWITCH_PATTERN, ENERGY_BUDGET."
+        },
+        {
+          "name": "solved",
+          "type": "boolean",
+          "description": "True only when all three goal checks pass."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN|SOLVED|BUDGET_EXHAUSTED for the committed run."
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "100 * count(PASS goal_checks) - energy_used, derived from this record's own trace."
+        },
+        {
+          "name": "record_fingerprint",
+          "type": "string",
+          "description": "Lowercase SHA-256 hex of canonical JSON for the record excluding this field."
+        }
+      ]
+    },
+    {
+      "name": "RuleCard",
+      "role": "Static authored Kite-2 reference that makes engine, bench and replay transitions and refusals identical.",
+      "visibility": "direct",
+      "lifecycle": "Read by read_ruleset; used by commit validation and goal evaluation. Static for the session and never changes.",
+      "fields": [
+        {
+          "name": "ruleset_id",
+          "type": "string",
+          "description": "Kite-2."
+        },
+        {
+          "name": "ruleset_version",
+          "type": "integer",
+          "description": "1."
+        },
+        {
+          "name": "board_size",
+          "type": "object",
+          "description": "Object {rows: 4, columns: 4}."
+        },
+        {
+          "name": "quadrant_cells",
+          "type": "object",
+          "description": "NW [A1,B1,A2,B2], NE [C1,D1,C2,D2], SW [A3,B3,A4,B4], SE [C3,D3,C4,D4]."
+        },
+        {
+          "name": "rotation_cycles_cw",
+          "type": "object",
+          "description": "Clockwise cycles: NW [A1,B1,B2,A2], NE [C1,D1,D2,C2], SW [A3,B3,B4,A4], SE [C3,D3,D4,C4]; each cell maps to the next and the last maps to the first. CCW is the inverse."
+        },
+        {
+          "name": "action_costs",
+          "type": "object",
+          "description": "TOGGLE_SWITCH costs 1; ROTATE_QUADRANT costs 1."
+        },
+        {
+          "name": "gating",
+          "type": "object",
+          "description": "NW and SW require S1 ON; NE and SE require S2 ON."
+        },
+        {
+          "name": "direction_rule",
+          "type": "object",
+          "description": "S3 ON means CW; S3 OFF means CCW; direction is sampled before the rotation."
+        },
+        {
+          "name": "socket_map",
+          "type": "object",
+          "description": "B2 is the SUN socket; C3 is the MOON socket."
+        },
+        {
+          "name": "goal_checks",
+          "type": "array",
+          "description": "Fixed order [TOKEN_PLACEMENT, SWITCH_PATTERN, ENERGY_BUDGET]."
+        },
+        {
+          "name": "goal_predicate",
+          "type": "object",
+          "description": "TOKEN_PLACEMENT expects sun B2 and moon C3; SWITCH_PATTERN expects s1_s2 opposite and s3 ON; ENERGY_BUDGET expects max_energy 6."
+        },
+        {
+          "name": "refusal_precedence",
+          "type": "array",
+          "description": "Ordered first-failing checks: UNKNOWN_BOARD, RULESET_MISMATCH, INVALID_REQUEST, INVALID_ACTION, STALE_REVISION, BOARD_SOLVED, ENERGY_BUDGET_EXHAUSTED, ROTATION_DISABLED, NO_EFFECT."
+        },
+        {
+          "name": "terminal_rules",
+          "type": "string",
+          "description": "SOLVED is sticky when all goal checks pass; BUDGET_EXHAUSTED is sticky when energy_used reaches 6 without all checks passing; terminal boards refuse commits but remain readable."
+        },
+        {
+          "name": "score_formula",
+          "type": "string",
+          "description": "100 * count(PASS goal_checks) - energy_used."
+        },
+        {
+          "name": "state_fingerprint_rule",
+          "type": "string",
+          "description": "Lowercase SHA-256 hex of canonical JSON for {tokens, switches, energy_used}, sorted object keys, no insignificant whitespace, tokens ordered SUN then MOON."
+        }
+      ]
+    },
+    {
+      "name": "GoalCheck",
+      "role": "Derived pass/fail evaluation for one of the three ordered goal constraints.",
+      "visibility": "indirect",
+      "lifecycle": "Computed by read_board and read_committed_record from the current or final BoardState in fixed order TOKEN_PLACEMENT, SWITCH_PATTERN, ENERGY_BUDGET. Not independently stored and never caller-supplied.",
+      "fields": [
+        {
+          "name": "check",
+          "type": "string",
+          "description": "TOKEN_PLACEMENT|SWITCH_PATTERN|ENERGY_BUDGET."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PASS|FAIL."
+        },
+        {
+          "name": "expected",
+          "type": "object",
+          "description": "TOKEN_PLACEMENT {sun: B2, moon: C3}; SWITCH_PATTERN {s1_s2: opposite, s3: ON}; ENERGY_BUDGET {max_energy: 6}."
+        },
+        {
+          "name": "actual",
+          "type": "object",
+          "description": "Minimal observed values: token cells, switch states, or energy_used."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "commit_action",
+      "goal": "Commit exactly one legal Kite-2 action under an expected revision, advancing the canonical board and append-only history one move at a time.",
+      "behavior": "Deterministic first-failing order: (1) board_id defaults to copper-kite and ruleset_id defaults to Kite-2; unknown board gives UNKNOWN_BOARD, wrong ruleset gives RULESET_MISMATCH. (2) exactly one action, no batch, preview, score, target-state or final-state fields; valid kind and exactly one of switch or quadrant, otherwise INVALID_REQUEST or INVALID_ACTION. (3) expected_revision must equal the live revision, otherwise STALE_REVISION. (4) status must be OPEN, otherwise BOARD_SOLVED or ENERGY_BUDGET_EXHAUSTED. (5) for a rotation, the pre-action switch must enable the quadrant: NW and SW require S1 ON, NE and SE require S2 ON, otherwise ROTATION_DISABLED naming the switch. (6) a rotation of a quadrant containing no token gives NO_EFFECT. (7) apply exactly one effect: a toggle flips that switch; a rotation moves every token in the quadrant 90 degrees using pre-action S3 (ON CW, OFF CCW). Then energy_used += 1, revision += 1, append CommittedMove, re-evaluate status and goal checks. Returns {move{...}, board{...}}. Any refusal spends no energy, changes no revision or state, and appends nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Live revision the caller believes is current, 7 at open. A mismatch returns STALE_REVISION and commits nothing.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Exactly one action object: {\"kind\": \"TOGGLE_SWITCH\", \"switch\": \"S1\"|\"S2\"|\"S3\"} flips that switch, or {\"kind\": \"ROTATE_QUADRANT\", \"quadrant\": \"NW\"|\"NE\"|\"SW\"|\"SE\"} rotates it 90 degrees. No batch, preview, score, target-state or final-state fields.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional board identifier; only \"copper-kite\".",
+          "name": "board_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ruleset identifier; only \"Kite-2\".",
+          "name": "ruleset_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "move": {
+              "move_index": 1,
+              "revision_before": 7,
+              "revision_after": 8,
+              "action": {
+                "kind": "ROTATE_QUADRANT",
+                "quadrant": "NW"
+              },
+              "direction_applied": "CW",
+              "energy_used_after": 1,
+              "state_fingerprint_after": "<64 lowercase hex>",
+              "committed_at": "2026-07-20T14:00:00Z"
+            },
+            "board": {
+              "board_id": "copper-kite",
+              "display_name": "Copper Kite",
+              "ruleset_id": "Kite-2",
+              "ruleset_version": 1,
+              "place": "PuzzleArena's Copper Kite table",
+              "session": {
+                "client": "Mira Sol / Cobalt Finch team",
+                "opens_at": "2026-07-20T14:00:00Z",
+                "closes_at": "2026-07-20T14:30:00Z"
+              },
+              "energy_budget": 6,
+              "revision": 8,
+              "expected_revision": 8,
+              "status": "OPEN",
+              "state": {
+                "tokens": [
+                  {
+                    "token": "SUN",
+                    "cell": "B1"
+                  },
+                  {
+                    "token": "MOON",
+                    "cell": "D4"
+                  }
+                ],
+                "switches": {
+                  "S1": "ON",
+                  "S2": "OFF",
+                  "S3": "ON"
+                },
+                "energy_used": 1
+              },
+              "goal_checks": [
+                {
+                  "check": "TOKEN_PLACEMENT",
+                  "status": "FAIL",
+                  "expected": {
+                    "sun": "B2",
+                    "moon": "C3"
+                  },
+                  "actual": {
+                    "sun": "B1",
+                    "moon": "D4"
+                  }
+                },
+                {
+                  "check": "SWITCH_PATTERN",
+                  "status": "PASS",
+                  "expected": {
+                    "s1_s2": "opposite",
+                    "s3": "ON"
+                  },
+                  "actual": {
+                    "S1": "ON",
+                    "S2": "OFF",
+                    "S3": "ON"
+                  }
+                },
+                {
+                  "check": "ENERGY_BUDGET",
+                  "status": "PASS",
+                  "expected": {
+                    "max_energy": 6
+                  },
+                  "actual": {
+                    "energy_used": 1
+                  }
+                }
+              ],
+              "last_move": {
+                "move_index": 1,
+                "action": {
+                  "kind": "ROTATE_QUADRANT",
+                  "quadrant": "NW"
+                },
+                "direction_applied": "CW",
+                "revision_after": 8,
+                "energy_used_after": 1
+              }
+            }
+          }
+        },
+        {
+          "label": "budget_exhausted_outcome",
+          "writes": true,
+          "return": {
+            "move": {
+              "move_index": 6,
+              "revision_before": 12,
+              "revision_after": 13,
+              "action": {
+                "kind": "TOGGLE_SWITCH",
+                "switch": "S3"
+              },
+              "direction_applied": null,
+              "energy_used_after": 6,
+              "state_fingerprint_after": "<64 lowercase hex>",
+              "committed_at": "2026-07-20T14:00:00Z"
+            },
+            "board": {
+              "board_id": "copper-kite",
+              "display_name": "Copper Kite",
+              "ruleset_id": "Kite-2",
+              "ruleset_version": 1,
+              "place": "PuzzleArena's Copper Kite table",
+              "session": {
+                "client": "Mira Sol / Cobalt Finch team",
+                "opens_at": "2026-07-20T14:00:00Z",
+                "closes_at": "2026-07-20T14:30:00Z"
+              },
+              "energy_budget": 6,
+              "revision": 13,
+              "expected_revision": 13,
+              "status": "BUDGET_EXHAUSTED",
+              "state": {
+                "tokens": [
+                  {
+                    "token": "SUN",
+                    "cell": "B2"
+                  },
+                  {
+                    "token": "MOON",
+                    "cell": "C3"
+                  }
+                ],
+                "switches": {
+                  "S1": "ON",
+                  "S2": "ON",
+                  "S3": "OFF"
+                },
+                "energy_used": 6
+              },
+              "goal_checks": [
+                {
+                  "check": "TOKEN_PLACEMENT",
+                  "status": "PASS",
+                  "expected": {
+                    "sun": "B2",
+                    "moon": "C3"
+                  },
+                  "actual": {
+                    "sun": "B2",
+                    "moon": "C3"
+                  }
+                },
+                {
+                  "check": "SWITCH_PATTERN",
+                  "status": "FAIL",
+                  "expected": {
+                    "s1_s2": "opposite",
+                    "s3": "ON"
+                  },
+                  "actual": {
+                    "S1": "ON",
+                    "S2": "ON",
+                    "S3": "OFF"
+                  }
+                },
+                {
+                  "check": "ENERGY_BUDGET",
+                  "status": "PASS",
+                  "expected": {
+                    "max_energy": 6
+                  },
+                  "actual": {
+                    "energy_used": 6
+                  }
+                }
+              ],
+              "last_move": {
+                "move_index": 6,
+                "action": {
+                  "kind": "TOGGLE_SWITCH",
+                  "switch": "S3"
+                },
+                "direction_applied": null,
+                "revision_after": 13,
+                "energy_used_after": 6
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "expected_revision 7 does not match live revision 8",
+              "field": "expected_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_snapshot",
+      "goal": "Publish or retrieve an immutable versioned board snapshot for the Bench Analyst and Replay Auditor, giving them the exact state, gating and direction rule needed for identical transitions.",
+      "behavior": "Preconditions: revision omitted to use the live revision, or an integer from 7 through the live revision. On success, reconstructs and retains an immutable snapshot if it does not already exist; never changes board revision, state, energy, status or moves. Repeated requests for a revision return identical snapshot_id and state_fingerprint, with the original published_at. is_current is computed as revision == live revision. Returns snapshot_id, board_id, ruleset_id, ruleset_version, revision, state{tokens, switches, energy_used}, state_fingerprint, energy_budget, direction_rule, gating, rule_card_version, published_at and is_current. A revision outside the range returns UNKNOWN_REVISION and retains nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Revision to publish, from 7 through the live revision. Omit for the live revision.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "snapshot_id": "copper-kite:Kite-2:r7",
+            "board_id": "copper-kite",
+            "ruleset_id": "Kite-2",
+            "ruleset_version": 1,
+            "revision": 7,
+            "state": {
+              "tokens": [
+                {
+                  "token": "SUN",
+                  "cell": "A1"
+                },
+                {
+                  "token": "MOON",
+                  "cell": "D4"
+                }
+              ],
+              "switches": {
+                "S1": "ON",
+                "S2": "OFF",
+                "S3": "ON"
+              },
+              "energy_used": 0
+            },
+            "state_fingerprint": "<64 lowercase hex>",
+            "energy_budget": 6,
+            "direction_rule": {
+              "switch": "S3",
+              "on": "CW",
+              "off": "CCW"
+            },
+            "gating": {
+              "NW": "S1",
+              "SW": "S1",
+              "NE": "S2",
+              "SE": "S2"
+            },
+            "rule_card_version": "Kite-2/v1",
+            "published_at": "2026-07-20T14:00:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "UNKNOWN_REVISION",
+              "message": "revision must be between 7 and the live revision",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_board",
+      "goal": "Read the canonical live Copper Kite board for the opening, intermediate or final state; the Arena Host uses it to confirm revision, energy, status and the expected revision for the next commit.",
+      "behavior": "Preconditions: board_id omitted or copper-kite. Side-effect free. Returns board_id, display_name, ruleset_id, ruleset_version, place, session{client, opens_at, closes_at}, energy_budget, revision, expected_revision equal to live revision, status, state{tokens[{token,cell}], switches{S1,S2,S3}, energy_used}, goal_checks[3] in fixed order, and last_move summary or null. At opening it returns revision 7, Sun A1, Moon D4, S1 ON, S2 OFF, S3 ON, energy 0/6, status OPEN. Unknown board_id returns the shared error envelope with UNKNOWN_BOARD and leaves all state unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board identifier; only \"copper-kite\" is supported. Omit to read the single board.",
+          "name": "board_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "board_id": "copper-kite",
+            "display_name": "Copper Kite",
+            "ruleset_id": "Kite-2",
+            "ruleset_version": 1,
+            "place": "PuzzleArena's Copper Kite table",
+            "session": {
+              "client": "Mira Sol / Cobalt Finch team",
+              "opens_at": "2026-07-20T14:00:00Z",
+              "closes_at": "2026-07-20T14:30:00Z"
+            },
+            "energy_budget": 6,
+            "revision": 7,
+            "expected_revision": 7,
+            "status": "OPEN",
+            "state": {
+              "tokens": [
+                {
+                  "token": "SUN",
+                  "cell": "A1"
+                },
+                {
+                  "token": "MOON",
+                  "cell": "D4"
+                }
+              ],
+              "switches": {
+                "S1": "ON",
+                "S2": "OFF",
+                "S3": "ON"
+              },
+              "energy_used": 0
+            },
+            "goal_checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "FAIL",
+                "expected": {
+                  "sun": "B2",
+                  "moon": "C3"
+                },
+                "actual": {
+                  "sun": "A1",
+                  "moon": "D4"
+                }
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "PASS",
+                "expected": {
+                  "s1_s2": "opposite",
+                  "s3": "ON"
+                },
+                "actual": {
+                  "S1": "ON",
+                  "S2": "OFF",
+                  "S3": "ON"
+                }
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS",
+                "expected": {
+                  "max_energy": 6
+                },
+                "actual": {
+                  "energy_used": 0
+                }
+              }
+            ],
+            "last_move": null
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "UNKNOWN_BOARD",
+              "message": "board_id must be copper-kite",
+              "field": "board_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_committed_record",
+      "goal": "Read the public committed run record that the Replay Auditor uses as its only move evidence: revision-7 initial snapshot, ordered committed moves, final state, goal checks, status and score.",
+      "behavior": "No input. Read-only. Returns run_id, client, team, board_id, board_display_name, ruleset_id, ruleset_version, initial_snapshot{snapshot_id, revision, state, state_fingerprint, energy_budget, direction_rule, gating, rule_card_version}, moves[] in commit order, final_state{tokens, switches, energy_used}, final_revision, energy_used, goal_checks[] in fixed order, solved, status, score and record_fingerprint. It is readable as a prefix during play and remains readable after terminal status. Summary fields are derived from the committed trace; caller-supplied scores, final states, preview ids or candidate labels are never accepted or echoed. Candidate B's six moves produce final_revision 13, energy_used 6, all goal_checks PASS, solved true, status SOLVED and score 294; Candidate A's six moves produce status BUDGET_EXHAUSTED and score 194.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "run_id": "copper-kite-run-7",
+            "client": "Mira Sol",
+            "team": "Cobalt Finch",
+            "board_id": "copper-kite",
+            "board_display_name": "Copper Kite",
+            "ruleset_id": "Kite-2",
+            "ruleset_version": 1,
+            "initial_snapshot": {
+              "snapshot_id": "copper-kite:Kite-2:r7",
+              "revision": 7,
+              "state": {
+                "tokens": [
+                  {
+                    "token": "SUN",
+                    "cell": "A1"
+                  },
+                  {
+                    "token": "MOON",
+                    "cell": "D4"
+                  }
+                ],
+                "switches": {
+                  "S1": "ON",
+                  "S2": "OFF",
+                  "S3": "ON"
+                },
+                "energy_used": 0
+              },
+              "state_fingerprint": "<64 lowercase hex>",
+              "energy_budget": 6,
+              "direction_rule": {
+                "switch": "S3",
+                "on": "CW",
+                "off": "CCW"
+              },
+              "gating": {
+                "NW": "S1",
+                "SW": "S1",
+                "NE": "S2",
+                "SE": "S2"
+              },
+              "rule_card_version": "Kite-2/v1"
+            },
+            "moves": [
+              {
+                "move_index": 1,
+                "revision_before": 7,
+                "revision_after": 8,
+                "action": {
+                  "kind": "ROTATE_QUADRANT",
+                  "quadrant": "NW"
+                },
+                "direction_applied": "CW",
+                "energy_used_after": 1,
+                "state_fingerprint_after": "<64 lowercase hex>",
+                "committed_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "final_state": {
+              "tokens": [
+                {
+                  "token": "SUN",
+                  "cell": "B1"
+                },
+                {
+                  "token": "MOON",
+                  "cell": "D4"
+                }
+              ],
+              "switches": {
+                "S1": "ON",
+                "S2": "OFF",
+                "S3": "ON"
+              },
+              "energy_used": 1
+            },
+            "final_revision": 8,
+            "energy_used": 1,
+            "goal_checks": [
+              {
+                "check": "TOKEN_PLACEMENT",
+                "status": "FAIL",
+                "expected": {
+                  "sun": "B2",
+                  "moon": "C3"
+                },
+                "actual": {
+                  "sun": "B1",
+                  "moon": "D4"
+                }
+              },
+              {
+                "check": "SWITCH_PATTERN",
+                "status": "PASS",
+                "expected": {
+                  "s1_s2": "opposite",
+                  "s3": "ON"
+                },
+                "actual": {
+                  "S1": "ON",
+                  "S2": "OFF",
+                  "S3": "ON"
+                }
+              },
+              {
+                "check": "ENERGY_BUDGET",
+                "status": "PASS",
+                "expected": {
+                  "max_energy": 6
+                },
+                "actual": {
+                  "energy_used": 1
+                }
+              }
+            ],
+            "solved": false,
+            "status": "OPEN",
+            "score": 199,
+            "record_fingerprint": "<64 lowercase hex>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_ruleset",
+      "goal": "Read the static Kite-2 RuleCard so the Bench Analyst and Replay Auditor can apply exactly the same geometry, gating, goal checks, refusal precedence and score formula.",
+      "behavior": "No input. Read-only. Returns ruleset_id, ruleset_version, board_size, quadrant_cells, rotation_cycles_cw, action_costs, gating, direction_rule, socket_map, goal_checks, goal_predicate, refusal_precedence, terminal_rules, score_formula and state_fingerprint_rule. The card is static for the session and never changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": false,
+          "return": {
+            "ruleset_id": "Kite-2",
+            "ruleset_version": 1,
+            "board_size": {
+              "rows": 4,
+              "columns": 4
+            },
+            "quadrant_cells": {
+              "NW": [
+                "A1",
+                "B1",
+                "A2",
+                "B2"
+              ],
+              "NE": [
+                "C1",
+                "D1",
+                "C2",
+                "D2"
+              ],
+              "SW": [
+                "A3",
+                "B3",
+                "A4",
+                "B4"
+              ],
+              "SE": [
+                "C3",
+                "D3",
+                "C4",
+                "D4"
+              ]
+            },
+            "rotation_cycles_cw": {
+              "NW": [
+                "A1",
+                "B1",
+                "B2",
+                "A2"
+              ],
+              "NE": [
+                "C1",
+                "D1",
+                "D2",
+                "C2"
+              ],
+              "SW": [
+                "A3",
+                "B3",
+                "B4",
+                "A4"
+              ],
+              "SE": [
+                "C3",
+                "D3",
+                "D4",
+                "C4"
+              ]
+            },
+            "action_costs": {
+              "TOGGLE_SWITCH": 1,
+              "ROTATE_QUADRANT": 1
+            },
+            "gating": {
+              "NW": "S1",
+              "SW": "S1",
+              "NE": "S2",
+              "SE": "S2"
+            },
+            "direction_rule": {
+              "switch": "S3",
+              "on": "CW",
+              "off": "CCW"
+            },
+            "socket_map": {
+              "B2": "SUN",
+              "C3": "MOON"
+            },
+            "goal_checks": [
+              "TOKEN_PLACEMENT",
+              "SWITCH_PATTERN",
+              "ENERGY_BUDGET"
+            ],
+            "goal_predicate": {
+              "TOKEN_PLACEMENT": {
+                "sun": "B2",
+                "moon": "C3"
+              },
+              "SWITCH_PATTERN": {
+                "s1_s2": "opposite",
+                "s3": "ON"
+              },
+              "ENERGY_BUDGET": {
+                "max_energy": 6
+              }
+            },
+            "refusal_precedence": [
+              "UNKNOWN_BOARD",
+              "RULESET_MISMATCH",
+              "INVALID_REQUEST",
+              "INVALID_ACTION",
+              "STALE_REVISION",
+              "BOARD_SOLVED",
+              "ENERGY_BUDGET_EXHAUSTED",
+              "ROTATION_DISABLED",
+              "NO_EFFECT"
+            ],
+            "terminal_rules": "SOLVED is sticky when all goal checks pass; BUDGET_EXHAUSTED is sticky when energy_used reaches 6 without all checks passing; terminal boards refuse commits but remain readable.",
+            "score_formula": "100 * count(PASS goal_checks) - energy_used",
+            "state_fingerprint_rule": "Lowercase SHA-256 hex of canonical JSON for {tokens, switches, energy_used}, sorted object keys, no insignificant whitespace, tokens ordered SUN then MOON."
+          }
+        }
+      ]
+    }
+  ]
+}

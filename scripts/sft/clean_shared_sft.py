@@ -24,7 +24,7 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input", required=True, type=Path)
     p.add_argument("--out-dir", required=True, type=Path)
-    p.add_argument("--null-policy", choices=sft.NULL_POLICIES, default="keep",
+    p.add_argument("--null-policy", choices=sft.NULL_POLICIES, default="strip-optional",
                    help=sft.NULL_POLICY_HELP)
     for positive, negative, dest in [
         ("drop-reference", "keep-reference", "drop_reference"),
@@ -51,8 +51,8 @@ def parser():
     return p
 
 
-def pair_errors(messages, mask):
-    """Swift flattened batches pair by position. Never unmask past phases or ambiguous batches."""
+def pair_errors(messages):
+    """Count errors before masking and verify positional call/response pairing."""
     start = sft.current_phase_start(messages)
     errors = calls = supervised_errors = 0
     valid = True
@@ -74,11 +74,9 @@ def pair_errors(messages, mask):
         if mid - first != len(flags):
             valid = False
         else:
-            repair_batch = mask and any(flags)
-            for call, failed in zip(messages[first:mid], flags):
-                supervised_errors += failed and call.get("loss") is not False
-                if repair_batch:
-                    call["loss"] = False  # ms-swift merges the group into one loss span.
+            supervised_errors += sum(
+                failed and call.get("loss") is not False for call, failed in zip(messages[first:mid], flags)
+            )
     return errors, calls, valid, supervised_errors
 
 
@@ -197,7 +195,7 @@ def clean(args):
             if split is not None and isinstance(reward, (float, int)):
                 bucket = "hard" if reward < 0.2 else "easy" if reward > 0.8 else None
             msgs = row["messages"]
-            if args.batch_mask == "upstream":
+            if args.batch_mask == "strict":
                 mask_history(msgs)
             life, phase = md.get("lifecycle_id"), md.get("phase")
             group = (str(life), str(phase)) if life is not None and phase is not None else None
@@ -212,10 +210,12 @@ def clean(args):
             strip_all = args.null_policy == "strip-all-nullable"
             raw_nulls = sft.apply_null_policy(msgs, schemas, "keep") if strip_all else None
             metrics = sft.apply_null_policy(msgs, schemas, args.null_policy)
-            errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
+            errors, calls, paired, supervised_errors = pair_errors(msgs)
             metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
                                             mask_all_error_turn_think=args.mask_all_error_turn_think))
-            if paired and args.batch_mask == "upstream" and args.mask_all_error_turn_think:
+            metrics["masked_all_error_turn_thinks"] += sft.mask_swift_tool_batches(
+                msgs, mask_errors=args.error_policy == "mask")
+            if paired and args.batch_mask == "strict" and args.mask_all_error_turn_think:
                 try:
                     metrics.update(sft.mask_call_batches(msgs))
                 except (TypeError, ValueError):
@@ -259,9 +259,9 @@ def clean(args):
                     sft_tool_serialization={"policy": "json-literals-v1", "backend": "ms-swift-native"},
                 )
             data = json.dumps(row, ensure_ascii=False, allow_nan=False).encode() + b"\n"
-            rank = (meta, errors, longest, calls, length, hashlib.sha256(data).digest())
+            rank = (metrics["required_nulls"], meta, errors, longest, calls, length, hashlib.sha256(data).digest())
             metrics["optional_nulls"] -= metrics["optional_nulls_stripped"]
-            if args.error_policy == "mask" or (args.batch_mask == "upstream" and args.mask_all_error_turn_think):
+            if args.error_policy == "mask" or (args.batch_mask == "strict" and args.mask_all_error_turn_think):
                 metrics["supervised_error_calls"] = 0
                 supervised = sft.apply_null_policy(msgs, schemas, "keep")
                 for key in ("supervised_optional_nulls", "supervised_required_nulls"):

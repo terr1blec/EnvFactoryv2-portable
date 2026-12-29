@@ -1,0 +1,1291 @@
+{
+  "env_name": "TrialGrid",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ClinicTrialOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f791d812a3177a585d3875e8cb513471f0224304326d82aa3b80f39afce0615c",
+  "finished_at": "2026-12-17T20:20:24Z",
+  "operation_id": "93405a38c87340b7bf2a152f454ab9ae",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/TrialGrid.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f791d812a3177a585d3875e8cb513471f0224304326d82aa3b80f39afce0615c",
+        "sketch_sha256": "d0e62764e1b529b472eb791af42af4adc9516ade2e80d32de40dd65006ef40d4",
+        "default_state_sha256": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six tools (list_workbooks, get_workbook, read_range, write_range, list_write_records, get_write_record) over one seeded workb[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools succeeded from reachable states: list_workbooks/get_workbook returned wb-ridge204-followup-2026 with headerRow [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Only one-way surface is a cell write, and it is correctable: mis-targeted wr-000001 (E5, pending-verification row) was restor[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "TrialGrid row position is never participant identity: any in-bounds write persists exactly at the submitted coordinates, so a Month-3 measure is correct only when read_range shows the intended cell under an eligible participant_key from TrialRegister and shows unchanged values on pending, cancelled, same-name decoy and unaffected rows.",
+    "Every successful write_range appends an immutable, sequence-ordered write record containing the exact submitted range and values and the rectangular prior values; a wrong-row correction restores those prior values and then writes the intended cell as new records, while refused 400 or 404 calls append no record and consume no sequence.",
+    "Writes are raw and verbatim: no string-to-number coercion, date parsing, formula evaluation, trimming, case change or rounding; \"1\" readback stays a string and \"=1+2\" stays text, so the coordinator compares stored types and values rather than treating HTTP 200 as business correctness.",
+    "A ragged values rectangle updates only the covered top-left cells and leaves the rest of the target range untouched, whereas values larger than the target rectangle are refused with 400 and nothing is persisted.",
+    "The allocated 200-row x 26-column grid is the write boundary, not the seeded A1:F9 extent; open-ended ranges and ranges beyond the grid are refused with 400 and no journal entry, while the header row and any in-bounds decoy or cancelled row remain writable.",
+    "TrialGrid never computes the eligible or completed counts or changes workbook metadata; RIDGE-204, LV-018, 2026-M07 and the 2026-07-01 through 2026-07-31 window are fixed references, and the indicator must be derived outside the grid from TrialRegister's eligible keys plus the persisted measure cells."
+  ],
+  "draft_sketch": {
+    "name": "TrialGrid",
+    "description": "TrialGrid is the clinical data coordinator's two-dimensional follow-up workbook for fictional study RIDGE-204 at site LV-018; all records are synthetic. It supports workbook discovery, rectangular A1 range reads and raw positional writes, verbatim persistence, and an append-only write journal for July 2026 Month-3 measure edits and wrong-row recovery.",
+    "domain": "health",
+    "entities": [
+      {
+        "name": "Workbook",
+        "role": "Owns the RIDGE-204 Follow-up 2026 workbook identity and fixed study, site, period and reporting-window metadata; it is the container the coordinator resolves before any sheet read or write.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening as the only workbook, listed by list_workbooks and opened by get_workbook. Public tools never create, rename or delete a workbook; read_range, write_range and write-record tools resolve it by workbook_id.",
+        "fields": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Local workbook identifier, stable value wb-ridge204-followup-2026; returned as spreadsheetId and used as the workbook_id parameter."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Workbook title RIDGE-204 Follow-up 2026."
+          },
+          {
+            "name": "study_code",
+            "type": "string",
+            "description": "Fixed study reference RIDGE-204."
+          },
+          {
+            "name": "site_code",
+            "type": "string",
+            "description": "Fixed site reference LV-018."
+          },
+          {
+            "name": "period_label",
+            "type": "string",
+            "description": "Fixed reporting period label 2026-M07."
+          },
+          {
+            "name": "reporting_window_start",
+            "type": "string",
+            "description": "Fixed reporting-window start date 2026-07-01."
+          },
+          {
+            "name": "reporting_window_end",
+            "type": "string",
+            "description": "Fixed reporting-window end date 2026-07-31; a future attribute, not an expiry that blocks July writes."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "Workbook time zone America/Chicago, returned in properties.timeZone."
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "description": "Workbook locale en_US."
+          }
+        ]
+      },
+      {
+        "name": "Sheet",
+        "role": "Owns the single 2026-07 GRID sheet inside the workbook: allocated dimensions, header row and seeded participant rows that the coordinator reads and writes as raw cells.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening with header row A1:F1 = participant_key, display_name, visit_label, visit_date, fup_m3_completed, comment and eight data rows: row 2 R204-018-047 Jordan Vale FUP-M3 2026-07-08 blank; row 3 R204-018-052 Amara Boateng FUP-M3 2026-07-10 blank; row 4 R204-018-061 Priya Raman FUP-M3 2026-07-15 blank; row 5 R204-018-058 Marcus Feld FUP-M3 2026-07-13 blank (the key TrialRegister reports as PENDING_VERIFICATION); row 6 R204-018-049 Lucia Moreau CANCELLED 2026-07-06 blank; row 7 R204-018-112 Jordan Vale FUP-M3 2026-07-09 blank (same-name decoy sharing row 2's display name but not its participant key); row 8 R204-018-020 Grace Kim FUP-M6 2026-08-04 1; row 9 R204-018-033 Omar Haddad FUP-BL 2026-07-02 1. Cells are readable through read_range and mutable only through write_range; no tool inserts, deletes, sorts, dedupes or infers identity. No write records exist at opening.",
+        "fields": [
+          {
+            "name": "sheet_id",
+            "type": "integer",
+            "description": "Sheet identifier 0."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Sheet title 2026-07, used in every A1 range."
+          },
+          {
+            "name": "index",
+            "type": "integer",
+            "description": "Zero-based sheet position, 0."
+          },
+          {
+            "name": "sheet_type",
+            "type": "string",
+            "description": "Sheet type GRID."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Allocated grid row count 200; the write boundary, not the seeded table extent."
+          },
+          {
+            "name": "column_count",
+            "type": "integer",
+            "description": "Allocated grid column count 26 (A-Z); the write boundary."
+          },
+          {
+            "name": "frozen_row_count",
+            "type": "integer",
+            "description": "Frozen header-row count 1, returned in gridProperties."
+          }
+        ]
+      },
+      {
+        "name": "CellValue",
+        "role": "Models one persisted grid cell at a 1-based row and column; read_range projects these cells into A1-anchored arrays and write_range overwrites only the cells covered by a submission.",
+        "visibility": "indirect",
+        "lifecycle": "Created by seeding or by a successful write_range; a later write_range overwrites the covered cell, and an empty-string submission clears it. read_range returns non-empty cells, omitting trailing empty rows and trailing empty cells in each row; the write journal is the only record that distinguishes a cleared cell from a never-written one.",
+        "fields": [
+          {
+            "name": "row_index",
+            "type": "integer",
+            "description": "1-based row in the sheet, between 1 and 200."
+          },
+          {
+            "name": "column_index",
+            "type": "integer",
+            "description": "1-based column in the sheet, between 1 and 26 (A-Z)."
+          },
+          {
+            "name": "value_type",
+            "type": "string",
+            "description": "Stored JSON type: string, number, boolean or empty."
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "description": "Raw stored value; its actual JSON type is string, number or boolean as recorded in value_type, and it is null when the cell is empty. No coercion or formula evaluation occurs."
+          }
+        ]
+      },
+      {
+        "name": "WriteRecord",
+        "role": "Owns the append-only audit journal for successful range writes, preserving exactly what was submitted and what the target cells contained beforehand so a wrong positional write can be inspected and reversed.",
+        "visibility": "direct",
+        "lifecycle": "Created only by a successful write_range; append-only and never mutated. list_write_records returns summaries in sequence order and get_write_record returns the full record including submitted_values and prior_values. Refused calls create no record and consume no sequence. At opening there are no write records.",
+        "fields": [
+          {
+            "name": "write_id",
+            "type": "string",
+            "description": "Stable local write identifier, e.g. wr-000001, used by get_write_record."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "Monotonic write sequence starting at 1; orders the journal even when server_time values are identical."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook that received the write."
+          },
+          {
+            "name": "sheet_title",
+            "type": "string",
+            "description": "Sheet title from the submitted range."
+          },
+          {
+            "name": "submitted_range",
+            "type": "string",
+            "description": "A1 range exactly as submitted, including sheet title."
+          },
+          {
+            "name": "submitted_major_dimension",
+            "type": "string",
+            "description": "ROWS or COLUMNS as submitted."
+          },
+          {
+            "name": "submitted_values",
+            "type": "array",
+            "description": "Exact submitted 2-D array, including ragged rows and original JSON types."
+          },
+          {
+            "name": "submitted_rows",
+            "type": "integer",
+            "description": "Row count of the submitted values after normalizing to row-major dimensions."
+          },
+          {
+            "name": "submitted_columns",
+            "type": "integer",
+            "description": "Column count of the submitted values after normalizing to row-major dimensions."
+          },
+          {
+            "name": "anchor_row",
+            "type": "integer",
+            "description": "1-based top row of the submitted target range."
+          },
+          {
+            "name": "anchor_column",
+            "type": "integer",
+            "description": "1-based left column of the submitted target range."
+          },
+          {
+            "name": "target_rows",
+            "type": "integer",
+            "description": "Row count of the submitted target range."
+          },
+          {
+            "name": "target_columns",
+            "type": "integer",
+            "description": "Column count of the submitted target range."
+          },
+          {
+            "name": "prior_values",
+            "type": "array",
+            "description": "Rectangular 2-D array covering the full target range immediately before the write; blank cells are empty strings."
+          },
+          {
+            "name": "updated_range",
+            "type": "string",
+            "description": "A1 range actually covered by the submitted values; smaller than the target for ragged writes."
+          },
+          {
+            "name": "updated_rows",
+            "type": "integer",
+            "description": "Rows actually covered by the submitted values."
+          },
+          {
+            "name": "updated_columns",
+            "type": "integer",
+            "description": "Columns actually covered by the submitted values."
+          },
+          {
+            "name": "updated_cells",
+            "type": "integer",
+            "description": "Cells actually covered by the submitted values."
+          },
+          {
+            "name": "server_time",
+            "type": "string",
+            "description": "ISO 8601 UTC time from the member current_time; at opening 2026-07-20T14:00:00Z."
+          },
+          {
+            "name": "http_status",
+            "type": "integer",
+            "description": "HTTP-style status of the accepted write, 200."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_workbooks",
+        "goal": "Discover the TrialGrid workbook identifier and fixed study, site and period metadata before any range read or write.",
+        "behavior": "Returns every workbook owned by TrialGrid; at opening there is exactly one. No parameters and no state change. Each summary includes spreadsheetId, title, studyCode, siteCode, periodLabel, reportingWindowStart, reportingWindowEnd, timeZone and sheetTitles; use spreadsheetId as the workbook_id parameter for get_workbook, read_range, write_range, list_write_records and get_write_record.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "workbooks": [
+                {
+                  "spreadsheetId": "wb-ridge204-followup-2026",
+                  "title": "RIDGE-204 Follow-up 2026",
+                  "studyCode": "RIDGE-204",
+                  "siteCode": "LV-018",
+                  "periodLabel": "2026-M07",
+                  "reportingWindowStart": "2026-07-01",
+                  "reportingWindowEnd": "2026-07-31",
+                  "timeZone": "America/Chicago",
+                  "sheetTitles": [
+                    "2026-07"
+                  ]
+                }
+              ],
+              "workbook_count": 1
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_workbook",
+        "goal": "Open the resolved workbook and return its sheet identity, allocated grid bounds and header row so the coordinator can map columns before targeting cells.",
+        "behavior": "Requires workbook_id from list_workbooks. Returns spreadsheetId, workbook properties plus fixed studyCode, siteCode, periodLabel, reportingWindowStart and reportingWindowEnd, one GRID sheet with sheetId 0, title 2026-07, index 0 and gridProperties rowCount 200, columnCount 26 and frozenRowCount 1, and headerRow read from A1:F1 with trailing empty cells omitted. Does not read data rows or change state. Unknown workbook_id returns the shared error envelope with code 404, status NOT_FOUND and field workbook_id.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identifier from list_workbooks, e.g. wb-ridge204-followup-2026.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "spreadsheetId": "wb-ridge204-followup-2026",
+              "properties": {
+                "title": "RIDGE-204 Follow-up 2026",
+                "locale": "en_US",
+                "timeZone": "America/Chicago",
+                "studyCode": "RIDGE-204",
+                "siteCode": "LV-018",
+                "periodLabel": "2026-M07",
+                "reportingWindowStart": "2026-07-01",
+                "reportingWindowEnd": "2026-07-31"
+              },
+              "sheets": [
+                {
+                  "properties": {
+                    "sheetId": 0,
+                    "title": "2026-07",
+                    "index": 0,
+                    "sheetType": "GRID",
+                    "gridProperties": {
+                      "rowCount": 200,
+                      "columnCount": 26,
+                      "frozenRowCount": 1
+                    }
+                  }
+                }
+              ],
+              "headerRow": {
+                "range": "2026-07!A1:F1",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "participant_key",
+                    "display_name",
+                    "visit_label",
+                    "visit_date",
+                    "fup_m3_completed",
+                    "comment"
+                  ]
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_range",
+        "goal": "Read any bounded rectangular A1 range so changed cells, unchanged rows and header cells can be verified independently of a write response.",
+        "behavior": "Requires workbook_id and range in A1 notation including the sheet title, e.g. 2026-07!E2:E4 or '2026-07'!A1:F9. major_dimension defaults to ROWS; COLUMNS returns one inner array per column. The range must be a bounded rectangle; open-ended forms (A:A, A1:F) are refused as unparseable. The sheet must exist and the rectangle must lie within the allocated 200-row x 26-column grid. On success returns the canonical echoed range, majorDimension and the persisted values anchored at the top-left; interior blanks appear as empty strings, trailing empty rows and trailing empty cells in each row are omitted, and an entirely blank range returns values as an empty array. No state or timestamp is persisted. Structural failures return the shared 400 INVALID_ARGUMENT envelope with field range and change nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identifier from list_workbooks or get_workbook.",
+            "required": true
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "Bounded A1 rectangle including the sheet title, e.g. 2026-07!A1:F9 or '2026-07'!E2:E4. Open-ended A:A or A1:F forms are refused.",
+            "required": true
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "Return orientation: ROWS for one inner array per row, COLUMNS for one inner array per column. Default ROWS.",
+            "required": false,
+            "default": "ROWS"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "range": "2026-07!A1:F2",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "participant_key",
+                  "display_name",
+                  "visit_label",
+                  "visit_date",
+                  "fup_m3_completed",
+                  "comment"
+                ],
+                [
+                  "R204-018-047",
+                  "Jordan Vale",
+                  "FUP-M3",
+                  "2026-07-08"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "write_range",
+        "goal": "Persist raw positional values into a bounded rectangle, including a wrong existing row or a business-incomplete edit, and journal the exact submission plus prior values for later correction.",
+        "behavior": "Requires workbook_id and a bounded A1 range with sheet title. values is a non-empty 2-D array of string, number or boolean items; empty string clears a cell, while null, objects and nested arrays are refused. major_dimension defaults to ROWS; COLUMNS interprets the outer array as columns. Structural validation only: workbook must exist, sheet title must exist, range must parse as a bounded rectangle within the 200 x 26 grid, and the submitted rectangle must not exceed the target rectangle. Values are stored verbatim from the top-left anchor: no type coercion, date parsing, formula evaluation, trimming, case change, rounding, identity matching, eligibility filtering, row inference or autocorrection. A syntactically valid write aimed at a wrong existing row, the header row, a cancelled row or a same-name decoy is accepted exactly as submitted. If values are smaller than the target, only the covered top-left cells change and the rest of the target range remains untouched. A successful call captures prior_values for the full target range, allocates the next monotonic sequence, appends an immutable write record, and returns HTTP-style 200 with write_id, sequence, spreadsheetId, updatedRange, updatedRows, updatedColumns, updatedCells, server_time and http_status. server_time is the member current_time in ISO 8601 UTC; at opening 2026-07-20T14:00:00Z. Refused writes persist nothing and consume no sequence.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identifier from list_workbooks or get_workbook.",
+            "required": true
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "Bounded A1 target rectangle including the sheet title, e.g. 2026-07!E2:E4 or '2026-07'!A1:F9. Open-ended A:A or A1:F forms are refused.",
+            "required": true
+          },
+          {
+            "name": "values",
+            "type": "array",
+            "description": "Non-empty 2-D array of cell values; each inner array is a row when major_dimension is ROWS or a column when COLUMNS. Items must be string, number or boolean; empty string clears a cell; null, objects and nested arrays are refused.",
+            "required": true
+          },
+          {
+            "name": "major_dimension",
+            "type": "string",
+            "description": "Orientation of the submitted values: ROWS for one inner array per row, COLUMNS for one inner array per column. Default ROWS.",
+            "required": false,
+            "default": "ROWS"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "write_id": "wr-000001",
+              "sequence": 1,
+              "spreadsheetId": "wb-ridge204-followup-2026",
+              "updatedRange": "2026-07!E2:E4",
+              "updatedRows": 3,
+              "updatedColumns": 1,
+              "updatedCells": 3,
+              "server_time": "2026-07-20T14:00:00Z",
+              "http_status": 200
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unable to parse range: 2026-07!A1:F9999",
+                "status": "INVALID_ARGUMENT",
+                "field": "range"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_write_records",
+        "goal": "Find the write id and counters of a mis-targeted or otherwise reviewable range write after readback shows the wrong cells.",
+        "behavior": "Requires workbook_id. Returns append-only write summaries ordered by sequence ascending, then server_time, then write_id. limit defaults to 50 and must be 1-200; offset defaults to 0. Each summary includes write_id, sequence, sheet_title, submitted_range, submitted_rows, submitted_columns, updatedRange, updatedRows, updatedColumns, updatedCells, server_time and http_status. The list omits submitted_values and prior_values; use get_write_record for those. Unknown workbook returns the shared 404 NOT_FOUND envelope; invalid paging returns the shared 400 INVALID_ARGUMENT envelope with field limit or offset. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identifier from list_workbooks or get_workbook.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum records to return, 1-200. Default 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based record offset for paging. Default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "records": [
+                {
+                  "write_id": "wr-000001",
+                  "sequence": 1,
+                  "sheet_title": "2026-07",
+                  "submitted_range": "2026-07!E2:E4",
+                  "submitted_rows": 3,
+                  "submitted_columns": 1,
+                  "updatedRange": "2026-07!E2:E4",
+                  "updatedRows": 3,
+                  "updatedColumns": 1,
+                  "updatedCells": 3,
+                  "server_time": "2026-07-20T14:00:00Z",
+                  "http_status": 200
+                }
+              ],
+              "total": 1,
+              "limit": 50,
+              "offset": 0,
+              "next_offset": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_write_record",
+        "goal": "Read one journaled write in full, including exact submitted and prior cell values, so a wrong row can be restored and the intended cell rewritten.",
+        "behavior": "Requires workbook_id and write_id from list_write_records. Returns the full immutable record: write_id, sequence, spreadsheetId, sheet_title, submitted_range, submitted_major_dimension, submitted_values, submitted_rows, submitted_columns, anchor_row, anchor_column, target_rows, target_columns, prior_values (rectangular over the target range with blank cells as empty strings), updatedRange, updatedRows, updatedColumns, updatedCells, server_time and http_status. Unknown workbook or write_id returns the shared 404 NOT_FOUND envelope. No state changes.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identifier from list_workbooks or get_workbook.",
+            "required": true
+          },
+          {
+            "name": "write_id",
+            "type": "string",
+            "description": "Write identifier from list_write_records, e.g. wr-000001.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "write_id": "wr-000001",
+              "sequence": 1,
+              "spreadsheetId": "wb-ridge204-followup-2026",
+              "sheet_title": "2026-07",
+              "submitted_range": "2026-07!E2:E4",
+              "submitted_major_dimension": "ROWS",
+              "submitted_values": [
+                [
+                  1
+                ],
+                [
+                  1
+                ],
+                [
+                  1
+                ]
+              ],
+              "submitted_rows": 3,
+              "submitted_columns": 1,
+              "anchor_row": 2,
+              "anchor_column": 5,
+              "target_rows": 3,
+              "target_columns": 1,
+              "prior_values": [
+                [
+                  ""
+                ],
+                [
+                  ""
+                ],
+                [
+                  ""
+                ]
+              ],
+              "updatedRange": "2026-07!E2:E4",
+              "updatedRows": 3,
+              "updatedColumns": 1,
+              "updatedCells": 3,
+              "server_time": "2026-07-20T14:00:00Z",
+              "http_status": 200
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "workbooks": {
+          "wb-ridge204-followup-2026": {
+            "workbook_id": "wb-ridge204-followup-2026",
+            "title": "RIDGE-204 Follow-up 2026",
+            "study_code": "RIDGE-204",
+            "site_code": "LV-018",
+            "period_label": "2026-M07",
+            "reporting_window_start": "2026-07-01",
+            "reporting_window_end": "2026-07-31",
+            "time_zone": "America/Chicago",
+            "locale": "en_US"
+          }
+        },
+        "sheets": {
+          "2026-07": {
+            "sheet_id": 0,
+            "title": "2026-07",
+            "index": 0,
+            "sheet_type": "GRID",
+            "row_count": 200,
+            "column_count": 26,
+            "frozen_row_count": 1
+          }
+        },
+        "cells": {
+          "2026-07!A1": {
+            "row_index": 1,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "participant_key"
+          },
+          "2026-07!B1": {
+            "row_index": 1,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "display_name"
+          },
+          "2026-07!C1": {
+            "row_index": 1,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "visit_label"
+          },
+          "2026-07!D1": {
+            "row_index": 1,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "visit_date"
+          },
+          "2026-07!E1": {
+            "row_index": 1,
+            "column_index": 5,
+            "value_type": "string",
+            "value": "fup_m3_completed"
+          },
+          "2026-07!F1": {
+            "row_index": 1,
+            "column_index": 6,
+            "value_type": "string",
+            "value": "comment"
+          },
+          "2026-07!A2": {
+            "row_index": 2,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-047"
+          },
+          "2026-07!B2": {
+            "row_index": 2,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Jordan Vale"
+          },
+          "2026-07!C2": {
+            "row_index": 2,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M3"
+          },
+          "2026-07!D2": {
+            "row_index": 2,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-08"
+          },
+          "2026-07!A3": {
+            "row_index": 3,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-052"
+          },
+          "2026-07!B3": {
+            "row_index": 3,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Amara Boateng"
+          },
+          "2026-07!C3": {
+            "row_index": 3,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M3"
+          },
+          "2026-07!D3": {
+            "row_index": 3,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-10"
+          },
+          "2026-07!A4": {
+            "row_index": 4,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-061"
+          },
+          "2026-07!B4": {
+            "row_index": 4,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Priya Raman"
+          },
+          "2026-07!C4": {
+            "row_index": 4,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M3"
+          },
+          "2026-07!D4": {
+            "row_index": 4,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-15"
+          },
+          "2026-07!A5": {
+            "row_index": 5,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-058"
+          },
+          "2026-07!B5": {
+            "row_index": 5,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Marcus Feld"
+          },
+          "2026-07!C5": {
+            "row_index": 5,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M3"
+          },
+          "2026-07!D5": {
+            "row_index": 5,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-13"
+          },
+          "2026-07!A6": {
+            "row_index": 6,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-049"
+          },
+          "2026-07!B6": {
+            "row_index": 6,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Lucia Moreau"
+          },
+          "2026-07!C6": {
+            "row_index": 6,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "CANCELLED"
+          },
+          "2026-07!D6": {
+            "row_index": 6,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-06"
+          },
+          "2026-07!A7": {
+            "row_index": 7,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-112"
+          },
+          "2026-07!B7": {
+            "row_index": 7,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Jordan Vale"
+          },
+          "2026-07!C7": {
+            "row_index": 7,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M3"
+          },
+          "2026-07!D7": {
+            "row_index": 7,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-09"
+          },
+          "2026-07!A8": {
+            "row_index": 8,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-020"
+          },
+          "2026-07!B8": {
+            "row_index": 8,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Grace Kim"
+          },
+          "2026-07!C8": {
+            "row_index": 8,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-M6"
+          },
+          "2026-07!D8": {
+            "row_index": 8,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-08-04"
+          },
+          "2026-07!E8": {
+            "row_index": 8,
+            "column_index": 5,
+            "value_type": "number",
+            "value": 1
+          },
+          "2026-07!A9": {
+            "row_index": 9,
+            "column_index": 1,
+            "value_type": "string",
+            "value": "R204-018-033"
+          },
+          "2026-07!B9": {
+            "row_index": 9,
+            "column_index": 2,
+            "value_type": "string",
+            "value": "Omar Haddad"
+          },
+          "2026-07!C9": {
+            "row_index": 9,
+            "column_index": 3,
+            "value_type": "string",
+            "value": "FUP-BL"
+          },
+          "2026-07!D9": {
+            "row_index": 9,
+            "column_index": 4,
+            "value_type": "string",
+            "value": "2026-07-02"
+          },
+          "2026-07!E9": {
+            "row_index": 9,
+            "column_index": 5,
+            "value_type": "number",
+            "value": 1
+          }
+        },
+        "write_records": {},
+        "write_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "trialgrid_list_workbooks",
+          "arguments": "{}",
+          "result": "{\"workbooks\": [{\"spreadsheetId\": \"wb-ridge204-followup-2026\", \"title\": \"RIDGE-204 Follow-up 2026\", \"studyCode\": \"RIDGE-204\", \"siteCode\": \"LV-018\", \"periodLabel\": \"2026-M07\", \"reportingWindowStart\": \"2026-07-01\", \"reportingWindowEnd\": \"2026-07-31\", \"timeZone\": \"America/Chicago\", \"sheetTitles\": [\"2026-07\"]}], \"workbook_count\": 1}",
+          "outcome": "success",
+          "before_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "after_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_get_workbook",
+          "arguments": "{\"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"spreadsheetId\": \"wb-ridge204-followup-2026\", \"properties\": {\"title\": \"RIDGE-204 Follow-up 2026\", \"locale\": \"en_US\", \"timeZone\": \"America/Chicago\", \"studyCode\": \"RIDGE-204\", \"siteCode\": \"LV-018\", \"periodLabel\": \"2026-M07\", \"reportingWindowStart\": \"2026-07-01\", \"reportingWindowEnd\": \"2026-07-31\"}, \"sheets\": [{\"properties\": {\"sheetId\": 0, \"title\": \"2026-07\", \"index\": 0, \"sheetType\": \"GRID\", \"gridProperties\": {\"rowCount\": 200, \"columnCount\": 26, \"frozenRowCount\": 1}}}], \"headerRow\": {\"range\": \"2026-07!A1:F1\", \"majorDimension\": \"ROWS\", \"values\": [[\"participant_key\", \"display_name\", \"visit_label\", \"visit_date\", \"fup_m3_completed\", \"comment\"]]}}",
+          "outcome": "success",
+          "before_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "after_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"workbook_id\": \"wb-ridge204-followup-2026\", \"range\": \"2026-07!A1:F9\"}",
+          "result": "{\"range\": \"2026-07!A1:F9\", \"majorDimension\": \"ROWS\", \"values\": [[\"participant_key\", \"display_name\", \"visit_label\", \"visit_date\", \"fup_m3_completed\", \"comment\"], [\"R204-018-047\", \"Jordan Vale\", \"FUP-M3\", \"2026-07-08\"], [\"R204-018-052\", \"Amara Boateng\", \"FUP-M3\", \"2026-07-10\"], [\"R204-018-061\", \"Priya Raman\", \"FUP-M3\", \"2026-07-15\"], [\"R204-018-058\", \"Marcus Feld\", \"FUP-M3\", \"2026-07-13\"], [\"R204-018-049\", \"Lucia Moreau\", \"CANCELLED\", \"2026-07-06\"], [\"R204-018-112\", \"Jordan Vale\", \"FUP-M3\", \"2026-07-09\"], [\"R204-018-020\", \"Grace Kim\", \"FUP-M6\", \"2026-08-04\", 1], [\"R204-018-033\", \"Omar Haddad\", \"FUP-BL\", \"2026-07-02\", 1]]}",
+          "outcome": "success",
+          "before_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "after_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_list_write_records",
+          "arguments": "{\"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"records\": [], \"total\": 0, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "after_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"workbook_id\": \"wb-ridge204-followup-2026\", \"range\": \"2026-07!E5\", \"values\": [[1]]}",
+          "result": "{\"write_id\": \"wr-000001\", \"sequence\": 1, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!E5\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+          "after_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"range\": \"2026-07!A4:F6\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"range\": \"2026-07!A4:F6\", \"majorDimension\": \"ROWS\", \"values\": [[\"R204-018-061\", \"Priya Raman\", \"FUP-M3\", \"2026-07-15\"], [\"R204-018-058\", \"Marcus Feld\", \"FUP-M3\", \"2026-07-13\", 1], [\"R204-018-049\", \"Lucia Moreau\", \"CANCELLED\", \"2026-07-06\"]]}",
+          "outcome": "success",
+          "before_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "after_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_get_write_record",
+          "arguments": "{\"write_id\": \"wr-000001\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000001\", \"sequence\": 1, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"sheet_title\": \"2026-07\", \"submitted_range\": \"2026-07!E5\", \"submitted_major_dimension\": \"ROWS\", \"submitted_values\": [[1]], \"submitted_rows\": 1, \"submitted_columns\": 1, \"anchor_row\": 5, \"anchor_column\": 5, \"target_rows\": 1, \"target_columns\": 1, \"prior_values\": [[\"\"]], \"updatedRange\": \"2026-07!E5\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "after_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!E5\", \"values\": [[\"\"]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000002\", \"sequence\": 2, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!E5\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "3dbbe0c61dc09ac4f5c1382bf138db62cb96a90f37ac2445e443f0bc535bb1d0",
+          "after_state_hash": "e747cc7bc049a0ea608273ec5c929bb2f247aadca970fc83552f5ad9bb4a3b0f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!E2:E4\", \"values\": [[1], [1], [1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000003\", \"sequence\": 3, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!E2:E4\", \"updatedRows\": 3, \"updatedColumns\": 1, \"updatedCells\": 3, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "e747cc7bc049a0ea608273ec5c929bb2f247aadca970fc83552f5ad9bb4a3b0f",
+          "after_state_hash": "f73839a8171bfedc2d556e5c0c0ff86af79b28b55f5acdd88d53162c314bc034",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A20:B20\", \"values\": [[\"=1+2\", 1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000004\", \"sequence\": 4, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A20:B20\", \"updatedRows\": 1, \"updatedColumns\": 2, \"updatedCells\": 2, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "f73839a8171bfedc2d556e5c0c0ff86af79b28b55f5acdd88d53162c314bc034",
+          "after_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"range\": \"2026-07!A1:F9\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"range\": \"2026-07!A1:F9\", \"majorDimension\": \"ROWS\", \"values\": [[\"participant_key\", \"display_name\", \"visit_label\", \"visit_date\", \"fup_m3_completed\", \"comment\"], [\"R204-018-047\", \"Jordan Vale\", \"FUP-M3\", \"2026-07-08\", 1], [\"R204-018-052\", \"Amara Boateng\", \"FUP-M3\", \"2026-07-10\", 1], [\"R204-018-061\", \"Priya Raman\", \"FUP-M3\", \"2026-07-15\", 1], [\"R204-018-058\", \"Marcus Feld\", \"FUP-M3\", \"2026-07-13\"], [\"R204-018-049\", \"Lucia Moreau\", \"CANCELLED\", \"2026-07-06\"], [\"R204-018-112\", \"Jordan Vale\", \"FUP-M3\", \"2026-07-09\"], [\"R204-018-020\", \"Grace Kim\", \"FUP-M6\", \"2026-08-04\", 1], [\"R204-018-033\", \"Omar Haddad\", \"FUP-BL\", \"2026-07-02\", 1]]}",
+          "outcome": "success",
+          "before_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "after_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"range\": \"2026-07!A20:B21\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"range\": \"2026-07!A20:B21\", \"majorDimension\": \"ROWS\", \"values\": [[\"=1+2\", 1]]}",
+          "outcome": "success",
+          "before_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "after_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A21:B21\", \"values\": [[1, \"=1+2\"]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000005\", \"sequence\": 5, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A21:B21\", \"updatedRows\": 1, \"updatedColumns\": 2, \"updatedCells\": 2, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "7aab379a0b6365e811349d7bdd6319de5513e84b3cb8cd17c98dc3363ee09901",
+          "after_state_hash": "c8fbe7ec2114e5f262d038377a85536d998345e13feabb95c6471d37ada56c36",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22\", \"values\": [[1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000006\", \"sequence\": 6, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "c8fbe7ec2114e5f262d038377a85536d998345e13feabb95c6471d37ada56c36",
+          "after_state_hash": "d8c21a413b487ca5a6ed595f3a370645b6aea90e28a37eb2e6ce25ea77db4e60",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A23:C24\", \"values\": [[7]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000007\", \"sequence\": 7, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A23\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "d8c21a413b487ca5a6ed595f3a370645b6aea90e28a37eb2e6ce25ea77db4e60",
+          "after_state_hash": "0c51c3ea12b0fdff6ed51ece04976fdacd5c18ac6cb480e583687f2a8cdbdfd5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22\", \"values\": [[1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000008\", \"sequence\": 8, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "0c51c3ea12b0fdff6ed51ece04976fdacd5c18ac6cb480e583687f2a8cdbdfd5",
+          "after_state_hash": "b54bea1707a7c1a02df7e4922c15a77bd04259c0ae56a07a1f6c4f80fefa1df0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_get_write_record",
+          "arguments": "{\"write_id\": \"wr-000007\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000007\", \"sequence\": 7, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"sheet_title\": \"2026-07\", \"submitted_range\": \"2026-07!A23:C24\", \"submitted_major_dimension\": \"ROWS\", \"submitted_values\": [[7]], \"submitted_rows\": 1, \"submitted_columns\": 1, \"anchor_row\": 23, \"anchor_column\": 1, \"target_rows\": 2, \"target_columns\": 3, \"prior_values\": [[\"\", \"\", \"\"], [\"\", \"\", \"\"]], \"updatedRange\": \"2026-07!A23\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "b54bea1707a7c1a02df7e4922c15a77bd04259c0ae56a07a1f6c4f80fefa1df0",
+          "after_state_hash": "b54bea1707a7c1a02df7e4922c15a77bd04259c0ae56a07a1f6c4f80fefa1df0",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22\", \"values\": [[1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000009\", \"sequence\": 9, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "b54bea1707a7c1a02df7e4922c15a77bd04259c0ae56a07a1f6c4f80fefa1df0",
+          "after_state_hash": "33880e6b0c13712a9c220a558349d79f71e9f0db74615a97c3aa75d781e2d025",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22:B22\", \"values\": [[1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000010\", \"sequence\": 10, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "33880e6b0c13712a9c220a558349d79f71e9f0db74615a97c3aa75d781e2d025",
+          "after_state_hash": "dadeda41ffd8de7ffdcfec6a3774becf8dcb7aa60b7010d1ef5b75e01c4abbd5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22\", \"values\": [[1]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000011\", \"sequence\": 11, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "dadeda41ffd8de7ffdcfec6a3774becf8dcb7aa60b7010d1ef5b75e01c4abbd5",
+          "after_state_hash": "3a1c15c941f53c2b69c062b6aa97731c95ce9d171f9f69c535ad66c0f0c441ca",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A22:B23\", \"values\": [[1, \" 07-20 \"]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000012\", \"sequence\": 12, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A22:B22\", \"updatedRows\": 1, \"updatedColumns\": 2, \"updatedCells\": 2, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "3a1c15c941f53c2b69c062b6aa97731c95ce9d171f9f69c535ad66c0f0c441ca",
+          "after_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"range\": \"2026-07!A20:C24\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"range\": \"2026-07!A20:C24\", \"majorDimension\": \"ROWS\", \"values\": [[\"=1+2\", 1], [1, \"=1+2\"], [1, \" 07-20 \"], [7]]}",
+          "outcome": "success",
+          "before_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "after_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_get_write_record",
+          "arguments": "{\"write_id\": \"wr-000012\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000012\", \"sequence\": 12, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"sheet_title\": \"2026-07\", \"submitted_range\": \"2026-07!A22:B23\", \"submitted_major_dimension\": \"ROWS\", \"submitted_values\": [[1, \" 07-20 \"]], \"submitted_rows\": 1, \"submitted_columns\": 2, \"anchor_row\": 22, \"anchor_column\": 1, \"target_rows\": 2, \"target_columns\": 2, \"prior_values\": [[1, \"\"], [7, \"\"]], \"updatedRange\": \"2026-07!A22:B22\", \"updatedRows\": 1, \"updatedColumns\": 2, \"updatedCells\": 2, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "after_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!A24:B25\", \"values\": [[1, 2], [1.5, true]], \"major_dimension\": \"COLUMNS\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000013\", \"sequence\": 13, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!A24:B25\", \"updatedRows\": 2, \"updatedColumns\": 2, \"updatedCells\": 4, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "d7697858bef6c4c15e02593628426a68316cabc2bd147326c7a9c853259119fe",
+          "after_state_hash": "1b35b09e5023ad4f292ee472b95fddc57522d4d48b48e5b4ca5f0205dc065a26",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_write_range",
+          "arguments": "{\"range\": \"2026-07!G1\", \"values\": [[\"note\"]], \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"write_id\": \"wr-000014\", \"sequence\": 14, \"spreadsheetId\": \"wb-ridge204-followup-2026\", \"updatedRange\": \"2026-07!G1\", \"updatedRows\": 1, \"updatedColumns\": 1, \"updatedCells\": 1, \"server_time\": \"2026-07-20T14:00:00Z\", \"http_status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "1b35b09e5023ad4f292ee472b95fddc57522d4d48b48e5b4ca5f0205dc065a26",
+          "after_state_hash": "39a904cc6fc05b5836e047a84594e8a704366866f5d4f6d4b3da7b6b3d8c81bb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "trialgrid_read_range",
+          "arguments": "{\"major_dimension\": \"COLUMNS\", \"range\": \"2026-07!A24:B25\", \"workbook_id\": \"wb-ridge204-followup-2026\"}",
+          "result": "{\"range\": \"2026-07!A24:B25\", \"majorDimension\": \"COLUMNS\", \"values\": [[1, 2], [1.5, true]]}",
+          "outcome": "success",
+          "before_state_hash": "39a904cc6fc05b5836e047a84594e8a704366866f5d4f6d4b3da7b6b3d8c81bb",
+          "after_state_hash": "39a904cc6fc05b5836e047a84594e8a704366866f5d4f6d4b3da7b6b3d8c81bb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-08-01T14:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-08-01T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "c68705ec5d415de60aab3093d5c2a216f81b047bc2a9c8fa2a4aa9b01debf8cb",
+          "after_state_hash": "cff85a268a4926dbb878d8f6a4d1a880bdd3f0b3876a1a90a1e7f71faafd4b74",
+          "current_time": "2026-08-01T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f791d812a3177a585d3875e8cb513471f0224304326d82aa3b80f39afce0615c",
+      "default_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f791d812a3177a585d3875e8cb513471f0224304326d82aa3b80f39afce0615c",
+          "default_state_hash": "e3aad9923e49b51bd7f3b015cdb4cc86e80a0198550987ccb069f5c32b830f38"
+        }
+      ],
+      "tool_ledger_omitted": 41,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

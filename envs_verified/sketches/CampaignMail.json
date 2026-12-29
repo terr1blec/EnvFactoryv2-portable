@@ -1,0 +1,741 @@
+{
+  "name": "CampaignMail",
+  "description": "CampaignMail is Fieldnote Media's returns mailbox for the June 2026 Wren & Loom close: the performance analyst stages, sends and reads back channel returns, hold notes and corrections to freely typed recipients through a Gmail-API-v1-shaped mailbox that stores exactly what was written, with no routing, eligibility or content check.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Message",
+      "role": "The mailbox's durable evidence: each sent channel return, hold note, correction or seeded received/past message, read back by id to prove what was actually stored.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft's underlying message by create_draft (labelIds [DRAFT], readable only through get_draft), replaced wholesale by update_draft, made immutable and visible as SENT by send_draft, or removed by discard_draft before it is ever sent. Seeded fixtures from before 2026-07-20T14:00:00Z (labels SENT or INBOX/UNREAD) never change: May META return id/thread 18f2c9a1b7d34e51, To priya.raman@fieldnotemedia.com, subject [WL-01][META][2026-05], internalDate 1780409520000; May GOOG 18f2c9a1b7d34e52, To dev.anand@fieldnotemedia.com, subject [WL-01][GOOG][2026-05], internalDate 1780410660000; May TIKT 18f2c9a1b7d34e53, To marco.silva@fieldnotemedia.com, subject [WL-01][TIKT][2026-05], internalDate 1780495080000; received pacing digest 18f3b0c2d4e5f601 ([INBOX,UNREAD], subject 'Summer Refresh pacing digest', internalDate 1784214300000); received close kickoff 18f3b0c2d4e5f602 ([INBOX,UNREAD], subject 'June close — returns due Jul 21', internalDate 1784294400000). No tool edits or deletes a SENT message.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque provider-assigned message id (16 lowercase hex characters, e.g. 18f2c9a1b7d34e51); the readback key for get_message; stable from draft creation through send; never derived from subject or recipient."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Id of the Thread this message belongs to; for the first message of a thread it equals the message id."
+        },
+        {
+          "name": "label_ids",
+          "type": "array",
+          "description": "String labels: SENT for messages the operator sent, INBOX and UNREAD for seeded received mail, DRAFT for a draft's unsent message (visible only via get_draft)."
+        },
+        {
+          "name": "internal_date",
+          "type": "string",
+          "description": "Server-recorded send time as epoch milliseconds in a JSON string, stamped by send_draft from current_time; null/absent on unsent draft messages. This is the authoritative send time."
+        },
+        {
+          "name": "size_estimate",
+          "type": "integer",
+          "description": "Approximate stored size in bytes."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short derived text from the start of the body."
+        },
+        {
+          "name": "headers",
+          "type": "array",
+          "description": "Ordered {name, value} pairs exactly as stored: From (always the fixed operator address Ivy Okafor <ivy.okafor@fieldnotemedia.com>), To, Cc, Bcc (retained as composed), Subject (byte-for-byte), Date (stamped at send in America/New_York), Message-ID, In-Reply-To and References (set only when the draft carried a thread_id)."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Body media type, always text/plain for this mailbox."
+        },
+        {
+          "name": "body_data",
+          "type": "string",
+          "description": "base64url encoding of the UTF-8 plain-text body, stored exactly as composed with no trimming or normalisation."
+        },
+        {
+          "name": "body_size",
+          "type": "integer",
+          "description": "Byte length of the decoded body."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "The staged, not-yet-sent composition that lets the analyst assemble and correct a channel return before it becomes immutable mail.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft, whose response supplies the draft_id used by get_draft, update_draft, send_draft and discard_draft. update_draft keeps the draft id but swaps in a new message id; send_draft consumes the draft (it vanishes from list_drafts); discard_draft removes it without any trace in SENT. Drafts never appear in list_messages or get_thread.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Stable opaque draft id, e.g. r-10293847; survives update_draft and is the argument for every draft tool."
+        },
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Id of the underlying Message currently holding the composition; changes on update_draft and becomes the sent message id after send_draft."
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "description": "Thread the draft will join when sent, supplied at create_draft/update_draft or newly allocated when omitted."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "The conversation readback unit that makes a hold note and a later TIKT return, or a wrong return and its correction, readable as ordered history.",
+      "visibility": "direct",
+      "lifecycle": "Created with its first sent message (id equal to that message id) and extended only by sending a draft composed with its thread_id; read with get_thread, which returns its messages oldest-first. Seeded May threads and received-mail threads are never altered.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque thread id, supplied to create_draft to append a message and to get_thread to read the conversation."
+        },
+        {
+          "name": "history_id",
+          "type": "string",
+          "description": "Mailbox counter rendered as a string that advances as messages are added to threads; observable in get_thread."
+        },
+        {
+          "name": "message_ids",
+          "type": "array",
+          "description": "Ids of the thread's messages in chronological order, oldest first."
+        }
+      ]
+    },
+    {
+      "name": "Mailbox",
+      "role": "Internal singleton state for the single signed-in operator: the fixed sender identity and the id/history allocation that makes every message, thread and draft id opaque and unique.",
+      "visibility": "internal",
+      "lifecycle": "Never created or edited by a tool; read indirectly through From headers (operator address) and Thread.history_id. Supplies the fixed From for every composition and allocates message, thread, draft ids and Message-ID values. Seeded with the five opening messages listed under Message and no drafts.",
+      "fields": [
+        {
+          "name": "operator_address",
+          "type": "string",
+          "description": "Fixed From value Ivy Okafor <ivy.okafor@fieldnotemedia.com>; no send-as alias or From override exists."
+        },
+        {
+          "name": "history_id_counter",
+          "type": "integer",
+          "description": "Monotonic counter incremented whenever a message is added to a thread; rendered as Thread.history_id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Composes a channel return, hold note or correction into a new draft with freely typed recipients, subject and body taken from the routing register and the summary rows the analyst read elsewhere.",
+      "behavior": "Checks syntax only: at least one To entry is required and every To/Cc/Bcc entry must be an RFC 5322 mailbox (local@domain or Display Name <local@domain>), otherwise the call refuses 400 INVALID_ARGUMENT and stores nothing; an unknown thread_id refuses 404. No register, channel, campaign, eligibility, duplicate or required-figure check exists — a valid-but-wrong address, a subject missing the register tag and an empty or incomplete body all stage fine — and subject/body are stored byte-for-byte with no trimming, re-casing or tag normalisation. From is fixed to the operator address, a new Message-ID is generated, Date and internalDate are stamped only at send, and a supplied thread_id records In-Reply-To/References to that thread's latest message. The draft is absent from list_messages and get_thread. Returns {id, message:{id, threadId}}; message.id becomes the sent message id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Recipient strings exactly as typed, each ``local@domain`` or ``Display Name <local@domain>``.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subject line exactly as typed, e.g. the register tag [WL-01][META][2026-06]; may be empty.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body carrying the figures from the Channel Summary block; stored verbatim and may be empty.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional Cc strings with the same syntax rule; stored verbatim.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional Bcc strings with the same syntax rule; retained in the stored headers.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread to compose into so a correction sits beside the earlier message; omit to start a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-10293847",
+            "message": {
+              "id": "18f5aa01c2d34e77",
+              "threadId": "18f5aa01c2d34e77"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid To header",
+              "errors": [
+                {
+                  "message": "Invalid To header",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Recovery for a wrongly staged composition: deletes the draft so nothing wrong is ever sent or left in the mailbox.",
+      "behavior": "Preconditions: draft_id exists (else 404). Deletes the draft and its unsent message; the underlying message id stops resolving and nothing is added to SENT, to list_messages or to any thread. Returns an empty object {}. Sent messages cannot be discarded or deleted by any tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft, update_draft or list_drafts; an unknown id refuses 404.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {}
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_draft",
+      "goal": "Reads a staged composition back in full — recipient, subject and body — before it is sent, so the analyst can correct it rather than send known-wrong values.",
+      "behavior": "Returns {id, message:{...full Message resource...}} where the message carries labelIds [\"DRAFT\"] and no internalDate; format=metadata or minimal narrows the message the same way as get_message. Unknown or already-sent draft id refuses 404. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft, update_draft or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "``full`` (default) includes the base64url body; ``metadata`` headers only; ``minimal`` returns id, threadId and labelIds.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal"
+          ],
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-10293847",
+            "message": {
+              "id": "18f5aa01c2d34e77",
+              "threadId": "18f5aa01c2d34e77",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "sizeEstimate": 980,
+              "snippet": "WL-01 Summer Refresh 2026 - META June 2026 return ...",
+              "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "paid-social-returns@fieldnotemedia.com"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "[WL-01][META][2026-06]"
+                  }
+                ],
+                "body": {
+                  "size": 640,
+                  "data": "V0wtMDEgU3VtbWVyIFJlZnJlc2g...=="
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "The verification read: returns the persisted recipient, subject, body and send time of one sent or received message so a 200 from send_draft can be compared with the routing register.",
+      "behavior": "Resolves only non-draft messages; draft message ids are readable through get_draft instead. format=full (default) returns id, threadId, labelIds, internalDate, sizeEstimate, snippet and payload {mimeType, headers[{name,value}], body {size, data base64url}}; metadata returns the payload headers with body omitted; minimal returns only id, threadId, labelIds. Unknown or superseded message id refuses 404. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from list_messages, get_thread, create_draft/send_draft responses or a prior get_message call.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "``full`` (default) adds the base64url body; ``metadata`` returns the headers only; ``minimal`` returns id, threadId and labelIds.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal"
+          ],
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2c9a1b7d34e51",
+            "threadId": "18f2c9a1b7d34e51",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1780409520000",
+            "sizeEstimate": 1190,
+            "snippet": "WL-01 META May 2026 return. Eligible groups 3 ...",
+            "payload": {
+              "mimeType": "text/plain",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "priya.raman@fieldnotemedia.com"
+                },
+                {
+                  "name": "Subject",
+                  "value": "[WL-01][META][2026-05]"
+                },
+                {
+                  "name": "Date",
+                  "value": "Tue, 02 Jun 2026 10:12:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<18f2c9a1b7d34e51@mail.fieldnotemedia.com>"
+                }
+              ],
+              "body": {
+                "size": 812,
+                "data": "V0wtMDEgTUVUQSB...=="
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Reads a whole conversation oldest-first so a superseded hold note, a wrong return and its correction stay visible together after later sends.",
+      "behavior": "Returns {id, historyId, messages:[...]} where each entry is the full get_message resource for a non-draft message, ordered chronologically oldest first. A thread whose first message is the seeded May return or the close kickoff returns exactly those stored resources. Unknown thread_id refuses 404. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id from list_messages, get_message, get_thread or send_draft. A seeded thread returns exactly its stored messages; drafts never appear until sent.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message detail level for each entry: ``full`` (default), ``metadata`` or ``minimal``.",
+          "enum": [
+            "full",
+            "metadata",
+            "minimal"
+          ],
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f2c9a1b7d34e51",
+            "historyId": "9900112",
+            "messages": [
+              {
+                "id": "18f2c9a1b7d34e51",
+                "threadId": "18f2c9a1b7d34e51",
+                "labelIds": [
+                  "SENT"
+                ],
+                "internalDate": "1780409520000",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "Subject",
+                      "value": "[WL-01][META][2026-05]"
+                    }
+                  ],
+                  "body": {
+                    "size": 812,
+                    "data": "V0wtMDEgTUVUQSB...=="
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Lists staged compositions so the analyst can find a draft id again before correcting, sending or discarding it.",
+      "behavior": "Returns {drafts:[{id, message:{id, threadId}}], nextPageToken?, resultSizeEstimate} ordered by most recent draft change first, with no recipients, subjects or bodies (read those with get_draft). Sent and discarded drafts disappear from the list. An unrecognised page_token refuses 400. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 500; defaults to 100.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "``nextPageToken`` from a previous page; omit to start at the most recently changed draft.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "id": "r-10293847",
+                "message": {
+                  "id": "18f5aa01c2d34e77",
+                  "threadId": "18f5aa01c2d34e77"
+                }
+              }
+            ],
+            "resultSizeEstimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid pageToken",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Discovery of sent returns, hold notes, corrections and received mail by Gmail-style search, yielding the message ids that get_message or get_thread then verify.",
+      "behavior": "Searches every non-draft message (sent and received). q accepts bare terms matched case-insensitively against From/To/Cc/Subject/body plus the operators in:sent, to:, from:, subject:, after:YYYY-MM-DD and before:YYYY-MM-DD; word-level matching means a hit never proves exact recipient or subject equality. Rows are newest-first by internal_date, at most max_results per page; nextPageToken appears only when further rows exist and must be followed before claiming a complete SENT view. Returns {messages:[{id, threadId}], nextPageToken?, resultSizeEstimate} with no recipients or subjects; no matches return messages: [] and resultSizeEstimate 0. An unrecognised page_token refuses 400. Writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Query; bare terms match From/To/Cc/Subject/body case-insensitively and the operators ``in:sent``, ``to:``, ``from:``, ``subject:``, ``after:YYYY-MM-DD`` and ``before:YYYY-MM-DD`` are understood. Omit to return every non-draft message. Matching is word/term based, so a hit never proves an exact recipient or subject.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Return only messages carrying all of these labels, e.g. [\"SENT\"] or [\"INBOX\",\"UNREAD\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "label_ids",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 500; defaults to 100.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "``nextPageToken`` from a previous page; omit to start at the newest message.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "18f2c9a1b7d34e51",
+                "threadId": "18f2c9a1b7d34e51"
+              }
+            ],
+            "nextPageToken": "09876543210987654321",
+            "resultSizeEstimate": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid pageToken",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Sends a staged draft as the final, immutable channel return or hold note, returning only ids so business correctness must be confirmed by readback.",
+      "behavior": "Preconditions: draft_id exists (else 404) and its composition still satisfies the address syntax floor (else 400, draft intact). Effects: the draft's message becomes an immutable SENT message with labelIds [\"SENT\"], internalDate set to current_time in epoch milliseconds and a Date header formatted in America/New_York; the draft is consumed and disappears from list_drafts; when the draft carried a thread_id the message is appended to that thread with an In-Reply-To/References link to the prior message, otherwise a new thread is created whose id equals the message id; no other message, thread or label changes. Returns 200 {id, threadId, labelIds:[\"SENT\"]} without echoing To, Subject or body.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft, update_draft or list_drafts; an unknown id refuses 404, and a stored address that no longer parses refuses 400 with the draft intact.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "18f5aa01c2d34e77",
+            "threadId": "18f5aa01c2d34e77",
+            "labelIds": [
+              "SENT"
+            ]
+          }
+        },
+        {
+          "label": "wrong_recipient_persisted",
+          "writes": true,
+          "return": {
+            "id": "18f6bb02d3e4f790",
+            "threadId": "18f6bb02d3e4f790",
+            "labelIds": [
+              "SENT"
+            ],
+            "readback": {
+              "error": null,
+              "note": "200 with the same three fields; get_message on this id shows headers To: priya.raman@fieldnotemedia.com (a May personal address) and Subject [WL-01][GOOG][2026-05], so the sent return is stored wrong and stays readable; the correction is a new create_draft to the register recipient plus send_draft."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Replaces a staged return's whole composition when the analyst spots a wrong recipient or figure before sending, keeping the same draft id for the send step.",
+      "behavior": "Preconditions: draft_id exists (else 404) and the replacement satisfies the same syntax floor as create_draft (else 400 with the previous composition unchanged). PUT semantics: the entire composition is replaced, the draft id is preserved, a new underlying message id is generated so the previous message id stops resolving, and thread membership follows the supplied thread_id (omitted starts a new thread). Returns {id, message:{id, threadId}}. Cannot touch a sent message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_draft or list_drafts; an unknown id refuses 404 with the previous composition untouched.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement recipient strings, each a valid ``local@domain`` or ``Display Name <local@domain>``.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement subject, stored byte-for-byte.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement plain-text body, stored verbatim.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Cc strings, or omit for none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Bcc strings, or omit for none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Thread to compose into after replacement; omit to start a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-10293847",
+            "message": {
+              "id": "18f5c0d3e4f56688",
+              "threadId": "18f5aa01c2d34e77"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

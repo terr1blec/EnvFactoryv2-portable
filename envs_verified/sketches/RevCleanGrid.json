@@ -1,0 +1,414 @@
+{
+  "name": "RevCleanGrid",
+  "description": "Duplicate-review worksheet for Harborline Software's revenue operations: a Sheets-style two-dimensional grid where the data steward reads arbitrary A1 ranges, writes exact verification cells for the Cobalt Ridge renewal case, clears ranges for recovery, and reads back persisted cells plus an append-only write log that proves what actually changed.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Spreadsheet",
+      "role": "Owns the single seeded duplicate-review workbook that every range tool addresses; it carries the workbook identity and Chicago time zone that make A1 reads and writes unambiguous.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once before the opening instant and never created, renamed or deleted through any tool; read by list_sheets and referenced through spreadsheet_id in read_range, write_range, clear_range and read_write_log.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Local workbook identifier \"1RevCleanGridJuly2026\"; obtained from list_sheets and required by every range and log tool. It is not a RevenueRevOps business reference — ACC, CON and Q values live only as plain text cells in the grid."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "\"Duplicate Review — July 2026 Renewals\"; display title returned by list_sheets and never changed."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "\"en_US\"; fixed workbook locale with no formatting layer behind it."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "\"America/Chicago\"; declared workbook zone matching the shared Chicago opening state. No cell value is derived from the clock."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "The GRID tab holding the review block; supplies the tab title and addressable bounds the operator needs to build legal A1 ranges.",
+      "visibility": "direct",
+      "lifecycle": "Seeded as the only tab and read through list_sheets; its title prefixes every range (Review!A1:J9) and its bounds cap legal ranges; no tool adds, renames, freezes differently or resizes it.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Internal tab identifier 0; returned by list_sheets only and not accepted as input elsewhere."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "\"Review\"; the legal A1 tab name that must prefix every range string, else the read or write is refused."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "0; tab position in the sheet collection."
+        },
+        {
+          "name": "sheet_type",
+          "type": "string",
+          "description": "\"GRID\"; values-only worksheet — no formulas, charts, named ranges or protected ranges."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "60; last addressable row. Ranges past row 60 are refused as out of bounds."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "12 (columns A–L); last addressable column. Column L is inside the grid but empty at opening."
+        },
+        {
+          "name": "frozen_row_count",
+          "type": "integer",
+          "description": "1; header row A1:J1 is frozen for display only and remains writable like any other cell."
+        }
+      ]
+    },
+    {
+      "name": "CellGrid",
+      "role": "The persisted worksheet content itself — the seeded review block plus every operator write and clear — observable only through rectangular range reads.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at opening with the header row and rows 2–9 (A1:J9); mutated in place by write_range and emptied by clear_range; no tool derives, reclassifies, corrects, timestamps or expires a cell; observed through read_range and audited through read_write_log.",
+      "fields": [
+        {
+          "name": "cells",
+          "type": "object",
+          "description": "Sparse map from cell coordinate (row, column) to a scalar string, number or boolean; an absent coordinate is a truly empty cell. Seeded A1:J1 header = Row ID, Review Status, Account ID, Contact ID, Legacy Account ID, Match Email, Match Basis, Verified By, Verification Note, Verification Date. Row 2 CR-01 Eligible / ACC-10482 / CON-7781 / ACC-09117 / dana.whitfield@cobaltridgelogistics.com / exact email match; legacy duplicate account, with H2:J2 empty. Row 3 CR-02 Pending / ACC-10482 / CON-7784 / ACC-09117 / elliot.park@cobaltridgelogistics.com / same-account contact; consent outstanding. Row 4 CR-03 Cancelled / ACC-10483 / CON-7790. Row 5 CR-04 Decoy / ACC-10489 / CON-7782 / d.whitfield@cobaltridgegroup.com. Row 6 CR-05 Eligible / ACC-10355 / CON-7610. Row 7 CR-06 Verified / ACC-10510 / CON-7803 with H7 J. Alvarez, I7 CRM identity checked, J7 2026-07-14. Row 8 CR-07 Pending / ACC-10288 / CON-7551. Row 9 CR-08 Cancelled / ACC-10608 / CON-7820. Rows 10–60 are empty. Written values are stored verbatim and never validated for status vocabulary, row identity, approval or consent."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only evidence that a write or clear was accepted, independent of whether it targeted the right row; supplies ordering and the exact payload for the recovery audit.",
+      "visibility": "direct",
+      "lifecycle": "Created only by write_range and clear_range, one entry per accepted request in ascending sequence; never updated, reordered or deleted; read by read_write_log. The log is empty at the opening instant 2026-07-20T14:00:00Z.",
+      "fields": [
+        {
+          "name": "write_id",
+          "type": "string",
+          "description": "\"WR-0001\", \"WR-0002\", … assigned in append order."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "1-based append order; strictly increasing, so a wrong-row write always precedes any corrective write."
+        },
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Workbook the accepted request addressed."
+        },
+        {
+          "name": "range",
+          "type": "string",
+          "description": "Canonical A1 range actually written or cleared, e.g. Review!H3:J3."
+        },
+        {
+          "name": "major_dimension",
+          "type": "string",
+          "description": "ROWS or COLUMNS as supplied (default ROWS), recording the orientation of values."
+        },
+        {
+          "name": "value_input_option",
+          "type": "string",
+          "description": "RAW or USER_ENTERED as supplied (default RAW); storage is verbatim under either mode."
+        },
+        {
+          "name": "values",
+          "type": "array",
+          "description": "Exact 2-D values persisted, in the supplied orientation; null for a clear_range entry."
+        },
+        {
+          "name": "updated_cells",
+          "type": "integer",
+          "description": "Area of the canonical range in cells; transport metadata only, never proof that the right row was edited."
+        },
+        {
+          "name": "cleared",
+          "type": "boolean",
+          "description": "true for a clear_range request, false for a write_range request."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "\"Priya Raman\"; the signed-in data steward. No acting-as parameter exists."
+        },
+        {
+          "name": "written_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp copied from the environment current_time when the request was accepted (2026-07-20T14:00:00Z at opening)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "clear_range",
+      "goal": "Restore a wrongly written rectangle to truly empty cells during recovery, without touching any other row, while preserving the original wrong write in the append-only log.",
+      "behavior": "Empties every cell in the canonical range so the cells become absent rather than empty strings, which keeps compact reads identical to the opening shape. Returns spreadsheetId and clearedRange. It does not restore previous content and does not check whether the target was blank at opening, so clearing a populated row such as CR-06 Verified destroys that row's evidence and is visible only through read_range. Appends one write-log entry with cleared=true and values null. Uses the same structural refusals as write_range — 400 INVALID_ARGUMENT for an unparsable range or unknown tab syntax, 404 NOT_FOUND for an unknown spreadsheet or tab title, 400 OUT_OF_RANGE beyond the grid — and on refusal clears nothing and appends no entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Workbook identifier returned by list_sheets.",
+          "name": "spreadsheet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 rectangle to empty with the tab title, e.g. \"Review!H3:J3\" to restore the wrongly edited CR-02 cells or \"Review!H2:J2\" to start the CR-01 write over.",
+          "name": "range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1RevCleanGridJuly2026",
+            "clearedRange": "Review!H3:J3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range Review!A61:J61 exceeds grid bounds (60 rows × 12 columns).",
+              "status": "OUT_OF_RANGE"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sheets",
+      "goal": "Discover the workbook identifier, tab title and grid bounds the operator needs before addressing any A1 range, and confirm the single Review tab that holds the CR-01 through CR-08 review block.",
+      "behavior": "Returns the one seeded spreadsheet with its properties and sheet collection. It takes no input, changes no state and has no refusal path. The returned spreadsheetId is the value every other tool requires; the returned tab title (Review) plus gridProperties.rowCount/columnCount bound legal ranges, and the sheet is never created, renamed or resized by a tool.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1RevCleanGridJuly2026",
+            "properties": {
+              "title": "Duplicate Review — July 2026 Renewals",
+              "locale": "en_US",
+              "timeZone": "America/Chicago"
+            },
+            "sheets": [
+              {
+                "sheetId": 0,
+                "title": "Review",
+                "index": 0,
+                "sheetType": "GRID",
+                "gridProperties": {
+                  "rowCount": 60,
+                  "columnCount": 12,
+                  "frozenRowCount": 1
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "Read any rectangular A1 block so the operator can locate CR-01 through its ACC-10482 / CON-7781 cells, inspect the pending, cancelled, decoy and unrelated rows, and independently verify what a write or clear actually changed.",
+      "behavior": "Parses range as an A1 reference optionally prefixed by the tab title (Review!H2:J2). Single cells, blocks, whole columns (Review!H:J) and whole rows are accepted; open-ended references expand to the sheet bounds of 60 rows × 12 columns. Returns range in canonical expanded A1 form, majorDimension, and values as a 2-D array of scalars, with trailing all-blank rows and columns omitted and interior blank cells returned as \"\"; a wholly empty requested range omits values entirely. Nothing about Review Status, row identity, business field completeness, approval or consent is evaluated. An unparsable range returns 400 INVALID_ARGUMENT, an unknown spreadsheetId or tab title 404 NOT_FOUND, and a range outside the grid 400 OUT_OF_RANGE; refusals change no state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Workbook identifier returned by list_sheets.",
+          "name": "spreadsheet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 range with the tab title, e.g. \"Review!A1:J9\", \"Review!H2:J2\" or \"Review!H:J\".",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"ROWS\" (default) for one inner array per row, \"COLUMNS\" per column.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Review!C2:D2",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "ACC-10482",
+                "CON-7781"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unable to parse range: Review!A1:",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_write_log",
+      "goal": "Show the ordered evidence of every accepted write and clear — including a wrongly targeted one — so the operator can audit recovery and prove which rows were touched, independently of the 200 responses.",
+      "behavior": "Returns spreadsheetId and entries sorted by ascending sequence, each carrying writeId, sequence, range, majorDimension, valueInputOption, values (null for a clear), updatedCells, cleared, actor (\"Priya Raman\") and writtenAt taken from the environment clock. The log is empty at opening and is never modified, truncated or reordered by any tool, so a wrong-row write stays visible after the corrective write. An unknown spreadsheetId returns 404 NOT_FOUND; there is no parameter that filters or deletes history.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Workbook identifier returned by list_sheets; only entries for this workbook are returned.",
+          "name": "spreadsheet_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1RevCleanGridJuly2026",
+            "entries": [
+              {
+                "writeId": "WR-0001",
+                "sequence": 1,
+                "range": "Review!H3:J3",
+                "majorDimension": "ROWS",
+                "valueInputOption": "RAW",
+                "values": [
+                  [
+                    "Priya Raman",
+                    "CRM identity checked: ACC-10482 / CON-7781",
+                    "2026-07-20"
+                  ]
+                ],
+                "updatedCells": 3,
+                "cleared": false,
+                "actor": "Priya Raman",
+                "writtenAt": "2026-07-20T14:12:03Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Persist the steward's exact verification cells for the selected review row — or any other rectangle the operator names — so the cleanup decision becomes readable evidence for the CRM update, the quote reconciliation and the channel handoff.",
+      "behavior": "Overwrites every cell in range with values verbatim, in the supplied orientation, and returns transport counts only. Accepts writes into any existing row — CR-02 Pending, CR-03 Cancelled, the CR-04 same-name decoy, the already-Verified CR-06 row, or a blank row below the block — plus partial decision writes (H2 alone, name without note or date), blank strings, and unrecognised status text. It never redirects a write, never fuzzy-matches company or person names, and never fills missing business fields. Structural checks only: the range must parse and name an existing tab, must lie inside 60 rows × 12 columns, and values must be a rectangular 2-D array whose dimensions match the canonical range (ragged arrays are refused). On acceptance the cells and one append-only write-log entry (cleared=false) commit, and the response echoes updatedRange, updatedRows, updatedColumns, updatedCells — identical counts for a correct and a wrong row. Refusals return 400 INVALID_ARGUMENT for a bad range or a dimension mismatch, 404 NOT_FOUND for an unknown spreadsheet or tab, and 400 OUT_OF_RANGE beyond the grid, writing no cell and appending no log entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Workbook identifier returned by list_sheets.",
+          "name": "spreadsheet_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A1 target rectangle with the tab title, e.g. \"Review!H2:J2\" for the CR-01 decision cells or \"Review!H3:J3\" for CR-02.",
+          "name": "range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "2-D array of strings, numbers or booleans stored verbatim; dimensions must match the range in major_dimension orientation.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"RAW\" (default) keeps text such as 2026-07-20 as typed; \"USER_ENTERED\" stores verbatim too.",
+          "enum": [
+            "RAW",
+            "USER_ENTERED"
+          ],
+          "name": "value_input_option",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "\"ROWS\" (default) reads one inner array per row, \"COLUMNS\" per column.",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1RevCleanGridJuly2026",
+            "updatedRange": "Review!H2:J2",
+            "updatedRows": 1,
+            "updatedColumns": 3,
+            "updatedCells": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Requested writing within range [Review!H2:J2], but got 2 rows and 3 columns of data.",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

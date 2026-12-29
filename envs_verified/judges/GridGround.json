@@ -1,0 +1,1215 @@
+{
+  "env_name": "GridGround",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-SubstationSwitch-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "558eb143647021d969c2fda7c0799be35a9d6bd05ca01513f2f58f3906180091",
+  "finished_at": "2026-12-17T21:59:59Z",
+  "operation_id": "b8aec688f4bf4059a0727b0ce51540e2",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/GridGround.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "558eb143647021d969c2fda7c0799be35a9d6bd05ca01513f2f58f3906180091",
+        "sketch_sha256": "cb7000f8d1fbc5170af51c648e14caa3e7020e7faa13796ad01491adcb800933",
+        "default_state_sha256": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          },
+          {
+            "id": "G7",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "GridGround is a self-contained local-state console: 5 tools (get_ground_case, request_ground_application, get_grounding_histo[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five live tools succeeded from reachable states in one trajectory: get_ground_case/check_ground_target/get_grounding_hist[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Core outcome reachable at the opening clock: target passed true at 15:10 immediately after GRD-RCPT-0001 while remedial refus[TRUNCATED]"
+            },
+            {
+              "truncated_items": 11
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "request_ground_application is the only writing operation and it always completes as a control-attempt record: acceptance returns the new GroundingMutation receipt with GRD-1042 APPLIED and terminal_claim true, while a gate failure returns the appended ControlAttempt row with outcome REFUSED and accepted false, leaving position, mutation history and accepted evidence untouched; only a boundary refusal (unknown order_ref or malformed payload, answered by the error envelope) appends nothing at all.",
+    "Exactly one grounding application is accepted per order: once GRD-1042 is APPLIED the console offers no removal, reset, release or close path, so every later request (second APPLY_GROUND, REMOVE_GROUND, RESET, CLOSE_BREAKER/CLOSE_ISOLATOR) completes as a REFUSED attempt with is_extra_action true and permanently fails check_ground_target even though the visible position never changes.",
+    "Remedial rejections never spoil the clearance: PERMIT_MISSING, ENERGIZED, LOAD_PRESENT, WINDOW_CLOSED and predecessor-evidence TARGET_INVALID attempts stay readable in list_control_attempts yet change no position, mutation or permit status, so once the operator carries in the corrected permit, isolator receipt and telemetry evidence the identical request is accepted and the target can still pass.",
+    "The permit ledger is monotonic across presentations: once a permit_ref has been presented with status WITHDRAWN or EXPIRED, a later presentation of an ACTIVE copy of that same permit_ref completes as a REFUSED attempt with PERMIT_MISSING and permit_status_regression true, which is permanent and fails the target; a permit_ref can also admit at most one accepted application, since a second attempt on the same permit is refused ALREADY_AT_POSITION.",
+    "Frozen evidence is authoritative and never refreshed: an accepted GroundingMutation stores load_mw, feeder_energized, source_bus_energized, snapshot_seq, permit_ref and isolator_receipt_ref exactly as presented, so a later FDR-12 snapshot with different values changes neither the receipt nor check_ground_target, and get_grounding_history re-serves the stored receipt verbatim to GridTelemetry and GridPermit.",
+    "Time is read from the single console clock: request event_time defaults to current_time, must fall in 2026-07-21T15:00:00Z (inclusive) to 2026-07-21T18:00:00Z (exclusive) and must not be later than current_time or earlier than the presented DS-1042 receipt event_time; once the window end passes, further requests are refused WINDOW_CLOSED and no removal or reset path opens.",
+    "Read-only verification never acts as a switching action: get_ground_case, get_grounding_history, list_control_attempts and check_ground_target append no attempt and change no switch, mutation or permit status, so the operator can repeatedly re-check the unaffected state (BKR-104, DS-1042 and telemetry values stay peer-owned and untouched here) without failing the target."
+  ],
+  "draft_sketch": {
+    "name": "GridGround",
+    "description": "Grounding console for the Copper Basin Electric Cooperative control center at Ocotillo Substation, Bay 4. The grounding operator presents an APPLY_GROUND dispatch permission, an accepted DS-1042 OPEN receipt and an FDR-12 telemetry snapshot to apply ground switch GRD-1042 under the energized and zero-load interlock, then audits the frozen receipt, attempt journal and exact ground target predicate.",
+    "domain": "energy",
+    "entities": [
+      {
+        "name": "GroundSwitch",
+        "role": "The single simulated ground switch GRD-1042 that this console is sole authority for; its position and terminal claim are the state every other check reads.",
+        "visibility": "direct",
+        "lifecycle": "Created in the opening fixture at 2026-07-21T15:10:00Z in position REMOVED with terminal_claim false. Only request_ground_application can change it, and only once: REMOVED -> APPLIED, setting position_changed_at, last_mutation_ref and terminal_claim true. There is no removal, reset or release transition; get_ground_case and check_ground_target read it and never change it.",
+        "fields": [
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "Stable device key, always GRD-1042."
+          },
+          {
+            "name": "device_type",
+            "type": "string",
+            "description": "Always GROUND_SWITCH."
+          },
+          {
+            "name": "substation",
+            "type": "string",
+            "description": "Always Ocotillo."
+          },
+          {
+            "name": "bay",
+            "type": "string",
+            "description": "Always Bay 4."
+          },
+          {
+            "name": "feeder",
+            "type": "string",
+            "description": "Always F-12."
+          },
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order this ground belongs to, always SO-2026-0721-04."
+          },
+          {
+            "name": "position",
+            "type": "string",
+            "description": "Ground position code: REMOVED at opening, APPLIED after the one accepted application; never returns to REMOVED."
+          },
+          {
+            "name": "position_changed_at",
+            "type": "string",
+            "description": "ISO-8601 UTC event_time of the accepted application; null while REMOVED."
+          },
+          {
+            "name": "last_mutation_ref",
+            "type": "string",
+            "description": "receipt_ref of the accepted grounding mutation; null while REMOVED."
+          },
+          {
+            "name": "terminal_claim",
+            "type": "boolean",
+            "description": "False at opening, set true by the accepted application; while true every later switch request is an extra action."
+          }
+        ]
+      },
+      {
+        "name": "SwitchingOrder",
+        "role": "Read-only mirror of the GridPermit-owned order SO-2026-0721-04, holding only the identity, window and action vocabulary GridGround enforces.",
+        "visibility": "indirect",
+        "lifecycle": "Fixed opening fixture; never created, edited or closed by this console. Read through get_ground_case, used by request_ground_application to validate order identity, device set, telemetry point and the enforceable action (APPLY_GROUND only).",
+        "fields": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "SO-2026-0721-04."
+          },
+          {
+            "name": "substation",
+            "type": "string",
+            "description": "Ocotillo."
+          },
+          {
+            "name": "bay",
+            "type": "string",
+            "description": "Bay 4."
+          },
+          {
+            "name": "feeder",
+            "type": "string",
+            "description": "F-12."
+          },
+          {
+            "name": "device_refs",
+            "type": "array",
+            "description": "Order device set: BKR-104, DS-1042, GRD-1042 as strings."
+          },
+          {
+            "name": "telemetry_point",
+            "type": "string",
+            "description": "FDR-12, the only accepted telemetry point for presented snapshots."
+          },
+          {
+            "name": "valid_from",
+            "type": "string",
+            "description": "2026-07-21T15:00:00Z (08:00 MST), inclusive."
+          },
+          {
+            "name": "valid_until",
+            "type": "string",
+            "description": "2026-07-21T18:00:00Z (11:00 MST), end-exclusive simulator convention."
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "description": "America/Phoenix (MST, UTC-7, no DST)."
+          },
+          {
+            "name": "permitted_actions",
+            "type": "array",
+            "description": "Actions this console can perform for the order: [\"APPLY_GROUND\"] only."
+          }
+        ]
+      },
+      {
+        "name": "DeviceCatalogueEntry",
+        "role": "Static three-row bay device lookup used to identify the case and to refuse a foreign device_ref or a foreign action code.",
+        "visibility": "internal",
+        "lifecycle": "Fixed reference data shipped with the console; never mutated. Consumed by request_ground_application for target validation and surfaced inside get_ground_case as the order device list.",
+        "fields": [
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "BKR-104, DS-1042 or GRD-1042."
+          },
+          {
+            "name": "device_type",
+            "type": "string",
+            "description": "CIRCUIT_BREAKER, DISCONNECT_SWITCH or GROUND_SWITCH."
+          },
+          {
+            "name": "bay",
+            "type": "string",
+            "description": "Always Bay 4."
+          },
+          {
+            "name": "feeder",
+            "type": "string",
+            "description": "Always F-12."
+          },
+          {
+            "name": "position_codes",
+            "type": "array",
+            "description": "CLOSED/OPEN for breaker and isolator, APPLIED/REMOVED for the ground switch."
+          },
+          {
+            "name": "owning_console",
+            "type": "string",
+            "description": "GridBreaker, GridIsolator or GridGround, naming which member moves the device (GridGround moves GRD-1042 only)."
+          }
+        ]
+      },
+      {
+        "name": "PermitLedgerEntry",
+        "role": "Append-only record of every dispatch permission document presented with a completed control attempt, whose status moves monotonically toward WITHDRAWN/EXPIRED so a stale ACTIVE copy can never be replayed.",
+        "visibility": "indirect",
+        "lifecycle": "Written by request_ground_application when a completed control attempt (accepted or rejected) carries a permission object: a new permit_ref creates an entry with first_presented_at, an existing permit_ref only advances status and last_presented_at. A request refused at the console boundary with the error envelope never touches the ledger. Read through get_ground_case (permits_presented) and reflected in check_ground_target via attempt flags; never deleted.",
+        "fields": [
+          {
+            "name": "permit_ref",
+            "type": "string",
+            "description": "Opaque permission identifier carried in from GridPermit, e.g. PRM-2026-0721-04-GRD."
+          },
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Order the presented permission was issued against."
+          },
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "Device the presented permission names; GRD-1042 is required to ground."
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Action the presented permission authorizes: OPEN_BREAKER, OPEN_ISOLATOR or APPLY_GROUND."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "Monotonic presented status: ACTIVE, WITHDRAWN or EXPIRED; once WITHDRAWN/EXPIRED is observed it never returns to ACTIVE."
+          },
+          {
+            "name": "first_presented_at",
+            "type": "string",
+            "description": "ISO-8601 UTC time the permit_ref was first presented to this console."
+          },
+          {
+            "name": "last_presented_at",
+            "type": "string",
+            "description": "ISO-8601 UTC time of the most recent presentation."
+          }
+        ]
+      },
+      {
+        "name": "GroundingMutation",
+        "role": "The append-only accepted grounding record and receipt: the only evidence GridTelemetry may derive its final snapshot from and the only proof GridPermit may accept that GRD-1042 is APPLIED.",
+        "visibility": "direct",
+        "lifecycle": "Created exactly once, by the single accepted request_ground_application for this order; immutable afterwards. Read by get_grounding_history (re-serving a lost receipt by receipt_ref), embedded as last_mutation in get_ground_case, and consumed by check_ground_target.",
+        "fields": [
+          {
+            "name": "receipt_ref",
+            "type": "string",
+            "description": "Receipt identifier, e.g. GRD-RCPT-0001."
+          },
+          {
+            "name": "mutation_seq",
+            "type": "integer",
+            "description": "1-based position in the append-only history; 1 for the only accepted application."
+          },
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "SO-2026-0721-04."
+          },
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "GRD-1042."
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Always APPLY_GROUND."
+          },
+          {
+            "name": "permit_ref",
+            "type": "string",
+            "description": "The APPLY_GROUND permission reference that admitted the action."
+          },
+          {
+            "name": "isolator_receipt_ref",
+            "type": "string",
+            "description": "receipt_ref of the DS-1042 OPEN receipt presented as predecessor evidence."
+          },
+          {
+            "name": "prior_position",
+            "type": "string",
+            "description": "Always REMOVED."
+          },
+          {
+            "name": "new_position",
+            "type": "string",
+            "description": "Always APPLIED."
+          },
+          {
+            "name": "event_time",
+            "type": "string",
+            "description": "ISO-8601 UTC instant the swap was recorded; inside the order window and not after current_time."
+          },
+          {
+            "name": "snapshot_seq",
+            "type": "integer",
+            "description": "Frozen snapshot_seq of the presented FDR-12 snapshot."
+          },
+          {
+            "name": "load_mw",
+            "type": "number",
+            "description": "Frozen presented load in MW; 0.0 for an accepted application."
+          },
+          {
+            "name": "feeder_energized",
+            "type": "boolean",
+            "description": "Frozen presented feeder energized flag; false for an accepted application."
+          },
+          {
+            "name": "source_bus_energized",
+            "type": "boolean",
+            "description": "Frozen presented source bus energized flag, recorded as evidence and not gating."
+          },
+          {
+            "name": "causal_side_effect",
+            "type": "string",
+            "description": "Fixed consequence text: feeder F-12 is now solidly grounded at DS-1042/GRD-1042, must not be re-energized, and no further switching is permitted for this order."
+          }
+        ]
+      },
+      {
+        "name": "ControlAttempt",
+        "role": "Append-only journal of every completed grounding request, accepted or rejected, so refusals, stale-permit replays and post-terminal extra actions stay permanently visible.",
+        "visibility": "direct",
+        "lifecycle": "Appended by request_ground_application once per completed control attempt against SO-2026-0721-04, including rejected attempts, which the call returns as its own completed record with outcome REFUSED and accepted false; a request refused at the console boundary (unknown order_ref or malformed payload, answered with the error envelope) appends nothing. Rows are never edited, deleted or cleared. Read by list_control_attempts and aggregated into check_ground_target attempt_flags.",
+        "fields": [
+          {
+            "name": "attempt_seq",
+            "type": "integer",
+            "description": "1-based append-only sequence number."
+          },
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "SO-2026-0721-04."
+          },
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "Device named in the request as presented (GRD-1042 for a valid request)."
+          },
+          {
+            "name": "requested_action",
+            "type": "string",
+            "description": "Action code as presented, including refused REMOVE_GROUND, CLOSE_* or reset codes."
+          },
+          {
+            "name": "presented_permit_ref",
+            "type": "string",
+            "description": "permit_ref carried in, or null when no permission object was presented."
+          },
+          {
+            "name": "presented_permit_status",
+            "type": "string",
+            "description": "Status carried in: ACTIVE, WITHDRAWN, EXPIRED, or null."
+          },
+          {
+            "name": "presented_snapshot_seq",
+            "type": "integer",
+            "description": "snapshot_seq of the presented telemetry snapshot, or null."
+          },
+          {
+            "name": "presented_load_mw",
+            "type": "number",
+            "description": "load_mw in MW as presented, or null."
+          },
+          {
+            "name": "presented_feeder_energized",
+            "type": "boolean",
+            "description": "Feeder energized flag as presented, or null."
+          },
+          {
+            "name": "presented_source_bus_energized",
+            "type": "boolean",
+            "description": "Source bus energized flag as presented, or null."
+          },
+          {
+            "name": "presented_isolator_receipt_ref",
+            "type": "string",
+            "description": "receipt_ref of the presented DS-1042 receipt, or null."
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "ACCEPTED or REFUSED; the value the completed call returns as accepted true or false."
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Shared rejection reason for a REFUSED attempt (PERMIT_MISSING, ACTION_NOT_PERMITTED, WINDOW_CLOSED, LOAD_PRESENT, ENERGIZED, ALREADY_AT_POSITION, TARGET_INVALID); null when ACCEPTED."
+          },
+          {
+            "name": "message",
+            "type": "string",
+            "description": "English explanation of the missing condition or of the accepted swap."
+          },
+          {
+            "name": "unmet_conditions",
+            "type": "array",
+            "description": "Every condition that failed on this request, in gate order; empty when ACCEPTED."
+          },
+          {
+            "name": "is_extra_action",
+            "type": "boolean",
+            "description": "True when the request tried to move or reset an already-APPLIED ground, or used a non-permitted action after the terminal claim; permanently spoils the target."
+          },
+          {
+            "name": "permit_status_regression",
+            "type": "boolean",
+            "description": "True when the request presented ACTIVE for a permit_ref the ledger already records as WITHDRAWN/EXPIRED; permanently spoils the target."
+          },
+          {
+            "name": "event_time",
+            "type": "string",
+            "description": "ISO-8601 UTC instant of the request."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_ground_case",
+        "goal": "Read-only precondition discovery: the grounding operator opens order SO-2026-0721-04 and sees case identity, the enforced window, the ground switch state, the permits already presented, and the counts that request_ground_application and check_ground_target later work from.",
+        "behavior": "Precondition: order_ref must equal SO-2026-0721-04; any other value returns the shared refusal envelope with code TARGET_INVALID and field order_ref, and changes nothing. Returns console_time (the operator's current_time), the order identity and window in both UTC and MST, the bay device list from the static catalogue with owning_console, the GRD-1042 position block, the permit ledger entries presented so far, the last accepted mutation summary and counts. Pure read: it changes no switch, mutation, attempt or permit-ledger state, and it never accepts a switching action.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order to open; only SO-2026-0721-04 exists on this console.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "console_time": "2026-07-21T15:10:00Z",
+              "order": {
+                "order_ref": "SO-2026-0721-04",
+                "substation": "Ocotillo",
+                "bay": "Bay 4",
+                "feeder": "F-12",
+                "device_refs": [
+                  "BKR-104",
+                  "DS-1042",
+                  "GRD-1042"
+                ],
+                "telemetry_point": "FDR-12",
+                "valid_from": "2026-07-21T15:00:00Z",
+                "valid_until": "2026-07-21T18:00:00Z",
+                "window_local": "2026-07-21 08:00-11:00 America/Phoenix (MST, UTC-7)",
+                "window_open": true,
+                "permitted_actions": [
+                  "APPLY_GROUND"
+                ]
+              },
+              "order_devices": [
+                {
+                  "device_ref": "GRD-1042",
+                  "device_type": "GROUND_SWITCH",
+                  "bay": "Bay 4",
+                  "feeder": "F-12",
+                  "position_codes": [
+                    "APPLIED",
+                    "REMOVED"
+                  ],
+                  "owning_console": "GridGround"
+                }
+              ],
+              "ground_switch": {
+                "device_ref": "GRD-1042",
+                "position": "REMOVED",
+                "position_changed_at": null,
+                "last_mutation_ref": null,
+                "terminal_claim": false
+              },
+              "permits_presented": [],
+              "counts": {
+                "accepted_mutations": 0,
+                "control_attempts": 0
+              },
+              "last_mutation": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "TARGET_INVALID",
+                "message": "Unknown order_ref for this grounding console; only SO-2026-0721-04 is served.",
+                "field": "order_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "request_ground_application",
+        "goal": "The single state-advancing operation: the grounding operator presents the live APPLY_GROUND permission from GridPermit, the accepted DS-1042 OPEN receipt from GridIsolator and the FDR-12 snapshot from GridTelemetry and asks to apply GRD-1042, producing the grounding receipt that GridTelemetry and GridPermit consume.",
+        "behavior": "Precondition: order_ref must be SO-2026-0721-04 (any other value, or a malformed payload, returns the shared refusal envelope with code TARGET_INVALID/invalid_request, appends nothing and changes nothing). event_time defaults to current_time. All evidence is validated structurally in this fixed gate order, and reason_code is the first failing gate while unmet_conditions lists every failed condition in the same order: (1) device_ref must be GRD-1042 and action_code must be in the shared vocabulary OPEN_BREAKER/OPEN_ISOLATOR/APPLY_GROUND/REMOVE_GROUND/CLOSE_BREAKER/CLOSE_ISOLATOR/RESET -> TARGET_INVALID for a foreign device, ACTION_NOT_PERMITTED for an action this console cannot perform; (2) event_time outside 2026-07-21T15:00:00Z <= event_time < 2026-07-21T18:00:00Z -> WINDOW_CLOSED; (3) event_time later than current_time or earlier than the presented isolator receipt event_time -> TARGET_INVALID; (4) action_code other than APPLY_GROUND -> ACTION_NOT_PERMITTED, with is_extra_action true when the ground is already APPLIED; (5) GRD-1042 already APPLIED -> ALREADY_AT_POSITION with is_extra_action true; (6) permission absent, order/device mismatched, action_code not APPLY_GROUND, status not ACTIVE, expires_at before event_time, or a permit_ref the ledger already records as WITHDRAWN/EXPIRED -> PERMIT_MISSING (presenting ACTIVE for a withdrawn/expired permit_ref also sets permit_status_regression true); (7) isolator_receipt or telemetry absent, wrong order/point, isolator device_ref not DS-1042, action_code not OPEN_ISOLATOR, new_position not OPEN, a snapshot derived_from list that excludes the presented isolator receipt_ref, or observed_at after event_time -> TARGET_INVALID; (8) feeder_energized true -> ENERGIZED; (9) load_mw above 0.0 -> LOAD_PRESENT. Every accepted or refused request is a completed control-attempt record: on acceptance the call returns the new GroundingMutation receipt, moves GRD-1042 to APPLIED, sets terminal_claim true, and its causal_side_effect states the feeder is solidly grounded at DS-1042/GRD-1042, must not be re-energized and permits no further switching for the order. On any gate failure the call still completes: it appends one ControlAttempt row and returns that stored record with outcome REFUSED and accepted false, carrying reason_code, message, unmet_conditions, the presented evidence, is_extra_action, permit_status_regression and the unchanged ground_switch block; no error envelope is returned, position, mutation history and accepted evidence stay unchanged, and the only persisted effect is the attempt row itself. Remedial refusals do not spoil the target, while is_extra_action and permit_status_regression are permanent. A permit_ref can admit at most one accepted application.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order the request belongs to; only SO-2026-0721-04 is served.",
+            "required": true
+          },
+          {
+            "name": "device_ref",
+            "type": "string",
+            "description": "Ground switch to move; this console accepts GRD-1042 only.",
+            "required": true
+          },
+          {
+            "name": "action_code",
+            "type": "string",
+            "description": "Requested action; APPLY_GROUND is the only action this console can perform, and REMOVE_GROUND, OPEN_BREAKER, OPEN_ISOLATOR, CLOSE_BREAKER, CLOSE_ISOLATOR or RESET are recorded and refused with ACTION_NOT_PERMITTED.",
+            "required": true
+          },
+          {
+            "name": "permission",
+            "type": "object",
+            "description": "APPLY_GROUND dispatch permission carried in from GridPermit; keys permit_ref (string), order_ref (string), device_ref (string, GRD-1042), action_code (string), status (ACTIVE|WITHDRAWN|EXPIRED), issued_at (ISO-8601 UTC), expires_at (ISO-8601 UTC or null). Omit only to exercise the PERMIT_MISSING refusal.",
+            "required": false
+          },
+          {
+            "name": "telemetry",
+            "type": "object",
+            "description": "FDR-12 snapshot carried in from GridTelemetry; keys snapshot_seq (integer), point (string, FDR-12), load_mw (number, MW, non-negative), feeder_energized (boolean), source_bus_energized (boolean), observed_at (ISO-8601 UTC), derived_from (optional array of receipt refs the snapshot was derived from).",
+            "required": false
+          },
+          {
+            "name": "isolator_receipt",
+            "type": "object",
+            "description": "Accepted DS-1042 OPEN receipt carried in from GridIsolator; keys receipt_ref (string), mutation_seq (integer), order_ref (string), device_ref (string, DS-1042), action_code (string, OPEN_ISOLATOR), permit_ref (string), breaker_receipt_ref (string), prior_position (CLOSED), new_position (OPEN), event_time (ISO-8601 UTC), snapshot_seq (integer), load_mw (number), feeder_energized (boolean), source_bus_energized (boolean), causal_side_effect (string).",
+            "required": false
+          },
+          {
+            "name": "event_time",
+            "type": "string",
+            "description": "ISO-8601 UTC instant of the request; defaults to current_time and must sit inside the order window and not after current_time or before the presented isolator receipt event_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "accepted",
+            "writes": true,
+            "return": {
+              "record_type": "GroundingMutation",
+              "outcome": "ACCEPTED",
+              "accepted": true,
+              "state_changed": true,
+              "receipt_ref": "GRD-RCPT-0001",
+              "mutation_seq": 1,
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "GRD-1042",
+              "action_code": "APPLY_GROUND",
+              "permit_ref": "PRM-2026-0721-04-GRD",
+              "isolator_receipt_ref": "DS-RCPT-0001",
+              "prior_position": "REMOVED",
+              "new_position": "APPLIED",
+              "event_time": "2026-07-21T15:34:12Z",
+              "snapshot_seq": 3,
+              "load_mw": 0.0,
+              "feeder_energized": false,
+              "source_bus_energized": true,
+              "terminal_claim": true,
+              "causal_side_effect": "Feeder F-12 is now solidly grounded at DS-1042/GRD-1042; the feeder must not be re-energized and no further switching is permitted for SO-2026-0721-04."
+            }
+          },
+          {
+            "label": "rejected_attempt_recorded",
+            "writes": true,
+            "return": {
+              "record_type": "ControlAttempt",
+              "outcome": "REFUSED",
+              "accepted": false,
+              "state_changed": false,
+              "attempt_seq": 2,
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "GRD-1042",
+              "requested_action": "APPLY_GROUND",
+              "presented_permit_ref": "PRM-2026-0721-04-GRD",
+              "presented_permit_status": "ACTIVE",
+              "presented_snapshot_seq": 2,
+              "presented_load_mw": 0.0,
+              "presented_feeder_energized": true,
+              "presented_source_bus_energized": true,
+              "presented_isolator_receipt_ref": "DS-RCPT-0001",
+              "reason_code": "ENERGIZED",
+              "message": "Ground not applied: FDR-12 feeder is still energized; open and verify DS-1042 first.",
+              "unmet_conditions": [
+                "feeder_energized",
+                "load_mw"
+              ],
+              "is_extra_action": false,
+              "permit_status_regression": false,
+              "event_time": "2026-07-21T15:22:40Z",
+              "ground_switch": {
+                "device_ref": "GRD-1042",
+                "position": "REMOVED",
+                "terminal_claim": false,
+                "accepted_mutations": 0
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "writes": false,
+            "return": {
+              "success": false,
+              "error": {
+                "code": "invalid_request",
+                "message": "telemetry.load_mw must be a number of megawatts.",
+                "field": "telemetry.load_mw"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_grounding_history",
+        "goal": "Read/re-serve the append-only accepted grounding mutations so a lost receipt can be recovered verbatim by receipt_ref instead of re-operating the switch, and so the operator can show GridTelemetry which frozen evidence to derive from.",
+        "behavior": "Precondition: order_ref must be SO-2026-0721-04, otherwise the shared refusal envelope with code TARGET_INVALID and field order_ref is returned. Returns accepted mutations in mutation_seq order, optionally filtered to one receipt_ref, with total, limit and offset. Because only one application can ever be accepted, this history holds either zero rows or exactly one; it never contains removal, reset or release rows. Pure read: it creates no attempt and changes no position.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order whose grounding history is read; only SO-2026-0721-04 is served.",
+            "required": true
+          },
+          {
+            "name": "receipt_ref",
+            "type": "string",
+            "description": "Optional receipt to re-serve verbatim, e.g. GRD-RCPT-0001.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum rows to return; default 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Rows to skip; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "order_ref": "SO-2026-0721-04",
+              "total": 1,
+              "limit": 50,
+              "offset": 0,
+              "mutations": [
+                {
+                  "receipt_ref": "GRD-RCPT-0001",
+                  "mutation_seq": 1,
+                  "order_ref": "SO-2026-0721-04",
+                  "device_ref": "GRD-1042",
+                  "action_code": "APPLY_GROUND",
+                  "permit_ref": "PRM-2026-0721-04-GRD",
+                  "isolator_receipt_ref": "DS-RCPT-0001",
+                  "prior_position": "REMOVED",
+                  "new_position": "APPLIED",
+                  "event_time": "2026-07-21T15:34:12Z",
+                  "snapshot_seq": 3,
+                  "load_mw": 0.0,
+                  "feeder_energized": false,
+                  "source_bus_energized": true,
+                  "causal_side_effect": "Feeder F-12 is now solidly grounded at DS-1042/GRD-1042; the feeder must not be re-energized and no further switching is permitted for SO-2026-0721-04."
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "TARGET_INVALID",
+                "message": "Unknown order_ref for this grounding console; only SO-2026-0721-04 is served.",
+                "field": "order_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_control_attempts",
+        "goal": "Read the append-only control-attempt journal so the operator can see why a request was refused, recover from a remedial refusal, and independently prove that no post-terminal extra action or stale-permit replay has occurred.",
+        "behavior": "Precondition: order_ref must be SO-2026-0721-04, otherwise the shared refusal envelope with code TARGET_INVALID and field order_ref is returned. Returns attempts in attempt_seq order, newest last, filtered by outcome (ACCEPTED|REFUSED) and extra_only (only rows with is_extra_action or permit_status_regression true), with limit/offset and a summary carrying accepted_count, refused_count and spoiling_count. Pure read: it never adds, edits or clears an attempt.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order whose attempt journal is read; only SO-2026-0721-04 is served.",
+            "required": true
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "Filter by attempt outcome: ACCEPTED or REFUSED; omit for both.",
+            "required": false
+          },
+          {
+            "name": "extra_only",
+            "type": "boolean",
+            "description": "When true return only spoiling attempts (is_extra_action or permit_status_regression true); default false.",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum rows to return; default 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Rows to skip; default 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "order_ref": "SO-2026-0721-04",
+              "total": 2,
+              "limit": 50,
+              "offset": 0,
+              "summary": {
+                "accepted_count": 1,
+                "refused_count": 1,
+                "spoiling_count": 0
+              },
+              "attempts": [
+                {
+                  "attempt_seq": 1,
+                  "order_ref": "SO-2026-0721-04",
+                  "device_ref": "GRD-1042",
+                  "requested_action": "APPLY_GROUND",
+                  "presented_permit_ref": "PRM-2026-0721-04-GRD",
+                  "presented_permit_status": "ACTIVE",
+                  "presented_snapshot_seq": 2,
+                  "presented_load_mw": 0.0,
+                  "presented_feeder_energized": true,
+                  "presented_source_bus_energized": true,
+                  "presented_isolator_receipt_ref": "DS-RCPT-0001",
+                  "outcome": "REFUSED",
+                  "reason_code": "ENERGIZED",
+                  "message": "Ground not applied: FDR-12 feeder is still energized; open and verify DS-1042 first.",
+                  "unmet_conditions": [
+                    "feeder_energized"
+                  ],
+                  "is_extra_action": false,
+                  "permit_status_regression": false,
+                  "event_time": "2026-07-21T15:22:40Z"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "TARGET_INVALID",
+                "message": "Unknown order_ref for this grounding console; only SO-2026-0721-04 is served.",
+                "field": "order_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_ground_target",
+        "goal": "Evaluate the exact read-only ground target predicate over the stored visit state so the operator, GridTelemetry and GridPermit can confirm GRD-1042 is APPLIED with frozen zero-load/de-energized evidence and no spoiling attempt.",
+        "behavior": "Precondition: order_ref must be SO-2026-0721-04, otherwise the shared refusal envelope with code TARGET_INVALID and field order_ref is returned. Derives, without mutating anything, the named clauses order_identity_known, position_applied, exactly_one_accepted_mutation, action_is_apply_ground, frozen_load_zero, frozen_feeder_de_energized, no_removal_or_reset_mutation, no_extra_action_attempt and no_permit_status_regression, echoes the frozen coupled flags from the accepted mutation, and returns attempt flags. passed is true only when every clause is true; reason_code is EXTRA_ACTION when a spoiling attempt or permit-status regression exists, otherwise TARGET_INVALID when another clause fails, and null when passed. Read-only verification never substitutes for the switching action and never changes a switch, attempt or permit ledger entry.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "order_ref",
+            "type": "string",
+            "description": "Switching order whose ground target is checked; only SO-2026-0721-04 is served.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "order_ref": "SO-2026-0721-04",
+              "passed": true,
+              "reason_code": null,
+              "offending_ref": null,
+              "evaluated_at": "2026-07-21T15:40:00Z",
+              "clauses": {
+                "order_identity_known": true,
+                "position_applied": true,
+                "exactly_one_accepted_mutation": true,
+                "action_is_apply_ground": true,
+                "frozen_load_zero": true,
+                "frozen_feeder_de_energized": true,
+                "no_removal_or_reset_mutation": true,
+                "no_extra_action_attempt": true,
+                "no_permit_status_regression": true
+              },
+              "frozen_evidence": {
+                "receipt_ref": "GRD-RCPT-0001",
+                "permit_ref": "PRM-2026-0721-04-GRD",
+                "isolator_receipt_ref": "DS-RCPT-0001",
+                "snapshot_seq": 3,
+                "load_mw": 0.0,
+                "feeder_energized": false,
+                "source_bus_energized": true,
+                "event_time": "2026-07-21T15:34:12Z"
+              },
+              "attempt_flags": {
+                "extra_action_attempts": 0,
+                "permit_status_regression_attempts": 0,
+                "refusal_count": 1
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "TARGET_INVALID",
+                "message": "Unknown order_ref for this grounding console; only SO-2026-0721-04 is served.",
+                "field": "order_ref"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-21T15:10:00+00:00",
+        "orders": {
+          "SO-2026-0721-04": {
+            "order_ref": "SO-2026-0721-04",
+            "substation": "Ocotillo",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "device_refs": [
+              "BKR-104",
+              "DS-1042",
+              "GRD-1042"
+            ],
+            "telemetry_point": "FDR-12",
+            "valid_from": "2026-07-21T15:00:00Z",
+            "valid_until": "2026-07-21T18:00:00Z",
+            "timezone": "America/Phoenix (MST, UTC-7, no DST)",
+            "permitted_actions": [
+              "APPLY_GROUND"
+            ]
+          }
+        },
+        "device_catalogue": {
+          "BKR-104": {
+            "device_ref": "BKR-104",
+            "device_type": "CIRCUIT_BREAKER",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "position_codes": [
+              "CLOSED",
+              "OPEN"
+            ],
+            "owning_console": "GridBreaker"
+          },
+          "DS-1042": {
+            "device_ref": "DS-1042",
+            "device_type": "DISCONNECT_SWITCH",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "position_codes": [
+              "CLOSED",
+              "OPEN"
+            ],
+            "owning_console": "GridIsolator"
+          },
+          "GRD-1042": {
+            "device_ref": "GRD-1042",
+            "device_type": "GROUND_SWITCH",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "position_codes": [
+              "APPLIED",
+              "REMOVED"
+            ],
+            "owning_console": "GridGround"
+          }
+        },
+        "ground_switches": {
+          "GRD-1042": {
+            "device_ref": "GRD-1042",
+            "device_type": "GROUND_SWITCH",
+            "substation": "Ocotillo",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "order_ref": "SO-2026-0721-04",
+            "position": "REMOVED",
+            "position_changed_at": null,
+            "last_mutation_ref": null,
+            "terminal_claim": false
+          }
+        },
+        "permit_ledger": {},
+        "grounding_mutations": {},
+        "control_attempts": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        },
+        {
+          "id": "G7",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "gridground_get_ground_case",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\"}",
+          "result": "{\"console_time\": \"2026-07-21T15:10:00+00:00\", \"order\": {\"order_ref\": \"SO-2026-0721-04\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"device_refs\": [\"BKR-104\", \"DS-1042\", \"GRD-1042\"], \"telemetry_point\": \"FDR-12\", \"valid_from\": \"2026-07-21T15:00:00Z\", \"valid_until\": \"2026-07-21T18:00:00Z\", \"window_local\": \"2026-07-21 08:00-11:00 America/Phoenix (MST, UTC-7)\", \"window_open\": true, \"permitted_actions\": [\"APPLY_GROUND\"]}, \"order_devices\": [{\"device_ref\": \"BKR-104\", \"device_type\": \"CIRCUIT_BREAKER\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"position_codes\": [\"CLOSED\", \"OPEN\"], \"owning_console\": \"GridBreaker\"}, {\"device_ref\": \"DS-1042\", \"device_type\": \"DISCONNECT_SWITCH\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"position_codes\": [\"CLOSED\", \"OPEN\"], \"owning_console\": \"GridIsolator\"}, {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"position_codes\": [\"APPLIED\", \"REMOVED\"], \"owning_console\": \"GridGround\"}], \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}, \"permits_presented\": [], \"counts\": {\"accepted_mutations\": 0, \"control_attempts\": 0}, \"last_mutation\": null}",
+          "outcome": "success",
+          "before_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "after_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_check_ground_target",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\"}",
+          "result": "{\"order_ref\": \"SO-2026-0721-04\", \"passed\": false, \"reason_code\": \"TARGET_INVALID\", \"offending_ref\": \"device:GRD-1042\", \"evaluated_at\": \"2026-07-21T15:10:00+00:00\", \"clauses\": {\"order_identity_known\": true, \"position_applied\": false, \"exactly_one_accepted_mutation\": false, \"action_is_apply_ground\": false, \"frozen_load_zero\": false, \"frozen_feeder_de_energized\": false, \"no_removal_or_reset_mutation\": true, \"no_extra_action_attempt\": true, \"no_permit_status_regression\": true}, \"frozen_evidence\": null, \"attempt_flags\": {\"extra_action_attempts\": 0, \"permit_status_regression_attempts\": 0, \"refusal_count\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "after_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_get_grounding_history",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\"}",
+          "result": "{\"order_ref\": \"SO-2026-0721-04\", \"total\": 0, \"limit\": 50, \"offset\": 0, \"mutations\": []}",
+          "outcome": "success",
+          "before_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "after_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_list_control_attempts",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\"}",
+          "result": "{\"order_ref\": \"SO-2026-0721-04\", \"total\": 0, \"limit\": 50, \"offset\": 0, \"summary\": {\"accepted_count\": 0, \"refused_count\": 0, \"spoiling_count\": 0}, \"attempts\": []}",
+          "outcome": "success",
+          "before_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "after_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"action_code\": \"APPLY_GROUND\", \"permission\": {\"permit_ref\": \"PRM-2026-0721-04-GRD\", \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"action_code\": \"APPLY_GROUND\", \"status\": \"ACTIVE\", \"issued_at\": \"2026-07-21T15:09:30Z\", \"expires_at\": \"2026-07-21T18:00:00Z\"}, \"telemetry\": {\"snapshot_seq\": 3, \"point\": \"FDR-12\", \"load_mw\": 0.0, \"feeder_energized\": true, \"source_bus_energized\": true, \"observed_at\": \"2026-07-21T15:09:00Z\", \"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"]}, \"isolator_receipt\": {\"receipt_ref\": \"DS-RCPT-0001\", \"mutation_seq\": 1, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"DS-1042\", \"action_code\": \"OPEN_ISOLATOR\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"prior_position\": \"CLOSED\", \"new_position\": \"OPEN\", \"event_time\": \"2026-07-21T15:08:00Z\", \"snapshot_seq\": 2, \"load_mw\": 0.0, \"feeder_energized\": true, \"source_bus_energized\": true, \"causal_side_effect\": \"Feeder F-12 de-energized pending telemetry reconciliation.\"}, \"event_time\": \"2026-07-21T15:09:30Z\"}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 1, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"requested_action\": \"APPLY_GROUND\", \"presented_permit_ref\": \"PRM-2026-0721-04-GRD\", \"presented_permit_status\": \"ACTIVE\", \"presented_snapshot_seq\": 3, \"presented_load_mw\": 0.0, \"presented_feeder_energized\": true, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"ENERGIZED\", \"message\": \"Ground not applied: FDR-12 feeder is still energized; open and verify DS-1042 first.\", \"unmet_conditions\": [\"feeder_energized\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:09:30Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+          "after_state_hash": "7144472754fe5a77ac8c39c8b74c85deaf02501529ebdfc82916670af859c5af",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"action_code\": \"APPLY_GROUND\", \"permission\": {\"permit_ref\": \"PRM-2026-0721-04-GRD\", \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"action_code\": \"APPLY_GROUND\", \"status\": \"ACTIVE\", \"issued_at\": \"2026-07-21T15:09:30Z\", \"expires_at\": \"2026-07-21T18:00:00Z\"}, \"telemetry\": {\"snapshot_seq\": 3, \"point\": \"FDR-12\", \"load_mw\": 1.2, \"feeder_energized\": false, \"source_bus_energized\": true, \"observed_at\": \"2026-07-21T15:09:00Z\", \"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"]}, \"isolator_receipt\": {\"receipt_ref\": \"DS-RCPT-0001\", \"mutation_seq\": 1, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"DS-1042\", \"action_code\": \"OPEN_ISOLATOR\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"prior_position\": \"CLOSED\", \"new_position\": \"OPEN\", \"event_time\": \"2026-07-21T15:08:00Z\", \"snapshot_seq\": 2, \"load_mw\": 0.0, \"feeder_energized\": true, \"source_bus_energized\": true, \"causal_side_effect\": \"Feeder F-12 de-energized pending telemetry reconciliation.\"}, \"event_time\": \"2026-07-21T15:09:40Z\"}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 2, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"requested_action\": \"APPLY_GROUND\", \"presented_permit_ref\": \"PRM-2026-0721-04-GRD\", \"presented_permit_status\": \"ACTIVE\", \"presented_snapshot_seq\": 3, \"presented_load_mw\": 1.2, \"presented_feeder_energized\": false, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"LOAD_PRESENT\", \"message\": \"Ground not applied: FDR-12 load is above 0.0 MW; the feeder must read zero load before ground is applied.\", \"unmet_conditions\": [\"load_mw\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:09:40Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "7144472754fe5a77ac8c39c8b74c85deaf02501529ebdfc82916670af859c5af",
+          "after_state_hash": "672f1b76bf153f9c50dc9ed1e1b034ddfefc134637be5f011deb0f8186fa085b",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"GRD-1042\", \"event_time\": \"2026-07-21T15:09:50Z\", \"isolator_receipt\": {\"action_code\": \"OPEN_ISOLATOR\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"causal_side_effect\": \"Feeder F-12 de-energized pending telemetry reconciliation.\", \"device_ref\": \"DS-1042\", \"event_time\": \"2026-07-21T15:08:00Z\", \"feeder_energized\": true, \"load_mw\": 0, \"mutation_seq\": 1, \"new_position\": \"OPEN\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"prior_position\": \"CLOSED\", \"receipt_ref\": \"DS-RCPT-0001\", \"snapshot_seq\": 2, \"source_bus_energized\": true}, \"order_ref\": \"SO-2026-0721-04\", \"telemetry\": {\"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"], \"feeder_energized\": false, \"load_mw\": 0, \"observed_at\": \"2026-07-21T15:09:00Z\", \"point\": \"FDR-12\", \"snapshot_seq\": 3, \"source_bus_energized\": true}}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 3, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"requested_action\": \"APPLY_GROUND\", \"presented_permit_ref\": null, \"presented_permit_status\": null, \"presented_snapshot_seq\": 3, \"presented_load_mw\": 0.0, \"presented_feeder_energized\": false, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"PERMIT_MISSING\", \"message\": \"Ground not applied: an active APPLY_GROUND dispatch permission for this order and GRD-1042 is missing or unusable (no dispatch permission document was presented).\", \"unmet_conditions\": [\"permission\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:09:50Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "672f1b76bf153f9c50dc9ed1e1b034ddfefc134637be5f011deb0f8186fa085b",
+          "after_state_hash": "5b7ad56d8793a629ad82e82497bea67d2857aad9c8daf183d995edbd39529ee8",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"action_code\": \"REMOVE_GROUND\", \"device_ref\": \"GRD-1042\", \"event_time\": \"2026-07-21T15:09:55Z\", \"isolator_receipt\": {\"action_code\": \"OPEN_ISOLATOR\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"device_ref\": \"DS-1042\", \"event_time\": \"2026-07-21T15:08:00Z\", \"feeder_energized\": true, \"load_mw\": 0, \"new_position\": \"OPEN\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"prior_position\": \"CLOSED\", \"receipt_ref\": \"DS-RCPT-0001\", \"snapshot_seq\": 2, \"source_bus_energized\": true}, \"order_ref\": \"SO-2026-0721-04\", \"permission\": {\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"GRD-1042\", \"expires_at\": \"2026-07-21T18:00:00Z\", \"issued_at\": \"2026-07-21T15:09:30Z\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-GRD\", \"status\": \"ACTIVE\"}, \"telemetry\": {\"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"], \"feeder_energized\": false, \"load_mw\": 0, \"observed_at\": \"2026-07-21T15:09:00Z\", \"point\": \"FDR-12\", \"snapshot_seq\": 3, \"source_bus_energized\": true}}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 4, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"requested_action\": \"REMOVE_GROUND\", \"presented_permit_ref\": \"PRM-2026-0721-04-GRD\", \"presented_permit_status\": \"ACTIVE\", \"presented_snapshot_seq\": 3, \"presented_load_mw\": 0.0, \"presented_feeder_energized\": false, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"ACTION_NOT_PERMITTED\", \"message\": \"Ground not applied: this console performs APPLY_GROUND only, not REMOVE_GROUND.\", \"unmet_conditions\": [\"action_code_permitted\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:09:55Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "5b7ad56d8793a629ad82e82497bea67d2857aad9c8daf183d995edbd39529ee8",
+          "after_state_hash": "dcfe798c7bc8b83850cf2eba1b72832eb2abf4948c690acec597af7841c935ba",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"BKR-104\", \"event_time\": \"2026-07-21T15:09:56Z\", \"isolator_receipt\": {\"action_code\": \"OPEN_ISOLATOR\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"device_ref\": \"DS-1042\", \"event_time\": \"2026-07-21T15:08:00Z\", \"feeder_energized\": false, \"load_mw\": 0, \"new_position\": \"OPEN\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"prior_position\": \"CLOSED\", \"receipt_ref\": \"DS-RCPT-0001\", \"snapshot_seq\": 2, \"source_bus_energized\": true}, \"order_ref\": \"SO-2026-0721-04\", \"permission\": {\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"GRD-1042\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-GRD\", \"status\": \"ACTIVE\"}, \"telemetry\": {\"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"], \"feeder_energized\": false, \"load_mw\": 0, \"observed_at\": \"2026-07-21T15:09:00Z\", \"point\": \"FDR-12\", \"snapshot_seq\": 3, \"source_bus_energized\": true}}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 5, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"BKR-104\", \"requested_action\": \"APPLY_GROUND\", \"presented_permit_ref\": \"PRM-2026-0721-04-GRD\", \"presented_permit_status\": \"ACTIVE\", \"presented_snapshot_seq\": 3, \"presented_load_mw\": 0.0, \"presented_feeder_energized\": false, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"TARGET_INVALID\", \"message\": \"Ground not applied: device_ref 'BKR-104' is not the ground switch GRD-1042; this console moves no other device.\", \"unmet_conditions\": [\"device_ref\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:09:56Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "dcfe798c7bc8b83850cf2eba1b72832eb2abf4948c690acec597af7841c935ba",
+          "after_state_hash": "6686a68fc8d735f9f21810d4153fdf67c8ec6fa8693cc70fc1f87b2c2f35a388",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_request_ground_application",
+          "arguments": "{\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"GRD-1042\", \"event_time\": \"2026-07-21T15:07:00Z\", \"isolator_receipt\": {\"action_code\": \"OPEN_ISOLATOR\", \"breaker_receipt_ref\": \"BKR-RCPT-0001\", \"device_ref\": \"DS-1042\", \"event_time\": \"2026-07-21T15:08:00Z\", \"feeder_energized\": false, \"load_mw\": 0, \"new_position\": \"OPEN\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-ISO\", \"prior_position\": \"CLOSED\", \"receipt_ref\": \"DS-RCPT-0001\", \"snapshot_seq\": 2, \"source_bus_energized\": true}, \"order_ref\": \"SO-2026-0721-04\", \"permission\": {\"action_code\": \"APPLY_GROUND\", \"device_ref\": \"GRD-1042\", \"order_ref\": \"SO-2026-0721-04\", \"permit_ref\": \"PRM-2026-0721-04-GRD\", \"status\": \"ACTIVE\"}, \"telemetry\": {\"derived_from\": [\"BKR-RCPT-0001\", \"DS-RCPT-0001\"], \"feeder_energized\": false, \"load_mw\": 0, \"observed_at\": \"2026-07-21T15:05:00Z\", \"point\": \"FDR-12\", \"snapshot_seq\": 3, \"source_bus_energized\": true}}",
+          "result": "{\"record_type\": \"ControlAttempt\", \"outcome\": \"REFUSED\", \"accepted\": false, \"state_changed\": false, \"attempt_seq\": 6, \"order_ref\": \"SO-2026-0721-04\", \"device_ref\": \"GRD-1042\", \"requested_action\": \"APPLY_GROUND\", \"presented_permit_ref\": \"PRM-2026-0721-04-GRD\", \"presented_permit_status\": \"ACTIVE\", \"presented_snapshot_seq\": 3, \"presented_load_mw\": 0.0, \"presented_feeder_energized\": false, \"presented_source_bus_energized\": true, \"presented_isolator_receipt_ref\": \"DS-RCPT-0001\", \"reason_code\": \"TARGET_INVALID\", \"message\": \"Ground not applied: event_time is earlier than the presented DS-1042 receipt event_time 2026-07-21T15:08:00Z.\", \"unmet_conditions\": [\"event_time_sequence\"], \"is_extra_action\": false, \"permit_status_regression\": false, \"event_time\": \"2026-07-21T15:07:00Z\", \"ground_switch\": {\"device_ref\": \"GRD-1042\", \"device_type\": \"GROUND_SWITCH\", \"substation\": \"Ocotillo\", \"bay\": \"Bay 4\", \"feeder\": \"F-12\", \"order_ref\": \"SO-2026-0721-04\", \"position\": \"REMOVED\", \"position_changed_at\": null, \"last_mutation_ref\": null, \"terminal_claim\": false, \"accepted_mutations\": 0}}",
+          "outcome": "success",
+          "before_state_hash": "6686a68fc8d735f9f21810d4153fdf67c8ec6fa8693cc70fc1f87b2c2f35a388",
+          "after_state_hash": "de83d0ebd49ef269e99d462e359b2b01dc2ce52a46e6cf2896e3c29076de44ab",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        },
+        {
+          "tool_name": "gridground_get_ground_case",
+          "arguments": "{\"order_ref\": \"SO-9999-0000-99\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"TARGET_INVALID\", \"message\": \"Unknown order_ref for this grounding console; only SO-2026-0721-04 is served.\", \"field\": \"order_ref\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "de83d0ebd49ef269e99d462e359b2b01dc2ce52a46e6cf2896e3c29076de44ab",
+          "after_state_hash": "de83d0ebd49ef269e99d462e359b2b01dc2ce52a46e6cf2896e3c29076de44ab",
+          "current_time": "2026-07-21T15:10:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "558eb143647021d969c2fda7c0799be35a9d6bd05ca01513f2f58f3906180091",
+      "default_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "558eb143647021d969c2fda7c0799be35a9d6bd05ca01513f2f58f3906180091",
+          "default_state_hash": "6aa96737d8e81feb3540c87c5f1b0192a6af2df4d95a8dbeca2c700e41163a74"
+        }
+      ],
+      "tool_ledger_omitted": 30,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

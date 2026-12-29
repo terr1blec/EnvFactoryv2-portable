@@ -1,0 +1,1842 @@
+{
+  "env_name": "IncidentMetrics",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-LogSliceOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "81d35b794dd4d56d88769e81533c8eb1e125c9a84bb040c0319f19849563db21",
+  "finished_at": "2026-12-18T04:54:39Z",
+  "operation_id": "54ee632c1b76439fb9cf81aec6849187",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/IncidentMetrics.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "81d35b794dd4d56d88769e81533c8eb1e125c9a84bb040c0319f19849563db21",
+        "sketch_sha256": "a0a4cada3bd3439a619e40f9ef6347f059bdaf87768373a0b7dcdd72822f5d7c",
+        "default_state_sha256": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Nine public tools over one local state form a coherent chain: pinned definition read → bounded import (IMP-1..IMP-7) → re-der[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Each tool had a legitimate success from a reachable state: get_metric_definition rev 1; create_bucket_import + 6 appends to I[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Complete import refused further rows (import_complete on IMP-6) and the documented recovery is a new import — IMP-2/IMP-3 blo[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "An import reaches status complete only when its stored unique keys exactly cover every whole minute of its scope windows times 12 series with no duplicate and no out-of-scope row, a complete import refuses further pages, and every completeness verdict is re-derived from stored rows on each call, so any row, revision or peer correction requires a new import rather than an edit.",
+    "compute_metric_evidence stores exactly one evaluation per accepted call: refusals for an unknown import or definition, a group_by outside allowed_group_by, a non-whole-minute or reversed window, or a window outside the import's scope store nothing, while every accepted attempt is stored as issued with an evidence id or blocked with evidence_id null that never becomes valid later and is recoverable only through a new import and a new evaluation.",
+    "Every numerator and denominator in an evaluation, packet and recheck is re-summed from the import's stored rows for the evaluated window and group; the peer aggregate's counts and any query_id are comparison and identification only, and a mismatch of revision, group_by, window, series count, rows_returned or any group's exact integers blocks issue with reconciliation_mismatch.",
+    "Duplicate keys, missing grid keys and out-of-scope rows are retained and reported but never repaired or deduplicated, so such an import can at best yield a blocked evaluation; a mistyped group or route value is likewise not corrected and surfaces as an absent target group rather than as zero errors.",
+    "Issued packets are immutable and pinned to the definition revision and file revision current at issue; recheck_metrics_evidence with a newer current_file_revision returns valid=false with stale_revision while the packet still reads back with its original counts, and a replacement packet issued from a new import carries supersedes pointing at the previous packet for the same incident.",
+    "Baseline and control are separate sums over different windows of the same import (target group over baseline_window, control group over incident_window) and neither substitutes for the other; a target group with rows but a zero requests sum yields ratio null with zero_denominator and blocks evidence issue."
+  ],
+  "draft_sketch": {
+    "name": "IncidentMetrics",
+    "description": "Observability-analysis workspace for Fernway Commerce's reliability desk: versioned metric definitions, bounded local imports of checkout-api minute-bucket CSV rows, duplicate and grid-coverage checks, independent recomputation of the 5xx ratio against baseline and control, and an immutable metrics evidence packet an incident report cites.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "MetricDefinition",
+        "role": "The pinned calculation contract for a ratio: which imported CSV columns are summed, the unit, range, rounding and the groupings that may be used. Nothing else in this member is allowed to define how a metric is computed.",
+        "visibility": "direct",
+        "lifecycle": "Opening fixture: exactly one record, checkout_5xx_ratio revision 1, present before the opening clock and immutable. Read by get_metric_definition, pinned by compute_metric_evidence and by every issued MetricsEvidencePacket, and compared against the latest stored revision on recheck (definition_current). No tool creates, edits, supersedes or deletes a definition.",
+        "fields": [
+          {
+            "name": "definition_id",
+            "type": "string",
+            "description": "Stable contract id; checkout_5xx_ratio is the only definition shipped. Passed to compute_metric_evidence."
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Contract version, 1 at opening. An evaluation and its packet pin this integer so a later revision could never rewrite an issued packet."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service the definition applies to, checkout-api; imports of any other service cannot be evaluated under it."
+          },
+          {
+            "name": "numerator",
+            "type": "object",
+            "description": "{\"field\":\"errors_5xx\",\"aggregation\":\"sum\"} - the column summed and the only aggregation supported (sum over the stored rows of the evaluated window and group)."
+          },
+          {
+            "name": "denominator",
+            "type": "object",
+            "description": "{\"field\":\"requests\",\"aggregation\":\"sum\"} - the column summed for the denominator."
+          },
+          {
+            "name": "unit",
+            "type": "string",
+            "description": "fraction; the result is a 0-1 fraction, never a percentage."
+          },
+          {
+            "name": "value_range",
+            "type": "object",
+            "description": "{\"min\":0,\"max\":1}; made reachable by the errors_5xx <= requests row rule enforced at import."
+          },
+          {
+            "name": "rounding",
+            "type": "integer",
+            "description": "Decimal places kept in the reported ratio: 4. Raw integer counts stay exact."
+          },
+          {
+            "name": "rounding_mode",
+            "type": "string",
+            "description": "half_up; simulator choice (no fixture anchor sits on a rounding tie)."
+          },
+          {
+            "name": "window_alignment",
+            "type": "string",
+            "description": "UTC / 60-second / whole-minute grid; every evaluation window must be whole-minute aligned and is read as whole minutes."
+          },
+          {
+            "name": "allowed_group_by",
+            "type": "array",
+            "description": "[\"route\",\"pod\"]; compute_metric_evidence refuses any other group_by with group_not_allowed."
+          }
+        ]
+      },
+      {
+        "name": "BucketImport",
+        "role": "A local, bounded copy of one bucket file at one revision: which file and revision and which whole-minute scope windows the analyst is verifying, the pages appended so far, and the grid status derived from the stored rows.",
+        "visibility": "direct",
+        "lifecycle": "Created open by create_bucket_import, filled page by page by append_bucket_rows (offset must equal next_offset), read by get_bucket_import and check_import_completeness. status is derived on every read: open with zero stored rows, partial while the stored unique keys do not exactly cover the expected grid, complete once they do with no duplicates and no out-of-scope rows. A complete import refuses further pages; any correction is a new import.",
+        "fields": [
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "IMP-<n>; returned by create_bucket_import and required by every later import call."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "Bucket file name as listed by IncidentFiles, e.g. checkout-api-buckets-2026-07-20.csv; supplied by the operator, never inferred."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "Revision the appended rows came from (r3 current, r2 stale in the opening world); joined against the peer aggregate and every freshly supplied current revision."
+          },
+          {
+            "name": "revision_current_at_create",
+            "type": "boolean",
+            "description": "file_revision == the current_file_revision asserted at creation; advisory only - each completeness check and evaluation re-supplies a fresh current revision."
+          },
+          {
+            "name": "scope_windows",
+            "type": "array",
+            "description": "[{from_utc,to_utc,minutes,expected_rows}] inclusive-start / exclusive-end whole-minute windows that fix the expected grid."
+          },
+          {
+            "name": "expected_series_count",
+            "type": "integer",
+            "description": "12 (4 routes x 3 pods) at opening."
+          },
+          {
+            "name": "expected_rows",
+            "type": "integer",
+            "description": "Total scope minutes x 12; 1,440 for the 11:00:00Z-13:00:00Z case window, 240 for a 20-minute window."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "open | partial | complete, derived from stored rows; complete blocks further appends."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "The offset the next append must supply; advanced by the number of submitted rows, accepted or rejected."
+          },
+          {
+            "name": "rows_stored",
+            "type": "integer",
+            "description": "Rows retained in the import, duplicate keys included."
+          },
+          {
+            "name": "unique_keys_present",
+            "type": "integer",
+            "description": "Distinct (bucket_start_utc, route, pod) keys stored."
+          },
+          {
+            "name": "pages",
+            "type": "array",
+            "description": "[{offset,submitted,accepted,rejected_count}] append history, oldest first."
+          },
+          {
+            "name": "declared_source_row_count",
+            "type": "integer",
+            "description": "Row count the operator read from the IncidentFiles listing (1,440 for r3 case scope); recorded for comparison and never used to derive the expected grid."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Timestamp from the environment clock when the import was created."
+          }
+        ]
+      },
+      {
+        "name": "BucketRow",
+        "role": "One imported per-minute CSV row: 12 series (4 routes x 3 pods) per minute. These rows are the only source of numerator and denominator counts in this member.",
+        "visibility": "indirect",
+        "lifecycle": "Accepted by append_bucket_rows into one BucketImport and retained verbatim, duplicate keys included. Summarised by check_import_completeness, read back in bounded pages by get_bucket_import, and summed by compute_metric_evidence and recheck_metrics_evidence. Never edited, deduplicated or gap-filled in place; a bad row set is replaced by a new import.",
+        "fields": [
+          {
+            "name": "bucket_start_utc",
+            "type": "string",
+            "description": "Exact ISO minute YYYY-MM-DDTHH:MM:00Z; any other form (seconds, offset, missing Z) is rejected at import."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Always checkout-api; any other value is rejected at import."
+          },
+          {
+            "name": "route",
+            "type": "string",
+            "description": "card-payment | wallet-payment | three-ds-callback | checkout-session."
+          },
+          {
+            "name": "pod",
+            "type": "string",
+            "description": "checkout-api-6f9c | checkout-api-7b2d | checkout-api-8d41."
+          },
+          {
+            "name": "requests",
+            "type": "integer",
+            "description": "Requests in that minute for the route/pod series; denominator input, >= 0."
+          },
+          {
+            "name": "errors_5xx",
+            "type": "integer",
+            "description": "5xx errors in that minute; numerator input, >= 0 and <= requests."
+          },
+          {
+            "name": "errors_4xx",
+            "type": "integer",
+            "description": "4xx errors in that minute, >= 0; stored and read back only, not used by checkout_5xx_ratio."
+          },
+          {
+            "name": "p95_latency_ms",
+            "type": "integer",
+            "description": "p95 latency in milliseconds, >= 0; stored and read back only, not used by checkout_5xx_ratio."
+          }
+        ]
+      },
+      {
+        "name": "MetricEvaluation",
+        "role": "The analyst's recomputation: per-group integer numerator and denominator summed from the stored rows, the rounded ratio, baseline and control, window coverage and peer reconciliation, together with the blockers that decide whether evidence may be issued.",
+        "visibility": "direct",
+        "lifecycle": "Created by compute_metric_evidence on every accepted call - issued or blocked - read back by get_metric_evaluation, and embedded in the issued MetricsEvidencePacket. A blocked evaluation keeps evidence_id null forever; recovery is a new import and a new evaluation, never a re-issue of the same record.",
+        "fields": [
+          {
+            "name": "evaluation_id",
+            "type": "string",
+            "description": "EV-<n>; returned by compute_metric_evidence and used by get_metric_evaluation."
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Caller-supplied incident identity (INC-4417); scopes the evaluation and any packet issued from it."
+          },
+          {
+            "name": "definition_id",
+            "type": "string",
+            "description": "Definition pinned by this evaluation."
+          },
+          {
+            "name": "definition_revision",
+            "type": "integer",
+            "description": "Definition revision pinned by this evaluation and copied into the packet."
+          },
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "Import whose stored rows were summed."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "File identity copied from the import."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "Revision copied from the import; must equal the current_file_revision supplied at evaluation time for the evaluation to be issued."
+          },
+          {
+            "name": "revision_current",
+            "type": "boolean",
+            "description": "file_revision == current_file_revision supplied at evaluation time."
+          },
+          {
+            "name": "incident_window",
+            "type": "object",
+            "description": "{from_utc,to_utc} whole-minute inclusive-start / exclusive-end; 2026-07-20T12:20:00Z to 2026-07-20T12:40:00Z for the incident."
+          },
+          {
+            "name": "baseline_window",
+            "type": "object",
+            "description": "{from_utc,to_utc}; 2026-07-20T11:00:00Z to 2026-07-20T11:20:00Z for the baseline, a different window from the control."
+          },
+          {
+            "name": "group_by",
+            "type": "string",
+            "description": "route | pod; must appear in the pinned definition's allowed_group_by."
+          },
+          {
+            "name": "target_group",
+            "type": "string",
+            "description": "Group value whose incident-window ratio is the causal metric, e.g. card-payment."
+          },
+          {
+            "name": "control_group",
+            "type": "string",
+            "description": "Optional unaffected group value read over the incident window, e.g. wallet-payment; null when not requested."
+          },
+          {
+            "name": "groups",
+            "type": "array",
+            "description": "[{group,row_count,numerator,denominator,ratio,zero_denominator}] one entry per group value present in the incident window; numerator/denominator are exact integers re-summed from stored rows."
+          },
+          {
+            "name": "baseline",
+            "type": "object",
+            "description": "{group,row_count,numerator,denominator,ratio} for target_group over baseline_window, or null when that window holds no rows for it."
+          },
+          {
+            "name": "control",
+            "type": "object",
+            "description": "{group,row_count,numerator,denominator,ratio} for control_group over incident_window, or null when no control group was supplied."
+          },
+          {
+            "name": "coverage",
+            "type": "object",
+            "description": "{incident:{expected_rows,rows_present,missing_count,duplicate_count,complete},baseline:{...}} rebuilt from stored rows at call time."
+          },
+          {
+            "name": "reconciliation",
+            "type": "object",
+            "description": "{peer_supplied,query_id,file_revision_match,group_by_match,window_match,series_count_match,rows_returned_match,groups_compared,count_mismatches:[{group,peer_numerator,peer_denominator,numerator,denominator}],result: matched|mismatch|peer_missing}."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "issued | blocked; issued only when every gate passed and an evidence packet was created."
+          },
+          {
+            "name": "blockers",
+            "type": "array",
+            "description": "[{code,message,field}] with codes stale_revision, grid_incomplete, duplicate_rows, unexpected_rows, insufficient_incident_rows, insufficient_baseline_rows, definition_revision_unknown, peer_aggregate_missing, reconciliation_mismatch, target_group_absent, zero_denominator."
+          },
+          {
+            "name": "evidence_id",
+            "type": "string",
+            "description": "EVD-<n> when issued, null when blocked."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Timestamp from the environment clock at evaluation time."
+          }
+        ]
+      },
+      {
+        "name": "MetricsEvidencePacket",
+        "role": "The immutable export consumed by IncidentReport: recomputed integer counts, ratios, window coverage and the peer reconciliation, pinned to the definition and file revisions it was computed against.",
+        "visibility": "direct",
+        "lifecycle": "Created only by an issued evaluation in compute_metric_evidence, read by get_metrics_evidence and verified by recheck_metrics_evidence (which never mutates it). A later current file revision makes it fail recheck with stale_revision while the packet stays readable with its original counts; a replacement packet is linked to the previous packet for the same incident through supersedes.",
+        "fields": [
+          {
+            "name": "evidence_id",
+            "type": "string",
+            "description": "EVD-<n>; the handle IncidentReport cites and recheck_metrics_evidence accepts."
+          },
+          {
+            "name": "evaluation_id",
+            "type": "string",
+            "description": "The evaluation the packet was issued from."
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Incident the packet is scoped to (INC-4417); a packet cannot be reused for another incident."
+          },
+          {
+            "name": "definition_id",
+            "type": "string",
+            "description": "Pinned definition id (checkout_5xx_ratio)."
+          },
+          {
+            "name": "definition_revision",
+            "type": "integer",
+            "description": "Pinned definition revision (1)."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "File identity the rows came from, e.g. checkout-api-buckets-2026-07-20.csv."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "File revision the rows came from (r3); compared against the current revision on recheck."
+          },
+          {
+            "name": "incident_window",
+            "type": "object",
+            "description": "{from_utc,to_utc} of the evaluated incident window."
+          },
+          {
+            "name": "baseline_window",
+            "type": "object",
+            "description": "{from_utc,to_utc} of the evaluated baseline window."
+          },
+          {
+            "name": "groups",
+            "type": "array",
+            "description": "[{group,row_count,numerator,denominator,ratio,zero_denominator}] copied from the evaluation; exact integers plus the 4 dp ratio."
+          },
+          {
+            "name": "baseline",
+            "type": "object",
+            "description": "Baseline block {group,row_count,numerator,denominator,ratio}."
+          },
+          {
+            "name": "control",
+            "type": "object",
+            "description": "Control block {group,row_count,numerator,denominator,ratio} or null."
+          },
+          {
+            "name": "unit",
+            "type": "string",
+            "description": "fraction, copied from the pinned definition."
+          },
+          {
+            "name": "rounding",
+            "type": "integer",
+            "description": "Decimal places used for the reported ratio (4)."
+          },
+          {
+            "name": "rounding_mode",
+            "type": "string",
+            "description": "half_up."
+          },
+          {
+            "name": "coverage",
+            "type": "object",
+            "description": "Incident and baseline coverage blocks as they stood at issue."
+          },
+          {
+            "name": "reconciliation",
+            "type": "object",
+            "description": "Peer reconciliation result as it stood at issue."
+          },
+          {
+            "name": "issued_at",
+            "type": "string",
+            "description": "Timestamp from the environment clock at issue."
+          },
+          {
+            "name": "supersedes",
+            "type": "string",
+            "description": "evidence_id of the previous packet for the same incident_id, derived at issue; null for a first packet."
+          }
+        ]
+      },
+      {
+        "name": "PeerAggregatePacket",
+        "role": "IncidentFiles' group-aggregate packet, supplied by the analyst and stored only as the reconciliation comparator. It never supplies a numerator or denominator.",
+        "visibility": "indirect",
+        "lifecycle": "Passed to compute_metric_evidence as peer_aggregate, normalised into MetricEvaluation.reconciliation and copied into the packet when issued. Compared on file_revision, group_by, window, series_count, rows_returned and every group's exact integers; a packet on a different revision is a mismatch even when its totals look plausible. Retained read-only inside the evaluation that used it.",
+        "fields": [
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "Must equal the import's file_revision (r3 for the current bucket CSV); an r2 packet against an r3 import is a mismatch."
+          },
+          {
+            "name": "group_by",
+            "type": "string",
+            "description": "Must equal the evaluation's group_by (route)."
+          },
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Optional identification from IncidentFiles; a query or run id never conveys or implies a metric."
+          },
+          {
+            "name": "coverage",
+            "type": "object",
+            "description": "{bucket_from_utc,bucket_to_utc,series_count,rows_returned,total_rows}; the window must equal the incident window, series_count 12 and rows_returned the locally present incident-window row count."
+          },
+          {
+            "name": "groups",
+            "type": "array",
+            "description": "[{group,numerator,denominator}] exact integers per group value; every evaluated incident-window group must appear with identical counts."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_metric_definition",
+        "goal": "Read the pinned calculation contract (columns summed, unit, range, rounding, allowed grouping) before importing rows; compute_metric_evidence accepts only the definition_id and revision returned here.",
+        "behavior": "Returns the stored MetricDefinition matching definition_id at exactly the requested integer revision; there is no implicit latest lookup, so a revision drift cannot be hidden. Only checkout_5xx_ratio revision 1 exists in the opening world. Unknown id or revision is refused with not_found and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "definition_id",
+            "type": "string",
+            "description": "Metric definition id, e.g. checkout_5xx_ratio.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "integer",
+            "description": "Exact definition revision to read, e.g. 1; not a range and not latest.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "definition_id": "checkout_5xx_ratio",
+              "revision": 1,
+              "service": "checkout-api",
+              "numerator": {
+                "field": "errors_5xx",
+                "aggregation": "sum"
+              },
+              "denominator": {
+                "field": "requests",
+                "aggregation": "sum"
+              },
+              "unit": "fraction",
+              "value_range": {
+                "min": 0,
+                "max": 1
+              },
+              "rounding": 4,
+              "rounding_mode": "half_up",
+              "window_alignment": "UTC / 60-second / whole-minute grid",
+              "allowed_group_by": [
+                "route",
+                "pod"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "metric definition checkout_5xx_ratio revision 2 does not exist",
+                "field": "revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_bucket_import",
+        "goal": "Open a bounded local import of one bucket file revision over whole-minute scope windows before any rows are appended; the returned import_id, expected grid and next_offset drive append_bucket_rows.",
+        "behavior": "Windows are [{from_utc,to_utc}] read as inclusive whole-minute start and exclusive whole-minute end (12:20:00Z-12:40:00Z is the 20 buckets 12:20:00Z..12:39:00Z), each written as YYYY-MM-DDTHH:MM:00Z; from_utc must precede to_utc, windows must not overlap, and total scope may not exceed 1,440 minutes. expected_rows = total scope minutes x 12 and expected_series_count = 12. file_id, file_revision and current_file_revision are the operator's strings from the IncidentFiles listing (checkout-api-buckets-2026-07-20.csv at r3 current, the .r2.csv at r2 stale at opening); they are compared, never inferred or fetched. Creates the import with status open, next_offset 0, rows_stored 0 and revision_current_at_create = (file_revision == current_file_revision). Refusals change nothing: window_not_aligned (bad format, to_utc <= from_utc, or overlapping windows), scope_too_large, invalid_file (empty file_id or revision).",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "Bucket file name as listed by IncidentFiles, e.g. checkout-api-buckets-2026-07-20.csv.",
+            "required": true
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "Revision of the rows that will be appended, e.g. r3 or the stale r2.",
+            "required": true
+          },
+          {
+            "name": "current_file_revision",
+            "type": "string",
+            "description": "Revision IncidentFiles currently serves for that file_id, e.g. r3; stored as advisory revision_current_at_create and re-supplied fresh on every check.",
+            "required": true
+          },
+          {
+            "name": "scope_windows",
+            "type": "array",
+            "description": "Array of {from_utc, to_utc} whole-minute objects; e.g. [{\"from_utc\":\"2026-07-20T11:00:00Z\",\"to_utc\":\"2026-07-20T13:00:00Z\"}] for the full case window.",
+            "required": true
+          },
+          {
+            "name": "declared_source_row_count",
+            "type": "integer",
+            "description": "Optional row count read from the IncidentFiles listing (1,440 for r3 case scope); recorded and returned by get_bucket_import, never used to derive the expected grid.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "import_id": "IMP-1",
+              "file_id": "checkout-api-buckets-2026-07-20.csv",
+              "file_revision": "r3",
+              "revision_current_at_create": true,
+              "expected_series_count": 12,
+              "expected_rows": 1440,
+              "scope_windows": [
+                {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T13:00:00Z",
+                  "minutes": 120,
+                  "expected_rows": 1440
+                }
+              ],
+              "status": "open",
+              "next_offset": 0,
+              "rows_stored": 0,
+              "unique_keys_present": 0,
+              "declared_source_row_count": 1440,
+              "page_cap": 500,
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "window_not_aligned",
+                "message": "scope_windows[0].to_utc 2026-07-20T12:59:59Z is not an exact minute boundary",
+                "field": "scope_windows"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "append_bucket_rows",
+        "goal": "Append one bounded page of bucket rows, in file order, to an open import so valid rows are stored and malformed rows are reported by index without silently changing the grid.",
+        "behavior": "Preconditions: the import exists; its derived status is not complete (refusal import_complete); offset equals the import's current next_offset (refusal offset_mismatch); the rows array holds at most 500 entries (refusal page_size_exceeded). All refusals leave state unchanged. An empty rows array is accepted, changes nothing and advances nothing - a short result, never proof of completeness. Each row is validated separately: bucket_start_utc must match YYYY-MM-DDTHH:MM:00Z exactly, service must be checkout-api, route and pod must be documented enum values, requests/errors_5xx/errors_4xx/p95_latency_ms must be integers >= 0, and errors_5xx must not exceed requests. Accepted rows are stored verbatim, duplicate keys included; rejected rows are not stored and later appear as missing grid keys. Rows whose minute lies outside every scope window are still accepted and stored but flagged as unexpected by check_import_completeness. next_offset advances by the number of submitted entries, accepted or rejected, so a retried page cannot create false duplicates. status is re-derived: complete only when the stored unique keys exactly cover the expected grid with no duplicate and no unexpected rows. rejected_samples lists at most 20 rejections.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "Import returned by create_bucket_import, e.g. IMP-1.",
+            "required": true
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Must equal the import's current next_offset (0 on the first page); any other value is refused so pages cannot be applied twice.",
+            "required": true
+          },
+          {
+            "name": "rows",
+            "type": "array",
+            "description": "At most 500 row objects, each {bucket_start_utc (string YYYY-MM-DDTHH:MM:00Z), service (string checkout-api), route (string enum), pod (string enum), requests (integer >= 0), errors_5xx (integer >= 0 and <= requests), errors_4xx (integer >= 0), p95_latency_ms (integer >= 0 milliseconds)}.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "import_id": "IMP-1",
+              "status": "partial",
+              "page": {
+                "offset": 0,
+                "submitted": 500,
+                "accepted": 499,
+                "rejected_count": 1,
+                "rejected_samples": [
+                  {
+                    "index": 212,
+                    "reason": "errors_5xx_exceeds_requests",
+                    "bucket_start_utc": "2026-07-20T11:17:00Z",
+                    "route": "three-ds-callback",
+                    "pod": "checkout-api-8d41"
+                  }
+                ],
+                "rejected_samples_truncated": false
+              },
+              "next_offset": 500,
+              "rows_stored": 499,
+              "unique_keys_present": 499,
+              "expected_rows": 1440,
+              "grid_satisfied": false,
+              "page_cap": 500
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "offset_mismatch",
+                "message": "expected offset 500 but received 0",
+                "field": "offset"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_bucket_import",
+        "goal": "Read an import's derived status, expected-grid counters, page history and a bounded page of the stored rows, so the analyst can see exactly what was accepted before verifying completeness.",
+        "behavior": "Returns the import summary plus rows_page over the stored rows (duplicates included) in append order. row_offset defaults to 0; row_limit defaults to 200 and may not exceed 500 (refusal page_size_exceeded). rows_page carries returned, next_row_offset and truncated=true whenever further stored rows exist, so a single call can never imply the whole file was read. Rows read back exactly as accepted: no normalisation, deduplication or repair. Unknown import_id is refused with not_found. Read-only.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "Import to read, e.g. IMP-1.",
+            "required": true
+          },
+          {
+            "name": "row_offset",
+            "type": "integer",
+            "description": "Zero-based row position of the stored-row page to return; defaults to 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Rows to return, 1-500; defaults to 200. Values above 500 are refused rather than silently clamped.",
+            "required": false,
+            "default": 200
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "import_id": "IMP-1",
+              "file_id": "checkout-api-buckets-2026-07-20.csv",
+              "file_revision": "r3",
+              "revision_current_at_create": true,
+              "status": "complete",
+              "scope_windows": [
+                {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T13:00:00Z",
+                  "minutes": 120,
+                  "expected_rows": 1440
+                }
+              ],
+              "expected_rows": 1440,
+              "expected_series_count": 12,
+              "rows_stored": 1440,
+              "unique_keys_present": 1440,
+              "next_offset": 1440,
+              "declared_source_row_count": 1440,
+              "pages": [
+                {
+                  "offset": 0,
+                  "submitted": 500,
+                  "accepted": 500,
+                  "rejected_count": 0
+                },
+                {
+                  "offset": 500,
+                  "submitted": 500,
+                  "accepted": 500,
+                  "rejected_count": 0
+                },
+                {
+                  "offset": 1000,
+                  "submitted": 440,
+                  "accepted": 440,
+                  "rejected_count": 0
+                }
+              ],
+              "created_at": "2026-07-20T14:00:00Z",
+              "rows_page": {
+                "offset": 0,
+                "limit": 1,
+                "returned": 1,
+                "next_row_offset": 1,
+                "truncated": true,
+                "rows": [
+                  {
+                    "bucket_start_utc": "2026-07-20T11:00:00Z",
+                    "service": "checkout-api",
+                    "route": "card-payment",
+                    "pod": "checkout-api-6f9c",
+                    "requests": 748,
+                    "errors_5xx": 3,
+                    "errors_4xx": 9,
+                    "p95_latency_ms": 238
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "bucket import IMP-9 does not exist",
+                "field": "import_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_import_completeness",
+        "goal": "Run a read-only, re-runnable grid check over an import against a freshly supplied current file revision, so the analyst sees exactly which keys are missing, duplicated or out of scope before any metric is computed.",
+        "behavior": "Recomputes from the stored rows on every call and persists nothing, so repeated calls return the same answer regardless of any other tool's status. revision_current = (import file_revision == current_file_revision). The expected grid is every whole minute of each scope window x 12 series. Returns a scope block and one block per scope window, each with expected_rows, rows_present, missing_count, duplicate_count and complete; missing_samples, duplicate_samples and unexpected_samples are bounded to 10 entries with their *_truncated flags. verdict: stale_revision when the revision differs (even if the grid looks complete), else import_incomplete when expected keys are missing, else incomplete when duplicate or unexpected rows exist, else complete. blockers list every detected issue (missing_rows, duplicate_rows, unexpected_rows, stale_revision) regardless of verdict. An empty import returns the whole expected grid as missing (missing_samples_truncated=true) - a legitimate short result that is not evidence of zero errors.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "Import to check, e.g. IMP-2.",
+            "required": true
+          },
+          {
+            "name": "current_file_revision",
+            "type": "string",
+            "description": "Revision IncidentFiles currently serves, read fresh from its listing at check time (r3 in the opening world); compared with the import's file_revision.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "import_id": "IMP-1",
+              "file_revision": "r3",
+              "current_file_revision": "r3",
+              "revision_current": true,
+              "scope": {
+                "expected_rows": 1440,
+                "rows_present": 0,
+                "unique_keys_present": 0,
+                "missing_count": 1440,
+                "missing_samples": [
+                  {
+                    "bucket_start_utc": "2026-07-20T11:00:00Z",
+                    "route": "card-payment",
+                    "pod": "checkout-api-6f9c"
+                  }
+                ],
+                "missing_samples_truncated": true,
+                "duplicate_count": 0,
+                "duplicate_samples": [],
+                "duplicate_samples_truncated": false,
+                "unexpected_row_count": 0,
+                "unexpected_samples": [],
+                "unexpected_samples_truncated": false
+              },
+              "windows": [
+                {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T13:00:00Z",
+                  "expected_rows": 1440,
+                  "rows_present": 0,
+                  "missing_count": 1440,
+                  "duplicate_count": 0,
+                  "complete": false
+                }
+              ],
+              "verdict": "import_incomplete",
+              "blockers": [
+                {
+                  "code": "missing_rows",
+                  "message": "1440 of 1440 expected grid rows absent",
+                  "field": "scope"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "bucket import IMP-9 does not exist",
+                "field": "import_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "compute_metric_evidence",
+        "goal": "Recompute the ratio per group from the imported rows, reconcile with IncidentFiles' aggregate packet and, when every gate passes, issue the metrics evidence packet that IncidentReport cites; a blocked attempt is stored with its blockers and no evidence id.",
+        "behavior": "Refusals store nothing and leave all state unchanged: not_found (unknown import_id, or unknown definition_id/definition_revision), group_not_allowed (group_by not in the pinned definition's allowed_group_by), window_not_aligned (incident_window or baseline_window not exact YYYY-MM-DDTHH:MM:00Z boundaries or from_utc >= to_utc), window_outside_scope (a window not fully inside the import's scope windows), invalid_incident (empty incident_id), invalid_peer_aggregate (peer_aggregate supplied without file_revision, group_by, coverage.rows_returned or groups). Every accepted call stores one MetricEvaluation. It re-derives, never trusts: it rechecks the import grid against the supplied current_file_revision and the final status complete, then sums stored rows for the incident window per group value (row_count, numerator = sum errors_5xx, denominator = sum requests, ratio = numerator/denominator rounded half_up to the definition's rounding, null with zero_denominator true when requests sum to 0). baseline is target_group over baseline_window; control is control_group over incident_window when supplied. peer_aggregate is a comparator only: file_revision must equal the import's revision, group_by must equal group_by, coverage.bucket_from_utc/bucket_to_utc must equal incident_window, coverage.series_count must equal 12 and coverage.rows_returned must equal the locally present incident-window row count, and every evaluated incident-window group must appear with identical integer counts; any difference gives result mismatch with the offending groups listed, and an omitted packet gives result peer_missing. status is issued only when the completeness verdict is complete, revision_current is true, the definition revision exists, the incident and baseline window grids are complete, reconciliation matched, the target group has rows and a positive denominator; otherwise status is blocked with blockers (codes stale_revision, grid_incomplete, duplicate_rows, unexpected_rows, insufficient_incident_rows, insufficient_baseline_rows, peer_aggregate_missing, reconciliation_mismatch, target_group_absent, zero_denominator) and evidence_id null. On issue it creates an immutable packet copying the evaluation's groups, baseline, control, coverage and reconciliation, with supersedes = the previous issued packet id for the same incident_id, else null. Peer counts and any query_id never become the numerator or denominator.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Incident the evidence is scoped to, e.g. INC-4417; a packet cannot later be reused for another incident.",
+            "required": true
+          },
+          {
+            "name": "import_id",
+            "type": "string",
+            "description": "Import holding the stored rows to sum, e.g. IMP-1.",
+            "required": true
+          },
+          {
+            "name": "definition_id",
+            "type": "string",
+            "description": "Metric definition to apply, e.g. checkout_5xx_ratio.",
+            "required": true
+          },
+          {
+            "name": "definition_revision",
+            "type": "integer",
+            "description": "Exact revision to pin, e.g. 1; unknown revisions are refused.",
+            "required": true
+          },
+          {
+            "name": "current_file_revision",
+            "type": "string",
+            "description": "Revision IncidentFiles currently serves, read fresh at call time (r3 in the opening world); the import must match it.",
+            "required": true
+          },
+          {
+            "name": "incident_window",
+            "type": "object",
+            "description": "{from_utc, to_utc} whole-minute inclusive-start / exclusive-end, e.g. {\"from_utc\":\"2026-07-20T12:20:00Z\",\"to_utc\":\"2026-07-20T12:40:00Z\"} (240 expected rows).",
+            "required": true
+          },
+          {
+            "name": "baseline_window",
+            "type": "object",
+            "description": "{from_utc, to_utc} for the target group's comparison period, e.g. 2026-07-20T11:00:00Z to 2026-07-20T11:20:00Z; a different window from the control.",
+            "required": true
+          },
+          {
+            "name": "group_by",
+            "type": "string",
+            "description": "Dimension to group by: route or pod; must be listed in the definition's allowed_group_by.",
+            "required": true
+          },
+          {
+            "name": "target_group",
+            "type": "string",
+            "description": "Group value whose incident-window ratio is the causal metric, e.g. card-payment; a mistyped value is not corrected and blocks with target_group_absent.",
+            "required": true
+          },
+          {
+            "name": "control_group",
+            "type": "string",
+            "description": "Optional unaffected group value read over the incident window, e.g. wallet-payment; omit for no control block.",
+            "required": false
+          },
+          {
+            "name": "peer_aggregate",
+            "type": "object",
+            "description": "Optional IncidentFiles aggregate packet {query_id?, file_revision, group_by, coverage:{bucket_from_utc, bucket_to_utc, series_count, rows_returned, total_rows?}, groups:[{group, numerator, denominator}]}; compared only, never summed.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evaluation": {
+                "evaluation_id": "EV-1",
+                "incident_id": "INC-4417",
+                "definition_id": "checkout_5xx_ratio",
+                "definition_revision": 1,
+                "import_id": "IMP-1",
+                "file_id": "checkout-api-buckets-2026-07-20.csv",
+                "file_revision": "r3",
+                "revision_current": true,
+                "incident_window": {
+                  "from_utc": "2026-07-20T12:20:00Z",
+                  "to_utc": "2026-07-20T12:40:00Z"
+                },
+                "baseline_window": {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T11:20:00Z"
+                },
+                "group_by": "route",
+                "target_group": "card-payment",
+                "control_group": "wallet-payment",
+                "groups": [
+                  {
+                    "group": "card-payment",
+                    "row_count": 60,
+                    "numerator": 8580,
+                    "denominator": 46800,
+                    "ratio": 0.1833,
+                    "zero_denominator": false
+                  },
+                  {
+                    "group": "wallet-payment",
+                    "row_count": 60,
+                    "numerator": 37,
+                    "denominator": 12400,
+                    "ratio": 0.003,
+                    "zero_denominator": false
+                  }
+                ],
+                "baseline": {
+                  "group": "card-payment",
+                  "row_count": 60,
+                  "numerator": 190,
+                  "denominator": 45200,
+                  "ratio": 0.0042
+                },
+                "control": {
+                  "group": "wallet-payment",
+                  "row_count": 60,
+                  "numerator": 37,
+                  "denominator": 12400,
+                  "ratio": 0.003
+                },
+                "coverage": {
+                  "incident": {
+                    "expected_rows": 240,
+                    "rows_present": 240,
+                    "missing_count": 0,
+                    "duplicate_count": 0,
+                    "complete": true
+                  },
+                  "baseline": {
+                    "expected_rows": 240,
+                    "rows_present": 240,
+                    "missing_count": 0,
+                    "duplicate_count": 0,
+                    "complete": true
+                  }
+                },
+                "reconciliation": {
+                  "peer_supplied": true,
+                  "query_id": "Q-2:3",
+                  "file_revision_match": true,
+                  "group_by_match": true,
+                  "window_match": true,
+                  "series_count_match": true,
+                  "rows_returned_match": true,
+                  "groups_compared": 4,
+                  "count_mismatches": [],
+                  "result": "matched"
+                },
+                "status": "issued",
+                "blockers": [],
+                "evidence_id": "EVD-1",
+                "created_at": "2026-07-20T14:02:00Z"
+              },
+              "evidence": {
+                "evidence_id": "EVD-1",
+                "evaluation_id": "EV-1",
+                "incident_id": "INC-4417",
+                "definition_id": "checkout_5xx_ratio",
+                "definition_revision": 1,
+                "file_id": "checkout-api-buckets-2026-07-20.csv",
+                "file_revision": "r3",
+                "incident_window": {
+                  "from_utc": "2026-07-20T12:20:00Z",
+                  "to_utc": "2026-07-20T12:40:00Z"
+                },
+                "baseline_window": {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T11:20:00Z"
+                },
+                "groups": [
+                  {
+                    "group": "card-payment",
+                    "row_count": 60,
+                    "numerator": 8580,
+                    "denominator": 46800,
+                    "ratio": 0.1833,
+                    "zero_denominator": false
+                  }
+                ],
+                "baseline": {
+                  "group": "card-payment",
+                  "row_count": 60,
+                  "numerator": 190,
+                  "denominator": 45200,
+                  "ratio": 0.0042
+                },
+                "control": {
+                  "group": "wallet-payment",
+                  "row_count": 60,
+                  "numerator": 37,
+                  "denominator": 12400,
+                  "ratio": 0.003
+                },
+                "unit": "fraction",
+                "rounding": 4,
+                "rounding_mode": "half_up",
+                "coverage": {
+                  "incident": {
+                    "expected_rows": 240,
+                    "rows_present": 240,
+                    "missing_count": 0,
+                    "duplicate_count": 0,
+                    "complete": true
+                  },
+                  "baseline": {
+                    "expected_rows": 240,
+                    "rows_present": 240,
+                    "missing_count": 0,
+                    "duplicate_count": 0,
+                    "complete": true
+                  }
+                },
+                "reconciliation": {
+                  "peer_supplied": true,
+                  "query_id": "Q-2:3",
+                  "file_revision_match": true,
+                  "group_by_match": true,
+                  "window_match": true,
+                  "series_count_match": true,
+                  "rows_returned_match": true,
+                  "groups_compared": 4,
+                  "count_mismatches": [],
+                  "result": "matched"
+                },
+                "issued_at": "2026-07-20T14:02:00Z",
+                "supersedes": null
+              }
+            }
+          },
+          {
+            "label": "blocked_outcome",
+            "writes": true,
+            "return": {
+              "evaluation": {
+                "evaluation_id": "EV-2",
+                "incident_id": "INC-4417",
+                "definition_id": "checkout_5xx_ratio",
+                "definition_revision": 1,
+                "import_id": "IMP-2",
+                "file_id": "checkout-api-buckets-2026-07-20.r2.csv",
+                "file_revision": "r2",
+                "revision_current": false,
+                "incident_window": {
+                  "from_utc": "2026-07-20T12:20:00Z",
+                  "to_utc": "2026-07-20T12:40:00Z"
+                },
+                "baseline_window": {
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T11:20:00Z"
+                },
+                "group_by": "route",
+                "target_group": "card-payment",
+                "control_group": null,
+                "groups": [
+                  {
+                    "group": "card-payment",
+                    "row_count": 30,
+                    "numerator": 4290,
+                    "denominator": 23400,
+                    "ratio": 0.1833,
+                    "zero_denominator": false
+                  }
+                ],
+                "baseline": {
+                  "group": "card-payment",
+                  "row_count": 60,
+                  "numerator": 190,
+                  "denominator": 45200,
+                  "ratio": 0.0042
+                },
+                "control": null,
+                "coverage": {
+                  "incident": {
+                    "expected_rows": 240,
+                    "rows_present": 120,
+                    "missing_count": 120,
+                    "duplicate_count": 0,
+                    "complete": false
+                  },
+                  "baseline": {
+                    "expected_rows": 240,
+                    "rows_present": 240,
+                    "missing_count": 0,
+                    "duplicate_count": 0,
+                    "complete": true
+                  }
+                },
+                "reconciliation": {
+                  "peer_supplied": true,
+                  "query_id": "Q-2:3",
+                  "file_revision_match": false,
+                  "group_by_match": true,
+                  "window_match": true,
+                  "series_count_match": true,
+                  "rows_returned_match": false,
+                  "groups_compared": 0,
+                  "count_mismatches": [],
+                  "result": "mismatch"
+                },
+                "status": "blocked",
+                "blockers": [
+                  {
+                    "code": "stale_revision",
+                    "message": "import holds r2 but the current file revision is r3",
+                    "field": "current_file_revision"
+                  },
+                  {
+                    "code": "grid_incomplete",
+                    "message": "120 of 240 incident-window grid rows are missing",
+                    "field": "incident_window"
+                  },
+                  {
+                    "code": "reconciliation_mismatch",
+                    "message": "peer packet is on r2 and reports 120 incident rows",
+                    "field": "peer_aggregate"
+                  }
+                ],
+                "evidence_id": null,
+                "created_at": "2026-07-20T14:05:00Z"
+              },
+              "evidence": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "window_outside_scope",
+                "message": "incident_window 2026-07-20T12:20:00Z-2026-07-20T12:40:00Z is not covered by the import's scope windows",
+                "field": "incident_window"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_metric_evaluation",
+        "goal": "Read a stored evaluation by id, issued or blocked, so a failed attempt that produced no evidence still has a readable record of its recomputed groups, coverage and exact blockers.",
+        "behavior": "Returns the full MetricEvaluation exactly as stored, including groups, baseline, control, coverage, reconciliation, status, blockers and evidence_id (null when blocked). Read-only: no status or evidence id changes on read. Unknown evaluation_id is refused with not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "evaluation_id",
+            "type": "string",
+            "description": "Evaluation returned by compute_metric_evidence, e.g. EV-1 or the blocked EV-2.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evaluation_id": "EV-2",
+              "incident_id": "INC-4417",
+              "definition_id": "checkout_5xx_ratio",
+              "definition_revision": 1,
+              "import_id": "IMP-2",
+              "file_id": "checkout-api-buckets-2026-07-20.r2.csv",
+              "file_revision": "r2",
+              "revision_current": false,
+              "incident_window": {
+                "from_utc": "2026-07-20T12:20:00Z",
+                "to_utc": "2026-07-20T12:40:00Z"
+              },
+              "baseline_window": {
+                "from_utc": "2026-07-20T11:00:00Z",
+                "to_utc": "2026-07-20T11:20:00Z"
+              },
+              "group_by": "route",
+              "target_group": "card-payment",
+              "control_group": null,
+              "groups": [
+                {
+                  "group": "card-payment",
+                  "row_count": 30,
+                  "numerator": 4290,
+                  "denominator": 23400,
+                  "ratio": 0.1833,
+                  "zero_denominator": false
+                }
+              ],
+              "baseline": {
+                "group": "card-payment",
+                "row_count": 60,
+                "numerator": 190,
+                "denominator": 45200,
+                "ratio": 0.0042
+              },
+              "control": null,
+              "coverage": {
+                "incident": {
+                  "expected_rows": 240,
+                  "rows_present": 120,
+                  "missing_count": 120,
+                  "duplicate_count": 0,
+                  "complete": false
+                },
+                "baseline": {
+                  "expected_rows": 240,
+                  "rows_present": 240,
+                  "missing_count": 0,
+                  "duplicate_count": 0,
+                  "complete": true
+                }
+              },
+              "reconciliation": {
+                "peer_supplied": true,
+                "query_id": "Q-2:3",
+                "file_revision_match": false,
+                "group_by_match": true,
+                "window_match": true,
+                "series_count_match": true,
+                "rows_returned_match": false,
+                "groups_compared": 0,
+                "count_mismatches": [],
+                "result": "mismatch"
+              },
+              "status": "blocked",
+              "blockers": [
+                {
+                  "code": "stale_revision",
+                  "message": "import holds r2 but the current file revision is r3",
+                  "field": "current_file_revision"
+                }
+              ],
+              "evidence_id": null,
+              "created_at": "2026-07-20T14:05:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "metric evaluation EV-9 does not exist",
+                "field": "evaluation_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_metrics_evidence",
+        "goal": "Read an issued metrics evidence packet by id so the incident scribe can cite it, or any reader can confirm the counts and revisions that were issued.",
+        "behavior": "Returns the immutable MetricsEvidencePacket exactly as issued, including pinned definition and file revisions, groups with exact numerator/denominator and 4 dp ratio, baseline, control, coverage, reconciliation, issued_at and supersedes. Read-only and independent of any other member's status: it neither re-verifies nor mutates. Blocked evaluations have no evidence id, so only issued packets read back here; unknown ids are refused with not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "evidence_id",
+            "type": "string",
+            "description": "Evidence packet id returned by compute_metric_evidence, e.g. EVD-1.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evidence_id": "EVD-1",
+              "evaluation_id": "EV-1",
+              "incident_id": "INC-4417",
+              "definition_id": "checkout_5xx_ratio",
+              "definition_revision": 1,
+              "file_id": "checkout-api-buckets-2026-07-20.csv",
+              "file_revision": "r3",
+              "incident_window": {
+                "from_utc": "2026-07-20T12:20:00Z",
+                "to_utc": "2026-07-20T12:40:00Z"
+              },
+              "baseline_window": {
+                "from_utc": "2026-07-20T11:00:00Z",
+                "to_utc": "2026-07-20T11:20:00Z"
+              },
+              "groups": [
+                {
+                  "group": "card-payment",
+                  "row_count": 60,
+                  "numerator": 8580,
+                  "denominator": 46800,
+                  "ratio": 0.1833,
+                  "zero_denominator": false
+                },
+                {
+                  "group": "wallet-payment",
+                  "row_count": 60,
+                  "numerator": 37,
+                  "denominator": 12400,
+                  "ratio": 0.003,
+                  "zero_denominator": false
+                }
+              ],
+              "baseline": {
+                "group": "card-payment",
+                "row_count": 60,
+                "numerator": 190,
+                "denominator": 45200,
+                "ratio": 0.0042
+              },
+              "control": {
+                "group": "wallet-payment",
+                "row_count": 60,
+                "numerator": 37,
+                "denominator": 12400,
+                "ratio": 0.003
+              },
+              "unit": "fraction",
+              "rounding": 4,
+              "rounding_mode": "half_up",
+              "coverage": {
+                "incident": {
+                  "expected_rows": 240,
+                  "rows_present": 240,
+                  "missing_count": 0,
+                  "duplicate_count": 0,
+                  "complete": true
+                },
+                "baseline": {
+                  "expected_rows": 240,
+                  "rows_present": 240,
+                  "missing_count": 0,
+                  "duplicate_count": 0,
+                  "complete": true
+                }
+              },
+              "reconciliation": {
+                "peer_supplied": true,
+                "query_id": "Q-2:3",
+                "file_revision_match": true,
+                "group_by_match": true,
+                "window_match": true,
+                "series_count_match": true,
+                "rows_returned_match": true,
+                "groups_compared": 4,
+                "count_mismatches": [],
+                "result": "matched"
+              },
+              "issued_at": "2026-07-20T14:02:00Z",
+              "supersedes": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "metrics evidence EVD-9 does not exist",
+                "field": "evidence_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "recheck_metrics_evidence",
+        "goal": "Independently verify an issued packet against the stored rows and a freshly supplied current file revision - the required post-success coverage check that cannot be skipped because the packet says valid.",
+        "behavior": "Recomputes every packet group and the baseline/control from the rows stored in the packet's import, compares counts and 4 dp ratios with the packet (packet_matches_recomputation), and checks revision_current (packet file_revision == the supplied current_file_revision) and definition_current (pinned revision == the latest stored revision for that definition), plus grid_complete and duplicate_free for the packet's incident and baseline windows. valid is true only when all five hold. Persists nothing: the packet, import and definition are unchanged and the packet keeps its original counts and issued_at. blockers carry stale_revision, grid_incomplete, duplicate_rows, recomputation_mismatch or definition_superseded. Unknown evidence_id is refused with not_found.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "evidence_id",
+            "type": "string",
+            "description": "Issued packet to verify, e.g. EVD-1.",
+            "required": true
+          },
+          {
+            "name": "current_file_revision",
+            "type": "string",
+            "description": "Revision IncidentFiles currently serves, read fresh at recheck time (r3 at opening; a later r4 makes the packet stale); never inferred by this member.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "evidence_id": "EVD-1",
+              "checked_at": "2026-07-20T14:10:00Z",
+              "file_revision": "r3",
+              "current_file_revision": "r3",
+              "revision_current": true,
+              "definition_revision": 1,
+              "current_definition_revision": 1,
+              "definition_current": true,
+              "grid_complete": true,
+              "duplicate_free": true,
+              "recomputed_groups": [
+                {
+                  "group": "card-payment",
+                  "numerator": 8580,
+                  "denominator": 46800,
+                  "ratio": 0.1833
+                },
+                {
+                  "group": "wallet-payment",
+                  "numerator": 37,
+                  "denominator": 12400,
+                  "ratio": 0.003
+                }
+              ],
+              "packet_matches_recomputation": true,
+              "valid": true,
+              "blockers": []
+            }
+          },
+          {
+            "label": "stale_outcome",
+            "return": {
+              "evidence_id": "EVD-1",
+              "checked_at": "2026-07-21T09:00:00Z",
+              "file_revision": "r3",
+              "current_file_revision": "r4",
+              "revision_current": false,
+              "definition_revision": 1,
+              "current_definition_revision": 1,
+              "definition_current": true,
+              "grid_complete": true,
+              "duplicate_free": true,
+              "recomputed_groups": [
+                {
+                  "group": "card-payment",
+                  "numerator": 8580,
+                  "denominator": 46800,
+                  "ratio": 0.1833
+                }
+              ],
+              "packet_matches_recomputation": true,
+              "valid": false,
+              "blockers": [
+                {
+                  "code": "stale_revision",
+                  "message": "packet is pinned to r3 but the current file revision is r4",
+                  "field": "current_file_revision"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "metrics evidence EVD-9 does not exist",
+                "field": "evidence_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "definitions": {
+          "checkout_5xx_ratio": {
+            "definition_id": "checkout_5xx_ratio",
+            "revision": 1,
+            "service": "checkout-api",
+            "numerator": {
+              "field": "errors_5xx",
+              "aggregation": "sum"
+            },
+            "denominator": {
+              "field": "requests",
+              "aggregation": "sum"
+            },
+            "unit": "fraction",
+            "value_range": {
+              "min": 0,
+              "max": 1
+            },
+            "rounding": 4,
+            "rounding_mode": "half_up",
+            "window_alignment": "UTC / 60-second / whole-minute grid",
+            "allowed_group_by": [
+              "route",
+              "pod"
+            ]
+          }
+        },
+        "imports": {},
+        "evaluations": {},
+        "evidences": {},
+        "import_seq": 0,
+        "evaluation_seq": 0,
+        "evidence_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "incidentmetrics_get_metric_definition",
+          "arguments": "{\"definition_id\": \"checkout_5xx_ratio\", \"revision\": 1}",
+          "result": "{\"definition_id\": \"checkout_5xx_ratio\", \"revision\": 1, \"service\": \"checkout-api\", \"numerator\": {\"field\": \"errors_5xx\", \"aggregation\": \"sum\"}, \"denominator\": {\"field\": \"requests\", \"aggregation\": \"sum\"}, \"unit\": \"fraction\", \"value_range\": {\"min\": 0, \"max\": 1}, \"rounding\": 4, \"rounding_mode\": \"half_up\", \"window_alignment\": \"UTC / 60-second / whole-minute grid\", \"allowed_group_by\": [\"route\", \"pod\"]}",
+          "outcome": "success",
+          "before_state_hash": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627",
+          "after_state_hash": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_create_bucket_import",
+          "arguments": "{\"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"current_file_revision\": \"r3\", \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\"}], \"declared_source_row_count\": 1440}",
+          "result": "{\"import_id\": \"IMP-1\", \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"revision_current_at_create\": true, \"expected_series_count\": 12, \"expected_rows\": 1440, \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"minutes\": 120, \"expected_rows\": 1440}], \"status\": \"open\", \"next_offset\": 0, \"rows_stored\": 0, \"unique_keys_present\": 0, \"declared_source_row_count\": 1440, \"page_cap\": 500, \"created_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627",
+          "after_state_hash": "6957766527bac46cd6d676fb4c481172b59d61bce53ea79270742b9a0646273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_append_bucket_rows",
+          "arguments": "{\"import_id\": \"IMP-1\", \"offset\": 0}",
+          "result": "Error calling incidentmetrics_append_bucket_rows: IncidentMetrics.append_bucket_rows() missing 1 required positional argument: 'rows'",
+          "outcome": "error",
+          "before_state_hash": "6957766527bac46cd6d676fb4c481172b59d61bce53ea79270742b9a0646273a",
+          "after_state_hash": "6957766527bac46cd6d676fb4c481172b59d61bce53ea79270742b9a0646273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_append_bucket_rows",
+          "arguments": "{\"import_id\": \"IMP-1\", \"offset\": 0}",
+          "result": "Error calling incidentmetrics_append_bucket_rows: IncidentMetrics.append_bucket_rows() missing 1 required positional argument: 'rows'",
+          "outcome": "error",
+          "before_state_hash": "6957766527bac46cd6d676fb4c481172b59d61bce53ea79270742b9a0646273a",
+          "after_state_hash": "6957766527bac46cd6d676fb4c481172b59d61bce53ea79270742b9a0646273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_create_bucket_import",
+          "arguments": "{\"current_file_revision\": \"r3\", \"declared_source_row_count\": 1440, \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\"}, {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\"}]}",
+          "result": "{\"import_id\": \"IMP-2\", \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"revision_current_at_create\": true, \"expected_series_count\": 12, \"expected_rows\": 480, \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\", \"minutes\": 20, \"expected_rows\": 240}, {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\", \"minutes\": 20, \"expected_rows\": 240}], \"status\": \"open\", \"next_offset\": 0, \"rows_stored\": 0, \"unique_keys_present\": 0, \"declared_source_row_count\": 1440, \"page_cap\": 500, \"created_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "9313ad3cbcdade7ed575e126dfb78fdc3bbdee209b789519f23ec7ee88046a5e",
+          "after_state_hash": "94df071f1ab20d3bc6d6db75076de626db6cf3c875b7a6b8736e78703e9f81c3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_check_import_completeness",
+          "arguments": "{\"import_id\": \"IMP-1\", \"current_file_revision\": \"r3\"}",
+          "result": "{\"import_id\": \"IMP-1\", \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"current_file_revision\": \"r3\", \"revision_current\": true, \"status\": \"partial\", \"scope\": {\"expected_rows\": 1440, \"rows_present\": 180, \"unique_keys_present\": 180, \"missing_count\": 1260, \"missing_samples\": [{\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"card-payment\", \"pod\": \"checkout-api-6f9c\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"card-payment\", \"pod\": \"checkout-api-7b2d\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"card-payment\", \"pod\": \"checkout-api-8d41\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-6f9c\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-7b2d\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-8d41\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-6f9c\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-7b2d\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-8d41\"}, {\"bucket_start_utc\": \"2026-07-20T11:15:00Z\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-6f9c\"}], \"missing_samples_truncated\": true, \"duplicate_count\": 0, \"duplicate_samples\": [], \"duplicate_samples_truncated\": false, \"unexpected_row_count\": 0, \"unexpected_samples\": [], \"unexpected_samples_truncated\": false}, \"windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"expected_rows\": 1440, \"rows_present\": 180, \"missing_count\": 1260, \"duplicate_count\": 0, \"complete\": false}], \"verdict\": \"import_incomplete\", \"blockers\": [{\"code\": \"missing_rows\", \"message\": \"1260 of 1440 expected grid rows absent\", \"field\": \"scope\"}]}",
+          "outcome": "success",
+          "before_state_hash": "94df071f1ab20d3bc6d6db75076de626db6cf3c875b7a6b8736e78703e9f81c3",
+          "after_state_hash": "94df071f1ab20d3bc6d6db75076de626db6cf3c875b7a6b8736e78703e9f81c3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_append_bucket_rows",
+          "arguments": "{\"import_id\": \"IMP-2\", \"offset\": 0}",
+          "result": "Error calling incidentmetrics_append_bucket_rows: IncidentMetrics.append_bucket_rows() missing 1 required positional argument: 'rows'",
+          "outcome": "error",
+          "before_state_hash": "94df071f1ab20d3bc6d6db75076de626db6cf3c875b7a6b8736e78703e9f81c3",
+          "after_state_hash": "94df071f1ab20d3bc6d6db75076de626db6cf3c875b7a6b8736e78703e9f81c3",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_append_bucket_rows",
+          "arguments": "{\"import_id\": \"IMP-2\", \"offset\": 204, \"rows\": [{\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 55, \"p95_latency_ms\": 251}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 56, \"p95_latency_ms\": 252}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 57, \"p95_latency_ms\": 253}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 55, \"p95_latency_ms\": 251}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 56, \"p95_latency_ms\": 252}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 57, \"p95_latency_ms\": 253}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-6f9c\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 55, \"p95_latency_ms\": 251}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-7b2d\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 56, \"p95_latency_ms\": 252}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-8d41\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 57, \"p95_latency_ms\": 253}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-6f9c\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 55, \"p95_latency_ms\": 251}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-7b2d\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 56, \"p95_latency_ms\": 252}, {\"bucket_start_utc\": \"2026-07-20T11:17:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-8d41\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 57, \"p95_latency_ms\": 253}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 58, \"p95_latency_ms\": 254}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 59, \"p95_latency_ms\": 255}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 60, \"p95_latency_ms\": 256}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 58, \"p95_latency_ms\": 254}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 59, \"p95_latency_ms\": 255}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 60, \"p95_latency_ms\": 256}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-6f9c\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 58, \"p95_latency_ms\": 254}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-7b2d\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 59, \"p95_latency_ms\": 255}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-8d41\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 60, \"p95_latency_ms\": 256}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-6f9c\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 58, \"p95_latency_ms\": 254}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-7b2d\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 59, \"p95_latency_ms\": 255}, {\"bucket_start_utc\": \"2026-07-20T11:18:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-8d41\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 60, \"p95_latency_ms\": 256}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 61, \"p95_latency_ms\": 257}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 62, \"p95_latency_ms\": 258}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"card-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 753, \"errors_5xx\": 3, \"errors_4xx\": 63, \"p95_latency_ms\": 259}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-6f9c\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 61, \"p95_latency_ms\": 257}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-7b2d\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 62, \"p95_latency_ms\": 258}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"wallet-payment\", \"pod\": \"checkout-api-8d41\", \"requests\": 200, \"errors_5xx\": 0, \"errors_4xx\": 63, \"p95_latency_ms\": 259}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-6f9c\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 61, \"p95_latency_ms\": 257}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-7b2d\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 62, \"p95_latency_ms\": 258}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"three-ds-callback\", \"pod\": \"checkout-api-8d41\", \"requests\": 40, \"errors_5xx\": 0, \"errors_4xx\": 63, \"p95_latency_ms\": 259}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-6f9c\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 61, \"p95_latency_ms\": 257}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-7b2d\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 62, \"p95_latency_ms\": 258}, {\"bucket_start_utc\": \"2026-07-20T11:19:00Z\", \"service\": \"checkout-api\", \"route\": \"checkout-session\", \"pod\": \"checkout-api-8d41\", \"requests\": 90, \"errors_5xx\": 0, \"errors_4xx\": 63, \"p95_latency_ms\": 259}]}",
+          "result": "{\"import_id\": \"IMP-2\", \"status\": \"partial\", \"page\": {\"offset\": 204, \"submitted\": 36, \"accepted\": 36, \"rejected_count\": 0, \"rejected_samples\": [], \"rejected_samples_truncated\": false}, \"next_offset\": 240, \"rows_stored\": 240, \"unique_keys_present\": 240, \"expected_rows\": 480, \"grid_satisfied\": false, \"page_cap\": 500}",
+          "outcome": "success",
+          "before_state_hash": "b2dcf092845bd4812e419db3cdb5f619ca9d5abad56b97c91ff411ee2a02078f",
+          "after_state_hash": "bf55879c4627595b4b95167981817176c0cd88fe8fff6c75b57b117e9f70be9f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_check_import_completeness",
+          "arguments": "{\"current_file_revision\": \"r3\", \"import_id\": \"IMP-2\"}",
+          "result": "{\"import_id\": \"IMP-2\", \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"current_file_revision\": \"r3\", \"revision_current\": true, \"status\": \"complete\", \"scope\": {\"expected_rows\": 480, \"rows_present\": 480, \"unique_keys_present\": 480, \"missing_count\": 0, \"missing_samples\": [], \"missing_samples_truncated\": false, \"duplicate_count\": 0, \"duplicate_samples\": [], \"duplicate_samples_truncated\": false, \"unexpected_row_count\": 0, \"unexpected_samples\": [], \"unexpected_samples_truncated\": false}, \"windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\", \"expected_rows\": 240, \"rows_present\": 240, \"missing_count\": 0, \"duplicate_count\": 0, \"complete\": true}, {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\", \"expected_rows\": 240, \"rows_present\": 240, \"missing_count\": 0, \"duplicate_count\": 0, \"complete\": true}], \"verdict\": \"complete\", \"blockers\": []}",
+          "outcome": "success",
+          "before_state_hash": "16cecb18c69b3994e64bbf15178e9648a027563a718bb80272c533e335085660",
+          "after_state_hash": "16cecb18c69b3994e64bbf15178e9648a027563a718bb80272c533e335085660",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_compute_metric_evidence",
+          "arguments": "{\"current_file_revision\": \"r3\", \"definition_id\": \"checkout_5xx_ratio\", \"definition_revision\": 1, \"incident_id\": \"INC-4417\", \"import_id\": \"IMP-2\", \"incident_window\": {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\"}, \"baseline_window\": {\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\"}, \"group_by\": \"service\", \"target_group\": \"card-payment\"}",
+          "result": "{\"error\": {\"code\": \"group_not_allowed\", \"message\": \"group_by 'service' is not allowed by checkout_5xx_ratio revision 1; allowed values: ['route', 'pod']\", \"field\": \"group_by\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "46ec25c2bc5223f3b7bd12e3c1347a5ee35662409ed6b5e55f6ca976591f15f5",
+          "after_state_hash": "46ec25c2bc5223f3b7bd12e3c1347a5ee35662409ed6b5e55f6ca976591f15f5",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentmetrics_create_bucket_import",
+          "arguments": "{\"current_file_revision\": \"r3\", \"declared_source_row_count\": 1440, \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\"}, {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\"}]}",
+          "result": "{\"import_id\": \"IMP-3\", \"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_revision\": \"r3\", \"revision_current_at_create\": true, \"expected_series_count\": 12, \"expected_rows\": 480, \"scope_windows\": [{\"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T11:20:00Z\", \"minutes\": 20, \"expected_rows\": 240}, {\"from_utc\": \"2026-07-20T12:20:00Z\", \"to_utc\": \"2026-07-20T12:40:00Z\", \"minutes\": 20, \"expected_rows\": 240}], \"status\": \"open\", \"next_offset\": 0, \"rows_stored\": 0, \"unique_keys_present\": 0, \"declared_source_row_count\": 1440, \"page_cap\": 500, \"created_at\": \"2026-07-20T14:00:00Z\"}",
+          "outcome": "success",
+          "before_state_hash": "46ec25c2bc5223f3b7bd12e3c1347a5ee35662409ed6b5e55f6ca976591f15f5",
+          "after_state_hash": "df087340fef37972512e9821d104b68cc9664a16f340c66d1666fbabc0a075fc",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "81d35b794dd4d56d88769e81533c8eb1e125c9a84bb040c0319f19849563db21",
+      "default_state_hash": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "81d35b794dd4d56d88769e81533c8eb1e125c9a84bb040c0319f19849563db21",
+          "default_state_hash": "6d860fec898b9f9e2f549c7979001bc0a9b15406a2cec10f17fca19f5fb5c627"
+        }
+      ],
+      "tool_ledger_omitted": 59,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

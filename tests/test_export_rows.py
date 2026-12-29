@@ -561,15 +561,13 @@ def test_multiple_phase_roots_preserve_selection_and_history(two_phase_task, who
     assert set(second["metadata"]["envs"]) == {"Counter"}
 
 
-def test_skipped_unqualified_phase_still_contributes_frozen_rl_history(two_phase_task):
+def test_skipped_unqualified_phase_excludes_followup_rl_history(two_phase_task):
     sample = process_data.load_query_sample(two_phase_task)
     sample["scenarios"][0]["turns"][0]["best_task"]["grade_trustworthy"] = False
     log = process_data.ExportLog()
     rows = process_data.convert_to_slime_format(sample, log=log)
-    assert [row["id"] for row in rows] == ["qualified-counter:phase_2"]
-    assert any(message["role"] == "assistant" and message["content"] == "Completed." for message in rows[0]["prompt"])
-    assert log.excluded == [{"task": "qualified-counter", "phase": "phase_1", "reason": "untrusted",
-                             "diagnostic": {"category": "eligibility", "code": "untrusted"}}]
+    assert rows == []
+    assert [row["reason"] for row in log.excluded] == ["untrusted", "unsafe_reference_history"]
 
 
 def test_unselected_trusted_history_does_not_require_a_registry(two_phase_task):
@@ -991,7 +989,7 @@ def test_custom_manifest_does_not_move_the_bundle_root(tmp_path, monkeypatch, qu
 
 
 @pytest.mark.parametrize("output_dir", [None, "data/custom rl"])
-def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, qualified_task, output_dir):
+def test_process_script_forwards_folders_and_target_from_caller(tmp_path, output_dir):
     import os
     import subprocess
     import sys
@@ -1001,31 +999,28 @@ def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, 
     script = project / "scripts/data/process_data.sh"
     script.parent.mkdir(parents=True)
     script.write_bytes((root / "scripts/data/process_data.sh").read_bytes())
-    env = {**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)}
+    capture = tmp_path / "capture.py"
+    capture.write_text("import json, os, sys\nprint(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}))\n")
+    runner = tmp_path / "python"
+    runner.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "{capture}" "$@"\n')
+    runner.chmod(0o755)
+    env = {**os.environ, "PYTHON_BIN": str(runner), "PYTHONPATH": str(root)}
     env.pop("OUTPUT_DIR", None)
     if output_dir is not None:
         env["OUTPUT_DIR"] = output_dir
-    subprocess.run(["bash", str(script), str(qualified_task)], env=env,
-                   capture_output=True, text=True, check=True)
-    destination = project / (output_dir or "data/slime_rl")
-    assert {path.name for path in destination.iterdir()} == {"train.jsonl", "manifest.json", "envs"}
-    rows = [json.loads(line) for line in (destination / "train.jsonl").read_text().splitlines()]
-    assert len(rows) == 1
-    binding = rows[0]["metadata"]["envs"]["Counter"]
-    assert binding["path"] == f"envs/Counter_{binding['sha256']}.py"
-    assert hashlib.sha256((destination / binding["path"]).read_bytes()).hexdigest() == binding["sha256"]
-    manifest = json.loads((destination / "manifest.json").read_text())
-    assert manifest["files"][str(destination / "train.jsonl")]["rows"] == 1
-    assert manifest["files"][str(destination / "train.jsonl")]["sha256"] == hashlib.sha256(
-        (destination / "train.jsonl").read_bytes()).hexdigest()
-    monkeypatch.setenv("TOOLAGENT_ROOT", str(destination))
-    from src.tools.tool_manager import get_snapshot_tool_manager
-
-    manager = get_snapshot_tool_manager(rows[0]["metadata"]["envs"])
-    try:
-        assert manager.filter_tools(["Counter"])[0]["function"]["name"] == "counter_complete"
-    finally:
-        manager.shutdown()
+    result = subprocess.run(["bash", str(script), "tasks one", "tasks_hard"], env=env, cwd=tmp_path,
+                            capture_output=True, text=True, check=True)
+    observed = json.loads(result.stdout)
+    expected = ["-m", "src.data.process_data", "tasks one", "tasks_hard"]
+    if output_dir is not None:
+        expected += ["--output-dir", output_dir]
+    assert observed == {"args": expected, "cwd": str(tmp_path)}
+    explicit = subprocess.run(["bash", str(script), "tasks one", "--target-folder", "explicit"],
+                              env={**env, "OUTPUT_DIR": "environment target"}, cwd=tmp_path,
+                              capture_output=True, text=True, check=True)
+    assert json.loads(explicit.stdout)["args"] == [
+        "-m", "src.data.process_data", "tasks one", "--target-folder", "explicit",
+    ]
 
 @pytest.mark.parametrize("arguments, message", [
     (["--raw_data_folder", "{missing}", "--bundle_envs"], "No task folders"),
@@ -1114,8 +1109,8 @@ def test_direct_strict_sft_keeps_recovery_and_hard_schema_pin(qualified_task, we
         assert [m["loss_scale"] for m in reasoning] == [0.0, weight, weight]
 
 
-@pytest.mark.parametrize("options", [{"trajectory_source": "eval"}, {"require_grade": True},
-                                        {"all_distinct_teacher": "teacher"}])
+@pytest.mark.parametrize("options", [{"unknown_selection": "eval"}, {"require_reward": True},
+                                        {"donor_teacher": "teacher"}])
 def test_unsupported_donor_selection_fails_before_loading_or_writing(tmp_path, monkeypatch, options):
     destination = tmp_path / "previous.jsonl"
     destination.write_text("previous export\n")
@@ -1150,3 +1145,46 @@ def test_sft_batch_fingerprint_ignores_key_order_but_retains_null_and_array_orde
     assert process_data.tool_call_trajectory_sha256(a) == process_data.tool_call_trajectory_sha256(b)
     b[0]["tools"][0]["arguments"]["items"].reverse()
     assert process_data.tool_call_trajectory_sha256(a) != process_data.tool_call_trajectory_sha256(b)
+
+
+def test_slime_rows_always_record_tool_protocol_default_direct(qualified_task):
+    sample = process_data.load_query_sample(qualified_task)
+    rows = process_data.convert_to_slime_format(sample)
+    assert rows
+    assert all(row["metadata"]["tool_protocol"] == "direct" for row in rows)
+    assert all("### Using Agent Tools" not in row["prompt"][0]["content"] for row in rows)
+
+
+def test_hierarchical_rl_export_renders_history_and_ecosystem_metadata(two_phase_task, monkeypatch):
+    sample = process_data.load_query_sample(two_phase_task)
+    calls = []
+
+    def fake_ecosystem(manager, active, version, preferred=None):
+        calls.append((list(active), version, preferred))
+        groups = manager.discovery_groups(["Counter"], manager.filter_tools(["Counter"], exporter_version=version))
+        return "CounterEco", {"Counter": "Complete work."}, groups
+
+    monkeypatch.setattr(process_data, "ecosystem_catalog", fake_ecosystem)
+    rows = process_data.convert_to_slime_format(sample, tool_protocol="hierarchical")
+    by_id = {row["id"]: row for row in rows}
+    assert set(by_id) == {"qualified-counter:phase_1", "qualified-counter:phase_2"}
+    row = by_id["qualified-counter:phase_2"]
+    assert len(calls) == 2
+
+    assert row["metadata"]["tool_protocol"] == "hierarchical"
+    assert row["metadata"]["ecosystem"] == "CounterEco"
+    assert set(row["metadata"]["envs"]) == {"Counter"}
+    assert set(row["metadata"]["initial_state"]) == {"Counter"}
+    assert set(row["metadata"]["final_state"]) == {"Counter"}
+    assert "### Using Agent Tools" in row["prompt"][0]["content"]
+    history_names = [
+        call["function"]["name"]
+        for message in row["prompt"] if message["role"] == "assistant"
+        for call in (message.get("tool_calls") or [])
+    ]
+    assert "load_environment_tools" in history_names
+    assert "unlock_agent_tool" in history_names
+    assert "call_agent_tool" in history_names
+    assert "counter_complete" not in history_names
+    # Ground truth stays native for bound grading and length accounting.
+    assert [call["name"] for call in row["label"]["ground_truth"]] == ["counter_complete"]

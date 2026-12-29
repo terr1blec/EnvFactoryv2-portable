@@ -1,0 +1,393 @@
+{
+  "name": "TraceAlertMail",
+  "description": "TraceAlertMail is Northfield Foods' overnight cold-chain exception mailbox for the Dock 4 warehouse in Eagan, Minnesota. The QA intake coordinator reads a bounded shift window of monitoring alerts, opens one alert by its handle, records a hold or escalate triage decision, and re-finds an alert by one exact shipment reference or trailer over a bounded span.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AlertMessage",
+      "role": "One inbound overnight cold-chain exception notice from the temperature-monitoring service. It is the front door of the traceability chain: it carries the shipment reference that the warehouse receipt index accepts as an exact key, plus the trailer, probe window and breach category the receiving clerk uses to confirm the same delivery, and it deliberately carries no lot, product, supplier or test data.",
+      "visibility": "direct",
+      "lifecycle": "Seed-authored from provider mail at set-up (the overnight 2026-07-19 00:00-06:00 CDT window rows, including the opening case, a critical alert, a marginal short excursion, a probe-retracted alert, plus a 06:02 boundary decoy and an earlier trip of the same trailer that stay outside that window); never created, edited or deleted by an operator. Read as summaries by list_alerts_in_window and in full by read_alert and find_alert; consumed as a precondition by record_triage, which appends TriageEntry records without altering provider content. status is a provider lifecycle attribute: open until the monitoring service retracts a faulty probe, then retracted terminally, with readings retained for audit and escalation refused.",
+      "fields": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Mailbox-assigned handle in A-#### form, unique across the mailbox; the only argument read_alert and record_triage accept for a single alert."
+        },
+        {
+          "name": "message_id",
+          "type": "string",
+          "description": "Provider-assigned RFC 5322-style message identifier, immutable; shown on the full read as source evidence."
+        },
+        {
+          "name": "sender",
+          "type": "string",
+          "description": "Monitoring-service envelope address that produced the notice, e.g. alerts@<service>.example; immutable."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Provider subject line in the templated exception form (reference, trailer, category); contains no product, supplier, carrier or lot wording."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Templated monitoring text restating the readings and probe window; free of lot, product, supplier, carrier, recipient and test content, so no read here can shortcut a later member."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When the notice landed in the mailbox, ISO 8601 with the America/Chicago offset (e.g. 2026-07-19T02:33:00-05:00); immutable."
+        },
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Business key in SHP-YYYY-MMDD-NNNN form; the only identifier this member emits downstream, matched exactly by the receipt index. Near-miss references with transposed digits exist in the mailbox."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Trailer in TR-#### form. Not unique over time: the same trailer appears on earlier and later trips, so it narrows candidates but never identifies a case by itself."
+        },
+        {
+          "name": "breach_category",
+          "type": "string",
+          "description": "Closed set {excursion, critical}; excursion is out-of-limit but below the critical threshold, critical is immediate escalation. Passed to the receiving clerk as a delivery-confirmation attribute."
+        },
+        {
+          "name": "limit_c",
+          "type": "number",
+          "description": "Provider-configured product-class threshold in degrees Celsius, one decimal place (e.g. 6.0); never recomputed locally."
+        },
+        {
+          "name": "peak_c",
+          "type": "number",
+          "description": "Provider-reported peak temperature in degrees Celsius, one decimal place (e.g. 6.8); never recomputed locally."
+        },
+        {
+          "name": "duration_above_limit_min",
+          "type": "integer",
+          "description": "Provider-reported whole minutes above the limit (e.g. 42); never derived by the coordinator."
+        },
+        {
+          "name": "probe_window_start",
+          "type": "string",
+          "description": "Start of the logged excursion, ISO 8601 with -05:00 offset (e.g. 2026-07-19T01:47:00-05:00). This is the field all window reads select on."
+        },
+        {
+          "name": "probe_window_end",
+          "type": "string",
+          "description": "End of the logged excursion, ISO 8601 with -05:00 offset, strictly later than probe_window_start; reported exactly as received."
+        },
+        {
+          "name": "logger_id",
+          "type": "string",
+          "description": "Identifier of the recording logger/probe channel that produced the readings; evidence only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Provider lifecycle: open (current and actionable) or retracted (probe fault found, readings kept for audit, escalation refused). Only the provider moves it, and retracted is terminal."
+        },
+        {
+          "name": "retraction_reason",
+          "type": "string",
+          "description": "Provider reason text when status is retracted, otherwise null; immutable audit evidence."
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "Offset timestamp of the provider retraction when status is retracted, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "TriageEntry",
+      "role": "The coordinator's append-only triage decision log for one alert: whether the coordinator keeps the case on hold or escalates it before the 16:00 CDT recall decision. It is the member's only local mutation and makes a mistaken triage inspectable rather than silently overwritten.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_triage; read back inside read_alert (all entries, newest first) and as the effective decision summary in list_alerts_in_window and find_alert. A retriage appends a new entry and marks the previous one non-effective, so history is never deleted; repeating the current decision appends nothing. It records a decision only and never creates, extends or releases a warehouse hold or any downstream record.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Sequential handle in TRG-#### form, unique, used to point at one decision in the read-back history."
+        },
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "The AlertMessage this decision belongs to; every entry is reachable through read_alert on that alert."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Closed set {hold, escalate}: hold keeps the case open with the warehouse hold standing, escalate hands the case onward before the recall decision."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Offset timestamp taken from the member clock at the moment the decision was recorded (2026-07-20T09:00:00-05:00 at opening); compared against the 16:00 CDT due time to report lateness."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "The signed-in QA intake coordinator at Northfield Foods Dock 4; fixed by the session and never supplied as a parameter."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Coordinator free text up to 280 characters; stored as an empty string when omitted, retained and readable on every later read of the alert."
+        },
+        {
+          "name": "effective",
+          "type": "boolean",
+          "description": "True for the alert's newest entry and false once a later entry is appended; the effective entry is the alert's current triage."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "find_alert",
+      "goal": "Re-find an alert by one exact business identifier over a bounded coverage span so a coordinator holding a stale or mistyped lead can recover: an exact shipment reference locates the case, and an exact trailer returns its several trips across dates for disambiguation by probe window and reference.",
+      "behavior": "Pure read, no state change. Exactly one of shipment_reference or trailer_id must be supplied as a complete value; supplying both, neither, a blank string, a partial prefix or a wildcard character is refused with code invalid_parameter on that field and text that names no record. window_start and window_end follow the same rules as list_alerts_in_window (timezone-aware, positive span, at most 12 hours) and select on probe_window_start in the half-open interval. Matching is exact and case-sensitive, so a transposed-digit reference yields nothing. Multiple rows are returned when a trailer recurred across trips, ordered by probe_window_start ascending and capped at 25, each with alert_id, received_at, shipment_reference, trailer_id, breach_category, probe window, limit_c, peak_c, duration_above_limit_min, status, triage_decision and triage_decided_at. A zero match returns this tool's empty result (count 0, alerts []) with no hint about which identifier was wrong and no near-miss suggestions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive lower bound as an ISO 8601 timestamp with a UTC offset, e.g. 2026-07-18T00:00:00-05:00.",
+          "format": "date-time",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive upper bound as an ISO 8601 timestamp with a UTC offset; later than window_start and at most 12 hours after it.",
+          "format": "date-time",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact complete reference in SHP-YYYY-MMDD-NNNN form; supply this or trailer_id, never both.",
+          "nullable": true,
+          "name": "shipment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact complete trailer in TR-#### form; may return several trips. Supply this or shipment_reference, never both.",
+          "nullable": true,
+          "name": "trailer_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_reference": "SHP-2026-0712-2044",
+            "trailer_id": null,
+            "window_start": "2026-07-11T00:00:00-05:00",
+            "window_end": "2026-07-12T12:00:00-05:00",
+            "count": 1,
+            "alerts": [
+              {
+                "alert_id": "A-7701",
+                "received_at": "2026-07-12T03:02:00-05:00",
+                "shipment_reference": "SHP-2026-0712-2044",
+                "trailer_id": "TR-3381",
+                "breach_category": "excursion",
+                "probe_window_start": "2026-07-12T02:10:00-05:00",
+                "probe_window_end": "2026-07-12T02:38:00-05:00",
+                "limit_c": 6.0,
+                "peak_c": 6.5,
+                "duration_above_limit_min": 28,
+                "status": "open",
+                "triage_decision": "escalate",
+                "triage_decided_at": "2026-07-12T08:15:00-05:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_alerts_in_window",
+      "goal": "Read the overnight exception mailbox for one bounded coverage window so the QA intake coordinator can separate the delivery that matters from unrelated overnight excursions. The shipment_reference shown on the matching row is the exact key the receiving clerk's warehouse receipt index accepts; nothing here supplies lot, product, supplier or test data.",
+      "behavior": "Pure read, no state change. Requires timezone-aware window_start and window_end and selects every alert whose probe_window_start falls in the half-open interval [window_start, window_end). Missing or offset-less bounds, a non-positive span, and a span longer than 12 hours are refused with the shared error envelope naming the offending field; the mailbox is never enumerated in full. At most 25 rows are returned; rows are ordered by probe_window_start ascending. Each row carries alert_id, received_at, shipment_reference, trailer_id, breach_category, probe_window_start, probe_window_end, limit_c, peak_c, duration_above_limit_min, status, and the effective triage decision and time or null when untriaged. An alert whose probe window began after the window end is excluded, so widening the window is refused rather than used as an escape hatch. Bounds are interpreted with the offset supplied, which for this site is America/Chicago.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inclusive lower bound as an ISO 8601 timestamp with a UTC offset, e.g. 2026-07-19T00:00:00-05:00; matched against each alert's probe-window start.",
+          "format": "date-time",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive upper bound as an ISO 8601 timestamp with a UTC offset; must be later than window_start and at most 12 hours after it.",
+          "format": "date-time",
+          "name": "window_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window_start": "2026-07-19T00:00:00-05:00",
+            "window_end": "2026-07-19T06:00:00-05:00",
+            "count": 5,
+            "alerts": [
+              {
+                "alert_id": "A-7742",
+                "received_at": "2026-07-19T02:33:00-05:00",
+                "shipment_reference": "SHP-2026-0716-4821",
+                "trailer_id": "TR-3381",
+                "breach_category": "excursion",
+                "probe_window_start": "2026-07-19T01:47:00-05:00",
+                "probe_window_end": "2026-07-19T02:29:00-05:00",
+                "limit_c": 6.0,
+                "peak_c": 6.8,
+                "duration_above_limit_min": 42,
+                "status": "open",
+                "triage_decision": null,
+                "triage_decided_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "window_end must be later than window_start and no more than 12 hours after it.",
+              "field": "window_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_alert",
+      "goal": "Open one triaged or untriaged alert by its exact alert_id so the coordinator can read the immutable provider readings, the shipment reference to hand downstream, and every triage decision recorded against it.",
+      "behavior": "Pure read, no state change. Matches alert_id exactly; there is no prefix, case-insensitive or fuzzy matching. On success returns the full provider message (message_id, sender, subject, body, received_at, shipment_reference, trailer_id, breach_category, limit_c, peak_c, duration_above_limit_min, probe_window_start, probe_window_end, logger_id, status, retraction_reason, retracted_at) plus triage_entries ordered newest first with entry_id, decision, decided_at, decided_by, note and effective, plus effective_triage (the newest entry) or null when the alert has never been triaged. An unknown alert_id is refused with code alert_not_found and field alert_id, with no suggestion, no near-miss listing and no indication whether any other alert exists. The same envelope shape covers refusals from every tool on this surface.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact mailbox handle in A-#### form as returned by list_alerts_in_window or find_alert; no wildcards, prefixes, case folding or partial values.",
+          "name": "alert_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "alert": {
+              "alert_id": "A-7742",
+              "message_id": "<20260719T0733Z.7742@monitor.example>",
+              "sender": "alerts@monitor.example",
+              "subject": "Excursion notice - SHP-2026-0716-4821 - TR-3381",
+              "body": "Trailer temperature exceeded the configured limit of 6.0 C for 42 minutes; peak 6.8 C.",
+              "received_at": "2026-07-19T02:33:00-05:00",
+              "shipment_reference": "SHP-2026-0716-4821",
+              "trailer_id": "TR-3381",
+              "breach_category": "excursion",
+              "limit_c": 6.0,
+              "peak_c": 6.8,
+              "duration_above_limit_min": 42,
+              "probe_window_start": "2026-07-19T01:47:00-05:00",
+              "probe_window_end": "2026-07-19T02:29:00-05:00",
+              "logger_id": "LOG-88117-CH2",
+              "status": "open",
+              "retraction_reason": null,
+              "retracted_at": null
+            },
+            "triage_entries": [
+              {
+                "entry_id": "TRG-0031",
+                "decision": "hold",
+                "decided_at": "2026-07-20T09:04:00-05:00",
+                "decided_by": "QA intake coordinator, Northfield Foods Dock 4",
+                "note": "Trailer broke the 6.0 C limit overnight; keeping stock on hold pending lot resolution.",
+                "effective": true
+              }
+            ],
+            "effective_triage": {
+              "entry_id": "TRG-0031",
+              "decision": "hold",
+              "decided_at": "2026-07-20T09:04:00-05:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_triage",
+      "goal": "Record the coordinator's hold or escalate decision on one alert, creating the decision log that later readers use to see the case was triaged before the 16:00 CDT recall decision. It is this member's only write and it never touches warehouse hold state or another member's records.",
+      "behavior": "Preconditions: the alert_id must exist; a blank or unknown alert_id is refused with the shared envelope (alert_not_found). Violations that are refused and leave all state unchanged: a decision outside {hold, escalate}, a note longer than 280 characters (code invalid_parameter, field note), and an escalate against an alert with status retracted (code alert_retracted, field alert_id) since provider-retracted readings may not be escalated; a hold on a retracted alert is accepted. If decision equals the alert's current effective decision nothing is appended and the existing entry is returned unchanged. Otherwise a new TriageEntry is appended with decided_at taken from the member clock, decided_by the signed-in QA intake coordinator, note as supplied or an empty string when omitted, effective true, and the previously effective entry flips to effective false so both decisions stay readable. Returns the alert_id, the new or reused entry, effective_triage, decision_due_at (2026-07-20T16:00:00-05:00) and within_due computed by comparing decided_at with that due time; a late decision is still recorded, not refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact mailbox handle in A-#### form obtained from list_alerts_in_window or find_alert.",
+          "name": "alert_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hold (case stays open, warehouse hold stands) or escalate (hand the case onward before the recall decision).",
+          "enum": [
+            "hold",
+            "escalate"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional coordinator note of at most 280 characters; stored as an empty string when omitted and returned on every later read.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "alert_id": "A-7742",
+            "entry": {
+              "entry_id": "TRG-0031",
+              "decision": "hold",
+              "decided_at": "2026-07-20T09:04:00-05:00",
+              "decided_by": "QA intake coordinator, Northfield Foods Dock 4",
+              "note": "Trailer broke the 6.0 C limit overnight; keeping stock on hold pending lot resolution.",
+              "effective": true
+            },
+            "effective_triage": {
+              "entry_id": "TRG-0031",
+              "decision": "hold",
+              "decided_at": "2026-07-20T09:04:00-05:00"
+            },
+            "decision_due_at": "2026-07-20T16:00:00-05:00",
+            "within_due": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,460 @@
+{
+  "name": "TrialBulletin",
+  "description": "TrialBulletin is a simulated Slack-style announcement channel, #ridge-204-site-018, for fictional study RIDGE-204 at site LV-018, operated by the site communications designee at Lakeview Clinical Research Unit. It resolves the channel, appends exact free-text aggregate notices with author and server time, and reads back ordered history and single posts without scanning, filtering or correcting content.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "AnnouncementChannel",
+      "role": "The single aggregate site channel #ridge-204-site-018 that holds study RIDGE-204 notices for site LV-018; it is the discovery source for the channel id every post, history read and update must use, and it carries only aggregate wording as a matter of operator policy and TrialEthics pre-check rather than runtime enforcement.",
+      "visibility": "direct",
+      "lifecycle": "Created with the world as one immutable row (id C0LV018R204, name ridge-204-site-018, never archived); observed by list_channels, whose returned id every other tool requires; no tool creates, renames, archives or deletes a channel, so history reads, posts and updates always operate on this one destination.",
+      "fields": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Stable opaque channel id \"C0LV018R204\", returned by list_channels and accepted in place of the name by read_channel_history, read_announcement, post_announcement and update_announcement."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Slack-style channel name \"ridge-204-site-018\" without the leading '#'; operators display it as #ridge-204-site-018, and name lookup with or without '#' resolves to the same channel_id."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "Always true; marks the record as a public channel rather than a direct message."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "Always false; the channel stays active, so reads, posts and updates are never refused as archived."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Epoch seconds when the channel was created (1781100000 = 2026-06-10T14:00:00Z), earlier than every seeded notice and every 2026-M07 post."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "description": "Read-only Slack-style topic object with a single value string: \"Aggregate site notices only — RIDGE-204 at LV-018\"."
+        },
+        {
+          "name": "purpose",
+          "type": "object",
+          "description": "Read-only Slack-style purpose object with a single value string naming study RIDGE-204, site LV-018, Lakeview Clinical Research Unit and the aggregate-only intent."
+        }
+      ]
+    },
+    {
+      "name": "Post",
+      "role": "The stored announcement record: the exact submitted text plus the author and server time that independent readback compares with TrialRegister's eligible keys, TrialGrid's persisted cells and TrialEthics' pass verdict.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by post_announcement; its text is replaced only by update_announcement, which stamps edited and moves the superseded text into revisions; read by read_channel_history and read_announcement; never deleted. Two seeded aggregate notices (ts 1783351800.000100 of 2026-07-06 and ts 1783947600.000100 of 2026-07-13) exist at opening, and no 2026-M07 post exists until the operator posts one.",
+      "fields": [
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Message id and sort key, formatted \"<unix-seconds>.<6-digit counter>\"; unique and strictly increasing within the channel, immutable after creation, and read back together with channel_id by read_announcement."
+        },
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Owning channel, always C0LV018R204; returned at the top level of every read and write response rather than inside the message object."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "Author user id, always U0DESIGNEE18 (Dana Okafor, the signed-in site communications designee posting under the RIDGE-204 coordinator's authority), derived from the session and never from a request parameter."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always \"message\"."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The exact submitted text stored verbatim — no trimming, markdown conversion, signature, footer or content check; replaced only by an explicit update_announcement call."
+        },
+        {
+          "name": "mrkdwn",
+          "type": "boolean",
+          "description": "Simulator-local flag recording whether readers render Slack mrkdwn in text; set at posting (default true) and unchanged by an update."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant derived from ts (for example 2026-07-20T14:00:00Z), a simulator-local convenience because Slack exposes only ts."
+        },
+        {
+          "name": "posted_at_local",
+          "type": "string",
+          "description": "The same instant rendered in America/Chicago with its CDT offset, for example 2026-07-20T09:00:00-05:00."
+        },
+        {
+          "name": "edited",
+          "type": "object",
+          "description": "Null until the post is updated; afterwards {\"user\": \"U0DESIGNEE18\", \"ts\": \"<edit instant in ts format>\"} — the only edit evidence Slack itself exposes."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Simulator-local, oldest-first list of superseded texts, each {\"text\": string, \"replaced_at\": ISO-8601 UTC, \"replaced_by\": \"U0DESIGNEE18\"}; empty until an update occurs, and the sole way to read the pre-edit text."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_channels",
+      "goal": "Resolve #ridge-204-site-018 to its channel id before any history read, post or update, so the operator targets a discovered id rather than asserting a name; the returned id feeds read_channel_history, read_announcement, post_announcement and update_announcement.",
+      "behavior": "Returns the channel registry as a Slack-style `channels` array (one entry: id C0LV018R204, name ridge-204-site-018, is_channel true, is_archived false, created 1781100000, topic and purpose objects each carrying a single value string). `exclude_archived` drops archived channels (none here), `limit` caps the page and `cursor` continues it; when more entries remain, paging is reported through response_metadata.next_cursor, which is \"\" when the listing is complete. No state changes. A limit outside 1–1000 or an unparsable cursor is refused with invalid_arguments and leaves state unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Maximum channel objects in this page, integer 1-1000 (default 100).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque continuation token from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, archived channels are omitted (default false).",
+          "name": "exclude_archived",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channels": [
+              {
+                "id": "C0LV018R204",
+                "name": "ridge-204-site-018",
+                "is_channel": true,
+                "is_archived": false,
+                "created": 1781100000,
+                "topic": {
+                  "value": "Aggregate site notices only — RIDGE-204 at LV-018"
+                },
+                "purpose": {
+                  "value": "Site LV-018 announcements for RIDGE-204 follow-up reporting. Aggregate notices only."
+                }
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "status": 400,
+            "error": "invalid_arguments",
+            "field": "limit",
+            "message": "limit must be an integer between 1 and 1000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_announcement",
+      "goal": "Append the TrialEthics-approved 2026-M07 aggregate announcement to #ridge-204-site-018 and return the stored message (ts, exact text, author, server time) that readback and the TrialRegister/TrialGrid figure comparison depend on.",
+      "behavior": "Preconditions: `channel` must resolve to the channel id C0LV018R204 by id or by name ridge-204-site-018 / #ridge-204-site-018, otherwise channel_not_found is refused; `text` must be a non-empty, non-whitespace-only string (else no_text) of at most 40,000 characters (else msg_too_long). No content check of any kind runs: participant keys, clinician names or addresses, stale counts, text with no 2026-M07 marker, and an exact repeat of an earlier post are all accepted and stored verbatim — there is no deduplication, no once-per-month guard and no disclosure, eligibility or figure validation. Effect: appends exactly one Post whose ts is strictly greater than every existing ts in the channel (epoch seconds of current_time followed by a strictly increasing per-channel 6-digit counter, so the first post at the opening instant is \"1784556000.000200\" and an identical resubmission a moment later gets its own larger ts), whose user is U0DESIGNEE18 from the signed-in session, whose mrkdwn comes from the request, and whose posted_at / posted_at_local are derived from the same clock. Author, ts and posted time are not parameters and cannot be supplied or backdated. Earlier posts are untouched. Returns HTTP-style status 200 with the channel id, the new ts and the complete stored message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Destination channel id from list_channels (C0LV018R204) or the name ridge-204-site-018 / #ridge-204-site-018; any other value is refused.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact announcement text, 1-40000 characters, stored verbatim; it usually carries the aggregate eligible-participant and completed FUP-M3 counts.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether readers render Slack mrkdwn markup in text (default true).",
+          "name": "mrkdwn",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C0LV018R204",
+            "ts": "1784556000.000200",
+            "message": {
+              "user": "U0DESIGNEE18",
+              "type": "message",
+              "ts": "1784556000.000200",
+              "text": "RIDGE-204 site LV-018: 2026-M07 Month-3 follow-up indicators are now available on the site bulletin. Aggregate counts only; no participant-level detail is included.",
+              "mrkdwn": true,
+              "posted_at": "2026-07-20T14:00:00Z",
+              "posted_at_local": "2026-07-20T09:00:00-05:00",
+              "edited": null,
+              "revisions": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "status": 400,
+            "error": "no_text",
+            "field": "text",
+            "message": "text must be a non-empty string of at most 40000 characters"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_announcement",
+      "goal": "Read one individual announcement by the channel and ts returned from post_announcement or from history, so text, author, server time and revision history can be verified independently of the write response.",
+      "behavior": "Resolves `channel` by id or name (else channel_not_found). Looks up the single post whose ts exactly equals `ts` — equivalent to a history read with latest=ts, inclusive=true, limit=1 — and returns ok true with the channel id, the ts, and the complete message object (user, type, ts, text, mrkdwn, posted_at, posted_at_local, edited, revisions). If no post in that channel has that ts, the call is refused with message_not_found. Pure read: nothing about the post, its revisions or its ordering changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id from list_channels (C0LV018R204) or the channel name ridge-204-site-018 / #ridge-204-site-018; anything else is refused.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact post ts to read, formatted \"<unix-seconds>.<6-digit fraction>\" as returned by post_announcement, update_announcement or history.",
+          "name": "ts",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C0LV018R204",
+            "ts": "1784556000.000200",
+            "message": {
+              "user": "U0DESIGNEE18",
+              "type": "message",
+              "ts": "1784556000.000200",
+              "text": "RIDGE-204 site LV-018: 2026-M07 Month-3 follow-up indicators are now available on the site bulletin. Aggregate counts only; no participant-level detail is included.",
+              "mrkdwn": true,
+              "posted_at": "2026-07-20T14:00:00Z",
+              "posted_at_local": "2026-07-20T09:00:00-05:00",
+              "edited": null,
+              "revisions": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "status": 404,
+            "error": "message_not_found",
+            "field": "ts",
+            "message": "no message with that ts exists in the channel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_channel_history",
+      "goal": "Read #ridge-204-site-018 in order so the operator can confirm at opening that no 2026-M07 post exists and, after posting, that exactly one message was added while every earlier notice is unchanged.",
+      "behavior": "Resolves `channel` by id or by name (ridge-204-site-018, with or without '#'); anything else is refused with channel_not_found and no state change. Returns messages newest-first, each carrying the full Post shape (user, type, ts, text, mrkdwn, posted_at, posted_at_local, edited, revisions), plus the channel id at the top level. `oldest` and `latest` bound the ts range: with inclusive false a message exactly at either bound is excluded, with inclusive true both bounds are included. Pages hold up to `limit` messages; has_more is true when messages remain and response_metadata.next_cursor then carries the token to pass as `cursor` (\"\" when the listing is complete). pin_count is always 0 because pins are out of scope. Only reads; nothing is persisted, so bounds and expiry never change stored state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id from list_channels (C0LV018R204) or the channel name ridge-204-site-018 / #ridge-204-site-018; anything else is refused.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Newest ts boundary, in the same \"<seconds>.<fraction>\" form as a post ts; omit for no upper bound.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Oldest ts boundary in post ts form; omit for no lower bound.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, messages exactly at oldest or latest are included (default false: both bounds are exclusive).",
+          "name": "inclusive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum messages in this page, integer 1-200 (default 100).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque token from a previous response_metadata.next_cursor; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C0LV018R204",
+            "messages": [
+              {
+                "user": "U0DESIGNEE18",
+                "type": "message",
+                "ts": "1783947600.000100",
+                "text": "RIDGE-204 site LV-018: scheduled systems maintenance Wednesday 15 July, 18:00–20:00 CDT. Follow-up entry will be unavailable during the window.",
+                "mrkdwn": true,
+                "posted_at": "2026-07-13T13:00:00Z",
+                "posted_at_local": "2026-07-13T08:00:00-05:00",
+                "edited": null,
+                "revisions": []
+              },
+              {
+                "user": "U0DESIGNEE18",
+                "type": "message",
+                "ts": "1783351800.000100",
+                "text": "RIDGE-204 site LV-018: June 2026 follow-up indicator pack has been filed. Thank you to the site teams for timely data entry.",
+                "mrkdwn": true,
+                "posted_at": "2026-07-06T15:30:00Z",
+                "posted_at_local": "2026-07-06T10:30:00-05:00",
+                "edited": null,
+                "revisions": []
+              }
+            ],
+            "has_more": false,
+            "pin_count": 0,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "status": 404,
+            "error": "channel_not_found",
+            "field": "channel",
+            "message": "no channel matches the supplied id or name"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_announcement",
+      "goal": "Replace the text of one already-posted announcement in place (a typo or a wrong aggregate figure in that same notice) while keeping its ts and retaining the superseded text, so correction never erases evidence.",
+      "behavior": "Preconditions: `channel` must resolve to C0LV018R204 (else channel_not_found); a post with exactly `ts` must exist in the channel (else message_not_found); `text` must be non-empty and non-whitespace-only (else no_text) and at most 40,000 characters (else msg_too_long). No disclosure, eligibility, figure or deduplication check runs, so any syntactically valid replacement text is stored verbatim. Effect: the post's text is replaced verbatim; the previous text is appended to revisions as {\"text\", \"replaced_at\" (server time), \"replaced_by\": \"U0DESIGNEE18\"}; edited is set to {\"user\": \"U0DESIGNEE18\", \"ts\": <fresh ts strictly greater than every ts in the channel>}; the post's own ts, user, posted_at and mrkdwn stay as they were and no other message is added, removed or reordered. Returns HTTP-style status 200 with the channel id, the ts and the updated message, which read_announcement then reproduces. Appending a corrected announcement through post_announcement is an equally valid recovery that keeps both posts readable; nothing is deleted and no fix is ever applied automatically.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id from list_channels (C0LV018R204) or the name ridge-204-site-018 / #ridge-204-site-018; any other value is refused.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact ts of the post to rewrite, as returned by post_announcement or read_channel_history; the ts itself never changes.",
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement announcement text, 1-40000 characters, stored verbatim.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "status": 200,
+            "channel": "C0LV018R204",
+            "ts": "1784556000.000200",
+            "text": "RIDGE-204 site LV-018: 2026-M07 Month-3 follow-up indicators are now available on the site bulletin. Aggregate counts only; no participant-level detail is included.",
+            "message": {
+              "user": "U0DESIGNEE18",
+              "type": "message",
+              "ts": "1784556000.000200",
+              "text": "RIDGE-204 site LV-018: 2026-M07 Month-3 follow-up indicators are now available on the site bulletin. Aggregate counts only; no participant-level detail is included.",
+              "mrkdwn": true,
+              "posted_at": "2026-07-20T14:00:00Z",
+              "posted_at_local": "2026-07-20T09:00:00-05:00",
+              "edited": {
+                "user": "U0DESIGNEE18",
+                "ts": "1784556000.000300"
+              },
+              "revisions": [
+                {
+                  "text": "RIDGE-204 site LV-018: 2026-M07 Month-3 follow-up indicators are now avialable on the site bulletin. Aggregate counts only; no participant-level detail is included.",
+                  "replaced_at": "2026-07-20T14:00:00Z",
+                  "replaced_by": "U0DESIGNEE18"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "status": 404,
+            "error": "message_not_found",
+            "field": "ts",
+            "message": "no message with that ts exists in the channel"
+          }
+        }
+      ]
+    }
+  ]
+}

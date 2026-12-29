@@ -1,0 +1,972 @@
+{
+  "env_name": "VesselInert",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-ChemReactorBench-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "c57058ba22e49d500a4aec650d89f9aab3d0987636ff49dfdd094508405bebf5",
+  "finished_at": "2026-12-17T21:56:59Z",
+  "operation_id": "ee734cf357d447ecb13f806b62db8e3c",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/VesselInert.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "c57058ba22e49d500a4aec650d89f9aab3d0987636ff49dfdd094508405bebf5",
+        "sketch_sha256": "55c28315ea83fd93f592d0209adcd60ac057217a50d7e922dcfbeb6ebb9e0ffd",
+        "default_state_sha256": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six focused tools (establish, get, check, mark_stale, release, list_history) over three entities (InertLatch, LatchHistoryEnt[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools were called successfully from reachable states in one continuous chain: establish (001,002,003,004,005,006), ge[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every non-terminal status has a live exit: ACTIVE→STALE (mark), ACTIVE→RELEASED (release 002/005), STALE→RELEASED (release 00[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Only the scope's current ACTIVE grant clears feed: check_inlet_clearance returns latch_clear false for every other reference (superseded status takes precedence over that record's terminal state, then STALE, then RELEASED), and even a clear result covers the latch condition only - VesselFeed still needs a presented LOW pressure flag from VesselState and a presented CLEAR interlock from VesselTrip.",
+    "A recorded interlock latch STALEs exactly the presented ACTIVE grant for good: no later CLEAR presentation restores it, re-presenting the same LATCHED evidence returns UNCHANGED without a second transition, and recovery exists only as a fresh establish_inert_latch grant whose new latch_reference must be carried to VesselFeed, VesselTelemetry and VesselTrip while the stale record with its stale_cause and MARKED_STALE entry stays readable.",
+    "Grant creation and each state transition bump that record's latch_revision by one and append one transition entry, whereas recorded refusals and duplicate staleness presentations leave state, latch_revision and last_changed_at untouched and advance only history_sequence, so a post-freeze change test compares latch_revision or non-REFUSED_ATTEMPT entries and never raw history_sequence.",
+    "A fresh grant sets superseded_by on the scope's previous current non-ACTIVE record and never reuses a listed reference, and release is terminal for a reference whether taken from ACTIVE or STALE - retaining stale_cause and release_reason for later reads and never being refused merely because the interlock is latched.",
+    "Event instants default to the desk clock and must fall between the target record's last_changed_at (or the 2026-07-20T14:00:00Z opening instant for a grant) and current_time: an out-of-range or unknown-scope request stores nothing and returns the error envelope, while a recorded refusal stores only a REFUSED_ATTEMPT entry."
+  ],
+  "draft_sketch": {
+    "name": "VesselInert",
+    "description": "Inert-latch keeper console for the ChemReactorBench offline control bench: operator Ilse Brandt grants, reads back, invalidates on a recorded interlock latch, and releases the session-scoped inert latch for vessel RX-2 in session CRB-2026-0720-RX2, with an append-only latch history and a read-only clearance check for the feed desk.",
+    "domain": "energy",
+    "entities": [
+      {
+        "name": "InertLatch"
+      },
+      {
+        "name": "LatchHistoryEntry"
+      },
+      {
+        "name": "BenchScope"
+      }
+    ],
+    "tools": [
+      {
+        "name": "establish_inert_latch",
+        "goal": "Grants a fresh session-scoped inert latch for RX-2, giving VesselFeed the authority it re-checks before any inlet-open request and giving VesselTelemetry and VesselTrip a latch reference to pin. Called once at the start of the session and again only as recovery after the previous grant went STALE or was released.",
+        "behavior": "Preconditions: session_id/vessel_id resolve in the bench fixture (CRB-2026-0720-RX2 / RX-2) and the scope has no current ACTIVE grant; event_at, when supplied, is not before 2026-07-20T14:00:00Z and not after the desk clock (main current_time). Effect on success: creates an InertLatch with a newly minted latch_reference (LATCH-CRB-2026-0720-RX2-NNN, next scope ordinal), state ACTIVE, latch_revision 1, established_at and last_changed_at equal to event_at (default current_time); if the scope's immediately preceding current record is non-ACTIVE it receives superseded_by = new reference; appends an ESTABLISHED history entry and returns the new record. Recorded business refusal (writes only a REFUSED_ATTEMPT history entry, no latch change and no revision bump): a current ACTIVE grant exists, returned as outcome REFUSED with reason_code LATCH_ALREADY_ACTIVE and the still-active latch. Rejected request with the shared error envelope and nothing stored: UNKNOWN_SCOPE, INVALID_EVENT_TIME. The tool accepts no interlock, pressure, temperature or flow input, never moves a valve and never claims that inlet admission is possible.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          },
+          {
+            "name": "event_at",
+            "type": "string",
+            "description": "Optional UTC ISO-8601 instant with Z for the establishment; defaults to the desk clock and must lie between 2026-07-20T14:00:00Z and current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "ESTABLISHED",
+              "changed": true,
+              "history_sequence": 1,
+              "superseded_prior": null,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "state": "ACTIVE",
+                "latch_revision": 1,
+                "established_at": "2026-07-20T14:05:00Z",
+                "last_changed_at": "2026-07-20T14:05:00Z",
+                "stale_cause": null,
+                "released_at": null,
+                "release_reason": null,
+                "superseded_by": null,
+                "admitting": true
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "REFUSED",
+              "changed": false,
+              "reason_code": "LATCH_ALREADY_ACTIVE",
+              "message": "An inert latch is already ACTIVE for this scope; it must be released or go STALE before a new grant.",
+              "history_sequence": 4,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "state": "ACTIVE",
+                "latch_revision": 1,
+                "admitting": true
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_SCOPE",
+                "message": "Session/vessel pair is not the bench fixture CRB-2026-0720-RX2 / RX-2.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_inert_latch",
+        "goal": "Reads back the current latch record and its scope-level admission view so the operator can carry the exact latch reference and revision into VesselFeed, VesselTelemetry or VesselTrip and confirm what happened to earlier grants.",
+        "behavior": "Read-only: no state change, no history entry, no latch_revision bump. Returns established (false at opening and whenever no record exists for the scope), admitting (true only when the current record is ACTIVE), reason_code for the scope-level latch condition (LATCH_ACTIVE, LATCH_NOT_ESTABLISHED, LATCH_STALE, LATCH_RELEASED), the full current_latch record or null with every nullable field present, prior_grants oldest-first as {latch_reference, state, latch_revision, superseded_by}, and history_head_sequence (0 when empty). Rejected with the shared error envelope when the scope does not resolve.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "opening_state",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "established": false,
+              "admitting": false,
+              "reason_code": "LATCH_NOT_ESTABLISHED",
+              "current_latch": null,
+              "prior_grants": [],
+              "history_head_sequence": 0
+            }
+          },
+          {
+            "label": "after_staleness",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "established": true,
+              "admitting": false,
+              "reason_code": "LATCH_STALE",
+              "current_latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "state": "STALE",
+                "latch_revision": 2,
+                "established_at": "2026-07-20T14:05:00Z",
+                "last_changed_at": "2026-07-20T14:22:00Z",
+                "stale_cause": {
+                  "interlock_reference": "TRIP-CRB-2026-0720-RX2-004",
+                  "interlock_sequence": "4",
+                  "interlock_state": "LATCHED",
+                  "recorded_at": "2026-07-20T14:22:00Z"
+                },
+                "released_at": null,
+                "release_reason": null,
+                "superseded_by": null,
+                "admitting": false
+              },
+              "prior_grants": [],
+              "history_head_sequence": 3
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_SCOPE",
+                "message": "Session/vessel pair is not the bench fixture CRB-2026-0720-RX2 / RX-2.",
+                "field": "vessel_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "check_inlet_clearance",
+        "goal": "Evaluates a specific latch reference the operator is about to present to VesselFeed, so the feed desk and the operator can see the current latch half of the admission permission and why any older or invalidated reference no longer clears.",
+        "behavior": "Read-only decision, no mutation and no history entry. Resolves the presented reference against the scope's records with this precedence: no record at all in scope -> LATCH_NOT_ESTABLISHED; reference unknown in scope -> LATCH_SCOPE_MISMATCH; reference carries superseded_by -> LATCH_REFERENCE_SUPERSEDED; otherwise the record's state decides (LATCH_ACTIVE clears; LATCH_STALE and LATCH_RELEASED do not). Returns latch_clear boolean, reason_code, the presented reference, the scope's current_latch_reference, current_latch_revision and current_latch_state (null when no grant exists), the immutable scope echo, and peer_conditions_required stating that VesselFeed still needs pressure_flag LOW from VesselState and interlock_state CLEAR from VesselTrip. Rejected with the shared error envelope when the scope does not resolve.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          },
+          {
+            "name": "latch_reference",
+            "type": "string",
+            "description": "The latch reference about to be presented to VesselFeed, normally taken from get_inert_latch.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "clear",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "presented_latch_reference": "LATCH-CRB-2026-0720-RX2-002",
+              "latch_clear": true,
+              "reason_code": "LATCH_ACTIVE",
+              "current_latch_reference": "LATCH-CRB-2026-0720-RX2-002",
+              "current_latch_revision": 1,
+              "current_latch_state": "ACTIVE",
+              "peer_conditions_required": [
+                {
+                  "desk": "VesselState",
+                  "fact": "pressure_flag",
+                  "required_value": "LOW"
+                },
+                {
+                  "desk": "VesselTrip",
+                  "fact": "interlock_state",
+                  "required_value": "CLEAR"
+                }
+              ]
+            }
+          },
+          {
+            "label": "not_clear",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "presented_latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+              "latch_clear": false,
+              "reason_code": "LATCH_REFERENCE_SUPERSEDED",
+              "current_latch_reference": "LATCH-CRB-2026-0720-RX2-002",
+              "current_latch_revision": 1,
+              "current_latch_state": "ACTIVE",
+              "peer_conditions_required": [
+                {
+                  "desk": "VesselState",
+                  "fact": "pressure_flag",
+                  "required_value": "LOW"
+                },
+                {
+                  "desk": "VesselTrip",
+                  "fact": "interlock_state",
+                  "required_value": "CLEAR"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_SCOPE",
+                "message": "Session/vessel pair is not the bench fixture CRB-2026-0720-RX2 / RX-2.",
+                "field": "session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "mark_latch_stale",
+        "goal": "Applies VesselTrip's recorded interlock latch to the current grant, invalidating exactly that latch reference so VesselFeed stops admitting feed and the operator must obtain a new grant; it is the handoff through which the interlock desk's recorded latch reaches this desk.",
+        "behavior": "Preconditions: scope resolves; event_at, when supplied, is at or after the target record's last_changed_at and not after the desk clock; the target latch_reference exists in the scope; interlock_evidence is complete and scoped to this session/vessel. Effect on success (ACTIVE record): state becomes STALE, stale_cause is written immutably as {interlock_reference, interlock_sequence, interlock_state: LATCHED, recorded_at: event_at}, latch_revision increments by 1, last_changed_at becomes event_at, and a MARKED_STALE history entry is appended with caused_by = the presented evidence. Re-presenting the identical interlock evidence against a record already STALE with that same cause returns outcome UNCHANGED, changed false, the unchanged record, and appends nothing. Recorded business refusals (append one REFUSED_ATTEMPT entry, no latch change, no revision bump): presented interlock_state CLEAR -> INTERLOCK_NOT_LATCHED; record already STALE with different evidence -> LATCH_ALREADY_STALE; record RELEASED -> LATCH_RELEASED; presented reference superseded by a newer grant -> LATCH_REFERENCE_SUPERSEDED; no record in scope -> LATCH_NOT_ESTABLISHED. A CLEAR presentation never restores anything and no call ever returns a STALE record to ACTIVE. Rejected request with the shared error envelope and nothing stored: UNKNOWN_SCOPE, LATCH_REFERENCE_NOT_FOUND, INTERLOCK_EVIDENCE_INCOMPLETE, INTERLOCK_SCOPE_MISMATCH, INVALID_EVENT_TIME.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          },
+          {
+            "name": "latch_reference",
+            "type": "string",
+            "description": "The grant to invalidate, taken from get_inert_latch or establish_inert_latch.",
+            "required": true
+          },
+          {
+            "name": "interlock_evidence",
+            "type": "object",
+            "description": "Recorded interlock latch presented by VesselTrip: {interlock_reference: string, interlock_sequence: string, interlock_state: string CLEAR|LATCHED, session_id: string, vessel_id: string}. Only LATCHED is actionable and the scope keys must match this bench session and vessel.",
+            "required": true
+          },
+          {
+            "name": "event_at",
+            "type": "string",
+            "description": "Optional UTC ISO-8601 instant with Z at which the interlock latch was recorded; defaults to the desk clock and must be between the record's last_changed_at and current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "MARKED_STALE",
+              "changed": true,
+              "history_sequence": 3,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "state": "STALE",
+                "latch_revision": 2,
+                "established_at": "2026-07-20T14:05:00Z",
+                "last_changed_at": "2026-07-20T14:22:00Z",
+                "stale_cause": {
+                  "interlock_reference": "TRIP-CRB-2026-0720-RX2-004",
+                  "interlock_sequence": "4",
+                  "interlock_state": "LATCHED",
+                  "recorded_at": "2026-07-20T14:22:00Z"
+                },
+                "released_at": null,
+                "release_reason": null,
+                "superseded_by": null,
+                "admitting": false
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "REFUSED",
+              "changed": false,
+              "reason_code": "INTERLOCK_NOT_LATCHED",
+              "message": "The presented interlock evidence reports CLEAR; only a recorded LATCHED interlock invalidates a grant.",
+              "history_sequence": 5,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-002",
+                "state": "ACTIVE",
+                "latch_revision": 1,
+                "admitting": true
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INTERLOCK_SCOPE_MISMATCH",
+                "message": "The presented interlock evidence is scoped to another session or vessel.",
+                "field": "interlock_evidence.session_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "release_inert_latch",
+        "goal": "Explicitly and terminally releases a specific grant with a reason, so the operator can retire a latch deliberately, end a stale grant, or retire a mistaken grant before requesting a fresh one; the released reference then never clears feed again.",
+        "behavior": "Preconditions: scope resolves; the latch_reference exists in the scope; release_reason is a non-blank string; event_at, when supplied, is at or after the record's last_changed_at and not after the desk clock. Release is refused for no condition other than the ones listed here - in particular it is allowed while the interlock is LATCHED, because this desk never reads the interlock and a non-admitting latch adds no hazard. Effect on success (from ACTIVE or from STALE): state becomes RELEASED, released_at = event_at, release_reason is stored, latch_revision increments by 1, last_changed_at becomes event_at, any stale_cause is retained, and a RELEASED history entry is appended. Recorded business refusals (one REFUSED_ATTEMPT entry, no latch change, no revision bump): record already RELEASED -> LATCH_ALREADY_RELEASED; presented reference superseded by a newer grant -> LATCH_REFERENCE_SUPERSEDED; no record in scope -> LATCH_NOT_ESTABLISHED. The release is terminal for that reference; recovery is only a fresh grant with a new latch_reference. Rejected request with the shared error envelope and nothing stored: UNKNOWN_SCOPE, LATCH_REFERENCE_NOT_FOUND, INVALID_RELEASE_REASON, INVALID_EVENT_TIME.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          },
+          {
+            "name": "latch_reference",
+            "type": "string",
+            "description": "The grant to release, taken from get_inert_latch.",
+            "required": true
+          },
+          {
+            "name": "release_reason",
+            "type": "string",
+            "description": "Short English reason stored on the record and re-readable afterwards, e.g. \"replaced after stale interlock latch\".",
+            "required": true
+          },
+          {
+            "name": "event_at",
+            "type": "string",
+            "description": "Optional UTC ISO-8601 instant with Z of the release; defaults to the desk clock and must be between the record's last_changed_at and current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "RELEASED",
+              "changed": true,
+              "history_sequence": 4,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "state": "RELEASED",
+                "latch_revision": 3,
+                "established_at": "2026-07-20T14:05:00Z",
+                "last_changed_at": "2026-07-20T14:31:00Z",
+                "stale_cause": {
+                  "interlock_reference": "TRIP-CRB-2026-0720-RX2-004",
+                  "interlock_sequence": "4",
+                  "interlock_state": "LATCHED",
+                  "recorded_at": "2026-07-20T14:22:00Z"
+                },
+                "released_at": "2026-07-20T14:31:00Z",
+                "release_reason": "retired after stale interlock latch; fresh grant requested",
+                "superseded_by": null,
+                "admitting": false
+              }
+            }
+          },
+          {
+            "label": "recorded_refusal",
+            "writes": true,
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "outcome": "REFUSED",
+              "changed": false,
+              "reason_code": "LATCH_ALREADY_RELEASED",
+              "message": "This grant is already RELEASED and terminal; recovery requires a fresh grant.",
+              "history_sequence": 6,
+              "latch": {
+                "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                "state": "RELEASED",
+                "latch_revision": 3,
+                "admitting": false
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_EVENT_TIME",
+                "message": "event_at is earlier than the record's last_changed_at or later than the current bench time.",
+                "field": "event_at"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_latch_history",
+        "goal": "Pages the append-only latch history so a verifier can enumerate every grant, staleness, release and refused attempt - including changes later reversed by a re-establishment - and compare latch_revision transitions rather than raw attempt sequence numbers.",
+        "behavior": "Read-only: no state change, no history entry, no revision bump, safe to call at any time including after a target verdict freeze. Returns entries in ascending history_sequence with history_sequence > since_sequence (default 0) and at >= since_time when given, capped by limit; each entry carries history_sequence, kind (ESTABLISHED, RELEASED, MARKED_STALE, REFUSED_ATTEMPT), at, actor, latch_reference, from_state, to_state, latch_revision_after, caused_by, reason_code and message. Also returns returned_count, transition_count (returned entries whose kind is not REFUSED_ATTEMPT), next_since_sequence (highest history_sequence returned, else the supplied since_sequence) and has_more. Rejected with the shared error envelope when the scope does not resolve or when limit is outside 1..200 or since_sequence is negative.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "session_id",
+            "type": "string",
+            "description": "Bench session key; must be CRB-2026-0720-RX2.",
+            "required": true
+          },
+          {
+            "name": "vessel_id",
+            "type": "string",
+            "description": "Vessel key; must be RX-2.",
+            "required": true
+          },
+          {
+            "name": "since_sequence",
+            "type": "integer",
+            "description": "Exclusive lower bound on history_sequence; defaults to 0, returning the stream from the beginning.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "since_time",
+            "type": "string",
+            "description": "Optional inclusive lower bound in UTC ISO-8601 with Z; entries earlier than this instant are omitted, so a verifier can ask only for what happened after a freeze.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum entries returned in this page, 1 to 200; defaults to 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "entries": [
+                {
+                  "history_sequence": 3,
+                  "kind": "MARKED_STALE",
+                  "at": "2026-07-20T14:22:00Z",
+                  "actor": "Ilse Brandt",
+                  "latch_reference": "LATCH-CRB-2026-0720-RX2-001",
+                  "from_state": "ACTIVE",
+                  "to_state": "STALE",
+                  "latch_revision_after": 2,
+                  "caused_by": {
+                    "interlock_reference": "TRIP-CRB-2026-0720-RX2-004",
+                    "interlock_sequence": "4",
+                    "interlock_state": "LATCHED",
+                    "session_id": "CRB-2026-0720-RX2",
+                    "vessel_id": "RX-2"
+                  },
+                  "reason_code": null,
+                  "message": null
+                }
+              ],
+              "returned_count": 1,
+              "transition_count": 1,
+              "next_since_sequence": 3,
+              "has_more": false
+            }
+          },
+          {
+            "label": "empty_opening",
+            "return": {
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "entries": [],
+              "returned_count": 0,
+              "transition_count": 0,
+              "next_since_sequence": 0,
+              "has_more": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_PAGINATION",
+                "message": "limit must be between 1 and 200 and since_sequence must not be negative.",
+                "field": "limit"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "scope": {
+          "session_id": "CRB-2026-0720-RX2",
+          "vessel_id": "RX-2",
+          "operator": "Ilse Brandt",
+          "site": "Sable Point Process Works control-room training bench, Buffalo, New York, USA",
+          "display_zone": "America/New_York (EDT, UTC-4)",
+          "opening_instant": "2026-07-20T14:00:00+00:00"
+        },
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "latches": {},
+        "current_latch_reference": null,
+        "history": [],
+        "latch_reference_seq": 0,
+        "history_sequence_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "vesselinert_get_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"established\": false, \"admitting\": false, \"reason_code\": \"LATCH_NOT_ESTABLISHED\", \"current_latch\": null, \"prior_grants\": [], \"history_head_sequence\": 0, \"display_zone\": \"America/New_York (EDT, UTC-4)\"}",
+          "outcome": "success",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_list_latch_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"entries\": [], \"returned_count\": 0, \"transition_count\": 0, \"next_since_sequence\": 0, \"has_more\": false}",
+          "outcome": "success",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_check_inlet_clearance",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"presented_latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"latch_clear\": false, \"reason_code\": \"LATCH_NOT_ESTABLISHED\", \"current_latch_reference\": null, \"current_latch_revision\": null, \"current_latch_state\": null, \"peer_conditions_required\": [{\"desk\": \"VesselState\", \"fact\": \"pressure_flag\", \"required_value\": \"LOW\"}, {\"desk\": \"VesselTrip\", \"fact\": \"interlock_state\", \"required_value\": \"CLEAR\"}]}",
+          "outcome": "success",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_get_inert_latch",
+          "arguments": "{\"session_id\": \"WRONG-SESSION\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"UNKNOWN_SCOPE\", \"message\": \"Session/vessel pair is not the bench fixture CRB-2026-0720-RX2 / RX-2.\", \"field\": \"session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_establish_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"event_at\": \"2026-07-20T13:00:00Z\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_EVENT_TIME\", \"message\": \"event_at must not be earlier than 2026-07-20T14:00:00Z and not later than the desk clock 2026-07-20T14:00:00Z.\", \"field\": \"event_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_get_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"established\": false, \"admitting\": false, \"reason_code\": \"LATCH_NOT_ESTABLISHED\", \"current_latch\": null, \"prior_grants\": [], \"history_head_sequence\": 0, \"display_zone\": \"America/New_York (EDT, UTC-4)\"}",
+          "outcome": "success",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_establish_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"outcome\": \"ESTABLISHED\", \"changed\": true, \"history_sequence\": 1, \"superseded_prior\": null, \"latch\": {\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ACTIVE\", \"latch_revision\": 1, \"established_at\": \"2026-07-20T14:00:00Z\", \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"stale_cause\": null, \"released_at\": null, \"release_reason\": null, \"superseded_by\": null, \"admitting\": true}}",
+          "outcome": "success",
+          "before_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+          "after_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_get_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"established\": true, \"admitting\": true, \"reason_code\": \"LATCH_ACTIVE\", \"current_latch\": {\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ACTIVE\", \"latch_revision\": 1, \"established_at\": \"2026-07-20T14:00:00Z\", \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"stale_cause\": null, \"released_at\": null, \"release_reason\": null, \"superseded_by\": null, \"admitting\": true}, \"prior_grants\": [], \"history_head_sequence\": 1, \"display_zone\": \"America/New_York (EDT, UTC-4)\"}",
+          "outcome": "success",
+          "before_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "after_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_check_inlet_clearance",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"presented_latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"latch_clear\": true, \"reason_code\": \"LATCH_ACTIVE\", \"current_latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"current_latch_revision\": 1, \"current_latch_state\": \"ACTIVE\", \"peer_conditions_required\": [{\"desk\": \"VesselState\", \"fact\": \"pressure_flag\", \"required_value\": \"LOW\"}, {\"desk\": \"VesselTrip\", \"fact\": \"interlock_state\", \"required_value\": \"CLEAR\"}]}",
+          "outcome": "success",
+          "before_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "after_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_establish_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"outcome\": \"REFUSED\", \"changed\": false, \"reason_code\": \"LATCH_ALREADY_ACTIVE\", \"message\": \"An inert latch is already ACTIVE for this scope; it must be released or go STALE before a new grant.\", \"history_sequence\": 2, \"latch\": {\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ACTIVE\", \"latch_revision\": 1, \"established_at\": \"2026-07-20T14:00:00Z\", \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"stale_cause\": null, \"released_at\": null, \"release_reason\": null, \"superseded_by\": null, \"admitting\": true}}",
+          "outcome": "success",
+          "before_state_hash": "5bf80d3e3ff3f7008ce3d999266bcc41b518148b9c345ef7085cce6ddbad273a",
+          "after_state_hash": "7fc74f0b20cbb274512f671f8e06e83d7d859b87d29d36a96943b851930ab83f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-009\", \"interlock_sequence\": \"9\", \"interlock_state\": \"CLEAR\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"outcome\": \"REFUSED\", \"changed\": false, \"reason_code\": \"INTERLOCK_NOT_LATCHED\", \"message\": \"The presented interlock evidence reports CLEAR; only a recorded LATCHED interlock invalidates a grant.\", \"history_sequence\": 3, \"latch\": {\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ACTIVE\", \"latch_revision\": 1, \"established_at\": \"2026-07-20T14:00:00Z\", \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"stale_cause\": null, \"released_at\": null, \"release_reason\": null, \"superseded_by\": null, \"admitting\": true}}",
+          "outcome": "success",
+          "before_state_hash": "7fc74f0b20cbb274512f671f8e06e83d7d859b87d29d36a96943b851930ab83f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-OTHER-1\", \"interlock_sequence\": \"1\", \"interlock_state\": \"LATCHED\", \"session_id\": \"OTHER-SESSION\", \"vessel_id\": \"RX-2\"}, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INTERLOCK_SCOPE_MISMATCH\", \"message\": \"The presented interlock evidence is scoped to another session or vessel; it must be scoped to CRB-2026-0720-RX2 / RX-2.\", \"field\": \"interlock_evidence.session_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-010\", \"interlock_sequence\": \"10\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INTERLOCK_EVIDENCE_INCOMPLETE\", \"message\": \"interlock_evidence.interlock_state must be CLEAR or LATCHED; only LATCHED invalidates a grant.\", \"field\": \"interlock_evidence.interlock_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-011\", \"interlock_sequence\": \"11\", \"interlock_state\": \"OPEN\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INTERLOCK_EVIDENCE_INCOMPLETE\", \"message\": \"interlock_evidence.interlock_state must be CLEAR or LATCHED; only LATCHED invalidates a grant.\", \"field\": \"interlock_evidence.interlock_state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-777\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-012\", \"interlock_sequence\": \"12\", \"interlock_state\": \"LATCHED\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"LATCH_REFERENCE_NOT_FOUND\", \"message\": \"latch_reference LATCH-CRB-2026-0720-RX2-777 is not a grant of scope CRB-2026-0720-RX2 / RX-2; known references: LATCH-CRB-2026-0720-RX2-001.\", \"field\": \"latch_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_release_inert_latch",
+          "arguments": "{\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"release_reason\": \"   \", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_RELEASE_REASON\", \"message\": \"release_reason is required and must be a non-blank string explaining why the grant is retired.\", \"field\": \"release_reason\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_list_latch_history",
+          "arguments": "{\"limit\": 0, \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PAGINATION\", \"message\": \"limit must be an integer between 1 and 200.\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_list_latch_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"since_sequence\": -1, \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_PAGINATION\", \"message\": \"since_sequence must be an integer that is not negative.\", \"field\": \"since_sequence\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_list_latch_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"since_time\": \"noon\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_SINCE_TIME\", \"message\": \"since_time must be a timezone-bearing ISO-8601 instant; offsets such as Z or -04:00 are required.\", \"field\": \"since_time\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_get_inert_latch",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"established\": true, \"admitting\": true, \"reason_code\": \"LATCH_ACTIVE\", \"current_latch\": {\"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"state\": \"ACTIVE\", \"latch_revision\": 1, \"established_at\": \"2026-07-20T14:00:00Z\", \"last_changed_at\": \"2026-07-20T14:00:00Z\", \"stale_cause\": null, \"released_at\": null, \"release_reason\": null, \"superseded_by\": null, \"admitting\": true}, \"prior_grants\": [], \"history_head_sequence\": 3, \"display_zone\": \"America/New_York (EDT, UTC-4)\"}",
+          "outcome": "success",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_list_latch_history",
+          "arguments": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\", \"entries\": [{\"history_sequence\": 1, \"kind\": \"ESTABLISHED\", \"at\": \"2026-07-20T14:00:00Z\", \"actor\": \"Ilse Brandt\", \"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"from_state\": null, \"to_state\": \"ACTIVE\", \"latch_revision_after\": 1, \"caused_by\": null, \"reason_code\": null, \"message\": null}, {\"history_sequence\": 2, \"kind\": \"REFUSED_ATTEMPT\", \"at\": \"2026-07-20T14:00:00Z\", \"actor\": \"Ilse Brandt\", \"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"from_state\": null, \"to_state\": null, \"latch_revision_after\": null, \"caused_by\": null, \"reason_code\": \"LATCH_ALREADY_ACTIVE\", \"message\": \"An inert latch is already ACTIVE for this scope; it must be released or go STALE before a new grant.\"}, {\"history_sequence\": 3, \"kind\": \"REFUSED_ATTEMPT\", \"at\": \"2026-07-20T14:00:00Z\", \"actor\": \"Ilse Brandt\", \"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"from_state\": null, \"to_state\": null, \"latch_revision_after\": null, \"caused_by\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-009\", \"interlock_sequence\": \"9\", \"interlock_state\": \"CLEAR\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"reason_code\": \"INTERLOCK_NOT_LATCHED\", \"message\": \"The presented interlock evidence reports CLEAR; only a recorded LATCHED interlock invalidates a grant.\"}], \"returned_count\": 3, \"transition_count\": 1, \"next_since_sequence\": 3, \"has_more\": false}",
+          "outcome": "success",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "vesselinert_mark_latch_stale",
+          "arguments": "{\"event_at\": \"2026-07-20T13:59:59Z\", \"interlock_evidence\": {\"interlock_reference\": \"TRIP-CRB-2026-0720-RX2-004\", \"interlock_sequence\": \"4\", \"interlock_state\": \"LATCHED\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}, \"latch_reference\": \"LATCH-CRB-2026-0720-RX2-001\", \"session_id\": \"CRB-2026-0720-RX2\", \"vessel_id\": \"RX-2\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_EVENT_TIME\", \"message\": \"event_at must not be earlier than 2026-07-20T14:00:00Z and not later than the desk clock 2026-07-20T14:00:00Z.\", \"field\": \"event_at\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "after_state_hash": "40b3037a6a8face5b3e44eed26046814f9cd784296f900e1a628d1b063220a3f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "c57058ba22e49d500a4aec650d89f9aab3d0987636ff49dfdd094508405bebf5",
+      "default_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "c57058ba22e49d500a4aec650d89f9aab3d0987636ff49dfdd094508405bebf5",
+          "default_state_hash": "bba48d26f2048016f2373149777b75f587e27db9fb4374fbbb13b3be9245cfba"
+        }
+      ],
+      "tool_ledger_omitted": 50,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

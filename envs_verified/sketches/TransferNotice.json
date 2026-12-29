@@ -1,0 +1,373 @@
+{
+  "name": "TransferNotice",
+  "description": "TransferNotice is the handover-notice desk of the PeopleTransferHub HR shared service. A handover coordinator relays a decision already recorded in TransferApproval (case, staff key, effective date, approval reference, approved or declined outcome), gets one notice record bound to that case, drives origin and destination desk acknowledgements, and reads the notice back by exact ID.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "HandoverNotice"
+    },
+    {
+      "name": "CaseHandoverFile"
+    },
+    {
+      "name": "ServiceDesk"
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_notice",
+      "goal": "Record one desk's acknowledgement of a handover notice by exact notice ID, so the origin and destination desks can confirm receipt of the relayed decision and the notice becomes ACKNOWLEDGED once its required set is complete.",
+      "behavior": "Preconditions: the exact notice_id must exist (else NOT_FOUND with no suggestion list or case hint). The notice must not be RETIRED (else NOTICE_RETIRED on notice_id, no state change). DESTINATION is refused for a DECLINED notice with DESTINATION_NOT_APPLICABLE, because a declined transfer issues no destination handover; the refused call changes nothing. When desk_role has already acknowledged this notice the call is idempotent: the notice is returned unchanged, the original acknowledged_at and note are kept, and no duplicate entry is appended. Otherwise it appends one acknowledgement with desk_role, the desk code and name resolved from the desk directory for that role, acknowledged_at from the current clock in RFC 3339 UTC with Z (never earlier than issued_at, never caller-supplied), the optional note or null, and authoritative true, and flips status from ISSUED to ACKNOWLEDGED exactly when the required set for the notice's outcome is complete (APPROVED: ORIGIN and DESTINATION; DECLINED: ORIGIN only). There is no separate dispatched, sent or released state and no un-acknowledge operation. Returns the full HandoverNotice record including every acknowledgement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact notice ID returned by relay_decision or found through get_case_notice, format NOT-YY-MMDD-NNN-NN.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Desk acknowledging, ORIGIN or DESTINATION; it is resolved internally to the desk code and name shown on the notice.",
+          "enum": [
+            "ORIGIN",
+            "DESTINATION"
+          ],
+          "name": "desk_role",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short desk remark stored on the acknowledgement and returned by get_notice; null when omitted.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NOT-YY-MMDD-NNN-NN",
+            "status": "ACKNOWLEDGED",
+            "acknowledgements": [
+              {
+                "desk_role": "ORIGIN",
+                "desk_code": "DESK-NQ-01",
+                "desk_name": "North Quay HR Services Desk",
+                "acknowledged_at": "2026-07-20T14:00:00Z",
+                "note": "string or null",
+                "authoritative": true
+              }
+            ],
+            "outcome": "APPROVED | DECLINED",
+            "staff_key": "SN-#######",
+            "effective_date": "YYYY-MM-DD",
+            "approval_id": "APR-YY-MMDD-NNN-NN",
+            "case_reference": "HR-TRF-YY-MMDD-NNN",
+            "binding_mode": "BOUND | REBOUND",
+            "selection_basis": [
+              "two SelectionBasisEntry objects as in relay_decision"
+            ],
+            "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+            "issued_at": "RFC 3339 UTC",
+            "retired_reason": "enum or null",
+            "retired_at": "RFC 3339 UTC or null"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DESTINATION_NOT_APPLICABLE",
+              "message": "a declined handover notice issues no destination handover",
+              "field": "desk_role"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_notice",
+      "goal": "Check the case's own notice state by exact case reference so the coordinator can prove no notice exists before relaying, recover a lost notice ID, and confirm that exactly one active notice exists after a retirement and replacement.",
+      "behavior": "Pure read limited to the one referenced case; it never lists notices across cases, never returns a staff key, effective date or approval reference, and never counts other cases. A malformed case_reference refuses VALIDATION_ERROR on case_reference; a well-formed reference with no handover file on this desk refuses UNKNOWN_CASE. Returns notice_state NO_NOTICE when the case has never had a notice or only retired ones, otherwise ACTIVE with the single active notice ID and its status, plus every retired notice ID for that case oldest first so a replacement can be found after a lost ID.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference obtained from the inbox thread or the approval record, format HR-TRF-YY-MMDD-NNN.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HR-TRF-YY-MMDD-NNN",
+            "notice_state": "NO_NOTICE | ACTIVE",
+            "active_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+            "active_notice_status": "ISSUED | ACKNOWLEDGED or null",
+            "retired_notice_ids": [
+              "NOT-YY-MMDD-NNN-NN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_CASE",
+              "message": "no handover file for that case reference",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Read one handover notice back by exact ID so the coordinator can independently confirm the bound identity, effective date, approval reference, outcome, selected versus excluded slip versions, and both desk acknowledgements after the decision has been relayed.",
+      "behavior": "Pure read; never advances a sequence, acknowledgement or retirement. The notice_id must be an exact NOT-YY-MMDD-NNN-NN value already returned by relay_decision or listed by get_case_notice; an unknown or malformed ID refuses NOT_FOUND on notice_id with no suggestion list and no case hint. Returns the complete HandoverNotice record, including status, issued_at, binding_mode, sites, both resolved desks, the two-entry selection_basis, every acknowledgement with its original timestamp and authority flag, and the replaces_notice_id / retired_reason / retired_at linkage of a retired notice.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact notice ID previously returned by relay_decision or listed by get_case_notice, format NOT-YY-MMDD-NNN-NN.",
+          "name": "notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-YY-MMDD-NNN-NN",
+            "case_reference": "HR-TRF-YY-MMDD-NNN",
+            "staff_key": "SN-#######",
+            "effective_date": "YYYY-MM-DD",
+            "approval_id": "APR-YY-MMDD-NNN-NN",
+            "outcome": "APPROVED | DECLINED",
+            "status": "ISSUED | ACKNOWLEDGED | RETIRED",
+            "issued_at": "2026-07-20T14:00:00Z",
+            "binding_mode": "BOUND | REBOUND",
+            "origin_site": "North Quay",
+            "destination_site": "Elmfield",
+            "origin_desk": {
+              "desk_code": "DESK-NQ-01",
+              "desk_name": "North Quay HR Services Desk"
+            },
+            "destination_desk": {
+              "desk_code": "DESK-EM-01",
+              "desk_name": "Elmfield People Desk"
+            },
+            "selection_basis": [
+              {
+                "slip_path": "string",
+                "slip_date": "YYYY-MM-DD",
+                "status": "SELECTED | EXCLUDED",
+                "version_status": "CURRENT | SUPERSEDED",
+                "basis_note": "string"
+              }
+            ],
+            "acknowledgements": [
+              {
+                "desk_role": "ORIGIN | DESTINATION",
+                "desk_code": "string",
+                "desk_name": "string",
+                "acknowledged_at": "RFC 3339 UTC",
+                "note": "string or null",
+                "authoritative": true
+              }
+            ],
+            "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+            "retired_reason": "RELAY_IDENTITY_CORRECTED | RELAY_REFERENCE_CORRECTED | RELAY_DATE_CORRECTED | ISSUED_IN_ERROR or null",
+            "retired_at": "RFC 3339 UTC or null"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "no handover notice with that exact ID",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "relay_decision",
+      "goal": "Create the case's handover notice from the decision payload the coordinator relayed out of TransferApproval (case reference, staff key, effective date, approval ID, outcome), returning the exact notice ID needed for desk acknowledgement and readback.",
+      "behavior": "Validation runs in order and the first failure refuses atomically with no state change and no echo of any expected value: (1) case_reference must match HR-TRF-YY-MMDD-NNN and resolve to this desk's case handover file, else UNKNOWN_CASE on field case_reference; (2) staff_key must be SN- plus seven digits, else VALIDATION_ERROR on staff_key; (3) effective_date must be ISO YYYY-MM-DD, else VALIDATION_ERROR on effective_date; (4) approval_id must match APR-YY-MMDD-NNN-NN and its YY-MMDD-NNN segment must equal the case reference's segment, else SCOPE_MISMATCH on approval_id; (5) outcome must be APPROVED or DECLINED, else VALIDATION_ERROR on outcome; (6) while the case handover file is BOUND, staff_key and effective_date must equal the values registered in that file, else SCOPE_MISMATCH on staff_key or effective_date with no hint about the correct value, a similar person or another date. A future effective date is accepted. If the case already has an active notice (status ISSUED or ACKNOWLEDGED), a byte-identical repeat of all five fields returns that notice unchanged with no new ID, no new sequence and no write; any differing repeat refuses EXISTING_NOTICE carrying only notice_id. No pre-approved gate: no approval record or personnel record is read, and both outcomes are accepted. On success it allocates notice_id from the case segment plus the case's next sequence zero-padded to two digits, sets status ISSUED, issued_at from the current clock in RFC 3339 UTC with Z, binding_mode from the case file's binding_state, replaces_notice_id to the case's most recently retired notice ID when binding_mode is REBOUND (null otherwise), copies sites and both desks from the case file and desk directory, writes selection_basis as exactly two entries (current 2026-07-16 slip SELECTED/CURRENT, superseded 2026-06-18 slip EXCLUDED/SUPERSEDED), starts acknowledgements empty, and increments the case sequence; a REBOUND relay also replaces the case file's registered staff key and effective date with the relayed values and returns binding_state to BOUND. Returns the full HandoverNotice record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case reference read from the inbox thread or approval, format HR-TRF-YY-MMDD-NNN; it must resolve to a case handover file on this desk.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact staff identifier relayed from the approval decision, format SN-#######, taken from the current signed transfer slip.",
+          "name": "staff_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Relayed ISO local date YYYY-MM-DD transfer effective date; a future date is accepted and never expires the notice.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact approval reference relayed from the approval record, format APR-YY-MMDD-NNN-NN; its case segment must equal the case reference's segment. It is recorded as relayed so approval readback can expose a typo.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Relayed decision, APPROVED or DECLINED. APPROVED requires origin and destination acknowledgements; DECLINED requires origin only.",
+          "enum": [
+            "APPROVED",
+            "DECLINED"
+          ],
+          "name": "outcome",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NOT-YY-MMDD-NNN-NN",
+            "case_reference": "HR-TRF-YY-MMDD-NNN",
+            "staff_key": "SN-#######",
+            "effective_date": "YYYY-MM-DD",
+            "approval_id": "APR-YY-MMDD-NNN-NN",
+            "outcome": "APPROVED | DECLINED",
+            "status": "ISSUED | ACKNOWLEDGED | RETIRED",
+            "issued_at": "2026-07-20T14:00:00Z",
+            "binding_mode": "BOUND | REBOUND",
+            "origin_site": "North Quay",
+            "destination_site": "Elmfield",
+            "origin_desk": {
+              "desk_code": "DESK-NQ-01",
+              "desk_name": "North Quay HR Services Desk"
+            },
+            "destination_desk": {
+              "desk_code": "DESK-EM-01",
+              "desk_name": "Elmfield People Desk"
+            },
+            "selection_basis": [
+              {
+                "slip_path": "Transfers/2026/<case>/current/<slip date>/transfer-slip.txt",
+                "slip_date": "YYYY-MM-DD",
+                "status": "SELECTED",
+                "version_status": "CURRENT",
+                "basis_note": "signed current slip"
+              },
+              {
+                "slip_path": "Transfers/2026/<case>/superseded/<slip date>/transfer-slip.txt",
+                "slip_date": "YYYY-MM-DD",
+                "status": "EXCLUDED",
+                "version_status": "SUPERSEDED",
+                "basis_note": "superseded draft with the earlier effective date"
+              }
+            ],
+            "acknowledgements": [],
+            "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+            "retired_reason": "enum or null",
+            "retired_at": "RFC 3339 UTC or null"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCOPE_MISMATCH",
+              "message": "relayed staff key or effective date does not match the registered case scope",
+              "field": "staff_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_notice",
+      "goal": "Retire a handover notice that was relayed with the wrong identity, approval reference or effective date, or issued in error, so the case can be re-relayed as a linked replacement without the coordinator dispatching a notice they know is wrong.",
+      "behavior": "Preconditions: the exact notice_id must exist, else NOT_FOUND on notice_id with no hint. Retiring an already RETIRED notice is an idempotent no-op that returns the notice unchanged with its original retired_reason and retired_at. Otherwise status becomes RETIRED, retired_reason stores the supplied reason, retired_at comes from the current clock in RFC 3339 UTC with Z, every existing acknowledgement is kept with its original timestamp and desk but marked authoritative false, and the case handover file's binding_state becomes REBOUND so the next relay for that case is accepted as a corrective rebind and creates the next sequence with replaces_notice_id pointing at this notice. The retired notice stays readable by get_notice and no longer blocks a relay. Returns the full HandoverNotice record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact notice ID to retire, format NOT-YY-MMDD-NNN-NN, as returned by relay_decision or listed by get_case_notice.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retirement reason: RELAY_IDENTITY_CORRECTED, RELAY_REFERENCE_CORRECTED, RELAY_DATE_CORRECTED or ISSUED_IN_ERROR.",
+          "enum": [
+            "RELAY_IDENTITY_CORRECTED",
+            "RELAY_REFERENCE_CORRECTED",
+            "RELAY_DATE_CORRECTED",
+            "ISSUED_IN_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "NOT-YY-MMDD-NNN-NN",
+            "case_reference": "HR-TRF-YY-MMDD-NNN",
+            "status": "RETIRED",
+            "retired_reason": "RELAY_IDENTITY_CORRECTED | RELAY_REFERENCE_CORRECTED | RELAY_DATE_CORRECTED | ISSUED_IN_ERROR",
+            "retired_at": "2026-07-20T14:00:00Z",
+            "acknowledgements": [
+              {
+                "desk_role": "ORIGIN | DESTINATION",
+                "desk_code": "string",
+                "desk_name": "string",
+                "acknowledged_at": "RFC 3339 UTC",
+                "note": "string or null",
+                "authoritative": false
+              }
+            ],
+            "staff_key": "SN-#######",
+            "effective_date": "YYYY-MM-DD",
+            "approval_id": "APR-YY-MMDD-NNN-NN",
+            "outcome": "APPROVED | DECLINED",
+            "binding_mode": "BOUND | REBOUND",
+            "selection_basis": [
+              "two SelectionBasisEntry objects as in relay_decision"
+            ],
+            "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+            "issued_at": "RFC 3339 UTC"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "reason_code must be one of the retirement reason codes",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

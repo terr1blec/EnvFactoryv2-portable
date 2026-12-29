@@ -1,0 +1,2031 @@
+{
+  "env_name": "IncidentGrep",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-LogSliceOps-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "5e04ad9c7f7d65fbe1cf445884c5bcd70c59bd7390e1d5d4edb759971831017e",
+  "finished_at": "2026-12-18T04:28:14Z",
+  "operation_id": "e5bf5fca4a0442ed848e38aa53449b82",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/IncidentGrep.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "5e04ad9c7f7d65fbe1cf445884c5bcd70c59bd7390e1d5d4edb759971831017e",
+        "sketch_sha256": "b849ce47c26075fade98a18825f21f4e342cf77a2862e30e20f80c8693c99c3b",
+        "default_state_sha256": "c84ef99fc399888c54fa8d6d078a44a85093b9197fee85244d087738a4a71c3f",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "IncidentGrep is a single, byte-free saved-query/coverage surface with 8 non-redundant tools: open_investigation_query created[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool succeeded from reachable state: list_investigation_queries (pre-verified empty, then returned Q-1/Q-2/Q-3), open_i[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Live lifecycle: planned→open (P-2 truncated)→covered (P-8 terminal, next_offset=line_end 1248); planned→empty_unconfirmed (P-[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Only the current query revision contributes: revise_investigation_query supersedes active runs and leaves old page, excerpt and aggregate checks as read-only audit; assess_coverage ignores every packet whose query_revision is not current, and an older verdict never becomes latest_verdict again.",
+    "A search run is terminal only after an accepted truncated=false page; truncated=true requires next_offset=line_end and keeps run_open, while a terminal zero-match page becomes empty_unconfirmed and can only warn, never support an absence claim.",
+    "assess_coverage is repeatable and current-revision-dependent: it requires every active run terminal, at least one covered run with a match, accepted page revisions matching the supplied log revision, a current accepted continuous excerpt of at most 100 lines with an ERROR on card-payment, and current accepted incident and baseline aggregates.",
+    "Evidence replacement uses the latest accepted record per slot: a rejected page, excerpt or aggregate attempt is stored as audit without overwriting effective evidence, while a newer accepted excerpt or accepted aggregate for the same window kind replaces the earlier contribution.",
+    "Aggregate coverage is complete only with group_by=route, 12 series, 240 returned rows out of 240, and all four route groups once each with integer numerator>=0 and denominator>0; the short r2 packet is rejected and a new r3 packet is the recovery path.",
+    "A CoverageVerdict carries only references, check results, blockers and warnings, never a ratio; empty_unconfirmed runs remain in empty_runs and warnings, and IncidentMetrics recomputation stays outside IncidentGrep."
+  ],
+  "draft_sketch": {
+    "name": "IncidentGrep",
+    "description": "IncidentGrep is the on-call investigator's saved-query and evidence-coverage surface for Fernway Commerce's INC-4417 checkout incident. It turns the T-8841 handoff into revisioned bounded search plans and validates current-revision log excerpts and aggregate packets without holding or synthesising any log or CSV bytes; at 2026-07-20T14:00:00Z its query list is empty.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "CaseRef",
+        "role": "Static reference for the one active reliability case; it lets IncidentGrep reject a handoff or window that belongs to another incident or service.",
+        "visibility": "direct",
+        "lifecycle": "Read by open_investigation_query to validate the handoff and by assess_coverage to keep evidence inside INC-4417; it is never created or mutated by a tool.",
+        "fields": [
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Active incident identifier, fixed at INC-4417."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Active service, fixed at checkout-api."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Active region, fixed at prod-eu-west-1."
+          },
+          {
+            "name": "affected_route",
+            "type": "string",
+            "description": "Incident route, fixed at card-payment."
+          },
+          {
+            "name": "window_from_utc",
+            "type": "string",
+            "description": "Inclusive case-window start, 2026-07-20T11:00:00Z."
+          },
+          {
+            "name": "window_to_utc",
+            "type": "string",
+            "description": "Inclusive case-window end, 2026-07-20T13:00:00Z."
+          }
+        ]
+      },
+      {
+        "name": "FileCatalogEntry",
+        "role": "Reference catalog of the log and bucket files whose identities and paging caps IncidentGrep validates; it holds no bytes and never reads a file.",
+        "visibility": "indirect",
+        "lifecycle": "Returned by open_investigation_query, used by the record tools to identify legal file IDs and caps, and used by assess_coverage to recognise current-revision keys; static local reference data.",
+        "fields": [
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "Exact file identity used in packets: checkout-api-2026-07-20.log, checkout-api-buckets-2026-07-20.csv, or checkout-api-buckets-2026-07-20.r2.csv."
+          },
+          {
+            "name": "file_kind",
+            "type": "string",
+            "description": "log or bucket_csv."
+          },
+          {
+            "name": "known_revisions",
+            "type": "array",
+            "description": "Known revision tokens: r7 for the log, r3 for the current CSV, r2 for the stale CSV."
+          },
+          {
+            "name": "page_cap",
+            "type": "integer",
+            "description": "Producer page cap for this file: 50 matches for the log, 200 rows for a bucket CSV."
+          }
+        ]
+      },
+      {
+        "name": "AlertHandoff",
+        "role": "Immutable snapshot of the peer paging ticket that justified this query; it preserves the ticket facts without making IncidentGrep a ticket-state owner.",
+        "visibility": "indirect",
+        "lifecycle": "Created by open_investigation_query after eligibility checks, read as part of an investigation query, and never updated by later IncidentAlerts state changes.",
+        "fields": [
+          {
+            "name": "ticket_id",
+            "type": "string",
+            "description": "Peer ticket identifier such as T-8841."
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Incident named on the ticket at handoff time."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service named on the ticket at handoff time."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Region named on the ticket at handoff time."
+          },
+          {
+            "name": "rule",
+            "type": "string",
+            "description": "Alert rule such as checkout-api-5xx-rate."
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "description": "P1, P2, or P3."
+          },
+          {
+            "name": "fired_at",
+            "type": "string",
+            "description": "ISO UTC fire time copied from the ticket; it never becomes causal evidence."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "Peer ticket state at handoff time: open, acknowledged, resolved, or suppressed; the snapshot does not track later resolution."
+          },
+          {
+            "name": "assignee",
+            "type": "string",
+            "description": "Assignee string or null as supplied at handoff."
+          }
+        ]
+      },
+      {
+        "name": "InvestigationQuery",
+        "role": "Revisioned saved search plan for one incident: bounded window, exact field filters, page size, ordered literals and collected evidence references.",
+        "visibility": "direct",
+        "lifecycle": "Created by open_investigation_query at revision 1; revise_investigation_query increments the revision, supersedes the prior active runs and creates fresh planned runs; read by get_query and list_investigation_queries; consumed by assess_coverage.",
+        "fields": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Local monotonic identifier such as Q-1."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Opaque current token of the form query_id:integer, such as Q-1:2."
+          },
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "Integer part of query_revision, starting at 1 and incrementing on every revise."
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Human plan title, such as checkout-api pool change."
+          },
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Case identity pinned from CaseRef and the eligible handoff."
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "description": "Service pinned from CaseRef and the handoff."
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "description": "Region pinned from CaseRef and the handoff."
+          },
+          {
+            "name": "window_from_utc",
+            "type": "string",
+            "description": "Inclusive search-window start, inside the case window."
+          },
+          {
+            "name": "window_to_utc",
+            "type": "string",
+            "description": "Inclusive search-window end, inside the case window and after the start."
+          },
+          {
+            "name": "field_filters",
+            "type": "object",
+            "description": "Allowed keys svc, level, route, pod with exact case-sensitive string values; svc is always pinned to checkout-api."
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Maximum matches requested per grep page, from 1 to 50."
+          },
+          {
+            "name": "handoff",
+            "type": "object",
+            "description": "The AlertHandoff snapshot accepted when revision 1 was created."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "ISO UTC creation time taken from the member clock."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "ISO UTC time of the latest revision."
+          },
+          {
+            "name": "runs",
+            "type": "array",
+            "description": "SearchRun objects; active runs belong to the current revision and superseded runs remain audit history."
+          }
+        ]
+      },
+      {
+        "name": "SearchRun",
+        "role": "One literal search within a query revision, with its own page progress, match line numbers and terminal or open status.",
+        "visibility": "indirect",
+        "lifecycle": "Created planned by open_investigation_query or revise_investigation_query; becomes open after an accepted truncated page, covered after a terminal page with matches, empty_unconfirmed after a terminal page with no matches, or superseded when the query is revised.",
+        "fields": [
+          {
+            "name": "run_id",
+            "type": "string",
+            "description": "Local monotonic run identifier such as RUN-3."
+          },
+          {
+            "name": "ordinal",
+            "type": "integer",
+            "description": "One-based position of the literal in the current plan."
+          },
+          {
+            "name": "literal",
+            "type": "string",
+            "description": "Non-empty case-sensitive substring to search for; it is not normalised."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Revision token under which this run was created."
+          },
+          {
+            "name": "field_filters",
+            "type": "object",
+            "description": "Resolved svc, level, route and pod filters copied from the query at run creation."
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Requested maximum matches per page, 1 to 50."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "planned, open, covered, empty_unconfirmed, or superseded."
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "description": "True only for runs belonging to the current query revision; superseded and older runs are false."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Zero-based line offset for the next unread line; for a terminal run it is the final line_end reached."
+          },
+          {
+            "name": "matched_line_numbers",
+            "type": "array",
+            "description": "Unique accepted matched line numbers accumulated across accepted pages of this run."
+          },
+          {
+            "name": "warning_codes",
+            "type": "array",
+            "description": "Warnings such as filter_value_unrecognized or empty_unconfirmed; warnings never prove absence."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "ISO UTC creation time taken from the member clock."
+          }
+        ]
+      },
+      {
+        "name": "SearchPageRecord",
+        "role": "Audit metadata for one page packet returned by IncidentFiles, recording whether it advanced the run and why it was rejected; raw line text is never stored.",
+        "visibility": "indirect",
+        "lifecycle": "Created by record_search_page for every validated or rejected page attempt; accepted records advance the run, rejected records remain audit only; read by get_query.",
+        "fields": [
+          {
+            "name": "page_id",
+            "type": "string",
+            "description": "Local sequence identifier such as P-3."
+          },
+          {
+            "name": "sequence",
+            "type": "integer",
+            "description": "One-based order of page attempts across the query."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Revision token echoed by the page packet."
+          },
+          {
+            "name": "run_id",
+            "type": "string",
+            "description": "Run that the page belongs to."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "File identity echoed by the page packet."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "File revision echoed by the page packet; currency is judged only by assess_coverage."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based scan offset claimed by the page."
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Maximum matches requested for the page."
+          },
+          {
+            "name": "line_start",
+            "type": "integer",
+            "description": "One-based first line in the scanned range."
+          },
+          {
+            "name": "line_end",
+            "type": "integer",
+            "description": "One-based inclusive last line in the scanned range."
+          },
+          {
+            "name": "matches_returned",
+            "type": "integer",
+            "description": "Number of matched lines claimed for this page."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Zero-based next scan offset, or null when the page is terminal."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Producer flag; true means more scanning remains and no absence claim is possible."
+          },
+          {
+            "name": "matched_line_numbers",
+            "type": "array",
+            "description": "Unique line numbers matched on this page, with no raw line body."
+          },
+          {
+            "name": "accepted",
+            "type": "boolean",
+            "description": "True only when all page checks passed and the run advanced."
+          },
+          {
+            "name": "rejection_codes",
+            "type": "array",
+            "description": "Stable validation codes explaining a rejected page; empty when accepted."
+          },
+          {
+            "name": "recorded_at",
+            "type": "string",
+            "description": "ISO UTC time the page attempt was recorded."
+          }
+        ]
+      },
+      {
+        "name": "ExcerptCheck",
+        "role": "Validated reference to a bounded, continuous log excerpt owned by IncidentFiles; it stores scope, continuity, revision and error-presence flags, never raw lines.",
+        "visibility": "indirect",
+        "lifecycle": "Created by record_excerpt for every submitted excerpt attempt; latest accepted excerpt for the current query revision is effective, rejected attempts remain audit; read by get_query and assess_coverage.",
+        "fields": [
+          {
+            "name": "check_id",
+            "type": "string",
+            "description": "Local identifier such as E-1."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Revision token echoed by the excerpt packet."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "Log file identity, expected to be checkout-api-2026-07-20.log."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "Log revision echoed by the packet, such as r7."
+          },
+          {
+            "name": "line_start",
+            "type": "integer",
+            "description": "One-based inclusive first line of the excerpt."
+          },
+          {
+            "name": "line_end",
+            "type": "integer",
+            "description": "One-based inclusive last line of the excerpt."
+          },
+          {
+            "name": "line_count",
+            "type": "integer",
+            "description": "Derived count line_end - line_start + 1; it must be at most 100."
+          },
+          {
+            "name": "matched_line_numbers",
+            "type": "array",
+            "description": "Unique matched line numbers contained in the excerpt range."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Must be false for an accepted excerpt."
+          },
+          {
+            "name": "scope_ok",
+            "type": "boolean",
+            "description": "True when every line is in the query window and has svc=checkout-api with no undocumented route."
+          },
+          {
+            "name": "has_error_card_payment",
+            "type": "boolean",
+            "description": "True when at least one line is level ERROR on route card-payment."
+          },
+          {
+            "name": "accepted",
+            "type": "boolean",
+            "description": "True only when every excerpt check passed."
+          },
+          {
+            "name": "rejection_codes",
+            "type": "array",
+            "description": "Stable validation codes for a rejected excerpt; empty when accepted."
+          },
+          {
+            "name": "checked_at",
+            "type": "string",
+            "description": "ISO UTC time the excerpt attempt was checked."
+          }
+        ]
+      },
+      {
+        "name": "AggregateCoverageCheck",
+        "role": "Validated coverage metadata and pass-through group counts for one required 20-minute bucket window; it never computes or rounds a ratio.",
+        "visibility": "indirect",
+        "lifecycle": "Created by record_aggregate_coverage for every submitted aggregate packet; latest accepted check per window kind and query revision is effective, rejected attempts remain audit; read by get_query and assess_coverage.",
+        "fields": [
+          {
+            "name": "check_id",
+            "type": "string",
+            "description": "Local identifier such as A-1."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Revision token echoed by the aggregate packet."
+          },
+          {
+            "name": "file_id",
+            "type": "string",
+            "description": "Bucket CSV identity, such as checkout-api-buckets-2026-07-20.csv or its stale r2 file."
+          },
+          {
+            "name": "file_revision",
+            "type": "string",
+            "description": "CSV revision echoed by the packet, such as r3 or r2."
+          },
+          {
+            "name": "window_kind",
+            "type": "string",
+            "description": "incident for 12:20:00Z-12:39:59Z, baseline for 11:00:00Z-11:19:59Z, or null when the packet uses another window."
+          },
+          {
+            "name": "group_by",
+            "type": "string",
+            "description": "Must be route for the required workflow aggregates."
+          },
+          {
+            "name": "bucket_from_utc",
+            "type": "string",
+            "description": "Inclusive whole-minute bucket-window start."
+          },
+          {
+            "name": "bucket_to_utc",
+            "type": "string",
+            "description": "Inclusive bucket-window end at 59 seconds."
+          },
+          {
+            "name": "series_count",
+            "type": "integer",
+            "description": "Number of route-pod series in the packet; required to be 12."
+          },
+          {
+            "name": "row_offset",
+            "type": "integer",
+            "description": "Row offset of the aggregate page; required to be 0."
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Row limit of the aggregate page; required to be 240."
+          },
+          {
+            "name": "rows_returned",
+            "type": "integer",
+            "description": "Rows returned in the aggregate; required to be 240 for acceptance."
+          },
+          {
+            "name": "total_rows",
+            "type": "integer",
+            "description": "Total rows reported for the file revision; must be positive."
+          },
+          {
+            "name": "groups",
+            "type": "array",
+            "description": "Exactly four unique route objects with group, non-negative integer numerator, and positive integer denominator; no ratio is stored."
+          },
+          {
+            "name": "accepted",
+            "type": "boolean",
+            "description": "True only when coverage shape and row completeness pass."
+          },
+          {
+            "name": "rejection_codes",
+            "type": "array",
+            "description": "Stable coverage codes such as aggregate_short, group_missing, or window_not_required."
+          },
+          {
+            "name": "checked_at",
+            "type": "string",
+            "description": "ISO UTC time the aggregate attempt was checked."
+          }
+        ]
+      },
+      {
+        "name": "CoverageVerdict",
+        "role": "Point-in-time evidence-coverage decision for one query revision and one explicitly supplied set of current file revisions; it is the handoff to IncidentReport and contains no metric ratio.",
+        "visibility": "indirect",
+        "lifecycle": "Created by assess_coverage each time it is called; becomes the query's latest verdict only when its query_revision equals the current revision; older verdicts remain read-only history and never revive after a revision change.",
+        "fields": [
+          {
+            "name": "verdict_id",
+            "type": "string",
+            "description": "Local identifier such as V-1."
+          },
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query assessed."
+          },
+          {
+            "name": "query_revision",
+            "type": "string",
+            "description": "Current query revision at assessment time."
+          },
+          {
+            "name": "current_file_revisions",
+            "type": "object",
+            "description": "Caller-supplied map of file_id to current revision, echoed exactly and used for every staleness check."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "ready_for_report only when blockers is empty; otherwise blocked."
+          },
+          {
+            "name": "check_results",
+            "type": "array",
+            "description": "Objects naming each check, its pass, fail or warn status, and a short detail."
+          },
+          {
+            "name": "blockers",
+            "type": "array",
+            "description": "Stable blocker strings such as run_open:RUN-3, excerpt_missing, aggregate_short:incident, or file_revision_stale:checkout-api-buckets-2026-07-20.r2.csv."
+          },
+          {
+            "name": "warnings",
+            "type": "array",
+            "description": "Non-blocking strings such as empty_unconfirmed:RUN-5 or filter_value_unrecognized:RUN-4."
+          },
+          {
+            "name": "event_excerpt_ref",
+            "type": "object",
+            "description": "Current accepted excerpt reference with check_id, file_id, file_revision, line_start, line_end and matched_line_numbers, or null."
+          },
+          {
+            "name": "aggregate_refs",
+            "type": "array",
+            "description": "Current accepted incident and baseline aggregate references with check_id, window_kind, file_id, file_revision, rows_returned, total_rows and series_count; empty when absent or stale."
+          },
+          {
+            "name": "empty_runs",
+            "type": "array",
+            "description": "Active terminal zero-match runs with run_id, literal and status empty_unconfirmed; they are warnings, not absence evidence."
+          },
+          {
+            "name": "assessed_at",
+            "type": "string",
+            "description": "ISO UTC assessment time taken from the member clock."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "open_investigation_query",
+        "goal": "Create revision 1 of a saved search plan from the T-8841 paging handoff, pinning the active incident, service and bounded window and creating one ordered run per literal.",
+        "behavior": "Validate the handoff in order: incident_id must equal INC-4417, service must equal checkout-api, region must equal prod-eu-west-1, state must be open or acknowledged, severity must be P1, P2 or P3, and fired_at must be an ISO UTC timestamp; otherwise refuse with incident_mismatch, service_mismatch, region_mismatch, ticket_not_active, invalid_severity, or invalid_fired_at and create nothing. Validate that from_utc is before to_utc and both lie inside the case window, page_size is 1-50, literals is a non-empty list of at most 20 unique non-empty case-sensitive strings, and field_filters may contain only svc, level, route, pod with non-empty string values; a supplied svc other than checkout-api refuses with service_filter_mismatch, and an absent svc is pinned to checkout-api. Unrecognised level, route or pod values are stored exactly and add the run warning filter_value_unrecognized rather than being corrected. Allocate query_id Q-n and query_revision query_id:1, create one planned run per literal in the supplied order with next_offset 0, return the portable IncidentFiles execution request for every run, and return the case reference, documented filter enums, file identities and paging caps. The zero-match sanity literal is a valid planned run, not an error.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "handoff",
+            "type": "object",
+            "description": "Ticket snapshot with keys ticket_id (string), incident_id (string), service (string), region (string), rule (string), severity (P1|P2|P3), fired_at (ISO UTC string), state (open|acknowledged|resolved|suppressed), assignee (string or null).",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Human plan title, for example checkout-api pool change.",
+            "required": true
+          },
+          {
+            "name": "from_utc",
+            "type": "string",
+            "format": "date-time",
+            "description": "Inclusive search-window start; must be inside 2026-07-20T11:00:00Z-13:00:00Z.",
+            "required": true
+          },
+          {
+            "name": "to_utc",
+            "type": "string",
+            "format": "date-time",
+            "description": "Inclusive search-window end; must be after from_utc and inside the case window.",
+            "required": true
+          },
+          {
+            "name": "field_filters",
+            "type": "object",
+            "description": "Exact case-sensitive field filters; allowed keys are svc, level, route and pod. svc is always pinned to checkout-api; documented values are level INFO|WARN|ERROR, route card-payment|wallet-payment|three-ds-callback|checkout-session, and pod checkout-api-6f9c|checkout-api-7b2d|checkout-api-8d41.",
+            "required": true
+          },
+          {
+            "name": "literals",
+            "type": "array",
+            "description": "Ordered non-empty case-sensitive substrings, 1-20 unique values; each becomes a separate planned run.",
+            "required": true
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Maximum matches per grep page, 1-50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "query_id": "Q-1",
+              "query_revision": "Q-1:1",
+              "revision_number": 1,
+              "incident_id": "INC-4417",
+              "title": "checkout-api pool change",
+              "service": "checkout-api",
+              "region": "prod-eu-west-1",
+              "from_utc": "2026-07-20T11:00:00Z",
+              "to_utc": "2026-07-20T13:00:00Z",
+              "field_filters": {
+                "svc": "checkout-api"
+              },
+              "page_size": 50,
+              "case": {
+                "incident_id": "INC-4417",
+                "service": "checkout-api",
+                "region": "prod-eu-west-1",
+                "affected_route": "card-payment",
+                "window_from_utc": "2026-07-20T11:00:00Z",
+                "window_to_utc": "2026-07-20T13:00:00Z"
+              },
+              "handoff": {
+                "ticket_id": "T-8841",
+                "incident_id": "INC-4417",
+                "service": "checkout-api",
+                "region": "prod-eu-west-1",
+                "rule": "checkout-api-5xx-rate",
+                "severity": "P1",
+                "fired_at": "2026-07-20T12:41:12Z",
+                "state": "acknowledged",
+                "assignee": "reliability-primary"
+              },
+              "runs": [
+                {
+                  "run_id": "RUN-1",
+                  "ordinal": 1,
+                  "literal": "config reload",
+                  "query_revision": "Q-1:1",
+                  "field_filters": {
+                    "svc": "checkout-api"
+                  },
+                  "page_size": 50,
+                  "status": "planned",
+                  "active": true,
+                  "next_offset": 0,
+                  "matched_line_numbers": [],
+                  "warning_codes": [],
+                  "execution_request": {
+                    "query_revision": "Q-1:1",
+                    "literal": "config reload",
+                    "field_filters": {
+                      "svc": "checkout-api"
+                    },
+                    "from_utc": "2026-07-20T11:00:00Z",
+                    "to_utc": "2026-07-20T13:00:00Z",
+                    "page_size": 50,
+                    "offset": 0
+                  }
+                }
+              ],
+              "documented_filters": {
+                "level": [
+                  "INFO",
+                  "WARN",
+                  "ERROR"
+                ],
+                "route": [
+                  "card-payment",
+                  "wallet-payment",
+                  "three-ds-callback",
+                  "checkout-session"
+                ],
+                "pod": [
+                  "checkout-api-6f9c",
+                  "checkout-api-7b2d",
+                  "checkout-api-8d41"
+                ]
+              },
+              "files": [
+                {
+                  "file_id": "checkout-api-2026-07-20.log",
+                  "file_kind": "log",
+                  "known_revisions": [
+                    "r7"
+                  ],
+                  "page_cap": 50
+                },
+                {
+                  "file_id": "checkout-api-buckets-2026-07-20.csv",
+                  "file_kind": "bucket_csv",
+                  "known_revisions": [
+                    "r3"
+                  ],
+                  "page_cap": 200
+                },
+                {
+                  "file_id": "checkout-api-buckets-2026-07-20.r2.csv",
+                  "file_kind": "bucket_csv",
+                  "known_revisions": [
+                    "r2"
+                  ],
+                  "page_cap": 200
+                }
+              ],
+              "coverage_rule": "Page each active run until truncated=false; truncated=true never supports an absence claim.",
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "ticket_not_active",
+                "message": "Only an open or acknowledged ticket can open a query.",
+                "field": "handoff.state"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "revise_investigation_query",
+        "goal": "Correct or extend a saved plan by creating a new query revision, superseding the old active runs and preserving old evidence as audit history.",
+        "behavior": "Require query_id and expected_revision; if expected_revision differs from the current query_revision refuse with revision_conflict and change nothing. Require at least one of title, from_utc, to_utc, field_filters, page_size, literals or add_literals, otherwise refuse no_changes. A supplied field_filters object replaces the whole filter set and is re-validated with svc pinned to checkout-api; literals replaces the whole literal list, add_literals appends, and supplying both refuses with literal_mode_conflict. Literals must remain 1-20 unique non-empty strings, with duplicate_literal or too_many_literals refusals; the revised window must still lie inside the case window, with invalid_window or window_outside_case refusals. On success increment the revision integer, mark every currently active run superseded and inactive, create fresh planned runs for the complete new literal list under the new token, leave old pages, excerpt checks and aggregate checks untouched as old-revision audit, and make any previous verdict historical rather than current. Return the new revision, superseded run IDs, active runs and their portable execution requests.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Identifier returned by open_investigation_query.",
+            "required": true
+          },
+          {
+            "name": "expected_revision",
+            "type": "string",
+            "description": "Current revision token the caller last read, such as Q-1:1; a mismatch refuses the revision.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Replacement plan title.",
+            "required": false
+          },
+          {
+            "name": "from_utc",
+            "type": "string",
+            "format": "date-time",
+            "description": "Replacement inclusive search-window start.",
+            "required": false
+          },
+          {
+            "name": "to_utc",
+            "type": "string",
+            "format": "date-time",
+            "description": "Replacement inclusive search-window end.",
+            "required": false
+          },
+          {
+            "name": "field_filters",
+            "type": "object",
+            "description": "Complete replacement filter object with allowed keys svc, level, route, pod; svc is re-pinned to checkout-api.",
+            "required": false
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Replacement maximum matches per page, 1-50.",
+            "required": false
+          },
+          {
+            "name": "literals",
+            "type": "array",
+            "description": "Complete replacement ordered literal list, 1-20 unique non-empty strings; cannot be combined with add_literals.",
+            "required": false
+          },
+          {
+            "name": "add_literals",
+            "type": "array",
+            "description": "Literals appended after the current list; cannot be combined with literals.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "query_id": "Q-1",
+              "query_revision": "Q-1:2",
+              "revision_number": 2,
+              "superseded_run_ids": [
+                "RUN-1",
+                "RUN-2"
+              ],
+              "runs": [
+                {
+                  "run_id": "RUN-3",
+                  "ordinal": 1,
+                  "literal": "config reload",
+                  "query_revision": "Q-1:2",
+                  "field_filters": {
+                    "svc": "checkout-api"
+                  },
+                  "page_size": 50,
+                  "status": "planned",
+                  "active": true,
+                  "next_offset": 0,
+                  "matched_line_numbers": [],
+                  "warning_codes": [],
+                  "execution_request": {
+                    "query_revision": "Q-1:2",
+                    "literal": "config reload",
+                    "field_filters": {
+                      "svc": "checkout-api"
+                    },
+                    "from_utc": "2026-07-20T11:00:00Z",
+                    "to_utc": "2026-07-20T13:00:00Z",
+                    "page_size": 50,
+                    "offset": 0
+                  }
+                }
+              ],
+              "coverage_rule": "Page each active run until truncated=false; truncated=true never supports an absence claim.",
+              "updated_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "revision_conflict",
+                "message": "expected_revision is not the current query revision.",
+                "field": "expected_revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_search_page",
+        "goal": "Validate one IncidentFiles grep-page packet, advance the run only when every page rule passes, and preserve rejected attempts as audit records without inventing matches.",
+        "behavior": "The page object must carry query_revision, file_id, file_revision, offset, page_size, line_start, line_end, matches_returned, next_offset (integer or null), truncated, optional total_lines, matched_line_numbers, and matched_lines objects with line_number, ts_utc, level, svc, route (string or null) and pod (string or null). Refuse query_not_found or run_not_found if identity is unknown, and refuse run_superseded if the run is no longer active. Otherwise validate and record one page attempt. Rejection codes are query_revision_mismatch, unknown_file, offset_gap (offset must equal the run next_offset), line_start_mismatch (must equal offset+1), invalid_line_range, page_size_mismatch, page_cap_exceeded, match_count_mismatch, line_out_of_range, duplicate_line (within the page or already accepted for the run), timestamps_out_of_window, filter_mismatch, truncated_without_next_offset, and next_offset_mismatch (when truncated, next_offset must be greater than offset and equal line_end; when not truncated, next_offset must be null). Any code stores a rejected SearchPageRecord with accepted=false and leaves the run status, next_offset and accepted match list unchanged. With no codes, store accepted metadata only, append unique matched line numbers, and set the run to open with next_offset when truncated; with truncated=false set covered when the run has matches, otherwise empty_unconfirmed and add its warning. Return the page record, compact run state and the next execution request, or the unchanged request after a rejection.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query that owns the run.",
+            "required": true
+          },
+          {
+            "name": "run_id",
+            "type": "string",
+            "description": "Active run returned by open or revise.",
+            "required": true
+          },
+          {
+            "name": "page",
+            "type": "object",
+            "description": "IncidentFiles page packet with keys query_revision, file_id, file_revision, offset, page_size, line_start, line_end, matches_returned, next_offset (integer or null), truncated (boolean), total_lines (integer or null), matched_line_numbers (array of integers), and matched_lines (array of {line_number, ts_utc, level, svc, route, pod}); raw msg text is ignored and never persisted.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_accepted",
+            "writes": true,
+            "return": {
+              "accepted": true,
+              "page": {
+                "page_id": "P-3",
+                "sequence": 3,
+                "query_revision": "Q-1:2",
+                "run_id": "RUN-3",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "offset": 800,
+                "page_size": 50,
+                "line_start": 801,
+                "line_end": 900,
+                "matches_returned": 1,
+                "next_offset": 900,
+                "truncated": true,
+                "matched_line_numbers": [
+                  887
+                ],
+                "accepted": true,
+                "rejection_codes": [],
+                "recorded_at": "2026-07-20T14:00:00Z"
+              },
+              "run": {
+                "run_id": "RUN-3",
+                "status": "open",
+                "next_offset": 900,
+                "matched_line_numbers": [
+                  887
+                ],
+                "warning_codes": []
+              },
+              "next_execution_request": {
+                "query_revision": "Q-1:2",
+                "literal": "config reload",
+                "field_filters": {
+                  "svc": "checkout-api"
+                },
+                "from_utc": "2026-07-20T11:00:00Z",
+                "to_utc": "2026-07-20T13:00:00Z",
+                "page_size": 50,
+                "offset": 900
+              }
+            }
+          },
+          {
+            "label": "recorded_rejection",
+            "writes": true,
+            "return": {
+              "accepted": false,
+              "page": {
+                "page_id": "P-4",
+                "sequence": 4,
+                "query_revision": "Q-1:2",
+                "run_id": "RUN-3",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "offset": 1000,
+                "page_size": 50,
+                "line_start": 1001,
+                "line_end": 1100,
+                "matches_returned": 0,
+                "next_offset": 1100,
+                "truncated": true,
+                "matched_line_numbers": [],
+                "accepted": false,
+                "rejection_codes": [
+                  "offset_gap"
+                ],
+                "recorded_at": "2026-07-20T14:00:00Z"
+              },
+              "run": {
+                "run_id": "RUN-3",
+                "status": "open",
+                "next_offset": 900,
+                "matched_line_numbers": [
+                  887
+                ],
+                "warning_codes": []
+              },
+              "next_execution_request": {
+                "query_revision": "Q-1:2",
+                "literal": "config reload",
+                "field_filters": {
+                  "svc": "checkout-api"
+                },
+                "from_utc": "2026-07-20T11:00:00Z",
+                "to_utc": "2026-07-20T13:00:00Z",
+                "page_size": 50,
+                "offset": 900
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "run_not_found",
+                "message": "No active run with that identifier belongs to the query.",
+                "field": "run_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_excerpt",
+        "goal": "Validate and reference a bounded continuous log excerpt supplied by IncidentFiles, proving only scope, continuity, revision and error presence rather than storing or synthesising lines.",
+        "behavior": "The excerpt object must carry file_id, file_revision, query_revision, line_start, line_end, truncated, optional total_lines, matched_line_numbers, and lines objects with line_number, ts_utc, level, svc, route (string or null) and pod (string or null). Refuse query_not_found when the query is unknown; otherwise record every attempt. Rejection codes are query_revision_mismatch, unknown_file, invalid_line_range, page_cap_exceeded (more than 100 lines), excerpt_truncated, excerpt_gap (line numbers are not exactly line_start..line_end with no gaps), line_count_mismatch (line array length differs from the derived count), line_out_of_range, out_of_scope_service (any svc other than checkout-api), out_of_scope_window (any ts_utc outside the query window), route_not_in_enum, matched_line_out_of_range, and no_error_card_payment (no ERROR line on route card-payment). A rejected attempt stores an ExcerptCheck with accepted=false and rejection_codes and does not replace the latest accepted excerpt for the revision. An accepted attempt stores metadata only, derives line_count, sets scope_ok and has_error_card_payment, and becomes the effective excerpt for the current query revision. Raw line text and msg values are never persisted. Return the check and effective_excerpt_check_id, or null when no accepted excerpt exists for the revision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query receiving the excerpt reference.",
+            "required": true
+          },
+          {
+            "name": "excerpt",
+            "type": "object",
+            "description": "IncidentFiles excerpt packet with keys file_id, file_revision, query_revision, line_start, line_end, truncated (boolean), total_lines (integer or null), matched_line_numbers (array of integers), and lines (array of {line_number, ts_utc, level, svc, route, pod}).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_accepted",
+            "writes": true,
+            "return": {
+              "accepted": true,
+              "excerpt_check": {
+                "check_id": "E-1",
+                "query_revision": "Q-1:2",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "line_start": 887,
+                "line_end": 910,
+                "line_count": 24,
+                "matched_line_numbers": [
+                  887,
+                  903
+                ],
+                "truncated": false,
+                "scope_ok": true,
+                "has_error_card_payment": true,
+                "accepted": true,
+                "rejection_codes": [],
+                "checked_at": "2026-07-20T14:00:00Z"
+              },
+              "effective_excerpt_check_id": "E-1"
+            }
+          },
+          {
+            "label": "recorded_rejection",
+            "writes": true,
+            "return": {
+              "accepted": false,
+              "excerpt_check": {
+                "check_id": "E-2",
+                "query_revision": "Q-1:2",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "line_start": 214,
+                "line_end": 214,
+                "line_count": 1,
+                "matched_line_numbers": [
+                  214
+                ],
+                "truncated": false,
+                "scope_ok": false,
+                "has_error_card_payment": false,
+                "accepted": false,
+                "rejection_codes": [
+                  "out_of_scope_service",
+                  "route_not_in_enum",
+                  "no_error_card_payment"
+                ],
+                "checked_at": "2026-07-20T14:00:00Z"
+              },
+              "effective_excerpt_check_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "query_not_found",
+                "message": "No investigation query exists with that identifier.",
+                "field": "query_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_aggregate_coverage",
+        "goal": "Validate that an IncidentFiles aggregate packet covers the complete incident or baseline bucket grid, preserving pass-through counts without computing or reconciling any ratio.",
+        "behavior": "The aggregate object must carry file_id, file_revision, query_revision, group_by, bucket_from_utc, bucket_to_utc, series_count, row_offset, row_limit, rows_returned, total_rows, and groups objects with group, numerator and denominator. Refuse query_not_found when the query is unknown; otherwise record every attempt. Derive window_kind incident only from 12:20:00Z-12:39:59Z and baseline only from 11:00:00Z-11:19:59Z. Rejection codes are query_revision_mismatch, unknown_file, group_by_mismatch, window_not_required, window_not_whole_minute, series_mismatch, row_offset_invalid, row_limit_invalid, aggregate_short, total_rows_invalid, row_window_invalid, group_missing, group_duplicate, group_unknown, numerator_invalid, and denominator_invalid. Accept only group_by=route, exactly 12 series, row_offset=0, row_limit=240, rows_returned=240, positive total_rows, and exactly the four route groups once each with numerator integer>=0 and denominator integer>0. A rejected attempt stores an AggregateCoverageCheck with accepted=false and codes and does not replace the latest accepted check for its window kind. An accepted attempt becomes the effective check for that query revision and window_kind. This tool never computes, rounds or compares a ratio, and does not use the metric anchors as validation targets. Return the check and effective_check_id, or null when no accepted check exists for that window kind.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query receiving the aggregate coverage reference.",
+            "required": true
+          },
+          {
+            "name": "aggregate",
+            "type": "object",
+            "description": "IncidentFiles aggregate packet with keys file_id, file_revision, query_revision, group_by, bucket_from_utc, bucket_to_utc, series_count, row_offset, row_limit, rows_returned, total_rows, and groups (array of exactly four {group, numerator, denominator} objects).",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_accepted",
+            "writes": true,
+            "return": {
+              "accepted": true,
+              "aggregate_check": {
+                "check_id": "A-1",
+                "query_revision": "Q-1:2",
+                "file_id": "checkout-api-buckets-2026-07-20.csv",
+                "file_revision": "r3",
+                "window_kind": "incident",
+                "group_by": "route",
+                "bucket_from_utc": "2026-07-20T12:20:00Z",
+                "bucket_to_utc": "2026-07-20T12:39:59Z",
+                "series_count": 12,
+                "row_offset": 0,
+                "row_limit": 240,
+                "rows_returned": 240,
+                "total_rows": 1440,
+                "groups": [
+                  {
+                    "group": "card-payment",
+                    "numerator": 8580,
+                    "denominator": 46800
+                  },
+                  {
+                    "group": "wallet-payment",
+                    "numerator": 37,
+                    "denominator": 12400
+                  }
+                ],
+                "accepted": true,
+                "rejection_codes": [],
+                "checked_at": "2026-07-20T14:00:00Z"
+              },
+              "effective_check_id": "A-1"
+            }
+          },
+          {
+            "label": "recorded_rejection",
+            "writes": true,
+            "return": {
+              "accepted": false,
+              "aggregate_check": {
+                "check_id": "A-2",
+                "query_revision": "Q-1:2",
+                "file_id": "checkout-api-buckets-2026-07-20.r2.csv",
+                "file_revision": "r2",
+                "window_kind": "incident",
+                "group_by": "route",
+                "bucket_from_utc": "2026-07-20T12:20:00Z",
+                "bucket_to_utc": "2026-07-20T12:39:59Z",
+                "series_count": 12,
+                "row_offset": 0,
+                "row_limit": 240,
+                "rows_returned": 120,
+                "total_rows": 1321,
+                "groups": [],
+                "accepted": false,
+                "rejection_codes": [
+                  "aggregate_short",
+                  "group_missing"
+                ],
+                "checked_at": "2026-07-20T14:00:00Z"
+              },
+              "effective_check_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "query_not_found",
+                "message": "No investigation query exists with that identifier.",
+                "field": "query_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "assess_coverage",
+        "goal": "Independently assess whether the current query revision has complete, current-revision event and aggregate evidence and issue the coverage verdict consumed by IncidentReport.",
+        "behavior": "Require query_id and an explicit file_revisions map of file_id to revision supplied read-only by IncidentFiles, for example {checkout-api-2026-07-20.log: r7, checkout-api-buckets-2026-07-20.csv: r3}. Refuse query_not_found, unknown_file for a key outside the file catalog, or invalid_file_revision for a blank revision. Missing expected file keys do not refuse; add file_revision_missing:<file_id> and treat dependent evidence as stale. Evaluate only active runs: any planned or open run adds run_open:<run_id>; no active covered run with at least one matched line adds run_no_covered_matches; any accepted page of an active run whose file_id or file_revision differs from the supplied log revision adds page_revision_stale:<run_id> and file_revision_stale:<file_id>. For excerpt, select the latest accepted check for the current query revision; if none exists, select the latest attempt. No attempt adds excerpt_missing; a latest attempt that was rejected adds excerpt_invalid:<code> for each code; an accepted excerpt whose file_id/revision differs from the supplied log revision adds excerpt_stale and file_revision_stale:<file_id>. For incident and baseline separately, select the latest accepted aggregate for the current revision and window kind; if none exists, select the latest attempt. No attempt adds aggregate_missing:<kind>; a latest attempt that was rejected adds each rejection code with :kind; an accepted aggregate whose file_id/revision differs from the supplied map adds aggregate_stale:<kind> and file_revision_stale:<file_id>. Add warnings for every active empty_unconfirmed run and every filter_value_unrecognized warning. Status is ready_for_report only when blockers is empty; otherwise blocked. Create a new CoverageVerdict with check_results, blockers, warnings, current_file_revisions, event_excerpt_ref, aggregate_refs and empty_runs. It never consumes an IncidentMetrics packet and never includes a ratio.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query whose current revision is being assessed.",
+            "required": true
+          },
+          {
+            "name": "file_revisions",
+            "type": "object",
+            "description": "Map of exact file_id to current revision asserted by IncidentFiles; expected keys include checkout-api-2026-07-20.log and checkout-api-buckets-2026-07-20.csv.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "verdict_id": "V-1",
+              "query_id": "Q-1",
+              "query_revision": "Q-1:2",
+              "current_file_revisions": {
+                "checkout-api-2026-07-20.log": "r7",
+                "checkout-api-buckets-2026-07-20.csv": "r3"
+              },
+              "status": "ready_for_report",
+              "check_results": [
+                {
+                  "check": "runs",
+                  "status": "pass",
+                  "detail": "2 covered non-empty runs and 1 empty_unconfirmed run"
+                },
+                {
+                  "check": "run_pages",
+                  "status": "pass",
+                  "detail": "all accepted pages use r7"
+                },
+                {
+                  "check": "event_excerpt",
+                  "status": "pass",
+                  "detail": "r7 lines 887-910, truncated=false"
+                },
+                {
+                  "check": "incident_aggregate",
+                  "status": "pass",
+                  "detail": "r3, 240 of 1440 rows, 12 series"
+                },
+                {
+                  "check": "baseline_aggregate",
+                  "status": "pass",
+                  "detail": "r3, 240 of 1440 rows, 12 series"
+                }
+              ],
+              "blockers": [],
+              "warnings": [
+                "empty_unconfirmed:RUN-5"
+              ],
+              "event_excerpt_ref": {
+                "check_id": "E-1",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "line_start": 887,
+                "line_end": 910,
+                "matched_line_numbers": [
+                  887,
+                  903
+                ]
+              },
+              "aggregate_refs": [
+                {
+                  "check_id": "A-1",
+                  "window_kind": "incident",
+                  "file_id": "checkout-api-buckets-2026-07-20.csv",
+                  "file_revision": "r3",
+                  "rows_returned": 240,
+                  "total_rows": 1440,
+                  "series_count": 12
+                },
+                {
+                  "check_id": "A-2",
+                  "window_kind": "baseline",
+                  "file_id": "checkout-api-buckets-2026-07-20.csv",
+                  "file_revision": "r3",
+                  "rows_returned": 240,
+                  "total_rows": 1440,
+                  "series_count": 12
+                }
+              ],
+              "empty_runs": [
+                {
+                  "run_id": "RUN-5",
+                  "literal": "connection pool exhausted",
+                  "status": "empty_unconfirmed"
+                }
+              ],
+              "assessed_at": "2026-07-20T14:00:00Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "unknown_file",
+                "message": "file_revisions contains a file identity outside the catalog.",
+                "field": "file_revisions"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_query",
+        "goal": "Read back a saved investigation plan with bounded page-record and evidence-check history, including its current runs and latest current-revision coverage verdict.",
+        "behavior": "Read-only; never mutates state. Refuse query_not_found when the identifier is unknown and invalid_pagination when an offset is negative or a limit is outside 1-50. Return the current query summary, active runs by default or all runs when include_superseded_runs is true, each run with its status and an execution_request only while planned or open. Page records are ordered by sequence across the query and the unified evidence_checks list is ordered by attempt time; both use the supplied offsets and limits and report returned count, next_offset or null, and truncated. Aggregate evidence entries include the pass-through groups array with all four route counts, and excerpt entries include their line range and matched line numbers. latest_verdict is the newest verdict whose query_revision equals the current revision, or null; verdict_history returns at most the 20 newest verdict summaries including older revisions and sets verdict_history_truncated when more exist. No raw log line or CSV row is ever returned.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "query_id",
+            "type": "string",
+            "description": "Query to read.",
+            "required": true
+          },
+          {
+            "name": "page_record_offset",
+            "type": "integer",
+            "description": "Zero-based offset into the ordered page-record audit list.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "page_record_limit",
+            "type": "integer",
+            "description": "Maximum page records to return, 1-50.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "check_offset",
+            "type": "integer",
+            "description": "Zero-based offset into the unified excerpt and aggregate check audit list.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "check_limit",
+            "type": "integer",
+            "description": "Maximum evidence checks to return, 1-50.",
+            "required": false,
+            "default": 20
+          },
+          {
+            "name": "include_superseded_runs",
+            "type": "boolean",
+            "description": "When true, include runs from prior revisions with active=false; default returns current active runs only.",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "query": {
+                "query_id": "Q-1",
+                "query_revision": "Q-1:2",
+                "revision_number": 2,
+                "incident_id": "INC-4417",
+                "title": "checkout-api pool change",
+                "service": "checkout-api",
+                "region": "prod-eu-west-1",
+                "from_utc": "2026-07-20T11:00:00Z",
+                "to_utc": "2026-07-20T13:00:00Z",
+                "field_filters": {
+                  "svc": "checkout-api"
+                },
+                "page_size": 50,
+                "handoff": {
+                  "ticket_id": "T-8841",
+                  "incident_id": "INC-4417",
+                  "service": "checkout-api",
+                  "region": "prod-eu-west-1",
+                  "rule": "checkout-api-5xx-rate",
+                  "severity": "P1",
+                  "fired_at": "2026-07-20T12:41:12Z",
+                  "state": "acknowledged",
+                  "assignee": "reliability-primary"
+                },
+                "created_at": "2026-07-20T14:00:00Z",
+                "updated_at": "2026-07-20T14:00:00Z",
+                "active_run_count": 3,
+                "superseded_run_count": 2
+              },
+              "runs": [
+                {
+                  "run_id": "RUN-3",
+                  "ordinal": 1,
+                  "literal": "config reload",
+                  "query_revision": "Q-1:2",
+                  "field_filters": {
+                    "svc": "checkout-api"
+                  },
+                  "page_size": 50,
+                  "status": "covered",
+                  "active": true,
+                  "next_offset": 1248,
+                  "matched_line_numbers": [
+                    887
+                  ],
+                  "warning_codes": [],
+                  "execution_request": null
+                }
+              ],
+              "runs_returned": 3,
+              "runs_truncated": false,
+              "page_records": [
+                {
+                  "page_id": "P-3",
+                  "sequence": 3,
+                  "query_revision": "Q-1:2",
+                  "run_id": "RUN-3",
+                  "file_id": "checkout-api-2026-07-20.log",
+                  "file_revision": "r7",
+                  "offset": 800,
+                  "page_size": 50,
+                  "line_start": 801,
+                  "line_end": 900,
+                  "matches_returned": 1,
+                  "next_offset": 900,
+                  "truncated": true,
+                  "matched_line_numbers": [
+                    887
+                  ],
+                  "accepted": true,
+                  "rejection_codes": [],
+                  "recorded_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "page_record_offset": 0,
+              "page_record_limit": 20,
+              "page_records_returned": 1,
+              "page_record_next_offset": null,
+              "page_records_truncated": false,
+              "evidence_checks": [
+                {
+                  "check_type": "excerpt",
+                  "check_id": "E-1",
+                  "query_revision": "Q-1:2",
+                  "accepted": true,
+                  "rejection_codes": [],
+                  "file_id": "checkout-api-2026-07-20.log",
+                  "file_revision": "r7",
+                  "line_start": 887,
+                  "line_end": 910,
+                  "matched_line_numbers": [
+                    887,
+                    903
+                  ]
+                },
+                {
+                  "check_type": "aggregate",
+                  "check_id": "A-1",
+                  "query_revision": "Q-1:2",
+                  "accepted": true,
+                  "rejection_codes": [],
+                  "file_id": "checkout-api-buckets-2026-07-20.csv",
+                  "file_revision": "r3",
+                  "window_kind": "incident",
+                  "rows_returned": 240,
+                  "total_rows": 1440,
+                  "series_count": 12,
+                  "groups": [
+                    {
+                      "group": "card-payment",
+                      "numerator": 8580,
+                      "denominator": 46800
+                    },
+                    {
+                      "group": "wallet-payment",
+                      "numerator": 37,
+                      "denominator": 12400
+                    }
+                  ]
+                }
+              ],
+              "check_offset": 0,
+              "check_limit": 20,
+              "checks_returned": 2,
+              "check_next_offset": null,
+              "checks_truncated": false,
+              "latest_verdict": {
+                "verdict_id": "V-1",
+                "query_revision": "Q-1:2",
+                "status": "ready_for_report",
+                "blockers": [],
+                "warnings": [
+                  "empty_unconfirmed:RUN-5"
+                ],
+                "assessed_at": "2026-07-20T14:00:00Z"
+              },
+              "verdict_history": [
+                {
+                  "verdict_id": "V-1",
+                  "query_revision": "Q-1:2",
+                  "status": "ready_for_report",
+                  "assessed_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "verdict_history_truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "query_not_found",
+                "message": "No investigation query exists with that identifier.",
+                "field": "query_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_investigation_queries",
+        "goal": "Discover saved investigation queries by incident and current coverage status, with a bounded page and an explicit empty-result shape at the opening clock.",
+        "behavior": "Read-only; at the opening clock the result is an empty queries array with returned=0, next_offset=null and truncated=false, which is a successful empty result rather than an error. Refuse invalid_filter when verdict_filter is not any, none, blocked or ready_for_report, and invalid_pagination when offset is negative or limit is outside 1-50. Filter by exact incident_id when supplied and by the latest verdict for the current query revision: none means no current-revision verdict, blocked or ready_for_report means that status. Sort newest updated_at first then query_id descending. Return compact summaries only and bound them with offset, limit, returned, next_offset and truncated.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "incident_id",
+            "type": "string",
+            "description": "Exact incident filter, for example INC-4417; omit to list all saved queries.",
+            "required": false
+          },
+          {
+            "name": "verdict_filter",
+            "type": "string",
+            "description": "any, none, blocked, or ready_for_report; filters by the latest verdict for the current query revision.",
+            "required": false,
+            "default": "any"
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Zero-based offset into the sorted query list.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum summaries to return, 1-50.",
+            "required": false,
+            "default": 20
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_empty",
+            "return": {
+              "queries": [],
+              "offset": 0,
+              "limit": 20,
+              "returned": 0,
+              "next_offset": null,
+              "truncated": false
+            }
+          },
+          {
+            "label": "success",
+            "return": {
+              "queries": [
+                {
+                  "query_id": "Q-1",
+                  "query_revision": "Q-1:2",
+                  "title": "checkout-api pool change",
+                  "incident_id": "INC-4417",
+                  "service": "checkout-api",
+                  "from_utc": "2026-07-20T11:00:00Z",
+                  "to_utc": "2026-07-20T13:00:00Z",
+                  "active_run_count": 3,
+                  "excerpt_check_count": 1,
+                  "aggregate_check_count": 2,
+                  "verdict_status": "ready_for_report",
+                  "updated_at": "2026-07-20T14:00:00Z"
+                }
+              ],
+              "offset": 0,
+              "limit": 20,
+              "returned": 1,
+              "next_offset": null,
+              "truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_filter",
+                "message": "verdict_filter must be any, none, blocked, or ready_for_report.",
+                "field": "verdict_filter"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "case_ref": {
+          "incident_id": "INC-4417",
+          "service": "checkout-api",
+          "region": "prod-eu-west-1",
+          "affected_route": "card-payment",
+          "window_from_utc": "2026-07-20T11:00:00Z",
+          "window_to_utc": "2026-07-20T13:00:00Z"
+        },
+        "file_catalog": {
+          "checkout-api-2026-07-20.log": {
+            "file_id": "checkout-api-2026-07-20.log",
+            "file_kind": "log",
+            "known_revisions": [
+              "r7"
+            ],
+            "page_cap": 50
+          },
+          "checkout-api-buckets-2026-07-20.csv": {
+            "file_id": "checkout-api-buckets-2026-07-20.csv",
+            "file_kind": "bucket_csv",
+            "known_revisions": [
+              "r3"
+            ],
+            "page_cap": 200
+          },
+          "checkout-api-buckets-2026-07-20.r2.csv": {
+            "file_id": "checkout-api-buckets-2026-07-20.r2.csv",
+            "file_kind": "bucket_csv",
+            "known_revisions": [
+              "r2"
+            ],
+            "page_cap": 200
+          }
+        },
+        "queries": {},
+        "query_seq": 0,
+        "run_seq": 0,
+        "page_seq": 0,
+        "excerpt_seq": 0,
+        "aggregate_seq": 0,
+        "verdict_seq": 0,
+        "evidence_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"title\": \"checkout-api pool change\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"config reload\", \"pool exhausted\"], \"page_size\": 50}",
+          "result": "{\"query_id\": \"Q-1\", \"query_revision\": \"Q-1:1\", \"revision_number\": 1, \"incident_id\": \"INC-4417\", \"title\": \"checkout-api pool change\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"case\": {\"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"affected_route\": \"card-payment\", \"window_from_utc\": \"2026-07-20T11:00:00Z\", \"window_to_utc\": \"2026-07-20T13:00:00Z\"}, \"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"runs\": [{\"run_id\": \"RUN-1\", \"ordinal\": 1, \"literal\": \"config reload\", \"query_revision\": \"Q-1:1\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"status\": \"planned\", \"active\": true, \"next_offset\": 0, \"matched_line_numbers\": [], \"warning_codes\": [], \"execution_request\": {\"query_revision\": \"Q-1:1\", \"literal\": \"config reload\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"page_size\": 50, \"offset\": 0}}, {\"run_id\": \"RUN-2\", \"ordinal\": 2, \"literal\": \"pool exhausted\", \"query_revision\": \"Q-1:1\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"status\": \"planned\", \"active\": true, \"next_offset\": 0, \"matched_line_numbers\": [], \"warning_codes\": [], \"execution_request\": {\"query_revision\": \"Q-1:1\", \"literal\": \"pool exhausted\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"page_size\": 50, \"offset\": 0}}], \"documented_filters\": {\"level\": [\"INFO\", \"WARN\", \"ERROR\"], \"route\": [\"card-payment\", \"wallet-payment\", \"three-ds-callback\", \"checkout-session\"], \"pod\": [\"checkout-api-6f9c\", \"checkout-api-7b2d\", \"checkout-api-8d41\"]}, \"files\": [{\"file_id\": \"checkout-api-2026-07-20.log\", \"file_kind\": \"log\", \"known_revisions\": [\"r7\"], \"page_cap\": 50}, {\"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r3\"], \"page_cap\": 200}, {\"file_id\": \"checkout-api-buckets-2026-07-20.r2.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r2\"], \"page_cap\": 200}], \"coverage_rule\": \"Page each active run until truncated=false; truncated=true never supports an absence claim.\", \"created_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "c84ef99fc399888c54fa8d6d078a44a85093b9197fee85244d087738a4a71c3f",
+          "after_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8834\", \"incident_id\": \"INC-4402\", \"service\": \"search-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"search-api-retry-budget\", \"severity\": \"P3\", \"fired_at\": \"2026-07-20T11:14:03Z\", \"state\": \"resolved\", \"assignee\": null}, \"title\": \"decoy retry budget\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"retry budget exhausted\"]}",
+          "result": "{\"error\": {\"code\": \"incident_mismatch\", \"message\": \"handoff.incident_id must be INC-4417; T-8834 belongs to INC-4402.\", \"field\": \"handoff.incident_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "after_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8840\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:15Z\", \"state\": \"suppressed\", \"assignee\": null}, \"title\": \"suppressed duplicate\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"config reload\"]}",
+          "result": "{\"error\": {\"code\": \"ticket_not_active\", \"message\": \"Only an open or acknowledged ticket can open an investigation query.\", \"field\": \"handoff.state\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "after_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"title\": \"wrong service filter\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"search-api\"}, \"literals\": [\"config reload\"]}",
+          "result": "{\"error\": {\"code\": \"service_filter_mismatch\", \"message\": \"svc is always pinned to checkout-api for this active-incident query.\", \"field\": \"field_filters.svc\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "after_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"title\": \"window too wide\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:30:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"config reload\"]}",
+          "result": "{\"error\": {\"code\": \"window_outside_case\", \"message\": \"The search window must stay inside the INC-4417 case window 2026-07-20T11:00:00Z-2026-07-20T13:00:00Z.\", \"field\": \"from_utc\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "after_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"title\": \"string page size\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"config reload\"], \"page_size\": 50}",
+          "result": "{\"query_id\": \"Q-2\", \"query_revision\": \"Q-2:1\", \"revision_number\": 1, \"incident_id\": \"INC-4417\", \"title\": \"string page size\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"case\": {\"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"affected_route\": \"card-payment\", \"window_from_utc\": \"2026-07-20T11:00:00Z\", \"window_to_utc\": \"2026-07-20T13:00:00Z\"}, \"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"runs\": [{\"run_id\": \"RUN-3\", \"ordinal\": 1, \"literal\": \"config reload\", \"query_revision\": \"Q-2:1\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"status\": \"planned\", \"active\": true, \"next_offset\": 0, \"matched_line_numbers\": [], \"warning_codes\": [], \"execution_request\": {\"query_revision\": \"Q-2:1\", \"literal\": \"config reload\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"page_size\": 50, \"offset\": 0}}], \"documented_filters\": {\"level\": [\"INFO\", \"WARN\", \"ERROR\"], \"route\": [\"card-payment\", \"wallet-payment\", \"three-ds-callback\", \"checkout-session\"], \"pod\": [\"checkout-api-6f9c\", \"checkout-api-7b2d\", \"checkout-api-8d41\"]}, \"files\": [{\"file_id\": \"checkout-api-2026-07-20.log\", \"file_kind\": \"log\", \"known_revisions\": [\"r7\"], \"page_cap\": 50}, {\"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r3\"], \"page_cap\": 200}, {\"file_id\": \"checkout-api-buckets-2026-07-20.r2.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r2\"], \"page_cap\": 200}], \"coverage_rule\": \"Page each active run until truncated=false; truncated=true never supports an absence claim.\", \"created_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "6d3a6391b07f029521153deb7493bcf04de2c9eb158dbbef9d65bb58b264c379",
+          "after_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"title\": \"duplicate literals\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"literals\": [\"config reload\", \"config reload\"]}",
+          "result": "{\"error\": {\"code\": \"duplicate_literal\", \"message\": \"Literal 'config reload' appears more than once in the plan.\", \"field\": \"literals\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "after_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_list_investigation_queries",
+          "arguments": "{\"verdict_filter\": \"bogus\"}",
+          "result": "{\"error\": {\"code\": \"invalid_filter\", \"message\": \"verdict_filter must be any, none, blocked, or ready_for_report.\", \"field\": \"verdict_filter\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "after_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"handoff\": {\"assignee\": \"reliability-primary\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"incident_id\": \"INC-4417\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"service\": \"checkout-api\", \"severity\": \"P1\", \"state\": \"acknowledged\", \"ticket_id\": \"T-8841\"}, \"literals\": [\"config reload\"], \"page_size\": 50, \"title\": \"string page size retest\", \"to_utc\": \"2026-07-20T13:00:00Z\"}",
+          "result": "{\"query_id\": \"Q-3\", \"query_revision\": \"Q-3:1\", \"revision_number\": 1, \"incident_id\": \"INC-4417\", \"title\": \"string page size retest\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"case\": {\"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"affected_route\": \"card-payment\", \"window_from_utc\": \"2026-07-20T11:00:00Z\", \"window_to_utc\": \"2026-07-20T13:00:00Z\"}, \"handoff\": {\"ticket_id\": \"T-8841\", \"incident_id\": \"INC-4417\", \"service\": \"checkout-api\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"severity\": \"P1\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"state\": \"acknowledged\", \"assignee\": \"reliability-primary\"}, \"runs\": [{\"run_id\": \"RUN-4\", \"ordinal\": 1, \"literal\": \"config reload\", \"query_revision\": \"Q-3:1\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"page_size\": 50, \"status\": \"planned\", \"active\": true, \"next_offset\": 0, \"matched_line_numbers\": [], \"warning_codes\": [], \"execution_request\": {\"query_revision\": \"Q-3:1\", \"literal\": \"config reload\", \"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"to_utc\": \"2026-07-20T13:00:00Z\", \"page_size\": 50, \"offset\": 0}}], \"documented_filters\": {\"level\": [\"INFO\", \"WARN\", \"ERROR\"], \"route\": [\"card-payment\", \"wallet-payment\", \"three-ds-callback\", \"checkout-session\"], \"pod\": [\"checkout-api-6f9c\", \"checkout-api-7b2d\", \"checkout-api-8d41\"]}, \"files\": [{\"file_id\": \"checkout-api-2026-07-20.log\", \"file_kind\": \"log\", \"known_revisions\": [\"r7\"], \"page_cap\": 50}, {\"file_id\": \"checkout-api-buckets-2026-07-20.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r3\"], \"page_cap\": 200}, {\"file_id\": \"checkout-api-buckets-2026-07-20.r2.csv\", \"file_kind\": \"bucket_csv\", \"known_revisions\": [\"r2\"], \"page_cap\": 200}], \"coverage_rule\": \"Page each active run until truncated=false; truncated=true never supports an absence claim.\", \"created_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "badbcdbaf12c362fb81bce78fa1b6f4d0d05eb3459249a0b8b68a56b39b45c30",
+          "after_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_revise_investigation_query",
+          "arguments": "{\"expected_revision\": \"Q-1:9\", \"query_id\": \"Q-1\", \"title\": \"stale revision attempt\"}",
+          "result": "{\"error\": {\"code\": \"revision_conflict\", \"message\": \"expected_revision is not the current query revision Q-1:1.\", \"field\": \"expected_revision\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "after_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_revise_investigation_query",
+          "arguments": "{\"add_literals\": [\"connection pool exhausted\"], \"expected_revision\": \"Q-1:1\", \"literals\": [\"config reload\"], \"query_id\": \"Q-1\"}",
+          "result": "{\"error\": {\"code\": \"literal_mode_conflict\", \"message\": \"Supply either literals (full replacement) or add_literals, not both.\", \"field\": \"literals\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "after_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T12:00:00Z\", \"handoff\": {\"assignee\": \"reliability-primary\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"incident_id\": \"INC-4417\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"service\": \"checkout-api\", \"severity\": \"P1\", \"state\": \"acknowledged\", \"ticket_id\": \"T-8841\"}, \"literals\": [\"config reload\"], \"title\": \"empty window\", \"to_utc\": \"2026-07-20T12:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"invalid_window\", \"message\": \"from_utc must be earlier than to_utc.\", \"field\": \"from_utc\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "after_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_open_investigation_query",
+          "arguments": "{\"field_filters\": {\"svc\": \"checkout-api\"}, \"from_utc\": \"2026-07-20T11:00:00Z\", \"handoff\": {\"assignee\": \"reliability-primary\", \"fired_at\": \"2026-07-20T12:41:12Z\", \"incident_id\": \"INC-4417\", \"region\": \"prod-eu-west-1\", \"rule\": \"checkout-api-5xx-rate\", \"service\": \"checkout-api\", \"severity\": \"P1\", \"state\": \"acknowledged\", \"ticket_id\": \"T-8841\"}, \"literals\": [\"\", \"config reload\"], \"title\": \"empty literal\", \"to_utc\": \"2026-07-20T13:00:00Z\"}",
+          "result": "{\"error\": {\"code\": \"invalid_literal\", \"message\": \"Every literal must be a non-empty string; literals are not trimmed or normalised.\", \"field\": \"literals\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "after_state_hash": "e693b7ede9f283a57ecfed286efebe6c0672b17a5ba12b64c43e2b28de29c557",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_revise_investigation_query",
+          "arguments": "{\"expected_revision\": \"Q-3:1\", \"page_size\": \"50\", \"query_id\": \"Q-3\"}",
+          "result": "{\"error\": {\"code\": \"invalid_page_size\", \"message\": \"page_size must be an integer between 1 and 50.\", \"field\": \"page_size\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "fe6ee8bb97e796dc5ba7a15812a596c6bd6e7a11b5bbcc235f7b7390a625855d",
+          "after_state_hash": "fe6ee8bb97e796dc5ba7a15812a596c6bd6e7a11b5bbcc235f7b7390a625855d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "incidentgrep_assess_coverage",
+          "arguments": "{\"file_revisions\": {\"checkout-api-2026-07-20.log\": \"r7\", \"checkout-api-buckets-2026-07-20.csv\": \"r3\", \"checkout-api-buckets-2026-07-20.r9.csv\": \"r9\"}, \"query_id\": \"Q-1\"}",
+          "result": "{\"error\": {\"code\": \"unknown_file\", \"message\": \"file_revisions contains an identity outside the catalog: 'checkout-api-buckets-2026-07-20.r9.csv'.\", \"field\": \"file_revisions\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "54b98df15258607203203d3be5a6eb04a047c044e0233a13cd0adcf4a09b69b7",
+          "after_state_hash": "54b98df15258607203203d3be5a6eb04a047c044e0233a13cd0adcf4a09b69b7",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "5e04ad9c7f7d65fbe1cf445884c5bcd70c59bd7390e1d5d4edb759971831017e",
+      "default_state_hash": "c84ef99fc399888c54fa8d6d078a44a85093b9197fee85244d087738a4a71c3f",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "5e04ad9c7f7d65fbe1cf445884c5bcd70c59bd7390e1d5d4edb759971831017e",
+          "default_state_hash": "c84ef99fc399888c54fa8d6d078a44a85093b9197fee85244d087738a4a71c3f"
+        }
+      ],
+      "tool_ledger_omitted": 36,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

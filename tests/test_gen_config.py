@@ -203,6 +203,28 @@ def test_base_configs_derive_artifact_paths_from_the_selected_library(
     assert config.report_folder.resolve() == root / "reports"
 
 
+@pytest.mark.parametrize("config_cls", [
+    ScenGenConfig, QueryGenConfig, GradeGenConfig, EcoGenConfig, EnvGenConfig,
+])
+@pytest.mark.parametrize("model", ["deepseek", "deepseek-pro"])
+def test_canonical_generation_uses_high_effort_for_every_agent(monkeypatch, config_cls, model):
+    monkeypatch.delenv("GEN_REASONING_EFFORT", raising=False)
+    monkeypatch.delenv("GEN_EFFORT_CAP", raising=False)
+    gen_yaml = Path(__file__).resolve().parents[1] / "configs/gen/gen.yaml"
+    config = Gen.load_config(config_cls, gen_yaml, model=model)
+    assert config.reasoning_effort == "high"
+    assert config.max_concurrent_agent_runs == 4
+    gen = object.__new__(QueryGen)
+    gen.config = config
+    if config_cls is QueryGenConfig:
+        assert gen.agent_model_settings("review").max_tokens == 98304
+        assert gen.agent_model_settings("forward_judge").max_tokens == 65536
+    for name in config.agent_names:
+        settings = gen.agent_model_settings(name)
+        assert settings.extra_body["reasoning_effort"] == "high", (config_cls.__name__, name)
+        assert settings.extra_body["enable_thinking"] is True
+
+
 def test_canonical_gen_yaml_points_all_stages_at_envs_verified_and_toolagent_data_tasks(monkeypatch):
     for name in (
         "GEN_MODEL", "GEN_MODEL_FAMILY", "GEN_FREQUENCY_PENALTY", "GEN_PRESENCE_PENALTY",
@@ -213,7 +235,7 @@ def test_canonical_gen_yaml_points_all_stages_at_envs_verified_and_toolagent_dat
     repo = Path(__file__).resolve().parents[1]
     gen_yaml = repo / "configs/gen/gen.yaml"
     assert sorted(p.name for p in (repo / "configs/gen").iterdir()) == ["gen.yaml"]
-    assert sorted(p.name for p in (repo / "configs/eval").iterdir()) == ["eval_api.yaml", "eval_sglang.yaml"]
+    assert {"eval_ds41.yaml", "eval_qwen9b.yaml"} == {p.name for p in (repo / "configs/eval").glob("*.yaml")}
     assert not (repo / "configs/environment_builtin_config.json").exists()
 
     env_cfg = Gen.load_config(EnvGenConfig, gen_yaml)
@@ -237,6 +259,7 @@ def test_canonical_gen_yaml_points_all_stages_at_envs_verified_and_toolagent_dat
     assert Path(eco_cfg.interface_folder) == Path("envs_verified/interface")
     assert Path(eco_cfg.env_gen_config_path) == gen_yaml
     assert env_cfg.evolve is False and eco_cfg.enable_envs_extension is False
+    assert query_cfg.max_designs == 5
     assert runner_cfg == RunnerConfig(
         num_batches=1, concurrency=3,
         save_folder=Path("../ToolAgent-data/tasks/tasks_20261213_verified"),

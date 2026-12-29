@@ -1,0 +1,1649 @@
+{
+  "env_name": "WarrantyDesk",
+  "registered": true,
+  "run_id": "20261215_105947_e83cacdb",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "f9aafb2ce1631cdad1da202bffbafd2c999228ca972610c6d8093b78c5f2295b",
+  "finished_at": "2026-12-15T03:47:18Z",
+  "operation_id": "991e1fc04dfa4a9c9d85c3e7f77580db",
+  "artifact": "envs_verified/reports/ecosystem/HelpDesk/1794bbd61ada4ecaa5487886304ac83d/candidate/judges/WarrantyDesk.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "f9aafb2ce1631cdad1da202bffbafd2c999228ca972610c6d8093b78c5f2295b",
+        "sketch_sha256": "b6e35b6de0cf9b12e939d5a77340a673f7490330ce94531663ff124d1caa50b2",
+        "default_state_sha256": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One signed-in operator (warranty-admin@palmetto-process.example) works purely on local WarrantyDesk state: 8 claims opened fr[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All 14 exposed tools produced [REDACTED] legitimate success during the audit: get_warranty_desk_reference, open_claim_from_ti[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Every non-terminal status has an exit and no operator-driven status is unreachable: open→decided via record_decision, decided[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "One claim per ticket number and one active decision per claim: open_claim_from_ticket refuses a ticket that still carries a non-voided claim and void_claim releases that ticket for a fresh claim, while record_decision refuses a second active decision until withdraw_decision has withdrawn the earlier one with a stated reason.",
+    "An issued replacement authorization permanently blocks every later covered decision for the same (part_number, serial_number) or, for a lot-identified unit, the same (part_number, batch_lot_code) across all claims and tickets; withdrawing the decision voids the authorization but keeps the key flagged, so the only decision a later or replacement claim can record for that key is a serial_already_replaced refusal, while a corrected serial that was never authorized stays eligible for a covered decision.",
+    "Every decision names exactly one entitlement read: recording a later read for the claim, or correcting the claim's account_ref, marks the previous read superseded, so a decision citing a superseded read is refused as stale and must re-cite the current one, and the earlier decision keeps readable the read, resolution version and coverage window it actually rested on.",
+    "A covered decision requires the mirrored parts_coverage_code to include parts, a decision date inside the read's coverage window and on or before the claim's warranty_expires_on, and an unblocked coverage key; any failing test refuses the write and names the refusal code the claim must be recorded under, and a refusal code whose evidentiary trigger is absent from the stored claim and read is itself refused.",
+    "Claim status moves open to decided on record_decision, to wording_published on publish_decision_wording and to closed on close_claim, which refuses unless an active decision and a wording published for that decision both exist; withdrawal returns an unclosed claim to open and withdraws its wording, while closed and voided claims stay terminal for intake and new decisions but the closed claim's decision may still be withdrawn.",
+    "Published customer-safe wording is frozen and composed only from the decision's part, serial or lot, outcome and coded refusal reason, so private note text, cost figures and refusal_basis never appear in it; a wrong wording is corrected only by withdrawing the decision and publishing a new wording from the replacement decision, and get_published_wording never returns a withdrawn wording as current."
+  ],
+  "draft_sketch": {
+    "name": "WarrantyDesk",
+    "description": "WarrantyDesk is the warranty administrator's claims and replacement desk at Palmetto Process Supply. It opens one claim per support ticket number, mirrors the CustomerDirectory entitlement read and the SpecialistDesk resolution facts as dated evidence, records one covered or refused decision with at most one single-use replacement authorization per part and serial, and publishes the customer-safe wording the agent replies with.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "WarrantyClaim"
+      },
+      {
+        "name": "EntitlementRead"
+      },
+      {
+        "name": "EntitlementDecision"
+      },
+      {
+        "name": "ReplacementAuthorization"
+      },
+      {
+        "name": "CustomerSafeDecisionWording"
+      },
+      {
+        "name": "PrivateClaimNote"
+      },
+      {
+        "name": "ClaimEvent"
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_warranty_desk_reference",
+        "goal": "Gives the administrator the desk clock, operator identity and every closed catalogue needed before typing a claim, a read or a decision code.",
+        "behavior": "Pure read with no parameters and no state change. Returns the signed-in warranty administrator, current_time as an America/New_York instant (default 2026-07-20T10:00:00-04:00, the shared initial instant), the time zone with its July UTC offset, the 08:00-18:00 Monday-Friday support hours, USD, and the closed catalogues. warranty_expires_on may be supplied or derived as warranty_start_on plus warranty_term_months calendar months (the derived date is clamped to the last valid day of the month); a decision's part and serial are resolved from the claim's own recorded facts, never re-typed from a resolution summary. Repeated calls return the same catalogues.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "operator_ref": "warranty-admin@palmetto-process.example",
+              "current_time": "2026-07-20T10:00:00-04:00",
+              "time_zone": "America/New_York",
+              "utc_offset": "-04:00",
+              "support_hours": {
+                "weekdays": "Monday-Friday",
+                "opens": "08:00",
+                "closes": "18:00"
+              },
+              "currency": "USD",
+              "decision_outcomes": [
+                "covered",
+                "refused"
+              ],
+              "claim_statuses": [
+                "open",
+                "decided",
+                "wording_published",
+                "closed",
+                "voided"
+              ],
+              "warranty_period_sources": [
+                "resolution",
+                "cited_answer_version",
+                "account_event"
+              ],
+              "parts_coverage_codes": [
+                {
+                  "code": "full_parts_and_labor",
+                  "includes_parts": true
+                },
+                {
+                  "code": "parts_only",
+                  "includes_parts": true
+                },
+                {
+                  "code": "labor_only",
+                  "includes_parts": false
+                },
+                {
+                  "code": "none",
+                  "includes_parts": false
+                }
+              ],
+              "refusal_reason_codes": [
+                {
+                  "code": "parts_coverage_not_included",
+                  "plain_language": "your current support entitlement does not include parts coverage"
+                },
+                {
+                  "code": "outside_warranty_period",
+                  "plain_language": "the part is outside its warranty period"
+                },
+                {
+                  "code": "serial_already_replaced",
+                  "plain_language": "a replacement for this part or serial has already been issued"
+                },
+                {
+                  "code": "failure_not_covered",
+                  "plain_language": "this type of failure is not covered by the warranty"
+                },
+                {
+                  "code": "evidence_insufficient",
+                  "plain_language": "we could not confirm the part, serial or purchase and install date needed"
+                }
+              ],
+              "withdrawal_reason_codes": [
+                "intake_corrected",
+                "decision_recorded_in_error",
+                "entitlement_read_superseded",
+                "wrong_serial_recorded"
+              ],
+              "private_note_type_codes": [
+                "cost",
+                "internal_reasoning",
+                "open_question"
+              ],
+              "void_reason_codes": [
+                "opened_against_wrong_ticket",
+                "duplicate_of_existing_claim",
+                "case_withdrawn_by_customer"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "desk_unavailable",
+                "message": "The warranty desk reference could not be read.",
+                "field": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_claim",
+        "goal": "Full readback of one warranty claim by its WarrantyDesk reference or by the ticket number the agent carried, so the administrator can see intake, evidence, decisions, authorization, wording, private notes and events before and after every mutation.",
+        "behavior": "Pure read, creates nothing. Exactly one of warranty_claim_reference or ticket_number is required: neither yields error `identifier_required`, both yields `identifier_ambiguous`, and a ticket with no claim yields `claim_not_found` (no claim is created, so a ticket number is never mistaken for intake). Returns the claim with nested arrays: entitlement_reads (newest first, each with its state), decisions (newest first, each with state and the current state of the entitlement read it named so a superseded decision is visibly stale), authorization (single record or null), wording (single record or null), private_notes and events. Voided and closed claims stay readable.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "WarrantyDesk claim identifier WC-<year>-<sequence> returned by open_claim_from_ticket or list_claims.",
+            "required": false
+          },
+          {
+            "name": "ticket_number",
+            "type": "string",
+            "description": "External TicketBoard ticket number carried by the agent; resolves to the one non-voided claim for that ticket.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "claim": {
+                "warranty_claim_reference": "WC-2026-0001",
+                "ticket_number": "TB-1042",
+                "account_ref": "ACC-77",
+                "contact_ref": "CON-31",
+                "organization_ref": "ORG-12",
+                "conversation_ref": "CNV-9081",
+                "original_message_ref": "MSG-44120",
+                "answer_ref": "ANS-215",
+                "answer_version_number": 3,
+                "resolution_reference": "RES-556",
+                "resolution_version_number": 2,
+                "part_number": "PP-SEAL-220",
+                "serial_numbers": [
+                  "SN-4471"
+                ],
+                "batch_lot_code": null,
+                "failure_statement": "Seal face on the replacement part is scored and weeps under pressure.",
+                "purchase_or_install_on": "2026-02-14",
+                "warranty_start_on": "2026-02-14",
+                "warranty_term_months": 12,
+                "warranty_expires_on": "2027-02-14",
+                "warranty_period_source": "resolution",
+                "warranty_period_source_reference": "RES-556@2",
+                "status": "decided",
+                "created_at": "2026-07-20T10:04:00-04:00",
+                "created_by": "warranty-admin@palmetto-process.example",
+                "closed_at": null,
+                "voided_at": null,
+                "void_reason_code": null
+              },
+              "entitlement_reads": [
+                {
+                  "entitlement_read_reference": "ER-2026-0001",
+                  "account_ref": "ACC-77",
+                  "entitlement_reference": "ENT-88",
+                  "entitlement_version": 3,
+                  "support_level_code": "premium",
+                  "parts_coverage_code": "parts_only",
+                  "first_response_business_hours": 4,
+                  "calendar_code": "US-EAST-BUSINESS",
+                  "coverage_starts_on": "2026-01-01",
+                  "coverage_ends_on": "2026-12-31",
+                  "account_event_references": [
+                    "AE-19"
+                  ],
+                  "as_of_date": "2026-07-20",
+                  "read_at": "2026-07-20T10:06:00-04:00",
+                  "state": "current"
+                }
+              ],
+              "decisions": [
+                {
+                  "decision_reference": "WD-2026-0001",
+                  "outcome": "covered",
+                  "refusal_reason_code": null,
+                  "refusal_basis": null,
+                  "entitlement_read_reference": "ER-2026-0001",
+                  "entitlement_read_state": "current",
+                  "resolution_reference": "RES-556",
+                  "resolution_version_number": 2,
+                  "decided_serial_number": "SN-4471",
+                  "decided_batch_lot_code": null,
+                  "decision_date": "2026-07-20",
+                  "decided_at": "2026-07-20T10:08:00-04:00",
+                  "state": "active"
+                }
+              ],
+              "authorization": {
+                "authorization_reference": "RA-2026-0001",
+                "decision_reference": "WD-2026-0001",
+                "coverage_key": "PP-SEAL-220|SN-4471",
+                "quantity": 1,
+                "state": "issued",
+                "issued_at": "2026-07-20T10:08:00-04:00"
+              },
+              "wording": null,
+              "private_notes": [
+                {
+                  "note_reference": "PN-2026-0001",
+                  "note_type_code": "cost",
+                  "body": "Unit cost 41.20 USD; internal only.",
+                  "created_at": "2026-07-20T10:07:00-04:00"
+                }
+              ],
+              "events": [
+                {
+                  "event_reference": "EV-2026-0001",
+                  "event_type": "claim_opened",
+                  "occurred_at": "2026-07-20T10:04:00-04:00"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "claim_not_found",
+                "message": "No warranty claim exists for ticket number TB-1042.",
+                "field": "ticket_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "open_claim_from_ticket",
+        "goal": "Opens the WarrantyDesk case for one TicketBoard ticket, carrying the references and resolution facts the agent brought over so later decisions and wording have an identified subject.",
+        "behavior": "Allocates a WarrantyDesk reference and appends a claim_opened event; creates nothing else. ticket_number must not already carry a non-voided claim, else `claim_already_exists_for_ticket` (voiding a claim frees its ticket again). Requires a non-empty part_number plus at least one serial number or a batch/lot code, else `identifiers_insufficient`; a blank failure_statement yields `failure_statement_missing`; a blank resolution_reference or non-positive resolution_version_number yields `resolution_reference_required`. Supplying an answer_version_number without answer_ref yields `answer_reference_required`; a version below 1 yields `invalid_version_number`. The warranty period is optional at opening: when warranty_start_on and warranty_term_months are given, warranty_expires_on is derived; an explicit warranty_expires_on contradicting the derived date yields `warranty_period_inconsistent`, and warranty_start_on without term or expiry (or vice versa) yields `warranty_period_incomplete`. warranty_period_source accepts `resolution` or `cited_answer_version` here and its source reference is derived from the claim; `account_event` must wait for correct_claim_intake after the entitlement read. Omitted warranty fields leave the claim open and correctable. Timestamps come from current_time.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "ticket_number",
+            "type": "string",
+            "description": "TicketBoard ticket number carried from the agent or queue lead; stored as an external reference only and never edited afterwards.",
+            "required": true
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "CustomerDirectory account reference the agent carried alongside the ticket.",
+            "required": true
+          },
+          {
+            "name": "contact_ref",
+            "type": "string",
+            "description": "CustomerDirectory contact reference named on the ticket.",
+            "required": true
+          },
+          {
+            "name": "conversation_ref",
+            "type": "string",
+            "description": "MailRoom conversation identifier the case lives in.",
+            "required": true
+          },
+          {
+            "name": "original_message_ref",
+            "type": "string",
+            "description": "MailRoom identifier of the inbound message that started the conversation.",
+            "required": true
+          },
+          {
+            "name": "resolution_reference",
+            "type": "string",
+            "description": "SpecialistDesk customer-safe resolution reference recorded against the ticket.",
+            "required": true
+          },
+          {
+            "name": "resolution_version_number",
+            "type": "integer",
+            "description": "Version of that resolution, a positive integer; a re-issued resolution is a new version.",
+            "required": true
+          },
+          {
+            "name": "part_number",
+            "type": "string",
+            "description": "Affected part from the resolution; one half of the replacement coverage key.",
+            "required": true
+          },
+          {
+            "name": "failure_statement",
+            "type": "string",
+            "description": "Failure exactly as the specialist's customer-safe resolution states it; private specialist notes are never accepted.",
+            "required": true
+          },
+          {
+            "name": "organization_ref",
+            "type": "string",
+            "description": "CustomerDirectory organization reference when the ticket carries one.",
+            "required": false
+          },
+          {
+            "name": "serial_numbers",
+            "type": "array",
+            "description": "Array of serial-number strings from the resolution; may be empty only when batch_lot_code is supplied.",
+            "required": false
+          },
+          {
+            "name": "batch_lot_code",
+            "type": "string",
+            "description": "Batch or lot code when the resolution identifies a lot instead of a serial.",
+            "required": false
+          },
+          {
+            "name": "answer_ref",
+            "type": "string",
+            "description": "AnswerLibrary answer reference cited on the ticket; only published versions are citable.",
+            "required": false
+          },
+          {
+            "name": "answer_version_number",
+            "type": "integer",
+            "description": "Published answer version cited alongside answer_ref.",
+            "required": false
+          },
+          {
+            "name": "purchase_or_install_on",
+            "type": "string",
+            "description": "Purchase or install date in YYYY-MM-DD, only when the resolution or a dated account event states one.",
+            "required": false
+          },
+          {
+            "name": "warranty_start_on",
+            "type": "string",
+            "description": "Warranty start date in YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "warranty_term_months",
+            "type": "integer",
+            "description": "Warranty term in whole calendar months; with warranty_start_on it derives warranty_expires_on.",
+            "required": false
+          },
+          {
+            "name": "warranty_expires_on",
+            "type": "string",
+            "description": "Warranty expiry date in YYYY-MM-DD when the resolution or cited answer states it directly.",
+            "required": false
+          },
+          {
+            "name": "warranty_period_source",
+            "type": "string",
+            "description": "Where the judged warranty period comes from: `resolution` or `cited_answer_version` at opening (account_event is set later by correct_claim_intake).",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "warranty_claim_reference": "WC-2026-0001",
+              "ticket_number": "TB-1042",
+              "account_ref": "ACC-77",
+              "part_number": "PP-SEAL-220",
+              "serial_numbers": [
+                "SN-4471"
+              ],
+              "batch_lot_code": null,
+              "warranty_expires_on": "2027-02-14",
+              "warranty_period_source": "resolution",
+              "warranty_period_source_reference": "RES-556@2",
+              "status": "open",
+              "created_at": "2026-07-20T10:04:00-04:00",
+              "created_by": "warranty-admin@palmetto-process.example"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "claim_already_exists_for_ticket",
+                "message": "Ticket TB-1042 already has warranty claim WC-2026-0001.",
+                "field": "ticket_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "correct_claim_intake",
+        "goal": "Repairs mis-keyed external references, wrong part/serial or lot facts, a wrong purchase/install date or a wrong warranty basis before any decision is active, keeping the prior values in the event trail so nothing is silently edited.",
+        "behavior": "Only supplied fields change; at least one must differ from the stored value, else `no_changes`. Refused while the claim is `decided` or `wording_published` with `decision_active_exists` (withdraw the decision first, then correct), and on `closed` or `voided` claims with `claim_terminal`. ticket_number is not correctable: a claim opened against the wrong ticket is voided with void_reason_code opened_against_wrong_ticket and a fresh claim opened for the right ticket. Correcting account_ref sets the claim's current entitlement read to superseded so a new read is required before a decision. Setting warranty_period_source to `resolution` or `cited_answer_version` derives the source reference from the claim's own references; `account_event` requires warranty_source_reference naming one dated event from the claim's current entitlement read, else `account_event_reference_unknown`. Contradictory warranty dates yield `warranty_period_inconsistent`; blank part_number or removal of every serial and lot yields `identifiers_insufficient`. Writes one intake_corrected event with before/after values and a copy of correction_reason, and returns the full claim.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim to repair, from read_claim or list_claims.",
+            "required": true
+          },
+          {
+            "name": "correction_reason",
+            "type": "string",
+            "description": "Stated reason for the correction; stored on the intake_corrected event.",
+            "required": true
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "Replacement CustomerDirectory account reference; supersedes the current entitlement read.",
+            "required": false
+          },
+          {
+            "name": "contact_ref",
+            "type": "string",
+            "description": "Replacement CustomerDirectory contact reference.",
+            "required": false
+          },
+          {
+            "name": "organization_ref",
+            "type": "string",
+            "description": "Replacement CustomerDirectory organization reference.",
+            "required": false
+          },
+          {
+            "name": "conversation_ref",
+            "type": "string",
+            "description": "Replacement MailRoom conversation identifier when the ticket's references were corrected.",
+            "required": false
+          },
+          {
+            "name": "original_message_ref",
+            "type": "string",
+            "description": "Replacement MailRoom inbound message identifier.",
+            "required": false
+          },
+          {
+            "name": "answer_ref",
+            "type": "string",
+            "description": "Replacement AnswerLibrary answer reference, or the newly cited published version.",
+            "required": false
+          },
+          {
+            "name": "answer_version_number",
+            "type": "integer",
+            "description": "Replacement published answer version, positive integer.",
+            "required": false
+          },
+          {
+            "name": "resolution_reference",
+            "type": "string",
+            "description": "Replacement SpecialistDesk resolution reference when the ticket re-cites a corrected resolution.",
+            "required": false
+          },
+          {
+            "name": "resolution_version_number",
+            "type": "integer",
+            "description": "Replacement resolution version, positive integer.",
+            "required": false
+          },
+          {
+            "name": "part_number",
+            "type": "string",
+            "description": "Corrected affected part.",
+            "required": false
+          },
+          {
+            "name": "serial_numbers",
+            "type": "array",
+            "description": "Corrected array of serial-number strings; sending an empty array clears serials only if batch_lot_code is stored.",
+            "required": false
+          },
+          {
+            "name": "batch_lot_code",
+            "type": "string",
+            "description": "Corrected batch or lot code.",
+            "required": false
+          },
+          {
+            "name": "failure_statement",
+            "type": "string",
+            "description": "Corrected failure text taken from the customer-safe resolution only.",
+            "required": false
+          },
+          {
+            "name": "purchase_or_install_on",
+            "type": "string",
+            "description": "Corrected purchase or install date, YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "warranty_start_on",
+            "type": "string",
+            "description": "Corrected warranty start date, YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "warranty_term_months",
+            "type": "integer",
+            "description": "Corrected warranty term in whole calendar months.",
+            "required": false
+          },
+          {
+            "name": "warranty_expires_on",
+            "type": "string",
+            "description": "Corrected warranty expiry date, YYYY-MM-DD; must agree with start date plus term when both are present.",
+            "required": false
+          },
+          {
+            "name": "warranty_period_source",
+            "type": "string",
+            "description": "Corrected basis: `resolution`, `cited_answer_version` or `account_event`.",
+            "required": false
+          },
+          {
+            "name": "warranty_source_reference",
+            "type": "string",
+            "description": "Dated account-event reference from the current entitlement read; required only when warranty_period_source is account_event.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "claim": {
+                "warranty_claim_reference": "WC-2026-0001",
+                "ticket_number": "TB-1042",
+                "serial_numbers": [
+                  "SN-4471"
+                ],
+                "part_number": "PP-SEAL-220",
+                "warranty_expires_on": "2027-02-14",
+                "warranty_period_source": "account_event",
+                "warranty_period_source_reference": "AE-19",
+                "status": "open"
+              },
+              "event": {
+                "event_reference": "EV-2026-0004",
+                "event_type": "intake_corrected",
+                "occurred_at": "2026-07-20T10:12:00-04:00",
+                "reason": "Ticket re-cited serial SN-4471 after SpecialistDesk correction",
+                "before": {
+                  "serial_numbers": [
+                    "SN-9999"
+                  ],
+                  "warranty_period_source": null
+                },
+                "after": {
+                  "serial_numbers": [
+                    "SN-4471"
+                  ],
+                  "warranty_period_source": "account_event"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "decision_active_exists",
+                "message": "Claim WC-2026-0001 has active decision WD-2026-0001; withdraw the decision before correcting intake.",
+                "field": "warranty_claim_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_entitlement_read",
+        "goal": "Mirrors one CustomerDirectory entitlement read onto the claim as dated, immutable evidence so the decision names exactly the entitlement it rested on and a later differing read can supersede it.",
+        "behavior": "Requires the supplied account_ref to equal the claim's account_ref, else `account_reference_mismatch`. parts_coverage_code must be one of full_parts_and_labor, parts_only, labor_only or none, else `invalid_parts_coverage_code`; coverage_ends_on must not precede coverage_starts_on (`invalid_coverage_window`); as_of_date may not be later than the local date of current_time (`future_dated_evidence`) and defaults to that local date. Claim must not be closed or voided (`claim_terminal`). On success the previously current read for the claim becomes `superseded`, the new read is stored with read_at = current_time and this account, and an entitlement_read_recorded event is appended; CustomerDirectory is never written. Returns the read record and any read it superseded.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim the evidence belongs to.",
+            "required": true
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "CustomerDirectory account reference read; must match the claim's account_ref.",
+            "required": true
+          },
+          {
+            "name": "entitlement_reference",
+            "type": "string",
+            "description": "CustomerDirectory entitlement identifier as displayed there.",
+            "required": true
+          },
+          {
+            "name": "entitlement_version",
+            "type": "integer",
+            "description": "CustomerDirectory version of that entitlement at read time, positive integer.",
+            "required": true
+          },
+          {
+            "name": "support_level_code",
+            "type": "string",
+            "description": "Peer support-level code mirrored verbatim; not interpreted here.",
+            "required": true
+          },
+          {
+            "name": "parts_coverage_code",
+            "type": "string",
+            "description": "Peer parts-coverage code: full_parts_and_labor, parts_only, labor_only or none.",
+            "required": true
+          },
+          {
+            "name": "first_response_business_hours",
+            "type": "number",
+            "description": "Peer first-response target in business hours, mirrored as evidence only; WarrantyDesk never computes or changes a deadline.",
+            "required": true
+          },
+          {
+            "name": "calendar_code",
+            "type": "string",
+            "description": "Peer business-calendar code mirrored verbatim.",
+            "required": true
+          },
+          {
+            "name": "coverage_starts_on",
+            "type": "string",
+            "description": "First covered date, YYYY-MM-DD.",
+            "required": true
+          },
+          {
+            "name": "coverage_ends_on",
+            "type": "string",
+            "description": "Last covered date, YYYY-MM-DD.",
+            "required": true
+          },
+          {
+            "name": "account_event_references",
+            "type": "array",
+            "description": "Array of dated CustomerDirectory account-event references actually seen in this read.",
+            "required": false
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Date the mirrored values describe, YYYY-MM-DD; defaults to the local date of current_time.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "entitlement_read": {
+                "entitlement_read_reference": "ER-2026-0001",
+                "warranty_claim_reference": "WC-2026-0001",
+                "account_ref": "ACC-77",
+                "entitlement_reference": "ENT-88",
+                "entitlement_version": 3,
+                "support_level_code": "premium",
+                "parts_coverage_code": "parts_only",
+                "first_response_business_hours": 4,
+                "calendar_code": "US-EAST-BUSINESS",
+                "coverage_starts_on": "2026-01-01",
+                "coverage_ends_on": "2026-12-31",
+                "account_event_references": [
+                  "AE-19"
+                ],
+                "as_of_date": "2026-07-20",
+                "read_at": "2026-07-20T10:06:00-04:00",
+                "read_by": "warranty-admin@palmetto-process.example",
+                "state": "current"
+              },
+              "superseded_read_reference": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "account_reference_mismatch",
+                "message": "Claim WC-2026-0001 is recorded against account ACC-77; the supplied read is for ACC-90.",
+                "field": "account_ref"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "add_private_note",
+        "goal": "Keeps cost figures, internal reasoning and open questions beside the claim without any route into the customer-safe wording.",
+        "behavior": "Appends a PrivateClaimNote with internal visibility and a private_note_added event, then returns the note and the note count. Refused with `claim_not_found` for an unknown claim, `claim_voided` on a voided claim (notes are accepted on open, decided, wording_published and closed claims), `note_type_code_invalid` for a code outside cost, internal_reasoning or open_question, and `note_body_required` for a blank body. Body text is stored verbatim, may contain USD amounts, and is never read by publish_decision_wording.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim the note is attached to.",
+            "required": true
+          },
+          {
+            "name": "note_type_code",
+            "type": "string",
+            "description": "cost, internal_reasoning or open_question.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Internal note text; may include USD figures and commentary, never shown to the customer.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "note": {
+                "note_reference": "PN-2026-0001",
+                "warranty_claim_reference": "WC-2026-0001",
+                "note_type_code": "cost",
+                "body": "Unit cost 41.20 USD; replacement absorbed by warranty.",
+                "author_ref": "warranty-admin@palmetto-process.example",
+                "created_at": "2026-07-20T10:07:00-04:00",
+                "visibility": "internal"
+              },
+              "note_count": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "note_type_code_invalid",
+                "message": "note_type_code must be one of cost, internal_reasoning, open_question.",
+                "field": "note_type_code"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "record_decision",
+        "goal": "Records the one adjudication of a claim — covered with its single-use replacement authorization, or refused with one coded reason — against the claim's current entitlement read and resolution facts.",
+        "behavior": "Atomic: a covered decision stores the decision and its one authorization together, a refusal stores the decision alone, and any refusal below writes nothing. Checks in order: unknown claim `claim_not_found`; voided claim `claim_voided`; closed claim `claim_closed`; an existing active decision `decision_active_exists`. When the claim already carries a withdrawn decision, supersedes_decision_reference is required and must name that latest withdrawn decision (`supersedes_reference_required` / `supersedes_reference_invalid`); when it carries none, that parameter must be omitted. entitlement_read_reference must be the claim's current read: none current `entitlement_read_missing`, a superseded one `entitlement_read_stale`, a read taken against another account `account_reference_mismatch`. Exactly one of decided_serial_number or decided_batch_lot_code must be supplied (`decision_scope_required`) and must appear on the claim (`part_serial_not_on_claim`). For outcome covered: an authorization already issued or voided for part plus serial or lot blocks it with `covered_blocked_serial_already_authorized`; the mirrored parts_coverage_code must include parts and the decision date must fall inside the read's coverage window, else `covered_not_supported` naming parts_coverage_not_included; a claim with no warranty_expires_on yields `covered_not_supported` naming evidence_insufficient; a decision date after warranty_expires_on yields `covered_not_supported` naming outside_warranty_period. For outcome refused: refusal_reason_code is required (`refusal_code_required`) and must be in the closed set (`refusal_code_invalid`); parts_coverage_not_included requires a mirrored read that excludes parts, outside_warranty_period requires a stored warranty_expires_on the decision date exceeds, serial_already_replaced requires an existing issued or void authorization on the same coverage key, and evidence_insufficient requires the dated warranty basis to be missing — any other combination is `refusal_code_not_applicable`; failure_not_covered requires a written refusal_basis (`refusal_basis_required`). Decision date, decided_at and the authorization issue instant come from current_time; resolution reference and version are derived from the claim. Sets claim status to decided and appends a decision_recorded event.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim being decided.",
+            "required": true
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "covered or refused.",
+            "required": true
+          },
+          {
+            "name": "entitlement_read_reference",
+            "type": "string",
+            "description": "The claim's current entitlement read to name as the basis of the decision.",
+            "required": true
+          },
+          {
+            "name": "decided_serial_number",
+            "type": "string",
+            "description": "The one serial from the claim that the replacement would cover; required for serial-identified claims and forbidden for batch-only ones.",
+            "required": false
+          },
+          {
+            "name": "decided_batch_lot_code",
+            "type": "string",
+            "description": "The claim's batch or lot code when no serial identifies the unit; required for batch-only claims.",
+            "required": false
+          },
+          {
+            "name": "supersedes_decision_reference",
+            "type": "string",
+            "description": "The claim's withdrawn decision this one replaces; required once the claim carries a withdrawn decision.",
+            "required": false
+          },
+          {
+            "name": "refusal_reason_code",
+            "type": "string",
+            "description": "Required when refused: parts_coverage_not_included, outside_warranty_period, serial_already_replaced, failure_not_covered or evidence_insufficient.",
+            "required": false
+          },
+          {
+            "name": "refusal_basis",
+            "type": "string",
+            "description": "Private written basis, required only for failure_not_covered; kept out of the customer-safe wording.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "decision": {
+                "decision_reference": "WD-2026-0001",
+                "warranty_claim_reference": "WC-2026-0001",
+                "outcome": "covered",
+                "refusal_reason_code": null,
+                "refusal_basis": null,
+                "entitlement_read_reference": "ER-2026-0001",
+                "resolution_reference": "RES-556",
+                "resolution_version_number": 2,
+                "part_number": "PP-SEAL-220",
+                "decided_serial_number": "SN-4471",
+                "decided_batch_lot_code": null,
+                "decision_date": "2026-07-20",
+                "decided_at": "2026-07-20T10:08:00-04:00",
+                "state": "active",
+                "supersedes_decision_reference": null
+              },
+              "authorization": {
+                "authorization_reference": "RA-2026-0001",
+                "coverage_key": "PP-SEAL-220|SN-4471",
+                "quantity": 1,
+                "scope_note": "Replacement of serial SN-4471 only.",
+                "state": "issued",
+                "issued_at": "2026-07-20T10:08:00-04:00"
+              },
+              "claim_status": "decided"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "covered_blocked_serial_already_authorized",
+                "message": "Part PP-SEAL-220 serial SN-4471 already carries issued authorization RA-2026-0001; record a refused decision with refusal_reason_code serial_already_replaced.",
+                "field": "outcome"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "withdraw_decision",
+        "goal": "Withdraws an active warranty decision with a stated reason so a wrong serial, wrong entitlement basis or mistaken decision can be corrected while the issued authorization is retired and never reissued.",
+        "behavior": "Sets the named decision to withdrawn with the reason code, note, instant and operator; voids its authorization (state void, keeping the coverage key flagged as previously authorized) and sets any published wording for that decision to withdrawn; returns the claim to status open unless the claim is already closed, in which case it stays closed. Appends a decision_withdrawn event with before/after and the note. Refused with `claim_not_found`, `decision_not_found` when the reference does not belong to the claim, `decision_already_withdrawn`, `withdrawal_reason_code_invalid` for a code outside intake_corrected, decision_recorded_in_error, entitlement_read_superseded or wrong_serial_recorded, and `withdrawal_note_required` for a blank note. Withdrawal never re-opens the coverage key for a new authorization: a later decision on the same key can only be a serial_already_replaced refusal, while a corrected serial that was never authorized stays eligible.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim carrying the decision to withdraw.",
+            "required": true
+          },
+          {
+            "name": "decision_reference",
+            "type": "string",
+            "description": "Active decision returned by record_decision or read_claim.",
+            "required": true
+          },
+          {
+            "name": "withdrawal_reason_code",
+            "type": "string",
+            "description": "intake_corrected, decision_recorded_in_error, entitlement_read_superseded or wrong_serial_recorded.",
+            "required": true
+          },
+          {
+            "name": "withdrawal_note",
+            "type": "string",
+            "description": "Stated reason text kept on the withdrawn decision and its event.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "claim_status": "open",
+              "decision": {
+                "decision_reference": "WD-2026-0001",
+                "state": "withdrawn",
+                "withdrawal_reason_code": "wrong_serial_recorded",
+                "withdrawal_note": "SpecialistDesk corrected the serial to SN-4471.",
+                "withdrawn_at": "2026-07-20T10:15:00-04:00"
+              },
+              "authorization": {
+                "authorization_reference": "RA-2026-0001",
+                "coverage_key": "PP-SEAL-220|SN-9999",
+                "state": "void",
+                "voided_at": "2026-07-20T10:15:00-04:00",
+                "void_reason_code": "wrong_serial_recorded"
+              },
+              "wording_status": "withdrawn"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "decision_already_withdrawn",
+                "message": "Decision WD-2026-0001 is already withdrawn.",
+                "field": "decision_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "publish_decision_wording",
+        "goal": "Freezes the customer-safe decision wording the agent must reply with, composed only from whitelisted claim and decision fields so private notes, cost figures and refusal bases cannot leak.",
+        "behavior": "Requires an active decision on the claim (`decision_missing`) and no wording already published for that decision (`wording_already_published`); a wording withdrawn with an earlier decision does not block a new one. Refused on a voided claim with `claim_voided`. Accepts no free text; the text is generated from the decision's part, serial or lot, outcome, refusal code and its plain-language fragment. Covered: headline \"Warranty coverage approved for part <part_number>\", body naming the part and serial or lot with the approved outcome, next_steps stating that one replacement unit will be arranged with the parts team who will confirm dispatch. Refused: headline \"Warranty claim for part <part_number> not approved\", body naming the part and restating the coded reason in plain language only, next_steps stating that no replacement will be issued under this claim. Sets claim status to wording_published, appends a wording_published event and returns the wording record; the wording is immutable once published and a wrong one is corrected only by withdrawing the decision and publishing from the replacement decision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim whose active decision is published to the customer-safe wording.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "wording": {
+                "wording_reference": "DW-2026-0001",
+                "warranty_claim_reference": "WC-2026-0001",
+                "decision_reference": "WD-2026-0001",
+                "part_number": "PP-SEAL-220",
+                "outcome": "covered",
+                "refusal_reason_code": null,
+                "headline": "Warranty coverage approved for part PP-SEAL-220",
+                "body": "Your warranty claim for part PP-SEAL-220 (serial SN-4471) has been approved.",
+                "next_steps": "One replacement unit will be arranged with our parts team for serial SN-4471; they will confirm dispatch with you.",
+                "status": "published",
+                "published_at": "2026-07-20T10:09:00-04:00",
+                "published_by": "warranty-admin@palmetto-process.example"
+              },
+              "claim_status": "wording_published"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "decision_missing",
+                "message": "Claim WC-2026-0001 has no active decision to publish.",
+                "field": "warranty_claim_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_published_wording",
+        "goal": "The agent's retrieval point: returns the frozen customer-safe wording and the decision reference for a ticket so MailRoom can reply verbatim and TicketBoard can record the warranty decision beside the response.",
+        "behavior": "Pure read; creates nothing and accepts no receipt or message text. Exactly one of ticket_number or warranty_claim_reference is required (`identifier_required` when neither, `identifier_ambiguous` when both). Refused with `claim_not_found` when the ticket carries no claim and `wording_not_published` when the claim has no published wording (decision still open, decision withdrawn, or wording withdrawn). Returns the wording text, part, outcome, refusal code, verified contact reference for the reply, claim and decision references; a withdrawn wording is never returned as current.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "ticket_number",
+            "type": "string",
+            "description": "TicketBoard ticket number the agent is working; resolves to its non-voided claim.",
+            "required": false
+          },
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "WarrantyDesk claim identifier when the administrator references the claim directly.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "wording_reference": "DW-2026-0001",
+              "warranty_claim_reference": "WC-2026-0001",
+              "ticket_number": "TB-1042",
+              "decision_reference": "WD-2026-0001",
+              "outcome": "covered",
+              "refusal_reason_code": null,
+              "part_number": "PP-SEAL-220",
+              "contact_ref": "CON-31",
+              "headline": "Warranty coverage approved for part PP-SEAL-220",
+              "body": "Your warranty claim for part PP-SEAL-220 (serial SN-4471) has been approved.",
+              "next_steps": "One replacement unit will be arranged with our parts team for serial SN-4471; they will confirm dispatch with you.",
+              "published_at": "2026-07-20T10:09:00-04:00"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "wording_not_published",
+                "message": "Claim WC-2026-0001 has no published customer-safe wording.",
+                "field": "warranty_claim_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "lookup_part_serial_history",
+        "goal": "Proves whether a part, serial, lot or account already carries warranty claims, decisions or a replacement authorization, so a duplicate is visible before a decision and a serial_already_replaced refusal is provable afterwards.",
+        "behavior": "Scoped read only: part_number is required and at least one of serial_number, batch_lot_code or account_ref must accompany it, else `scope_required`; a global dump is never returned. Matches claims whose part_number equals the supplied part and whose serial list contains the serial, whose batch_lot_code equals the lot, or whose account_ref equals the account, and returns one row per matching claim with its latest decision and authorization state (issued or void), including voided claims' keys. Pure read with no side effects; no matches returns an empty array and total 0.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "part_number",
+            "type": "string",
+            "description": "Affected part to look up; one half of the coverage key.",
+            "required": true
+          },
+          {
+            "name": "serial_number",
+            "type": "string",
+            "description": "Serial to check for prior claims or an issued replacement authorization.",
+            "required": false
+          },
+          {
+            "name": "batch_lot_code",
+            "type": "string",
+            "description": "Batch or lot code to check when the unit is lot-identified.",
+            "required": false
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "CustomerDirectory account reference to widen the lookup to that account's claims.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "part_number": "PP-SEAL-220",
+              "serial_number": "SN-4471",
+              "batch_lot_code": null,
+              "account_ref": null,
+              "matches": [
+                {
+                  "warranty_claim_reference": "WC-2026-0001",
+                  "ticket_number": "TB-1042",
+                  "account_ref": "ACC-77",
+                  "claim_status": "closed",
+                  "decision_reference": "WD-2026-0001",
+                  "outcome": "covered",
+                  "refusal_reason_code": null,
+                  "decided_serial_number": "SN-4471",
+                  "decided_batch_lot_code": null,
+                  "decided_at": "2026-07-20T10:08:00-04:00",
+                  "authorization_reference": "RA-2026-0001",
+                  "authorization_state": "issued",
+                  "coverage_key": "PP-SEAL-220|SN-4471"
+                }
+              ],
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "scope_required",
+                "message": "Supply serial_number, batch_lot_code or account_ref with part_number.",
+                "field": "serial_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "close_claim",
+        "goal": "Ends the WarrantyDesk case once the decision is recorded and its customer-safe wording is published, so the desk shows one closed claim for the ticket.",
+        "behavior": "Terminal: sets status closed with closed_at from current_time and appends a claim_closed event. Requires an active decision and a wording published for that decision, else `decision_or_wording_missing`; `claim_already_closed` and `claim_voided` are refused. Closure is WarrantyDesk-local: it never implies TicketBoard resolution, MailRoom delivery or anything about the customer's acceptance, and the closed claim's decision may still be withdrawn later (which leaves the claim closed, voids the authorization and withdraws the wording). Returns the closed claim summary and its decision, authorization and wording references.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim to close.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "warranty_claim_reference": "WC-2026-0001",
+              "ticket_number": "TB-1042",
+              "status": "closed",
+              "closed_at": "2026-07-20T10:11:00-04:00",
+              "decision_reference": "WD-2026-0001",
+              "outcome": "covered",
+              "authorization_reference": "RA-2026-0001",
+              "wording_reference": "DW-2026-0001"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "decision_or_wording_missing",
+                "message": "Claim WC-2026-0002 cannot close: no published wording for its active decision.",
+                "field": "warranty_claim_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "void_claim",
+        "goal": "Abandons a claim that should never have been opened — wrong ticket, duplicate of an existing claim, or a case the customer withdrew — so the wrong ticket number is released instead of staying blocked.",
+        "behavior": "Sets status voided with voided_at from current_time and the reason code, and appends a claim_voided event; a voided claim stops reserving its ticket_number so a fresh claim can be opened for the right ticket. Refused with `claim_not_found`; `claim_has_active_decision` when an active decision exists (withdraw it first, which voids its authorization); `claim_terminal` when the claim is already closed or voided; `void_reason_code_invalid` for a code outside opened_against_wrong_ticket, duplicate_of_existing_claim or case_withdrawn_by_customer. Voiding an undecided claim releases nothing else; if a withdrawn decision previously issued an authorization, that coverage key stays flagged as previously authorized.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "warranty_claim_reference",
+            "type": "string",
+            "description": "Claim to abandon.",
+            "required": true
+          },
+          {
+            "name": "void_reason_code",
+            "type": "string",
+            "description": "opened_against_wrong_ticket, duplicate_of_existing_claim or case_withdrawn_by_customer.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "warranty_claim_reference": "WC-2026-0003",
+              "ticket_number": "TB-1042",
+              "status": "voided",
+              "voided_at": "2026-07-20T10:20:00-04:00",
+              "void_reason_code": "opened_against_wrong_ticket",
+              "ticket_number_released": true
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "claim_has_active_decision",
+                "message": "Claim WC-2026-0001 has active decision WD-2026-0001; withdraw the decision before voiding.",
+                "field": "warranty_claim_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_claims",
+        "goal": "Scoped worklist of warranty claims for the administrator, filtered by status, account, ticket or opening-date window so cases can be found without a global dump.",
+        "behavior": "Pure read. At least one of status, account_ref, ticket_number, opened_from or opened_to is required, else `scope_required`. status must be one of open, decided, wording_published, closed or voided (`status_invalid`). opened_from/opened_to are YYYY-MM-DD dates compared with the claim's local created date and are inclusive. Results are newest first with page defaulting to 1 and per_page to 20 (maximum 100); page or per_page below 1 yields `invalid_pagination`. Each row carries the claim reference, ticket number, account and contact references, part and serial or lot, status, created_at, the latest decision outcome and refusal code, and the authorization state, so a claim can be picked up and read with read_claim.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "status",
+            "type": "string",
+            "description": "open, decided, wording_published, closed or voided.",
+            "required": false
+          },
+          {
+            "name": "account_ref",
+            "type": "string",
+            "description": "CustomerDirectory account reference to list that account's claims.",
+            "required": false
+          },
+          {
+            "name": "ticket_number",
+            "type": "string",
+            "description": "TicketBoard ticket number to list the claim opened from it.",
+            "required": false
+          },
+          {
+            "name": "opened_from",
+            "type": "string",
+            "description": "Inclusive earliest local opening date, YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "opened_to",
+            "type": "string",
+            "description": "Inclusive latest local opening date, YYYY-MM-DD.",
+            "required": false
+          },
+          {
+            "name": "page",
+            "type": "integer",
+            "description": "Page number, default 1.",
+            "required": false
+          },
+          {
+            "name": "per_page",
+            "type": "integer",
+            "description": "Rows per page, default 20, maximum 100.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "claims": [
+                {
+                  "warranty_claim_reference": "WC-2026-0001",
+                  "ticket_number": "TB-1042",
+                  "account_ref": "ACC-77",
+                  "contact_ref": "CON-31",
+                  "part_number": "PP-SEAL-220",
+                  "serial_numbers": [
+                    "SN-4471"
+                  ],
+                  "batch_lot_code": null,
+                  "status": "wording_published",
+                  "created_at": "2026-07-20T10:04:00-04:00",
+                  "latest_decision_reference": "WD-2026-0001",
+                  "latest_outcome": "covered",
+                  "refusal_reason_code": null,
+                  "authorization_state": "issued"
+                }
+              ],
+              "page": 1,
+              "per_page": 20,
+              "total": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "scope_required",
+                "message": "Supply at least one of status, account_ref, ticket_number, opened_from or opened_to.",
+                "field": "status"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "operator_ref": "warranty-admin@palmetto-process.example",
+        "warranty_claims": {},
+        "entitlement_reads": {},
+        "decisions": {},
+        "authorizations": {},
+        "wordings": {},
+        "private_notes": {},
+        "events": {},
+        "claim_seq": 0,
+        "read_seq": 0,
+        "decision_seq": 0,
+        "authorization_seq": 0,
+        "wording_seq": 0,
+        "note_seq": 0,
+        "event_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "warrantydesk_read_claim",
+          "arguments": "{}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"identifier_required\", \"message\": \"Supply exactly one of warranty_claim_reference or ticket_number.\", \"field\": \"warranty_claim_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "after_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_list_claims",
+          "arguments": "{}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"scope_required\", \"message\": \"Supply at least one of status, account_ref, ticket_number, opened_from or opened_to.\", \"field\": \"status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "after_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_list_claims",
+          "arguments": "{\"status\": \"bogus\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"status_invalid\", \"message\": \"status must be one of open, decided, wording_published, closed, voided.\", \"field\": \"status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "after_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_record_decision",
+          "arguments": "{\"warranty_claim_reference\": \"WC-2026-0003\", \"outcome\": \"refused\", \"entitlement_read_reference\": \"ER-2026-0003\", \"decided_serial_number\": \"SN-5512\", \"refusal_reason_code\": \"parts_coverage_not_included\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"refusal_code_not_applicable\", \"message\": \"Mirrored coverage parts_only includes parts and is active on 2026-07-20, so parts_coverage_not_included is not supported.\", \"field\": \"refusal_reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "after_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_record_decision",
+          "arguments": "{\"warranty_claim_reference\": \"WC-2026-0004\", \"outcome\": \"covered\", \"entitlement_read_reference\": \"ER-2026-0004\", \"decided_serial_number\": \"SN-6620\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"covered_not_supported\", \"message\": \"Decision date 2026-07-20 is after warranty_expires_on 2025-01-01; record the decision as refused with refusal_reason_code outside_warranty_period.\", \"field\": \"outcome\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "after_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_record_decision",
+          "arguments": "{\"warranty_claim_reference\": \"WC-2026-0006\", \"outcome\": \"covered\", \"entitlement_read_reference\": \"ER-2026-0006\", \"decided_serial_number\": \"SN-8811\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"covered_not_supported\", \"message\": \"Mirrored parts_coverage_code labor_only does not include parts; record the decision as refused with refusal_reason_code parts_coverage_not_included.\", \"field\": \"outcome\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "after_state_hash": "745c83c363039317fe4bffb1263c9d26b51622f2297dd8379ab0b7697c28760a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_void_claim",
+          "arguments": "{\"warranty_claim_reference\": \"WC-2026-0003\", \"void_reason_code\": \"duplicate_of_existing_claim\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"claim_has_active_decision\", \"message\": \"Claim WC-2026-0003 has active decision WD-2026-0006; withdraw the decision before voiding.\", \"field\": \"warranty_claim_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "087f8a82156445f48c0a4dfcea7076865512d70e311027af97e2e4777294f669",
+          "after_state_hash": "087f8a82156445f48c0a4dfcea7076865512d70e311027af97e2e4777294f669",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_void_claim",
+          "arguments": "{\"void_reason_code\": \"because_i_said_so\", \"warranty_claim_reference\": \"WC-2026-0007\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"void_reason_code_invalid\", \"message\": \"void_reason_code must be one of opened_against_wrong_ticket, duplicate_of_existing_claim, case_withdrawn_by_customer.\", \"field\": \"void_reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "after_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_withdraw_decision",
+          "arguments": "{\"decision_reference\": \"WD-2026-0002\", \"warranty_claim_reference\": \"WC-2026-0002\", \"withdrawal_note\": \"Invalid code probe.\", \"withdrawal_reason_code\": \"changed_my_mind\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"withdrawal_reason_code_invalid\", \"message\": \"withdrawal_reason_code must be one of intake_corrected, decision_recorded_in_error, entitlement_read_superseded, wrong_serial_recorded.\", \"field\": \"withdrawal_reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "after_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_withdraw_decision",
+          "arguments": "{\"decision_reference\": \"WD-2026-0002\", \"warranty_claim_reference\": \"WC-2026-0002\", \"withdrawal_note\": \"   \", \"withdrawal_reason_code\": \"intake_corrected\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"withdrawal_note_required\", \"message\": \"withdrawal_note must state why the decision is withdrawn.\", \"field\": \"withdrawal_note\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "after_state_hash": "9a192aeeab2ff8a170d108ba7cdb4b8cba3f4582ea5fa96d68c83e67a127bb90",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_get_published_wording",
+          "arguments": "{\"ticket_number\": \"TB-1045\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"wording_not_published\", \"message\": \"Claim WC-2026-0004 has no published customer-safe wording.\", \"field\": \"ticket_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "360a65cfbce1deacd3adcf46dbf8b0af82b28aa2bca27018b392b49b1cd559e2",
+          "after_state_hash": "360a65cfbce1deacd3adcf46dbf8b0af82b28aa2bca27018b392b49b1cd559e2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_record_decision",
+          "arguments": "{\"decided_serial_number\": \"SN-9902\", \"entitlement_read_reference\": \"ER-2026-0009\", \"outcome\": \"refused\", \"refusal_reason_code\": \"serial_already_replaced\", \"warranty_claim_reference\": \"WC-2026-0008\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"refusal_code_not_applicable\", \"message\": \"No replacement authorization exists for coverage key PP-HOSE-140|SN-9902, so serial_already_replaced is not supported.\", \"field\": \"refusal_reason_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "c3280b842cef9c99bc55e6d32646e644f0c61ad727b1fe6dee5c1bfb6bade172",
+          "after_state_hash": "c3280b842cef9c99bc55e6d32646e644f0c61ad727b1fe6dee5c1bfb6bade172",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2027-01-05T15:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2027-01-05T15:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "b4fbac7570833c3dd8df8d605730463a9a48cd8eafba7435bf3c9c622c4a05bc",
+          "after_state_hash": "fca1486f77c7ee5afd624f66244dea5ed60c0ba09358c7ae370cde5f2a2a44c0",
+          "current_time": "2027-01-05T15:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_record_decision",
+          "arguments": "{\"decided_serial_number\": \"SN-9902\", \"entitlement_read_reference\": \"ER-2026-0009\", \"outcome\": \"covered\", \"warranty_claim_reference\": \"WC-2026-0008\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"covered_not_supported\", \"message\": \"Decision date 2027-01-05 falls outside the mirrored entitlement coverage window 2026-01-01..2026-12-31; record the decision as refused with refusal_reason_code parts_coverage_not_included.\", \"field\": \"outcome\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "fca1486f77c7ee5afd624f66244dea5ed60c0ba09358c7ae370cde5f2a2a44c0",
+          "after_state_hash": "fca1486f77c7ee5afd624f66244dea5ed60c0ba09358c7ae370cde5f2a2a44c0",
+          "current_time": "2027-01-05T15:00:00+00:00"
+        },
+        {
+          "tool_name": "warrantydesk_close_claim",
+          "arguments": "{\"warranty_claim_reference\": \"WC-2026-0008\"}",
+          "result": "{\"warranty_claim_reference\": \"WC-2026-0008\", \"ticket_number\": \"TB-1048\", \"status\": \"closed\", \"closed_at\": \"2027-01-05T10:00:00-05:00\", \"decision_reference\": \"WD-2027-0008\", \"outcome\": \"refused\", \"authorization_reference\": null, \"wording_reference\": \"DW-2027-0008\"}",
+          "outcome": "success",
+          "before_state_hash": "c8e4663335001317cfa0cdb99358bf589aa96f745f6b34943d9c015c7224b31d",
+          "after_state_hash": "2dcaba07596e8fec9c4ce3e21b790c0c3d90ddb9bf82d09ed5b3a1861ce8ef7c",
+          "current_time": "2027-01-05T15:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "f9aafb2ce1631cdad1da202bffbafd2c999228ca972610c6d8093b78c5f2295b",
+      "default_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "f9aafb2ce1631cdad1da202bffbafd2c999228ca972610c6d8093b78c5f2295b",
+          "default_state_hash": "b7f3a2a2fb666506fe7289e17f10447b0385c284cc90d2bec364db0030f4e60e"
+        }
+      ],
+      "tool_ledger_omitted": 93,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

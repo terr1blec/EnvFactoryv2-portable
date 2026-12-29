@@ -224,11 +224,11 @@ def test_legacy_reader_accepts_identical_old_and_additive_history_payloads(tmp_p
         assert admitted_handoff_payloads([contract], env.config) == {"receiver_accept": [{"value": 1}]}
 
 
-def test_default_published_judge_destination_is_git_trackable():
+def test_default_published_judge_destination_is_git_ignored():
     from src.gen.env_gen.history import publish_path
     destination = "envs_new/judges/Portal.json"
     result = subprocess.run(["git", "check-ignore", "--no-index", destination], capture_output=True, text=True)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
     assert publish_path(Path.cwd() / destination) == destination
     reports = subprocess.run(["git", "check-ignore", "--no-index", "reports/judge.json"], capture_output=True, text=True)
     assert reports.returncode == 0

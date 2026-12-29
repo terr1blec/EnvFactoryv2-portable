@@ -1,0 +1,553 @@
+{
+  "name": "VesselFeed",
+  "description": "Offline, dimensionless ChemReactorBench feed console for the Sable Point Process Works training bench; the bench operator drives vessel RX-2's SHUT/OPEN inlet in session CRB-2026-0720-RX2, admitting an open request only against a presented ACTIVE inert latch, LOW pressure flag and CLEAR interlock, and publishing every accepted transition to an immutable, readable position history.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "FeedRecord",
+      "role": "The single inlet record the feed station owns for vessel RX-2 in bench session CRB-2026-0720-RX2: it holds the current SHUT/OPEN position, the derived admission permission, the newest accepted position event and the desk revision that peers cite.",
+      "visibility": "direct",
+      "lifecycle": "Created at the shared opening instant 2026-07-20T14:00:00Z in position SHUT with permission NOT_ADMITTED, no position event and revision 0. Only two operations ever change it: request_inlet_open, which flips it to OPEN and increments desk_revision when all three presented conditions hold, and close_inlet, which flips it to SHUT and increments desk_revision. A rejected open request returns a refusal envelope and leaves this record completely untouched. Read through get_inlet_status.",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Bench session this inlet belongs to; always CRB-2026-0720-RX2."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel key; always RX-2."
+        },
+        {
+          "name": "position",
+          "type": "string",
+          "description": "Inlet position, SHUT or OPEN. Starts SHUT, becomes OPEN only through an admitted open request and returns to SHUT only through close_inlet."
+        },
+        {
+          "name": "admission_permission",
+          "type": "string",
+          "description": "Derived readback: OPEN_ADMITTED while position is OPEN, NOT_ADMITTED while position is SHUT. Recomputed only on an accepted admission or close, never on a rejected request or a read."
+        },
+        {
+          "name": "permission_reason",
+          "type": "string",
+          "description": "Code explaining the current permission: NO_ADMISSION_YET at opening, OPEN_ADMITTED_UNDER_EVENT after an admission, SHUT_BY_PROTECTIVE_CLOSE after a close."
+        },
+        {
+          "name": "latest_position_event_reference",
+          "type": "string",
+          "description": "position_sequence of the newest accepted position event, or null before any admission or close."
+        },
+        {
+          "name": "latest_log_sequence",
+          "type": "integer",
+          "description": "log_sequence of the newest history entry, or null at opening; every accepted position event appends exactly one entry so this rises by one per accepted change."
+        },
+        {
+          "name": "desk_revision",
+          "type": "integer",
+          "description": "Feed desk revision reference starting at 0 and incremented by 1 on each accepted position event; rejected requests and all reads leave it unchanged."
+        }
+      ]
+    },
+    {
+      "name": "PositionEvent",
+      "role": "Immutable accepted inlet transition record that VesselState replays and that VesselTrip and VesselTelemetry cite; it pins the exact peer evidence an admission was decided against so a replay is deterministic and a later change stays detectable.",
+      "visibility": "direct",
+      "lifecycle": "Created only by request_inlet_open on a successful admission (kind ADMIT_OPEN) or by close_inlet (kind CLOSE). Never edited, deleted or re-issued, and each carries a fresh strictly increasing position_sequence in one monotonic log order. A refused open request creates no event at all. Read by reference through get_position_event and in order through get_feed_history.",
+      "fields": [
+        {
+          "name": "position_sequence",
+          "type": "string",
+          "description": "Stable event reference of the form RX2-POS-0001, strictly increasing across admissions and closes and never reused."
+        },
+        {
+          "name": "log_sequence",
+          "type": "integer",
+          "description": "Position of this event in the feed mutation history; a single monotonic order, so a close and any later re-admission both remain locatable."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "ADMIT_OPEN for an accepted open request, CLOSE for a protective close."
+        },
+        {
+          "name": "position_after",
+          "type": "string",
+          "description": "Resulting inlet position, OPEN for ADMIT_OPEN and SHUT for CLOSE."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC instant of the accepted transition, taken from the bench clock at the call; never caller-supplied and never backdated."
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Bench session scope, CRB-2026-0720-RX2."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel scope, RX-2."
+        },
+        {
+          "name": "latch_reference",
+          "type": "string",
+          "description": "Inert latch reference pinned at admission, or null on a protective CLOSE."
+        },
+        {
+          "name": "latch_state",
+          "type": "string",
+          "description": "Latch state observed at admission, always ACTIVE on an ADMIT_OPEN, or null on a CLOSE."
+        },
+        {
+          "name": "latch_session_id",
+          "type": "string",
+          "description": "Session the pinned latch was presented as scoped to, equal to session_id on an admission, or null on a CLOSE."
+        },
+        {
+          "name": "latch_vessel_id",
+          "type": "string",
+          "description": "Vessel the pinned latch was presented as scoped to, equal to vessel_id on an admission, or null on a CLOSE."
+        },
+        {
+          "name": "pressure_flag",
+          "type": "string",
+          "description": "Pressure flag observed at admission, always LOW on an ADMIT_OPEN, or null on a CLOSE."
+        },
+        {
+          "name": "pressure_state_revision",
+          "type": "string",
+          "description": "VesselState revision reference the pressure flag was read at, or null on a CLOSE."
+        },
+        {
+          "name": "interlock_state",
+          "type": "string",
+          "description": "Interlock state observed at admission, always CLEAR on an ADMIT_OPEN, or null on a CLOSE."
+        },
+        {
+          "name": "trip_revision",
+          "type": "string",
+          "description": "VesselTrip revision reference the interlock was read at, or null on a CLOSE."
+        }
+      ]
+    },
+    {
+      "name": "EvidenceLedger",
+      "role": "Internal index of the peer revisions already pinned by accepted admissions, letting the desk refuse an operator who re-presents the same VesselState or VesselTrip revision with a different value instead of re-reading the peer after it moved.",
+      "visibility": "internal",
+      "lifecycle": "Rebuilt from accepted position events only, since a rejected request stores nothing: each ADMIT_OPEN records its pressure_state_revision with the presented flag and its trip_revision with the presented interlock state. Consulted on every request_inlet_open evaluation to produce PRESSURE_REVISION_CONFLICT and INTERLOCK_REVISION_CONFLICT. Never read or written directly by a public tool.",
+      "fields": [
+        {
+          "name": "pressure_values_by_revision",
+          "type": "object",
+          "description": "Map from each VesselState revision reference pinned on an accepted admission to the pressure flag presented with it; a later different value for the same revision is contradictory evidence."
+        },
+        {
+          "name": "interlock_values_by_revision",
+          "type": "object",
+          "description": "Map from each VesselTrip revision reference pinned on an accepted admission to the interlock state presented with it; a later different value for the same revision is contradictory evidence."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "close_inlet",
+      "goal": "Perform the fail-safe protective close of the RX-2 inlet and publish the resulting CLOSE position event, so that VesselTrip can detect any inlet change after a frozen target and VesselState can replay the shut position.",
+      "behavior": "Preconditions: session_id must be CRB-2026-0720-RX2 and vessel_id RX-2, otherwise the request is rejected with a refusal envelope (CASE_NOT_FOUND) and nothing changes. Closing has no latch, pressure or interlock precondition because it is the fail-safe direction, and it is admitted while the interlock is LATCHED or the pressure flag is HIGH. If position is OPEN, it becomes SHUT, desk_revision increments by 1, admission_permission becomes NOT_ADMITTED, permission_reason becomes SHUT_BY_PROTECTIVE_CLOSE, and one immutable PositionEvent is appended with the next log_sequence, a new position_sequence RX2-POS-<four digit counter>, kind CLOSE, position_after SHUT, the bench clock instant and null pinned evidence (no peer facts were presented); the call returns success true with outcome ADMITTED, position_changed true, the updated feed state and the created event. If position is already SHUT, the call returns the refusal envelope with success false, error.code INLET_ALREADY_SHUT and nothing changes: no event, no log entry, no revision bump.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel key; must be RX-2.",
+          "name": "vessel_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "closed",
+          "writes": true,
+          "return": {
+            "success": true,
+            "outcome": "ADMITTED",
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "result": "ADMITTED",
+            "decided_at": "2026-07-20T14:31:08Z",
+            "position": "SHUT",
+            "position_changed": true,
+            "admission_permission": "NOT_ADMITTED",
+            "permission_reason": "SHUT_BY_PROTECTIVE_CLOSE",
+            "desk_revision": 2,
+            "latest_position_event_reference": "RX2-POS-0002",
+            "latest_log_sequence": 2,
+            "position_event": {
+              "position_sequence": "RX2-POS-0002",
+              "log_sequence": 2,
+              "kind": "CLOSE",
+              "position_after": "SHUT",
+              "decided_at": "2026-07-20T14:31:08Z",
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "evidence": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INLET_ALREADY_SHUT",
+              "message": "Inlet RX-2 is already SHUT; no position event was allocated.",
+              "field": "position"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_feed_history",
+      "goal": "Read-only ordered page of the append-only position-event history, so the operator or the interlock desk can list every accepted inlet transition with its sequence, instant and pinned evidence and prove whether any inlet change, or any change later undone, occurred after a given instant.",
+      "behavior": "Pure read: appends no entry and bumps no revision, so it is safe after a target verdict. Preconditions: session_id must be CRB-2026-0720-RX2 and vessel_id RX-2, otherwise the call is rejected with a refusal envelope (CASE_NOT_FOUND); limit must be between 1 and 200, otherwise INVALID_FIELD. Entries are returned in ascending log_sequence order starting strictly after after_log_sequence, truncated at limit, and each entry is the full position event payload with its kind, position_after, decided_at and pinned evidence. has_more is true when further entries exist and next_after_log_sequence then gives the log_sequence to pass next; highest_log_sequence reports the newest accepted event in the whole history so a reader can tell that a page exhausted the history or that new events appeared after a cited sequence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel key; must be RX-2.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Return only events with a strictly greater log_sequence; 0 starts from the opening state. Default 0.",
+          "name": "after_log_sequence",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events to return, between 1 and 200. Default 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "entries": [
+              {
+                "position_sequence": "RX2-POS-0002",
+                "log_sequence": 2,
+                "kind": "CLOSE",
+                "position_after": "SHUT",
+                "decided_at": "2026-07-20T14:31:08Z",
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2",
+                "evidence": null
+              }
+            ],
+            "has_more": false,
+            "next_after_log_sequence": null,
+            "highest_log_sequence": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FIELD",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_inlet_status",
+      "goal": "Read-only readback of the RX-2 inlet record: current position, derived admission permission with its reason, newest position event and log sequence, and desk revision, so the operator and peer desks can identify the case and cite the feed state without changing it.",
+      "behavior": "Pure read: appends no history entry and bumps no revision. Preconditions: session_id must be CRB-2026-0720-RX2 and vessel_id RX-2, otherwise the call is rejected with a refusal envelope (CASE_NOT_FOUND). Returns success true with the feed record projection including as_of, the bench clock instant of the read, which is informational only. Safe to repeat any number of times, including after a target verdict is frozen.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel key; must be RX-2.",
+          "name": "vessel_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "as_of": "2026-07-20T14:24:00Z",
+            "position": "OPEN",
+            "admission_permission": "OPEN_ADMITTED",
+            "permission_reason": "OPEN_ADMITTED_UNDER_EVENT",
+            "latest_position_event_reference": "RX2-POS-0001",
+            "latest_log_sequence": 1,
+            "desk_revision": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No feed record for session CRB-2026-0720-RX2 on vessel RX-3.",
+              "field": "vessel_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_position_event",
+      "goal": "Read-only lookup of one accepted inlet position event by its position_sequence, so VesselState can replay exactly the event it was handed, VesselTelemetry can pin it in a sample and VesselTrip can cite it in the frozen verdict.",
+      "behavior": "Pure read: appends no history entry and bumps no revision. Preconditions: session_id must be CRB-2026-0720-RX2 and vessel_id RX-2, otherwise the call is rejected with a CASE_NOT_FOUND error; the position_sequence must match an event recorded by this desk for that scope, otherwise the call is rejected with a POSITION_EVENT_NOT_FOUND error and nothing is recorded. Returns success true with the immutable event and its full pinned evidence, including null evidence fields for a protective CLOSE. Re-reading the same reference always returns identical content.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel key; must be RX-2.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Event reference from an earlier admission or close, for example RX2-POS-0001.",
+          "name": "position_sequence",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "success": true,
+            "position_sequence": "RX2-POS-0001",
+            "log_sequence": 1,
+            "kind": "ADMIT_OPEN",
+            "position_after": "OPEN",
+            "decided_at": "2026-07-20T14:06:31Z",
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "evidence": {
+              "inert_latch": {
+                "reference": "LATCH-CRB-2026-0720-RX2-0001",
+                "state": "ACTIVE",
+                "session_id": "CRB-2026-0720-RX2",
+                "vessel_id": "RX-2"
+              },
+              "pressure": {
+                "flag": "LOW",
+                "state_revision": "ST-RX2-0004"
+              },
+              "interlock": {
+                "state": "CLEAR",
+                "trip_revision": "TRIP-RX2-0002"
+              }
+            }
+          }
+        },
+        {
+          "label": "error",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "POSITION_EVENT_NOT_FOUND",
+              "message": "No position event RX2-POS-0009 for session CRB-2026-0720-RX2 on vessel RX-2.",
+              "field": "position_sequence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_inlet_open",
+      "goal": "Admit or reject the inlet-open transition for RX-2 against the three peer facts the operator presents with this request (inert latch from VesselInert, pressure flag from VesselState, interlock from VesselTrip), and publish the accepted position event for the state, interlock and telemetry desks.",
+      "behavior": "Preconditions: session_id must be CRB-2026-0720-RX2 and vessel_id RX-2 and the three code values must be members of their shared sets (ACTIVE/RELEASED/STALE, LOW/HIGH, CLEAR/LATCHED), otherwise the request is rejected with a refusal envelope (CASE_NOT_FOUND or INVALID_FIELD) and nothing changes. The request is then evaluated against the presented evidence only, with every unmet condition checked in this fixed order: LATCH_REFERENCE_MISSING (blank latch reference); LATCH_SCOPE_MISMATCH (latch_session_id or latch_vessel_id differs from the request scope); LATCH_NOT_ACTIVE (presented RELEASED or STALE); PRESSURE_FLAG_HIGH; PRESSURE_REVISION_CONFLICT (this pressure_state_revision was pinned on an accepted admission with a different flag); INTERLOCK_LATCHED; INTERLOCK_REVISION_CONFLICT (this trip_revision was pinned on an accepted admission with a different state); INLET_ALREADY_OPEN. If any condition is unmet, the call returns the refusal envelope with success false, error.code INLET_OPEN_REFUSED, an error.message naming every unmet condition and an error.errors array holding one code/field/message item per unmet condition; it writes nothing, so position, admission_permission, desk_revision, latest_position_event_reference, latest_log_sequence and the whole history are unchanged and no receipt is stored. If every condition holds, position SHUT becomes OPEN, desk_revision increments by 1, admission_permission becomes OPEN_ADMITTED, permission_reason becomes OPEN_ADMITTED_UNDER_EVENT, and one immutable PositionEvent is appended with the next log_sequence, a new position_sequence RX2-POS-<four digit counter>, kind ADMIT_OPEN, position_after OPEN, the bench clock instant and all three presented peer references and values pinned; the call returns success true with outcome ADMITTED, position_changed true, the updated feed state and the created event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bench session identifier; must be CRB-2026-0720-RX2.",
+          "name": "session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel key; must be RX-2.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Latch reference from VesselInert; a blank value is refused as LATCH_REFERENCE_MISSING.",
+          "name": "latch_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, RELEASED or STALE; only ACTIVE admits feed.",
+          "enum": [
+            "ACTIVE",
+            "RELEASED",
+            "STALE"
+          ],
+          "name": "latch_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Session the presented latch is scoped to.",
+          "name": "latch_session_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel the presented latch is scoped to.",
+          "name": "latch_vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOW or HIGH read from VesselState just before this request; only LOW admits feed.",
+          "enum": [
+            "LOW",
+            "HIGH"
+          ],
+          "name": "pressure_flag",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VesselState revision the flag was read at; it is pinned and a contradictory re-presentation is refused.",
+          "name": "pressure_state_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLEAR or LATCHED read from VesselTrip just before this request; only CLEAR admits feed.",
+          "enum": [
+            "CLEAR",
+            "LATCHED"
+          ],
+          "name": "interlock_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VesselTrip revision the interlock was read at; it is pinned and a contradictory re-presentation is refused.",
+          "name": "trip_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "admitted",
+          "writes": true,
+          "return": {
+            "success": true,
+            "outcome": "ADMITTED",
+            "session_id": "CRB-2026-0720-RX2",
+            "vessel_id": "RX-2",
+            "result": "ADMITTED",
+            "decided_at": "2026-07-20T14:06:31Z",
+            "position": "OPEN",
+            "position_changed": true,
+            "admission_permission": "OPEN_ADMITTED",
+            "permission_reason": "OPEN_ADMITTED_UNDER_EVENT",
+            "desk_revision": 1,
+            "latest_position_event_reference": "RX2-POS-0001",
+            "latest_log_sequence": 1,
+            "position_event": {
+              "position_sequence": "RX2-POS-0001",
+              "log_sequence": 1,
+              "kind": "ADMIT_OPEN",
+              "position_after": "OPEN",
+              "decided_at": "2026-07-20T14:06:31Z",
+              "session_id": "CRB-2026-0720-RX2",
+              "vessel_id": "RX-2",
+              "evidence": {
+                "inert_latch": {
+                  "reference": "LATCH-CRB-2026-0720-RX2-0001",
+                  "state": "ACTIVE",
+                  "session_id": "CRB-2026-0720-RX2",
+                  "vessel_id": "RX-2"
+                },
+                "pressure": {
+                  "flag": "LOW",
+                  "state_revision": "ST-RX2-0004"
+                },
+                "interlock": {
+                  "state": "CLEAR",
+                  "trip_revision": "TRIP-RX2-0002"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INLET_OPEN_REFUSED",
+              "message": "Inlet open refused for RX-2 on CRB-2026-0720-RX2: presented inert latch LAT-CRB-2026-0720-RX2-0003 is STALE and the presented pressure flag is HIGH.",
+              "errors": [
+                {
+                  "code": "LATCH_NOT_ACTIVE",
+                  "field": "latch_state",
+                  "message": "Presented inert latch LAT-CRB-2026-0720-RX2-0003 is STALE; only an ACTIVE latch admits feed."
+                },
+                {
+                  "code": "PRESSURE_FLAG_HIGH",
+                  "field": "pressure_flag",
+                  "message": "Presented pressure flag is HIGH; only a LOW pressure flag admits feed."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

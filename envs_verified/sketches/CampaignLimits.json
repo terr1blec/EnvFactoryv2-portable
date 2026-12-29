@@ -1,0 +1,757 @@
+{
+  "name": "CampaignLimits",
+  "description": "The dated June 2026 rules register the media finance lead keeps for Fieldnote Media's Wren & Loom paid-media close: policy revisions defining scope, grouping, the group-total return formula, zero-versus-missing spend, cap variance and permitted return statuses, plus per-channel monthly caps and the exact return-routing recipients and subject tags. Read-only: it supplies rules and strings, never totals, checks or sends.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PolicyRevision",
+      "role": "The dated rule text that governs the Wren & Loom June 2026 close: scope, in-scope and excluded statuses, join key, channel grouping, the group-total return formula and rounding, zero-versus-missing spend handling, cap variance, and the permitted return statuses with their required message fields. CampaignSpend, CampaignGrid and CampaignMail take these rules from here and may not invent their own.",
+      "visibility": "direct",
+      "lifecycle": "Published by the media finance lead before the close and read through list_policy_revisions (stubs) and get_policy_revision (full rule_body). Immutable once published: a correction is a successor revision with a later effective_from and a supersedes_revision_id, and the predecessor stays readable with status SUPERSEDED. No tool creates, edits or retires a revision, so evidence read at 2026-07-20 10:00 EDT can be re-read unchanged; the June close reads the revision whose window contains its read instant (WL-POL-2026-06-r2 from 2026-06-12 onward).",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Stable register identifier, e.g. WL-POL-2026-06-r2; the only handle accepted by get_policy_revision."
+        },
+        {
+          "name": "policy_family",
+          "type": "string",
+          "description": "Document family; the register holds exactly one family, WL-ATTRIBUTION-POLICY."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human title of the revision, e.g. 'June 2026 attribution and return policy'."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Sequence number within the family; a successor always carries a higher number than the revision it supersedes."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the America/New_York offset (-04:00 in June/July 2026) at which the revision was published."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "America/New_York calendar date the revision's rules start to apply (YYYY-MM-DD); a read at 00:00 local on this date already resolves to it."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "America/New_York calendar date the revision stops applying (inclusive), or null when the revision is still open-ended."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_FORCE, SUPERSEDED or SCHEDULED as of the current clock; status never rewrites history, a superseded revision keeps its full rule_body."
+        },
+        {
+          "name": "supersedes_revision_id",
+          "type": "string",
+          "description": "revision_id of the predecessor this revision replaces, or null for the first revision of the family."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Role string of the approver, e.g. 'Media Finance Lead, Fieldnote Media'; no individual account data."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "One-line statement of what this revision changed, used to tell r1 from r2 and June from May."
+        },
+        {
+          "name": "rule_body",
+          "type": "object",
+          "description": "The complete rule set of this revision, never merged with another revision. Keys: scope {client_code, campaign_code, period_start, period_end, period_label}; in_scope_ad_group_statuses; excluded_ad_group_statuses; in_scope_attribution_statuses; excluded_attribution_statuses; join_key; grouping_dimension; excluded_before_grouping; ratio_formula; ratio_rounding; ratio_decimals; ratio_scale; zero_spend_rule; missing_spend_rule; cap_variance_formula; cap_comparison_rule; eligible_group_count_rule; permitted_return_statuses (ordered [{status, implied_message_kind}]); exactly_one_status_per_channel_row; required_fields {RETURN, HOLD, CORRECTION as ordered key lists}; time_zone_for_prepared_at (-04:00)."
+        }
+      ]
+    },
+    {
+      "name": "ChannelTerm",
+      "role": "The dated monthly budget cap for one client, campaign and channel, which the attribution analyst measures a channel's gross June spend against to decide FINAL versus FINAL_OVER_CAP; the cap flags an over-cap channel but never blocks publication.",
+      "visibility": "direct",
+      "lifecycle": "Published by the media finance lead alongside the June revision and read through list_channel_terms, resolved by effective window for the same as-of instant used for the policy revision. Read-only and stable for the duration of the close; an out-of-window read returns no term rather than a default cap.",
+      "fields": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. TERM-WL-26-GOOG-v1."
+        },
+        {
+          "name": "term_version",
+          "type": "string",
+          "description": "Version label of the term, e.g. v1; a reissued cap would be a new version, never an in-place edit."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Closed set META, GOOG, TIKT; the same code badges the spend rows and the Channel Summary rows."
+        },
+        {
+          "name": "channel_name",
+          "type": "string",
+          "description": "Display label: Paid social, Paid search or Short video."
+        },
+        {
+          "name": "client_code",
+          "type": "string",
+          "description": "Client the term applies to; WL-01 for Wren & Loom."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Campaign the term applies to; CMP-SR26 for Summer Refresh 2026."
+        },
+        {
+          "name": "cap_amount_usd",
+          "type": "string",
+          "description": "Monthly cap as a two-decimal USD decimal string (e.g. \"12000.00\"), normalized from platform micros/minor-unit money so it compares directly with the group total_spend_usd."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "cap_period",
+          "type": "string",
+          "description": "Always MONTHLY; the cap applies to one calendar month and is never prorated inside a close month."
+        },
+        {
+          "name": "cap_basis",
+          "type": "string",
+          "description": "Always GROSS_SCOPE_SPEND: the same gross in-scope total_spend the group totals produce, before any credit or rebate and unrounded."
+        },
+        {
+          "name": "over_cap_behavior",
+          "type": "string",
+          "description": "Always PUBLISH_WITH_OVER_CAP_STATUS: an over-cap channel is still published, as FINAL_OVER_CAP."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "America/New_York date the cap starts to apply (2026-06-01 for the June terms)."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "America/New_York date the cap stops applying, or null while open-ended."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Where the same-window rule is stated so a reader never prorates the cap or substitutes a platform daily budget."
+        }
+      ]
+    },
+    {
+      "name": "RoutingRule",
+      "role": "The exact wire strings for one channel and message kind: the single recipient addr-spec, the verbatim subject tag and the ordered required body fields the analyst must reproduce when sending a return, hold note or correction, and the only authoritative source for those strings.",
+      "visibility": "direct",
+      "lifecycle": "Published with a register revision and read through list_return_routing, resolved by effective window. The June ACTIVE rows (effective 2026-06-12 onward, published with WL-POL-2026-06-r2) are hidden by default and the superseded May rows appear only with include_superseded:true, so a June message addressed to a May personal address is detectable by comparing the sent message with the register. Rows are never edited or deleted in place.",
+      "fields": [
+        {
+          "name": "routing_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. RTE-26-TIKT-HOLD."
+        },
+        {
+          "name": "register_revision_id",
+          "type": "string",
+          "description": "The policy revision that published this row (WL-POL-2026-06-r2 for the June rows, WL-POL-2026-05-r2 for the May rows)."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Closed set META, GOOG, TIKT."
+        },
+        {
+          "name": "message_kind",
+          "type": "string",
+          "description": "RETURN, HOLD or CORRECTION; the row is selected by the return status's implied_message_kind, never by the operator's preference."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "One RFC 5322 addr-spec literal with no display name and no group alias, returned exactly as published; the June rows use shared registered addresses on the .example TLD, the May rows individual staff addresses."
+        },
+        {
+          "name": "subject_tag",
+          "type": "string",
+          "description": "The exact subject literal, returned opaquely: no added Re:/Fwd:, prefix, suffix, bracket reformatting, trimming or case change."
+        },
+        {
+          "name": "required_body_fields",
+          "type": "array",
+          "description": "Ordered key list for this message kind; RETURN = client_code, client_name, campaign_code, campaign_name, period_start, period_end, channel_code, eligible_group_count, total_spend_usd, total_attributed_revenue_usd, return_ratio, budget_cap_usd, cap_variance_usd, return_status, prepared_by, prepared_at; HOLD = that list without total_spend_usd and return_ratio, plus hold_reason, blocking_ad_group_key, revenue_recorded_usd, resolution_owner; CORRECTION = the RETURN list plus supersedes_note."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "America/New_York date the row starts to govern (2026-05-06 for the May rows, 2026-06-12 for the June rows)."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "America/New_York date the row stops governing (2026-06-11 for the May rows), or null while open-ended."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED as of the current clock; a superseded row stays readable with its original recipient and tag."
+        },
+        {
+          "name": "register_notes",
+          "type": "string",
+          "description": "Context a reader needs, e.g. that the June rows replace the personal addresses used on the May thread."
+        }
+      ]
+    },
+    {
+      "name": "CodeSetEntry",
+      "role": "One entry of a closed vocabulary with its close-specific eligibility flag, used so the analyst drops the right ad-group and attribution statuses, uses only permitted return statuses, maps each return status to a message kind, and orders the summary rows META, GOOG, TIKT.",
+      "visibility": "direct",
+      "lifecycle": "Published with the register and read through list_code_sets, filtered by code_set and optionally by in-scope eligibility. Never mutated during the close; the sort_order of channel_code fixes the Channel Summary row order read downstream.",
+      "fields": [
+        {
+          "name": "code_set",
+          "type": "string",
+          "description": "Which closed set the entry belongs to: channel_code, ad_group_status, attribution_status or return_status."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "The literal code as it appears on upstream rows, e.g. FINAL, TEST, VOIDED, PAUSED, PENDING, CANCELLED, FINAL_OVER_CAP, HOLD_MISSING_SPEND, META, GOOG, TIKT."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Short human label, e.g. 'Within cap' or 'Held - missing spend'."
+        },
+        {
+          "name": "in_scope_for_june_2026_close",
+          "type": "boolean",
+          "description": "True only for the codes that may enter the June close (FINAL in each status set, false for the excluded ones); null for channel_code and return_status, where every code is usable."
+        },
+        {
+          "name": "sort_order",
+          "type": "integer",
+          "description": "1-based order within the set; for channel_code it also fixes the Channel Summary row order META, GOOG, TIKT."
+        },
+        {
+          "name": "implied_message_kind",
+          "type": "string",
+          "description": "On return_status entries only: RETURN for FINAL and FINAL_OVER_CAP, HOLD for HOLD_MISSING_SPEND; null elsewhere."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "What the code means for the close, e.g. that TEST and VOIDED rows and their revenue are removed before grouping."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_policy_revision",
+      "goal": "Returns the full rule body of exactly one policy revision, by id or by the business instant it must be read for, so the analyst can quote the June scope, grouping, group-total ratio formula and rounding, zero-versus-missing spend treatment, cap-variance sign, permitted return statuses and required return/hold/correction fields without mixing revisions.",
+      "behavior": "Exactly one of revision_id or as_of must be supplied; both or neither is refused with code invalid_argument naming the offending parameter in field. revision_id resolves that revision directly. as_of resolves the single revision whose inclusive [effective_from, effective_to] window contains the instant (date-only resolves at 00:00 America/New_York; a null effective_to extends indefinitely). No revision covers the instant: refused with code not_found, field as_of, and a message carrying the covered ranges 2026-05-01..2026-05-31, 2026-06-01..2026-06-11 and 2026-06-12..open - it never falls back to the latest revision. Unknown revision_id: refused with code not_found, field revision_id. The success body is the single revision record with the complete rule_body of that revision only: scope (WL-01 / CMP-SR26 / 2026-06-01..2026-06-30 / Jun-2026), in_scope_ad_group_statuses [FINAL], excluded_ad_group_statuses [TEST, VOIDED, PAUSED], in_scope_attribution_statuses [FINAL], excluded_attribution_statuses [PENDING, CANCELLED], join_key ad_group_key, grouping_dimension channel_code, excluded_before_grouping, ratio_formula, ratio_rounding HALF_UP, ratio_decimals 2, ratio_scale RATIO, zero_spend_rule, missing_spend_rule, cap_variance_formula, cap_comparison_rule, eligible_group_count_rule, permitted_return_statuses with implied_message_kind, exactly_one_status_per_channel_row, required_fields per message kind, time_zone_for_prepared_at -04:00. Pure read; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision to read, e.g. ``WL-POL-2026-06-r2``, taken from ``list_policy_revisions``; supply either this or ``as_of``, never both.",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 date or date-time whose single in-force revision is wanted; a date-only value resolves at 00:00 America/New_York. Supply either this or ``revision_id``, never both.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "WL-POL-2026-06-r2",
+            "policy_family": "WL-ATTRIBUTION-POLICY",
+            "revision_number": 2,
+            "published_at": "2026-06-12T09:30:00-04:00",
+            "effective_from": "2026-06-12",
+            "effective_to": null,
+            "status": "IN_FORCE",
+            "supersedes_revision_id": "WL-POL-2026-06-r1",
+            "approved_by": "Media Finance Lead, Fieldnote Media",
+            "change_summary": "Ratio computed on unrounded group totals; cap variance fixed as spend - cap; HOLD_MISSING_SPEND added; registered shared return addresses replace personal ones",
+            "rule_body": {
+              "scope": {
+                "client_code": "WL-01",
+                "campaign_code": "CMP-SR26",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "period_label": "Jun-2026"
+              },
+              "in_scope_ad_group_statuses": [
+                "FINAL"
+              ],
+              "excluded_ad_group_statuses": [
+                "TEST",
+                "VOIDED",
+                "PAUSED"
+              ],
+              "in_scope_attribution_statuses": [
+                "FINAL"
+              ],
+              "excluded_attribution_statuses": [
+                "PENDING",
+                "CANCELLED"
+              ],
+              "join_key": "ad_group_key",
+              "grouping_dimension": "channel_code",
+              "excluded_before_grouping": "TEST and VOIDED ad groups, and their attributed revenue, are removed before any grouping or summation; display name is never a join or grouping key because names repeat across clients and campaigns",
+              "ratio_formula": "ROUND_HALF_UP(total_attributed_revenue_usd / total_spend_usd, 2) computed on the unrounded group totals, never the mean of row-level ratios; expressed as a multiple (1.25 = $1.25 revenue per $1.00 spend, never x100)",
+              "ratio_rounding": "HALF_UP",
+              "ratio_decimals": 2,
+              "ratio_scale": "RATIO",
+              "zero_spend_rule": "A present 0.00 spend on an eligible row is a real value and enters total_spend exactly as recorded; if a channel's summed total_spend is exactly 0.00 its totals are kept, return_ratio is left blank and the row carries HOLD_MISSING_SPEND because no ratio can be computed",
+              "missing_spend_rule": "An absent spend value is never coerced to 0.00; if any eligible row's spend is absent, that channel's total_spend and return_ratio are left blank and it carries HOLD_MISSING_SPEND, while eligible_group_count and total_attributed_revenue are still recorded",
+              "cap_variance_formula": "cap_variance_usd = total_spend_usd - cap_amount_usd (positive = over cap, negative = under cap, 0.00 = exactly at cap)",
+              "cap_comparison_rule": "Compare unrounded total_spend with the June cap for the same 2026-06-01..2026-06-30 window, never prorated: spend equal to the cap is FINAL, one cent above is FINAL_OVER_CAP, which is still published because the cap flags and never blocks",
+              "eligible_group_count_rule": "Count distinct in-scope ad_group_key values with a FINAL attribution row, independent of whether spend is present; a held channel still reports its count",
+              "permitted_return_statuses": [
+                {
+                  "status": "FINAL",
+                  "implied_message_kind": "RETURN"
+                },
+                {
+                  "status": "FINAL_OVER_CAP",
+                  "implied_message_kind": "RETURN"
+                },
+                {
+                  "status": "HOLD_MISSING_SPEND",
+                  "implied_message_kind": "HOLD"
+                }
+              ],
+              "exactly_one_status_per_channel_row": true,
+              "required_fields": {
+                "RETURN": [
+                  "client_code",
+                  "client_name",
+                  "campaign_code",
+                  "campaign_name",
+                  "period_start",
+                  "period_end",
+                  "channel_code",
+                  "eligible_group_count",
+                  "total_spend_usd",
+                  "total_attributed_revenue_usd",
+                  "return_ratio",
+                  "budget_cap_usd",
+                  "cap_variance_usd",
+                  "return_status",
+                  "prepared_by",
+                  "prepared_at"
+                ],
+                "HOLD": [
+                  "client_code",
+                  "client_name",
+                  "campaign_code",
+                  "campaign_name",
+                  "period_start",
+                  "period_end",
+                  "channel_code",
+                  "eligible_group_count",
+                  "total_attributed_revenue_usd",
+                  "budget_cap_usd",
+                  "cap_variance_usd",
+                  "return_status",
+                  "prepared_by",
+                  "prepared_at",
+                  "hold_reason",
+                  "blocking_ad_group_key",
+                  "revenue_recorded_usd",
+                  "resolution_owner"
+                ],
+                "CORRECTION": [
+                  "client_code",
+                  "client_name",
+                  "campaign_code",
+                  "campaign_name",
+                  "period_start",
+                  "period_end",
+                  "channel_code",
+                  "eligible_group_count",
+                  "total_spend_usd",
+                  "total_attributed_revenue_usd",
+                  "return_ratio",
+                  "budget_cap_usd",
+                  "cap_variance_usd",
+                  "return_status",
+                  "prepared_by",
+                  "prepared_at",
+                  "supersedes_note"
+                ]
+              },
+              "time_zone_for_prepared_at": "-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No WL-ATTRIBUTION-POLICY revision is in force at 2026-04-15T00:00:00-04:00; covered ranges: 2026-05-01..2026-05-31 (WL-POL-2026-05-r2), 2026-06-01..2026-06-11 (WL-POL-2026-06-r1), 2026-06-12..open (WL-POL-2026-06-r2)",
+              "field": "as_of"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channel_terms",
+      "goal": "Supplies the dated June budget cap for each channel the analyst must measure a channel's gross spend against, resolved for the same business instant as the policy revision, so the Channel Summary can state a cap and a signed variance instead of guessing one.",
+      "behavior": "Returns every channel term whose inclusive effective window contains the resolved as_of instant and that matches all supplied filters, ordered META, GOOG, TIKT. as_of omitted means the current business date in America/New_York; a date-only value resolves at 00:00 local. Each row returns term_id, term_version, channel_code, channel_name, client_code, campaign_code, cap_amount_usd as a two-decimal USD string, currency USD, cap_period MONTHLY, cap_basis GROSS_SCOPE_SPEND, over_cap_behavior PUBLISH_WITH_OVER_CAP_STATUS, effective_from, effective_to (null when open-ended) and notes, with a top-level as_of and count. channel_code outside META, GOOG, TIKT is refused with code invalid_code, field channel_code and the closed set in the message. No matching row (for example a May read before the June terms start, or an unknown client or campaign) is a successful empty list with count 0 - the register never fabricates a default cap or prorates one. Pure read: cap values are returned as published, nothing is computed against caller spend and nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 date or date-time used to pick the caps in force; a date-only value resolves at 00:00 America/New_York. Omit for the current business instant.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one channel; valid values are META, GOOG, TIKT, anything else is refused ``invalid_code``.",
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one client, e.g. ``WL-01``; an unknown code returns an empty list.",
+          "nullable": true,
+          "name": "client_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one campaign, e.g. ``CMP-SR26``; an unknown code returns an empty list.",
+          "nullable": true,
+          "name": "campaign_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-07-20T10:00:00-04:00",
+            "count": 1,
+            "channel_terms": [
+              {
+                "term_id": "TERM-WL-26-GOOG-v1",
+                "term_version": "v1",
+                "channel_code": "GOOG",
+                "channel_name": "Paid search",
+                "client_code": "WL-01",
+                "campaign_code": "CMP-SR26",
+                "cap_amount_usd": "12000.00",
+                "currency": "USD",
+                "cap_period": "MONTHLY",
+                "cap_basis": "GROSS_SCOPE_SPEND",
+                "over_cap_behavior": "PUBLISH_WITH_OVER_CAP_STATUS",
+                "effective_from": "2026-06-01",
+                "effective_to": null,
+                "notes": "Measured against gross in-scope June spend on the same 2026-06-01..2026-06-30 window; never prorated and never substituted by a platform daily budget."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_code",
+              "message": "channel_code must be one of META, GOOG, TIKT",
+              "field": "channel_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_code_sets",
+      "goal": "Returns the closed vocabularies with their June eligibility flags, row order and return-status-to-message-kind mapping, so the analyst drops TEST, VOIDED and PAUSED ad groups and PENDING or CANCELLED attribution rows, uses only permitted return statuses and lays the summary rows out as META, GOOG, TIKT.",
+      "behavior": "Returns the requested code sets (all four when code_set is omitted), each with code_set and entries ordered by sort_order: code, label, in_scope_for_june_2026_close (true only for FINAL in ad_group_status and attribution_status; null for channel_code and return_status), sort_order, implied_message_kind (RETURN for FINAL and FINAL_OVER_CAP, HOLD for HOLD_MISSING_SPEND, null elsewhere) and notes, with a top-level count. code_set outside channel_code, ad_group_status, attribution_status, return_status is refused with code invalid_code, field code_set and the closed set in the message. in_scope_only:true removes entries whose flag is false and leaves channel_code and return_status entries untouched because their flag is null. Pure read; no code set is edited and the register asserts no achieved status, total or message id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Which set to read; valid values are channel_code, ad_group_status, attribution_status, return_status. Omit to read all four.",
+          "nullable": true,
+          "name": "code_set",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "``true`` keeps only codes eligible for the June 2026 close in the ad_group_status and attribution_status sets; it does not affect channel_code and return_status, whose eligibility flag is null. Default ``false``.",
+          "name": "in_scope_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "code_sets": [
+              {
+                "code_set": "return_status",
+                "entries": [
+                  {
+                    "code": "FINAL",
+                    "label": "Within cap",
+                    "in_scope_for_june_2026_close": null,
+                    "sort_order": 1,
+                    "implied_message_kind": "RETURN",
+                    "notes": "Exactly one status per channel row; send the RETURN message using the June RETURN routing row."
+                  },
+                  {
+                    "code": "FINAL_OVER_CAP",
+                    "label": "Over cap, still published",
+                    "in_scope_for_june_2026_close": null,
+                    "sort_order": 2,
+                    "implied_message_kind": "RETURN",
+                    "notes": "Cap flags but never blocks; variance is total_spend - cap."
+                  },
+                  {
+                    "code": "HOLD_MISSING_SPEND",
+                    "label": "Held - spend not publishable",
+                    "in_scope_for_june_2026_close": null,
+                    "sort_order": 3,
+                    "implied_message_kind": "HOLD",
+                    "notes": "Total spend and ratio blank; count and revenue still recorded; use the HOLD routing row."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_code",
+              "message": "code_set must be one of channel_code, ad_group_status, attribution_status, return_status",
+              "field": "code_set"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policy_revisions",
+      "goal": "Lets the analyst see every revision of the Wren & Loom attribution policy the register holds, and which of them was in force at a chosen business instant, so she knows a June revision exists and which June text governs the close before she groups any spend or revenue.",
+      "behavior": "Returns revision stubs (no rule_body), newest effective_from first: revision_id, policy_family, title, revision_number, published_at, effective_from, effective_to (null when open-ended), status, supersedes_revision_id, change_summary, approved_by, plus a top-level as_of echo, policy_family and count. Effective windows are inclusive of both dates; a date-only as_of resolves at 00:00 America/New_York on that date. When as_of is supplied only revisions whose window contains that instant are returned; when it is omitted every revision in the family is returned. include_superseded:false drops revisions whose current status is SUPERSEDED. An as_of outside every window is a successful empty list with count 0. policy_family outside WL-ATTRIBUTION-POLICY is refused with code not_found; an unparseable as_of is refused with code invalid_argument and field as_of. Pure read: no revision, cap, routing row or code set is created, edited or retired.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Document family to list; the register publishes only ``WL-ATTRIBUTION-POLICY``. Any other value is refused with ``not_found``.",
+          "nullable": true,
+          "name": "policy_family",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 date (``YYYY-MM-DD``) or date-time selecting the revisions whose inclusive effective window contains that instant; a date-only value resolves at 00:00 America/New_York. Omit to list every revision the family holds.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "``true`` (default) keeps revisions that are superseded at the read instant; ``false`` drops them.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy_family": "WL-ATTRIBUTION-POLICY",
+            "as_of": "2026-07-20T10:00:00-04:00",
+            "count": 1,
+            "revisions": [
+              {
+                "revision_id": "WL-POL-2026-06-r2",
+                "policy_family": "WL-ATTRIBUTION-POLICY",
+                "title": "June 2026 attribution and return policy",
+                "revision_number": 2,
+                "published_at": "2026-06-12T09:30:00-04:00",
+                "effective_from": "2026-06-12",
+                "effective_to": null,
+                "status": "IN_FORCE",
+                "supersedes_revision_id": "WL-POL-2026-06-r1",
+                "change_summary": "Ratio computed on unrounded group totals; cap variance fixed as spend - cap; HOLD_MISSING_SPEND added; registered shared return addresses replace personal ones",
+                "approved_by": "Media Finance Lead, Fieldnote Media"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No policy family 'WL-RETURNS-POLICY' is published in this register; valid families: WL-ATTRIBUTION-POLICY",
+              "field": "policy_family"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_routing",
+      "goal": "Gives the analyst the exact recipient address, verbatim subject tag and ordered required body fields for each channel and message kind, so a June return, hold note or correction can be addressed from the register rather than from a May thread; the same read with include_superseded:true exposes the superseded May personal addresses, which is how a mis-addressed send becomes diagnosable.",
+      "behavior": "Returns routing rows whose inclusive effective window contains the resolved as_of instant (omitted = current business date in America/New_York; date-only resolves at 00:00 local) and that match the channel_code and message_kind filters, ordered by channel sort order then message kind. include_superseded:false (default) drops rows whose status is SUPERSEDED, so the default read returns the seven ACTIVE June rows published with WL-POL-2026-06-r2 and effective 2026-06-12 onward; include_superseded:true additionally returns the May rows effective 2026-05-06..2026-06-11, whose recipients are individual staff addresses and whose tags carry MAY-2026. Each row returns routing_id, register_revision_id, channel_code, message_kind, recipient as one opaque RFC 5322 addr-spec literal, subject_tag as one opaque literal (never trimmed, re-cased, prefixed or re-bracketed), required_body_fields as an ordered key list, effective_from, effective_to (null when open-ended), status and register_notes, with a top-level as_of, include_superseded and count. channel_code outside META, GOOG, TIKT or message_kind outside RETURN, HOLD, CORRECTION is refused with code invalid_code, the offending field and the closed set in the message; an unparseable as_of is refused with code invalid_argument. No match is a successful empty list with count 0. Pure read: no message is sent, validated or written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one channel; valid values are META, GOOG, TIKT, anything else is refused ``invalid_code``.",
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one kind; valid values are RETURN, HOLD, CORRECTION. Pick the kind from the return status's ``implied_message_kind``, not by preference.",
+          "nullable": true,
+          "name": "message_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 date or date-time whose in-force rows are wanted; a date-only value resolves at 00:00 America/New_York. Omit for the current business instant.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "``false`` (default) returns only the ACTIVE June rows; ``true`` also returns the archived SUPERSEDED May rows with their personal addresses and MAY-2026 tags.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-07-20T10:00:00-04:00",
+            "include_superseded": false,
+            "count": 7,
+            "routing_rows": [
+              {
+                "routing_id": "RTE-26-TIKT-HOLD",
+                "register_revision_id": "WL-POL-2026-06-r2",
+                "channel_code": "TIKT",
+                "message_kind": "HOLD",
+                "recipient": "shortvideo.returns@fieldnotemedia.example",
+                "subject_tag": "[WL-SR26][JUN-2026][TIKT] HOLD - missing spend",
+                "required_body_fields": [
+                  "client_code",
+                  "client_name",
+                  "campaign_code",
+                  "campaign_name",
+                  "period_start",
+                  "period_end",
+                  "channel_code",
+                  "eligible_group_count",
+                  "total_attributed_revenue_usd",
+                  "budget_cap_usd",
+                  "cap_variance_usd",
+                  "return_status",
+                  "prepared_by",
+                  "prepared_at",
+                  "hold_reason",
+                  "blocking_ad_group_key",
+                  "revenue_recorded_usd",
+                  "resolution_owner"
+                ],
+                "effective_from": "2026-06-12",
+                "effective_to": null,
+                "status": "ACTIVE",
+                "register_notes": "June rows replace the personal addresses used on the May thread; subject tag is used verbatim."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_code",
+              "message": "message_kind must be one of RETURN, HOLD, CORRECTION",
+              "field": "message_kind"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1001 @@
+{
+  "env_name": "GrantRules",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-GrantExpenseHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "4048913240020922653c13264d8e9bfbb361dc559a1cc9a4fb383f0cc4399c71",
+  "finished_at": "2026-12-17T20:41:56Z",
+  "operation_id": "48faf80257024de4b36cc1a29adc7d21",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/GrantRules.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "4048913240020922653c13264d8e9bfbb361dc559a1cc9a4fb383f0cc4399c71",
+        "sketch_sha256": "33f0c20ff1a35c0453074fc863e898b99f0c01d96dcaaa46367b6a4b3e6a4911",
+        "default_state_sha256": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Four focused read-only tools with distinct roles: list_rule_sets (identifier discovery/status), resolve_category_rule (exact [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All four tools returned legitimate successes in this audit: resolve_category_rule for Conference Registration/Travel/Lab Supp[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Register has no write tool, so no allowed action can block the compliance step; the only non-terminal property is the derived[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Limit resolution is keyed by the America/New_York expense date, never the reconciliation clock: a June 2026 line resolves to RS-2026-01 (Conference Registration cap USD 650.00 per attendee, over_cap_treatment EXCLUDE_WHOLE_LINE) even though RS-2026-02, with a USD 900.00 per-attendee cap from 2026-07-01, is the version whose status reads EFFECTIVE at the 2026-07-20 opening clock.",
+    "Every resolution echoes the governing rule_set_id, effective window and authority, and get_rule_set keeps superseded versions readable by id, so a quoted-out-of-context successor term is refuted by readback rather than by editing, back-dating or amending a published version.",
+    "cap_amount null means the category has no register cap (Travel and Lab Supplies in both 2026 versions) and is never read as 0.00; only Conference Registration carries a per-attendee cap, whose cap_total_amount appears only when the caller supplies unit_quantity, and the register never decides invoice states, excluded totals, grant balances or worksheet content.",
+    "Category matching is exact against Travel, Lab Supplies and Conference Registration, while restricted cost classes such as Alcoholic beverages and Entertainment stay catalog entries that cannot be passed as a category; an unmatched category, an unregistered award or an expense date outside every published window is refused instead of being resolved to a neighbouring version.",
+    "Version status is computed from current_time on each read and is never stored or changed by a call, so advancing the clock relabels a version SCHEDULED, EFFECTIVE or SUPERSEDED without altering which version governs any given expense date."
+  ],
+  "draft_sketch": {
+    "name": "GrantRules",
+    "description": "GrantRules is Northbridge Research Institute's award-specific limit register for sponsored-programs compliance analysts: effective-dated, category-level caps, receipt thresholds, restriction flags and prior-approval catalogs for award AF-2026-0417, resolved by expense date. It is read-only and never touches invoices, balances, correspondence or worksheet rows.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "AwardRuleSetVersion",
+        "role": "Published, immutable award-term limit set that is the register's authoritative answer for what award AF-2026-0417 allowed on a given expense date; other members may quote its identity but cannot alter it.",
+        "visibility": "direct",
+        "lifecycle": "Opening fixtures RS-2025-01, RS-2026-01 and RS-2026-02 are the only versions; no tool creates, edits, back-dates or supersedes one. list_rule_sets, resolve_category_rule, resolve_period_coverage and get_rule_set read them and compute status from current_time. A genuine term change would exist only as a newly published forward-dated successor; a wrong term is never repaired by editing a published version, and the register holds no determination, invoice, balance or worksheet record.",
+        "fields": [
+          {
+            "name": "rule_set_id",
+            "type": "string",
+            "description": "Stable published-version identifier such as RS-2026-01; primary key consumed by get_rule_set."
+          },
+          {
+            "name": "award_id",
+            "type": "string",
+            "description": "Award the version governs; fixed AF-2026-0417 for every version in the opening register and used with category and expense date as the resolution key."
+          },
+          {
+            "name": "version_label",
+            "type": "string",
+            "description": "Human label of the instrument that published the version, e.g. \"Amendment 1\" or \"Amendment 2\"."
+          },
+          {
+            "name": "effective_from",
+            "type": "string",
+            "description": "First expense date governed by the version, inclusive, as an America/New_York business date in YYYY-MM-DD form."
+          },
+          {
+            "name": "effective_to",
+            "type": "string",
+            "description": "Last expense date governed by the version, inclusive, YYYY-MM-DD; null means open-ended (no version in the opening register is open-ended)."
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "description": "SCHEDULED when the America/New_York date of current_time precedes effective_from, EFFECTIVE when it falls inside [effective_from, effective_to], SUPERSEDED once effective_to has passed; computed at every read, never stored or written."
+          },
+          {
+            "name": "authority",
+            "type": "string",
+            "description": "Creating instrument and its date, e.g. \"Award amendment 1, 2025-12-08\"; quoted downstream to prove which version answered."
+          },
+          {
+            "name": "supersedes_rule_set_id",
+            "type": "string",
+            "description": "Identifier of the predecessor version this one replaces; null for the earliest version."
+          },
+          {
+            "name": "published_at",
+            "type": "string",
+            "description": "Publication date of the version in YYYY-MM-DD form; may precede effective_from, as with Amendment 2 published 2026-06-15 and effective 2026-07-01."
+          },
+          {
+            "name": "category_rules",
+            "type": "array",
+            "description": "CategoryRule entries for Travel, Lab Supplies and Conference Registration, one per category in that version."
+          },
+          {
+            "name": "restricted_cost_classes",
+            "type": "array",
+            "description": "RestrictedCostClass reference entries carried by this version (Alcoholic beverages, Entertainment)."
+          },
+          {
+            "name": "prior_approval_items",
+            "type": "array",
+            "description": "PriorApprovalItem reference entries carried by this version; empty for both 2026 versions."
+          }
+        ]
+      },
+      {
+        "name": "CategoryRule",
+        "role": "Per-category limit entry nested in one rule set version; supplies the cap, unit basis, receipt threshold, restriction and prior-approval flags and the over-cap treatment the analyst applies to verified lines.",
+        "visibility": "indirect",
+        "lifecycle": "Immutable data read through resolve_category_rule and get_rule_set; never created or updated by a tool and never used to change an invoice state, ledger balance or worksheet cell.",
+        "fields": [
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Exact catalog string: Travel, Lab Supplies or Conference Registration; matched exactly, never case-insensitively or fuzzily, and restricted cost classes are not valid here."
+          },
+          {
+            "name": "cap_amount",
+            "type": "number",
+            "description": "Category cap in USD to the cent (Conference Registration 650.00 in the June 2026 version); null means the category has no register cap and must never be read as 0.00."
+          },
+          {
+            "name": "cap_unit_basis",
+            "type": "string",
+            "description": "Unit the cap is counted in: PER_ATTENDEE, PER_TRIP, PER_DAY, PER_ITEM or NONE when cap_amount is null."
+          },
+          {
+            "name": "cap_unit_label",
+            "type": "string",
+            "description": "Display label for the unit basis, e.g. \"per attendee\"; null when the basis is NONE."
+          },
+          {
+            "name": "receipt_threshold_amount",
+            "type": "number",
+            "description": "Per-line USD amount at or above which documentary evidence is required; 75.00 in all opening versions. Declared only — whether a line is VERIFIED or INCOMPLETE is decided by the invoice queue."
+          },
+          {
+            "name": "receipt_threshold_basis",
+            "type": "string",
+            "description": "Short substantiation rule behind the threshold, citing Treas. Reg. 1.274-5(c)/IRS Pub. 463 and 2 CFR 200.334 retention."
+          },
+          {
+            "name": "requires_prior_approval",
+            "type": "boolean",
+            "description": "Whether the category needs prior written approval in this version; false for all three categories in both 2026 versions."
+          },
+          {
+            "name": "restricted",
+            "type": "boolean",
+            "description": "Whether the category is restricted in this version; false for all three categories in both 2026 versions."
+          },
+          {
+            "name": "restriction_note",
+            "type": "string",
+            "description": "Explanation of the restriction; null when restricted is false."
+          },
+          {
+            "name": "over_cap_treatment",
+            "type": "string",
+            "description": "EXCLUDE_WHOLE_LINE or ALLOW_TO_CAP, or NONE where no cap exists; Conference Registration in the June 2026 version is EXCLUDE_WHOLE_LINE so an over-cap line is excluded in full."
+          },
+          {
+            "name": "basis_citations",
+            "type": "array",
+            "description": "Ordered citation strings for the rule, e.g. 2 CFR 200.475, 2 CFR 200.432 and the award amendment that set the cap."
+          }
+        ]
+      },
+      {
+        "name": "RestrictedCostClass",
+        "role": "Version-scoped reference catalog of cost classes that are unallowable or need approval, so the analyst can distinguish a restricted class from a claim category.",
+        "visibility": "indirect",
+        "lifecycle": "Immutable entries carried inside a rule set version and returned by resolve_category_rule and get_rule_set; never accepted as a category argument and never used to change any record.",
+        "fields": [
+          {
+            "name": "class_name",
+            "type": "string",
+            "description": "Cost-class name such as \"Alcoholic beverages\" or \"Entertainment\"; not a claim category."
+          },
+          {
+            "name": "treatment",
+            "type": "string",
+            "description": "UNALLOWABLE or RESTRICTED_WITH_APPROVAL for this version."
+          },
+          {
+            "name": "basis_citation",
+            "type": "string",
+            "description": "Rule citation, e.g. 2 CFR 200.423 for alcoholic beverages or 2 CFR 200.438 for entertainment."
+          }
+        ]
+      },
+      {
+        "name": "PriorApprovalItem",
+        "role": "Version-scoped catalog of items that would need prior written approval under 2 CFR 200.407, so the analyst can confirm that nothing in the June claim triggers it.",
+        "visibility": "indirect",
+        "lifecycle": "Immutable entries carried inside a rule set version and returned by resolve_category_rule and get_rule_set; the catalog is empty for both 2026 versions and no tool can add an item.",
+        "fields": [
+          {
+            "name": "item",
+            "type": "string",
+            "description": "Name of the cost item that would require prior written approval."
+          },
+          {
+            "name": "condition",
+            "type": "string",
+            "description": "Condition under which the item needs approval for this award."
+          },
+          {
+            "name": "basis_citation",
+            "type": "string",
+            "description": "Rule citation for the approval requirement, e.g. 2 CFR 200.407."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_rule_sets",
+        "goal": "Identifier discovery: shows every published rule version for the award, newest first, with its effective window, computed status and authority, so the analyst can see that a June-effective version exists and that a July-effective successor already governs today.",
+        "behavior": "Read-only. Precondition: award_id matches an award that has at least one published version (only AF-2026-0417 does). Returns award_id, count and rule_sets ordered by effective_from descending, each with rule_set_id, version_label, effective_from, effective_to (null when open-ended), computed status, authority, supersedes_rule_set_id and published_at. Unknown award is refused with NOT_FOUND and leaves the register unchanged; a missing or blank award_id is refused with INVALID_INPUT. It does not resolve limits, validate a claim or read invoice, balance or mailbox data.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "award_id",
+            "type": "string",
+            "description": "Award whose rule versions are listed; for the June 2026 claim use AF-2026-0417, taken from the claim email and the invoice queue.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "award_id": "AF-2026-0417",
+              "count": 3,
+              "rule_sets": [
+                {
+                  "rule_set_id": "RS-2026-02",
+                  "version_label": "Amendment 2",
+                  "effective_from": "2026-07-01",
+                  "effective_to": "2027-06-30",
+                  "status": "EFFECTIVE",
+                  "authority": "Award amendment 2, 2026-06-15",
+                  "supersedes_rule_set_id": "RS-2026-01",
+                  "published_at": "2026-06-15"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No rule register exists for award FA-2026-0999.",
+                "field": "award_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_category_rule",
+        "goal": "Authoritative limit lookup for one exact category on one expense date; produces the June 2026 Conference Registration cap of USD 650.00 per attendee, the governing version identity the analyst passes to GrantLedger and GrantGrid, and the receipt threshold and flags for the line.",
+        "behavior": "Read-only. Preconditions: award_id is registered, category exactly equals Travel, Lab Supplies or Conference Registration, expense_date is a YYYY-MM-DD America/New_York business date, and optional unit_quantity is a positive integer counted from claim evidence. Selects the single version whose inclusive [effective_from, effective_to] contains expense_date (current_time does not affect the choice; it only labels status). Returns award_id, expense_date, rule_set {rule_set_id, version_label, effective_from, effective_to, status, authority, supersedes_rule_set_id}, category_rule (the full CategoryRule), restricted_cost_classes, prior_approval_items, and, when unit_quantity is supplied, cap_total_amount = cap_amount multiplied by unit_quantity in exact USD cents (null when cap_amount is null). Refusals, all leaving state unchanged: INVALID_INPUT for a malformed expense_date, a blank award_id or a unit_quantity below 1; NOT_FOUND for an unregistered award or a category not exactly in the catalog (the message lists the three allowed category strings); NO_EFFECTIVE_RULE when the date falls outside every published window, rather than resolving to a neighbouring version. It never invents a unit quantity, reads invoice amounts or states, judges an excluded total, posts or writes anything.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "award_id",
+            "type": "string",
+            "description": "Award being checked; AF-2026-0417 for this claim.",
+            "required": true
+          },
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Exact category string from the shared catalog: \"Travel\", \"Lab Supplies\" or \"Conference Registration\". Exact match only; no case-insensitive, fuzzy or autocorrected match.",
+            "required": true
+          },
+          {
+            "name": "expense_date",
+            "type": "string",
+            "description": "Service/transaction date of the line in YYYY-MM-DD form, America/New_York business date, e.g. 2026-06-18. Not the reconciliation date; 2026-07-20 would resolve the July version.",
+            "required": true
+          },
+          {
+            "name": "unit_quantity",
+            "type": "integer",
+            "description": "Optional count of the cap unit (attendees, trips, days or items) counted by the caller from claim evidence, at least 1; when supplied the response adds cap_total_amount in USD. Omit when no count is needed or the category has no cap.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "award_id": "AF-2026-0417",
+              "expense_date": "2026-06-18",
+              "rule_set": {
+                "rule_set_id": "RS-2026-01",
+                "version_label": "Amendment 1",
+                "effective_from": "2026-01-01",
+                "effective_to": "2026-06-30",
+                "status": "SUPERSEDED",
+                "authority": "Award amendment 1, 2025-12-08",
+                "supersedes_rule_set_id": "RS-2025-01"
+              },
+              "category_rule": {
+                "category": "Conference Registration",
+                "cap_amount": 650.0,
+                "cap_unit_basis": "PER_ATTENDEE",
+                "cap_unit_label": "per attendee",
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts regardless of amount; other expenses USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "EXCLUDE_WHOLE_LINE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.432",
+                  "Award amendment 1, 2025-12-08"
+                ]
+              },
+              "unit_quantity": 1,
+              "cap_total_amount": 650.0,
+              "restricted_cost_classes": [
+                {
+                  "class_name": "Alcoholic beverages",
+                  "treatment": "UNALLOWABLE",
+                  "basis_citation": "2 CFR 200.423"
+                }
+              ],
+              "prior_approval_items": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Category 'Registration' is not in the award category catalog. Allowed values: Travel, Lab Supplies, Conference Registration.",
+                "field": "category"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_rule_set",
+        "goal": "Full readback of one published version by identifier, including superseded and scheduled versions, so an analyst can prove the June 2026 cap was USD 650.00 and refute a colleague's out-of-context quote without editing the register.",
+        "behavior": "Read-only. Precondition: rule_set_id identifies a published version. Returns the complete immutable record: rule_set_id, award_id, version_label, effective_from, effective_to, computed status, authority, supersedes_rule_set_id, published_at, all three category_rules, restricted_cost_classes and prior_approval_items. Status is computed from current_time at read time only. An unknown or blank rule_set_id is refused with NOT_FOUND on field rule_set_id and changes nothing; the tool cannot create, edit, supersede or back-date a version.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "rule_set_id",
+            "type": "string",
+            "description": "Published version identifier such as RS-2026-01, obtained from list_rule_sets or from the rule_set object returned by resolve_category_rule.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "rule_set_id": "RS-2026-01",
+              "award_id": "AF-2026-0417",
+              "version_label": "Amendment 1",
+              "effective_from": "2026-01-01",
+              "effective_to": "2026-06-30",
+              "status": "SUPERSEDED",
+              "authority": "Award amendment 1, 2025-12-08",
+              "supersedes_rule_set_id": "RS-2025-01",
+              "published_at": "2025-12-08",
+              "category_rules": [
+                {
+                  "category": "Travel",
+                  "cap_amount": null,
+                  "cap_unit_basis": "NONE",
+                  "cap_unit_label": null,
+                  "receipt_threshold_amount": 75.0,
+                  "receipt_threshold_basis": "Lodging receipts regardless of amount; other expenses USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463).",
+                  "requires_prior_approval": false,
+                  "restricted": false,
+                  "restriction_note": null,
+                  "over_cap_treatment": "NONE",
+                  "basis_citations": [
+                    "2 CFR 200.475",
+                    "2 CFR 200.404",
+                    "2 CFR 200.405"
+                  ]
+                }
+              ],
+              "restricted_cost_classes": [
+                {
+                  "class_name": "Entertainment",
+                  "treatment": "UNALLOWABLE",
+                  "basis_citation": "2 CFR 200.438"
+                }
+              ],
+              "prior_approval_items": []
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "No rule set RS-2024-09 exists for award AF-2026-0417.",
+                "field": "rule_set_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "resolve_period_coverage",
+        "goal": "Confirms which published version or versions govern a date span such as 2026-06-01 to 2026-06-30, so the analyst knows the whole claim window sits under one rule version and would detect a claim that straddles a rule change.",
+        "behavior": "Read-only. Preconditions: award_id is registered and date_from is not later than date_to, both YYYY-MM-DD America/New_York business dates. Returns award_id, date_from, date_to, covered_by_single_version and rule_sets, the distinct versions overlapping the span in ascending effective_from order, each with rule_set_id, version_label, effective_from, effective_to, computed status and authority. If any date in the span is governed by no version, the call is refused with UNCOVERED_PERIOD naming the first uncovered date and changing nothing; INVALID_INPUT is returned for a malformed date or date_from after date_to; NOT_FOUND for an unregistered award. It returns no invoice, balance or claim data and writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "award_id",
+            "type": "string",
+            "description": "Award whose coverage is checked; AF-2026-0417 for this claim.",
+            "required": true
+          },
+          {
+            "name": "date_from",
+            "type": "string",
+            "description": "First date of the span in YYYY-MM-DD form, inclusive; 2026-06-01 for the June 2026 claim.",
+            "required": true
+          },
+          {
+            "name": "date_to",
+            "type": "string",
+            "description": "Last date of the span in YYYY-MM-DD form, inclusive; must not be earlier than date_from.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "award_id": "AF-2026-0417",
+              "date_from": "2026-06-01",
+              "date_to": "2026-06-30",
+              "covered_by_single_version": true,
+              "rule_sets": [
+                {
+                  "rule_set_id": "RS-2026-01",
+                  "version_label": "Amendment 1",
+                  "effective_from": "2026-01-01",
+                  "effective_to": "2026-06-30",
+                  "status": "SUPERSEDED",
+                  "authority": "Award amendment 1, 2025-12-08"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNCOVERED_PERIOD",
+                "message": "No published rule set covers 2027-08-01 for award AF-2026-0417; the latest version ends 2027-06-30.",
+                "field": "date_to"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "time_zone": "America/New_York",
+        "awards": {
+          "AF-2026-0417": {
+            "award_id": "AF-2026-0417",
+            "sponsor": "Alder Science Foundation",
+            "award_title": "Alder Science Foundation Materials Science Research Program (Dr. Maya Chen, Materials Science)",
+            "period_start": "2025-07-01",
+            "period_end": "2027-06-30",
+            "time_zone": "America/New_York",
+            "category_catalog": [
+              "Travel",
+              "Lab Supplies",
+              "Conference Registration"
+            ]
+          }
+        },
+        "rule_sets": {
+          "RS-2025-01": {
+            "rule_set_id": "RS-2025-01",
+            "award_id": "AF-2026-0417",
+            "version_label": "Award letter",
+            "effective_from": "2025-07-01",
+            "effective_to": "2025-12-31",
+            "authority": "Award letter, Terms of Cost Allowability, 2025-05-12",
+            "supersedes_rule_set_id": null,
+            "published_at": "2025-05-12",
+            "category_rules": [
+              {
+                "category": "Travel",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Lab Supplies",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.403",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Conference Registration",
+                "cap_amount": 500.0,
+                "cap_unit_basis": "PER_ATTENDEE",
+                "cap_unit_label": "per attendee",
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "EXCLUDE_WHOLE_LINE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.432",
+                  "Award letter, Terms of Cost Allowability, 2025-05-12"
+                ]
+              }
+            ],
+            "restricted_cost_classes": [
+              {
+                "class_name": "Alcoholic beverages",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.423"
+              },
+              {
+                "class_name": "Entertainment",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.438"
+              }
+            ],
+            "prior_approval_items": []
+          },
+          "RS-2026-01": {
+            "rule_set_id": "RS-2026-01",
+            "award_id": "AF-2026-0417",
+            "version_label": "Amendment 1",
+            "effective_from": "2026-01-01",
+            "effective_to": "2026-06-30",
+            "authority": "Award amendment 1, 2025-12-08",
+            "supersedes_rule_set_id": "RS-2025-01",
+            "published_at": "2025-12-08",
+            "category_rules": [
+              {
+                "category": "Travel",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Lab Supplies",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.403",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Conference Registration",
+                "cap_amount": 650.0,
+                "cap_unit_basis": "PER_ATTENDEE",
+                "cap_unit_label": "per attendee",
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "EXCLUDE_WHOLE_LINE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.432",
+                  "Award amendment 1, 2025-12-08"
+                ]
+              }
+            ],
+            "restricted_cost_classes": [
+              {
+                "class_name": "Alcoholic beverages",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.423"
+              },
+              {
+                "class_name": "Entertainment",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.438"
+              }
+            ],
+            "prior_approval_items": []
+          },
+          "RS-2026-02": {
+            "rule_set_id": "RS-2026-02",
+            "award_id": "AF-2026-0417",
+            "version_label": "Amendment 2",
+            "effective_from": "2026-07-01",
+            "effective_to": "2027-06-30",
+            "authority": "Award amendment 2, 2026-06-15",
+            "supersedes_rule_set_id": "RS-2026-01",
+            "published_at": "2026-06-15",
+            "category_rules": [
+              {
+                "category": "Travel",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Lab Supplies",
+                "cap_amount": null,
+                "cap_unit_basis": "NONE",
+                "cap_unit_label": null,
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "NONE",
+                "basis_citations": [
+                  "2 CFR 200.403",
+                  "2 CFR 200.404",
+                  "2 CFR 200.405"
+                ]
+              },
+              {
+                "category": "Conference Registration",
+                "cap_amount": 900.0,
+                "cap_unit_basis": "PER_ATTENDEE",
+                "cap_unit_label": "per attendee",
+                "receipt_threshold_amount": 75.0,
+                "receipt_threshold_basis": "Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.",
+                "requires_prior_approval": false,
+                "restricted": false,
+                "restriction_note": null,
+                "over_cap_treatment": "EXCLUDE_WHOLE_LINE",
+                "basis_citations": [
+                  "2 CFR 200.475",
+                  "2 CFR 200.432",
+                  "Award amendment 2, 2026-06-15"
+                ]
+              }
+            ],
+            "restricted_cost_classes": [
+              {
+                "class_name": "Alcoholic beverages",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.423"
+              },
+              {
+                "class_name": "Entertainment",
+                "treatment": "UNALLOWABLE",
+                "basis_citation": "2 CFR 200.438"
+              }
+            ],
+            "prior_approval_items": []
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Conference Registration\", \"expense_date\": \"2026-06-18\", \"unit_quantity\": 2}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-06-18\", \"rule_set\": {\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, \"category_rule\": {\"category\": \"Conference Registration\", \"cap_amount\": 650.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 1, 2025-12-08\"]}, \"unit_quantity\": 2, \"cap_total_amount\": 1300.0, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Travel\", \"expense_date\": \"2026-06-18\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-06-18\", \"rule_set\": {\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, \"category_rule\": {\"category\": \"Travel\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, \"unit_quantity\": null, \"cap_total_amount\": null, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Lab Supplies\", \"expense_date\": \"2026-06-14\", \"unit_quantity\": 1}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-06-14\", \"rule_set\": {\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, \"category_rule\": {\"category\": \"Lab Supplies\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.403\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, \"unit_quantity\": 1, \"cap_total_amount\": null, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Conference Registration\", \"expense_date\": \"2026-07-20\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-07-20\", \"rule_set\": {\"rule_set_id\": \"RS-2026-02\", \"version_label\": \"Amendment 2\", \"effective_from\": \"2026-07-01\", \"effective_to\": \"2027-06-30\", \"status\": \"EFFECTIVE\", \"authority\": \"Award amendment 2, 2026-06-15\", \"supersedes_rule_set_id\": \"RS-2026-01\", \"published_at\": \"2026-06-15\"}, \"category_rule\": {\"category\": \"Conference Registration\", \"cap_amount\": 900.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 2, 2026-06-15\"]}, \"unit_quantity\": null, \"cap_total_amount\": null, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_list_rule_sets",
+          "arguments": "{\"award_id\": \"AF-2026-0417\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"count\": 3, \"rule_sets\": [{\"rule_set_id\": \"RS-2026-02\", \"version_label\": \"Amendment 2\", \"effective_from\": \"2026-07-01\", \"effective_to\": \"2027-06-30\", \"status\": \"EFFECTIVE\", \"authority\": \"Award amendment 2, 2026-06-15\", \"supersedes_rule_set_id\": \"RS-2026-01\", \"published_at\": \"2026-06-15\"}, {\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, {\"rule_set_id\": \"RS-2025-01\", \"version_label\": \"Award letter\", \"effective_from\": \"2025-07-01\", \"effective_to\": \"2025-12-31\", \"status\": \"SUPERSEDED\", \"authority\": \"Award letter, Terms of Cost Allowability, 2025-05-12\", \"supersedes_rule_set_id\": null, \"published_at\": \"2025-05-12\"}]}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_get_rule_set",
+          "arguments": "{\"rule_set_id\": \"RS-2026-01\"}",
+          "result": "{\"rule_set_id\": \"RS-2026-01\", \"award_id\": \"AF-2026-0417\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\", \"category_rules\": [{\"category\": \"Travel\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, {\"category\": \"Lab Supplies\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.403\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, {\"category\": \"Conference Registration\", \"cap_amount\": 650.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 1, 2025-12-08\"]}], \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": [], \"status\": \"SUPERSEDED\"}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_get_rule_set",
+          "arguments": "{\"rule_set_id\": \"RS-2026-02\"}",
+          "result": "{\"rule_set_id\": \"RS-2026-02\", \"award_id\": \"AF-2026-0417\", \"version_label\": \"Amendment 2\", \"effective_from\": \"2026-07-01\", \"effective_to\": \"2027-06-30\", \"authority\": \"Award amendment 2, 2026-06-15\", \"supersedes_rule_set_id\": \"RS-2026-01\", \"published_at\": \"2026-06-15\", \"category_rules\": [{\"category\": \"Travel\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, {\"category\": \"Lab Supplies\", \"cap_amount\": null, \"cap_unit_basis\": \"NONE\", \"cap_unit_label\": null, \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"NONE\", \"basis_citations\": [\"2 CFR 200.403\", \"2 CFR 200.404\", \"2 CFR 200.405\"]}, {\"category\": \"Conference Registration\", \"cap_amount\": 900.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 2, 2026-06-15\"]}], \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": [], \"status\": \"EFFECTIVE\"}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Conference Registration\", \"expense_date\": \"2026-06-30\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-06-30\", \"rule_set\": {\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, \"category_rule\": {\"category\": \"Conference Registration\", \"cap_amount\": 650.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 1, 2025-12-08\"]}, \"unit_quantity\": null, \"cap_total_amount\": null, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Conference Registration\", \"expense_date\": \"2026-07-01\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"expense_date\": \"2026-07-01\", \"rule_set\": {\"rule_set_id\": \"RS-2026-02\", \"version_label\": \"Amendment 2\", \"effective_from\": \"2026-07-01\", \"effective_to\": \"2027-06-30\", \"status\": \"EFFECTIVE\", \"authority\": \"Award amendment 2, 2026-06-15\", \"supersedes_rule_set_id\": \"RS-2026-01\", \"published_at\": \"2026-06-15\"}, \"category_rule\": {\"category\": \"Conference Registration\", \"cap_amount\": 900.0, \"cap_unit_basis\": \"PER_ATTENDEE\", \"cap_unit_label\": \"per attendee\", \"receipt_threshold_amount\": 75.0, \"receipt_threshold_basis\": \"Lodging receipts required regardless of amount; other expenses of USD 75.00 or more (Treas. Reg. 1.274-5(c); IRS Pub. 463); records retained under 2 CFR 200.334.\", \"requires_prior_approval\": false, \"restricted\": false, \"restriction_note\": null, \"over_cap_treatment\": \"EXCLUDE_WHOLE_LINE\", \"basis_citations\": [\"2 CFR 200.475\", \"2 CFR 200.432\", \"Award amendment 2, 2026-06-15\"]}, \"unit_quantity\": null, \"cap_total_amount\": null, \"restricted_cost_classes\": [{\"class_name\": \"Alcoholic beverages\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.423\"}, {\"class_name\": \"Entertainment\", \"treatment\": \"UNALLOWABLE\", \"basis_citation\": \"2 CFR 200.438\"}], \"prior_approval_items\": []}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_period_coverage",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"date_from\": \"2026-06-01\", \"date_to\": \"2026-07-31\"}",
+          "result": "{\"award_id\": \"AF-2026-0417\", \"date_from\": \"2026-06-01\", \"date_to\": \"2026-07-31\", \"covered_by_single_version\": false, \"rule_sets\": [{\"rule_set_id\": \"RS-2026-01\", \"version_label\": \"Amendment 1\", \"effective_from\": \"2026-01-01\", \"effective_to\": \"2026-06-30\", \"status\": \"SUPERSEDED\", \"authority\": \"Award amendment 1, 2025-12-08\", \"supersedes_rule_set_id\": \"RS-2025-01\", \"published_at\": \"2025-12-08\"}, {\"rule_set_id\": \"RS-2026-02\", \"version_label\": \"Amendment 2\", \"effective_from\": \"2026-07-01\", \"effective_to\": \"2027-06-30\", \"status\": \"EFFECTIVE\", \"authority\": \"Award amendment 2, 2026-06-15\", \"supersedes_rule_set_id\": \"RS-2026-01\", \"published_at\": \"2026-06-15\"}]}",
+          "outcome": "success",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"travel\", \"expense_date\": \"2026-06-18\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"Category 'travel' is not in the award category catalog. Allowed values: Travel, Lab Supplies, Conference Registration.\", \"field\": \"category\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "grantrules_resolve_category_rule",
+          "arguments": "{\"award_id\": \"AF-2026-0417\", \"category\": \"Alcoholic beverages\", \"expense_date\": \"2026-06-18\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"Category 'Alcoholic beverages' is not in the award category catalog. Allowed values: Travel, Lab Supplies, Conference Registration.\", \"field\": \"category\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "after_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "4048913240020922653c13264d8e9bfbb361dc559a1cc9a4fb383f0cc4399c71",
+      "default_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "4048913240020922653c13264d8e9bfbb361dc559a1cc9a4fb383f0cc4399c71",
+          "default_state_hash": "9fc68a3c461733447190d11fb00ef9ad6eb5e9ddfde3180a8bcd4f7596623d4b"
+        }
+      ],
+      "tool_ledger_omitted": 29,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

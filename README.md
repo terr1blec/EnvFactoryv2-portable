@@ -58,11 +58,56 @@ verification. Stage behavior is documented beside the implementation:
 - [GradeGen](src/gen/grade_gen/README.md): Contrast, executable Audit, and qualification.
 
 A valid task can have a failed grader; a completed lifecycle can have no qualified
-grader. Read those outcomes separately. A qualified grader advances the lifecycle; no
-solver runs during generation. Generated graders read tool use and
+grader. Read those outcomes separately. The selected valid reference advances the
+lifecycle; grader qualification controls trusted export, not advancement. No solver
+runs during generation. Generated graders read tool use and
 final state only, never the final reply. When a request explicitly asks to be told facts, the
 host alone checks those frozen facts in the final reply; see
 [requested answer facts](src/gen/grade_gen/README.md#requested-answer-facts).
+
+## Grade existing tasks
+
+Task-quality review is independent of generation and solver scoring. It follows the
+`slime-refinement` version-5 workflow and writes each phase's `grade.json` in place:
+
+```bash
+# Mechanical checks only; no model or solver calls.
+python -m src.grade ../ToolAgent-data/tasks --precheck-only
+# Semantic task-quality review (requires the configured provider). The defaults
+# are the daily configuration: deepseek_v41_flash_1214_B200_32card at
+# reasoning_effort=high with a 131072-token completion budget and a
+# 2,000,000-character evidence budget.
+python -m src.grade ../ToolAgent-data/tasks --provider deepseek
+```
+
+The default task-grade judge model is pinned in `src/grade/__init__.py`
+(`DEFAULT_TASK_GRADE_MODEL`) and does not follow the shared `DEEPSEEK_MODEL`
+setting; override it with `TASK_GRADE_MODEL` or `--model`. `grade.json` records
+the judge `model` and `reasoning_effort`. Changing either invalidates the cache
+key for previously graded phases, so pass only the specific phases that should
+be re-judged; running a whole store would re-judge every phase under the new
+model and effort.
+
+The scanner accepts task roots, cohort folders, batches and committed phases. It
+deduplicates mirrored phases, checks frozen environment/reward inputs and separates
+invalid artifacts from low-quality tasks. Cached decisions bind to input and reward
+hashes; editing a task or reward invalidates them. `--retry-review` retries review
+cases, `--force` ignores cached judgments, and `--output-dir` writes separate reports
+without changing input bundles. `--skip-dependencies` judges only the explicitly
+named phase targets; their ancestors are still read for context and history review
+but are neither re-judged nor rewritten (pass specific phase paths with it).
+A mechanical `prechecked` result is not a semantic pass.
+
+`--reasoning-effort` accepts `none`, `low`, `high`, `xhigh` and `max`; the default is
+`high`. Values the provider gateway refuses are rejected before any request is sent:
+the DeepSeek V4.1 Flash gateway takes `low`, `high`, `xhigh` and `max` and rejects
+`medium` outright. A truncated judgment (`finish_reason=length`) means the completion
+budget was too small, not that the effort is unsupported, so raise
+`--max-output-tokens` rather than lowering the effort.
+
+For solver evaluation, use `--task-dir` and `--require-grade` as shown below. This
+requires a current passed decision with explicit `eval_grade_safe: true`, not merely
+a generation qualification receipt. Training export retains its own admission gates.
 
 ## Environment visualization
 
@@ -92,7 +137,23 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/sl
 TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/slime_rl/train.jsonl --backend sglang
 ```
 
-These runs measure performance on the exported training tasks.
+Evaluate saved task bundles directly and keep results beside each phase:
+
+```bash
+python -m src.eval.toolagent --config configs/eval/eval_ds41.yaml \
+  --task-dir ../ToolAgent-data/tasks --require-grade --judge-mode grade
+# Rebuild task-local metrics from an existing run, without solver or grader calls:
+python -m src.eval.toolagent bind --run-dir /path/to/existing/run \
+  --task-root ../ToolAgent-data/tasks --judge-mode grade
+```
+
+The same CLI accepts `--task-dir` with `--backend sglang`. Task-local attempts are
+reused only when prompt, opening state, environment hashes, solver and runtime
+settings match. `phase/eval/` keeps session-bound attempts, judgments, per-solver
+pass@k and `summary.json`. Missing/stale judgments are unresolved, not failures.
+Use `--no-bind-tasks` to disable task-local reuse and writes.
+
+These runs measure performance on the selected tasks.
 
 An async pipeline can call the same runner after exporting RL data:
 
@@ -228,9 +289,11 @@ Dry-run validates launcher settings, not model encoding or GPU training. The lau
 never installs dependencies or rewrites model assets. Remove `DRY_RUN=1` only after
 a tokenizer/context-length audit and GPU validation. See [SFT contracts](scripts/README.md).
 
-The standalone graded task-directory split and multi-teacher selection package is
-not included in this integration; `validate_swift_row` in `src/data/process_data.py`
-validates exported native MS-Swift SFT rows without replacing task admission gates.
+Standalone task-quality grading and task-local evaluation are available through
+`src.grade` and `src.eval.toolagent --task-dir`. The former graded task-directory
+training split and multi-teacher selection exporter is not restored by that workflow;
+`validate_swift_row` in `src/data/process_data.py` still validates native MS-Swift
+rows without replacing the current training admission gates.
 
 ## Train
 
@@ -239,6 +302,11 @@ has been removed. Set `MODEL_PATH`, `MEGATRON_LM_DIR`, and `REF_LOAD` for your c
 `TRAIN_FILE` defaults to `data/slime_rl/train.jsonl`. The launchers set
 `TOOLAGENT_ROOT` to the dataset's directory unless explicitly supplied. Set
 `EXPERIMENT_NAME` to resume a particular run; the default creates a new run name.
+RL rows may set `metadata.tool_protocol` to `direct` (default for legacy rows) or
+`hierarchical`; Slime reads the field per sample and uses native tools or the
+`load_environment_tools` / `unlock_agent_tool` / `call_agent_tool` discovery
+protocol respectively. Hierarchical rows retain native business calls for
+bound grading while model-facing history uses the discovery protocol.
 Project, Slime, Megatron, model, checkpoint, and dataset paths must be accessible
 on every Ray node. Set `NNODES` and `NGPUS_PER_NODE` in the environment; pass
 training options such as learning rate, context length, and batch size through

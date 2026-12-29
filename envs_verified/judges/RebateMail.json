@@ -1,0 +1,1066 @@
+{
+  "env_name": "RebateMail",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-VendorRebateDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "b9f2490dd7246b0d16a710da1e1f27c692c46ffd4785b55d630cde6fa39aff0a",
+  "finished_at": "2026-12-18T04:27:49Z",
+  "operation_id": "cd504ae554104d4e8a081f581283f047",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/RebateMail.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "b9f2490dd7246b0d16a710da1e1f27c692c46ffd4785b55d630cde6fa39aff0a",
+        "sketch_sha256": "62ce771e9a01c6148778a87b27efdfbd6111f31b3960561f2420ed0239222152",
+        "default_state_sha256": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Seven tools form one coherent mailbox lifecycle: seeded inbound discovery (list/get/thread), compose (create/update) and immu[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All seven tools had legitimate successful calls: get_profile, list_messages, get_message, get_thread at open; create_draft (2[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "DRAFT is entered by create_draft, replaced in place by update_draft, and leaves only via send_draft→SENT (terminal by contrac[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "send_draft is the only operation that creates sent evidence: it stamps internalDate from the mailbox clock, labels the message SENT and removes the draft, and no tool afterwards edits, recalls, redirects or deletes it, so a statement sent to the wrong coordinator domain or quoting a stale total is corrected only by composing and sending a further statement while the wrong one stays readable.",
+    "internalDate, not the caller-supplied Date header, subject text or list order, is the authoritative send time and supersession key: statements sent within one week all remain visible through list_messages and get_message, and when their amounts disagree the newest by internalDate is the one to compare while the older ones stay on record.",
+    "create_draft and update_draft accept any RFC 5322 addr-spec, subject and body verbatim — including m.okafor@negley-fasteners.example and bodies that omit the program code, tier, rate or amount — so a 200 with a message id proves only storage; correctness is established solely by get_message readback of the To header, Subject, body text and internalDate, and the mailbox exposes no amount field or recalculation.",
+    "A draft carries DRAFT and never SENT, and update_draft replaces its recipients, subject and body under the same draft id while leaving sent messages, mailbox totals for existing threads and every downstream figure untouched; only send_draft converts it, assigning a new message id and the SENT label.",
+    "Seeded inbound evidence is immutable: messages 18f3b2d7a4c95e11 and 18f4a9c1e07b6d22 in thread 18f3b2d7a4c95e10, and the NEG-F decoy 18f2e5b9c3a04f31 in thread 18f2e5b9c3a04f30, keep their ids, internalDate values, headers and bodies, never acquire SENT, and only messages produced by send_draft carry an internalDate at or after 2026-07-20T14:00:00Z, so get_profile counts plus those readbacks are how unaffected state is checked.",
+    "Thread identity is threadId and never the subject: create_draft with an existing thread_id joins that conversation, without one it starts a new one, and identical subjects, Re: prefixes or the invoice number INV-88120 quoted in both the NEG and the NEG-F thread never merge or split threads."
+  ],
+  "draft_sketch": {
+    "name": "RebateMail",
+    "description": "The vendor-communications mailbox of Halbrook Components' Q2 2026 rebate desk in Cedar Rapids, where the analyst reads the inbound Negley Industrial Supply and decoy NEG-F threads, composes the NRB-2026-Q2 statement as an editable draft, sends it as an immutable message, and reads recipients, subject, body and server send time back independently.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Mailbox",
+        "role": "Identifies the one signed-in desk mailbox and its running counts, so the From address of every statement comes from the system rather than a hardcoded string and the operator can see that only intended sends changed the mailbox.",
+        "visibility": "internal",
+        "lifecycle": "Created at the opening clock with the three seeded inbound messages and two threads; get_profile reads it. messages_total and threads_total advance when create_draft stores a new message (and a new thread when it does not join one) and stay unchanged when update_draft replaces a draft's text or when send_draft converts a draft message into a sent one. history_id advances on every mutation and is output-only.",
+        "fields": [
+          {
+            "name": "email_address",
+            "type": "string",
+            "description": "rebate.desk@halbrook-components.example, the authenticated account and the From of anything sent; read from get_profile, never supplied by the caller."
+          },
+          {
+            "name": "messages_total",
+            "type": "integer",
+            "description": "Count of every stored message (inbound, draft and sent); 3 at open, read back by get_profile."
+          },
+          {
+            "name": "threads_total",
+            "type": "integer",
+            "description": "Count of stored threads; 2 at open (NEG inbound thread and NEG-F decoy thread), read back by get_profile."
+          },
+          {
+            "name": "history_id",
+            "type": "string",
+            "description": "Opaque mailbox state marker, output-only, incremented by each create_draft, update_draft and send_draft."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "The stored email itself — seeded inbound correspondence, unsent drafts and immutable sent statements — carrying the recipients, subject, body and server send time that the controller reads back.",
+        "visibility": "direct",
+        "lifecycle": "Seeded messages 18f3b2d7a4c95e11, 18f4a9c1e07b6d22 (both in thread 18f3b2d7a4c95e10, from m.okafor@negley-industrial.example) and 18f2e5b9c3a04f31 (thread 18f2e5b9c3a04f30, from m.okafor@negley-fasteners.example) exist at open with INBOX labels and never change. create_draft stores a DRAFT-labelled message; update_draft discards it and stores a replacement under the same draft id; send_draft stores a new SENT-labelled message stamped with the mailbox clock. Read by get_message, list_messages, get_thread and the send_draft response. No operation edits, recalls, redirects, trashes or deletes a SENT message.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "16 lowercase hex characters, server-assigned and opaque; the only message key. Subjects, invoice numbers and addresses are never keys."
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Server-assigned thread the message belongs to (wire threadId); the join key for conversations, never the subject."
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "System labels (wire labelIds); values INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM. Seeded messages carry INBOX (M1 and M3 also UNREAD), drafts carry DRAFT and never SENT, and only send_draft produces SENT."
+          },
+          {
+            "name": "internal_date",
+            "type": "string",
+            "description": "Server-assigned milliseconds since epoch as a string (wire internalDate), output-only; the authoritative send time of a SENT message and the ordering key for list and supersession. The Date header is sender-supplied text and is never used as send time."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Short server-derived excerpt of the body, present in list and get results and omitted from the send_draft response."
+          },
+          {
+            "name": "size_estimate",
+            "type": "integer",
+            "description": "Approximate stored size in bytes (wire sizeEstimate), output-only."
+          },
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "MessagePart (wire payload): partId string, mimeType string (seeded and sent messages are text/plain; charset=\"UTF-8\"), headers array of {name, value} holding From, To, Cc, Subject, Date, Message-ID, MIME-Version and Content-Type, and body object {size integer, data base64url string present only for format=full}. Omitted from list results and from the send_draft response."
+          },
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "Base64url of the exact RFC 5322 text that was stored, returned only with format=raw."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "Groups messages into the two inbound conversations and any new statement conversation, giving list and readback a stable conversation identity independent of subject text.",
+        "visibility": "direct",
+        "lifecycle": "Two threads exist at open: 18f3b2d7a4c95e10 holding the two NEG inbound messages and 18f2e5b9c3a04f30 holding the NEG-F decoy message. create_draft with thread_id appends to that thread; without thread_id a new thread is created. get_thread reads a thread and its messages; list_messages returns threadId for every matching message. A thread's history_id advances when a message is added.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Server-assigned thread identifier (wire threadId), 16 hex characters."
+          },
+          {
+            "name": "history_id",
+            "type": "string",
+            "description": "Opaque thread state marker, output-only."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Derived excerpt of the thread's most recent message."
+          },
+          {
+            "name": "messages",
+            "type": "array",
+            "description": "Message resources in the thread ordered by internal_date ascending; present when get_thread is called with a format that returns content."
+          }
+        ]
+      },
+      {
+        "name": "Draft",
+        "role": "The only editable copy of an outgoing statement, letting the analyst compose, inspect and wholly replace recipients, subject and body before anything is sent or becomes evidence.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_draft with a DRAFT-labelled message in a new or named thread; replaced in place by update_draft (same draft id, new message id, previous text discarded); consumed by send_draft, which returns a SENT message and removes the draft. A draft never carries SENT, is never sent implicitly, and advances no other record.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Draft identifier distinct from the message id (for example r-18f5c1e2a90d4b73); stable across update_draft and the handle send_draft requires."
+          },
+          {
+            "name": "message",
+            "type": "object",
+            "description": "The enclosed Message resource with labelIds [\"DRAFT\"], carrying the id used by get_message to read the unsent content back."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_profile",
+        "goal": "Read the signed-in desk mailbox so the analyst obtains the From address for the statement and a before/after count of messages and threads without hardcoding either.",
+        "behavior": "Takes no inputs and changes nothing. Returns the mailbox address rebate.desk@halbrook-components.example together with messagesTotal, threadsTotal and historyId. Counts include every stored message (inbound, draft and sent): 3 messages and 2 threads at the opening clock. Creating a draft raises messagesTotal (and threadsTotal when it opens a new thread); updating a draft leaves both unchanged; sending a draft leaves messagesTotal and threadsTotal unchanged because the draft message becomes the sent message. historyId is output-only and advances on each mutation.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "emailAddress": "rebate.desk@halbrook-components.example",
+              "messagesTotal": 3,
+              "threadsTotal": 2,
+              "historyId": "3418802"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 403,
+                "message": "The caller does not have permission",
+                "status": "PERMISSION_DENIED",
+                "errors": [
+                  {
+                    "message": "The caller does not have permission",
+                    "domain": "global",
+                    "reason": "insufficientPermissions"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_messages",
+        "goal": "Discover message and thread ids — the inbound NEG thread, the decoy NEG-F thread, any open draft and any statement already sent — because get_message and get_thread need an id that only this search returns.",
+        "behavior": "Read-only. Filters stored messages by label and by the q expression and returns only {id, threadId} pairs newest-first by internalDate plus an approximate resultSizeEstimate; headers and bodies are never returned here. q supports in:sent, in:draft, from:<addr>, to:<addr>, subject:<text> and rfc822msgid:<id>; any other term matches From, To, Subject and body text case-insensitively, so INV-88120 and Mariam Okafor each match both the NEG and the NEG-F thread while from:negley-industrial.example separates them. When nothing matches, the messages key is omitted and resultSizeEstimate is 0; at open in:sent subject:NRB-2026-Q2 returns resultSizeEstimate 0. maxResults above 500 is clamped to 500; nextPageToken is returned when more results remain and passed back as pageToken.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Gmail-style search text: in:sent / in:draft / from:<addr> / to:<addr> / subject:<text> / rfc822msgid:<id> operators plus free terms matched against From, To, Subject and body. Omit to list everything the label filter allows.",
+            "required": false
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "Restrict to messages carrying every listed system label; values INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM. Omit for all labels.",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Maximum rows to return, 1-500; defaults to 100 when omitted.",
+            "required": false
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "Opaque nextPageToken from a previous call; omit for the first page.",
+            "required": false
+          },
+          {
+            "name": "include_spam_trash",
+            "type": "boolean",
+            "description": "Whether TRASH and SPAM messages are searchable; defaults to false when omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "messages": [
+                {
+                  "id": "18f4a9c1e07b6d22",
+                  "threadId": "18f3b2d7a4c95e10"
+                },
+                {
+                  "id": "18f3b2d7a4c95e11",
+                  "threadId": "18f3b2d7a4c95e10"
+                }
+              ],
+              "resultSizeEstimate": 2,
+              "nextPageToken": "opaque-token-when-more-rows-remain"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid page token",
+                "status": "INVALID_ARGUMENT",
+                "errors": [
+                  {
+                    "message": "Invalid page token",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Read one stored message back so the analyst and the controller can prove recipients, subject, body text and server send time independently of the fact that a send returned 200.",
+        "behavior": "Read-only. Returns id, threadId, labelIds, internalDate, snippet and sizeEstimate plus payload according to format: full (default) returns partId, mimeType, headers[] and body.data as base64url; metadata returns the header list limited to metadataHeaders when supplied and body.size without data; minimal returns identity and labels only; raw returns the stored RFC 5322 text base64url-encoded in raw. internalDate is milliseconds since epoch as a string and is the only legitimate send time; the Date header is sender text. An id that is not 16 hex characters is refused with 400 INVALID_ARGUMENT; a well-formed unknown id with 404 NOT_FOUND.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Message id from send_draft, list_messages, get_thread or a Draft resource; 16 hex characters.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "full (default) returns headers and body data; metadata returns headers (+ body size) only; minimal returns ids and labels; raw returns the base64url stored message text.",
+            "required": false
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return when format=metadata, e.g. To, Cc, Subject, Date, Message-ID; ignored for other formats. Omit to return all headers.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f3b2d7a4c95e11",
+              "threadId": "18f3b2d7a4c95e10",
+              "labelIds": [
+                "INBOX",
+                "UNREAD"
+              ],
+              "internalDate": "1784215320000",
+              "snippet": "Hello Halbrook rebate desk, When will the NRB-2026-Q2 statement ...",
+              "sizeEstimate": 812,
+              "payload": {
+                "partId": "",
+                "mimeType": "text/plain",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Mariam Okafor <m.okafor@negley-industrial.example>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "Halbrook Rebate Desk <rebate.desk@halbrook-components.example>"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "NRB-2026-Q2 statement timing and invoices INV-88120 / INV-88121"
+                  },
+                  {
+                    "name": "Date",
+                    "value": "Thu, 16 Jul 2026 10:22:00 -0500"
+                  },
+                  {
+                    "name": "Message-ID",
+                    "value": "<CAFneg1q2w3e4r5@negley-industrial.example>"
+                  }
+                ],
+                "body": {
+                  "size": 372
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Read a whole conversation in one call so the analyst can confirm which inbound messages belong together and which thread a later statement joined, using threadId rather than subject text.",
+        "behavior": "Read-only. Returns the thread id, historyId, snippet and messages[], each element a Message resource ordered by internalDate ascending, with the requested format applied to every message. Unknown thread id returns 404 NOT_FOUND; a malformed id returns 400 INVALID_ARGUMENT. Subjects never determine thread membership: the NEG thread 18f3b2d7a4c95e10 keeps its two messages even though the second carries a Re: subject, and the NEG-F thread 18f2e5b9c3a04f30 stays separate despite quoting the same invoice INV-88120.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Thread id from list_messages threadId or a Draft/send response; 16 hex characters.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "full (default), metadata or minimal, applied to each message in messages[].",
+            "required": false
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return per message when format=metadata; ignored otherwise.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f2e5b9c3a04f30",
+              "historyId": "3418115",
+              "snippet": "We have a question about INV-88120 on our fastener rebate",
+              "messages": [
+                {
+                  "id": "18f2e5b9c3a04f31",
+                  "threadId": "18f2e5b9c3a04f30",
+                  "labelIds": [
+                    "INBOX",
+                    "UNREAD"
+                  ],
+                  "internalDate": "1784146200000",
+                  "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                      {
+                        "name": "From",
+                        "value": "Mariam Okafor <m.okafor@negley-fasteners.example>"
+                      },
+                      {
+                        "name": "Subject",
+                        "value": "Question about INV-88120 on our fastener rebate"
+                      }
+                    ],
+                    "body": {
+                      "size": 318
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_draft",
+        "goal": "Compose the Q2 statement, or any other email, without sending it, so recipients, subject and body can be read back and replaced before anything becomes sent evidence.",
+        "behavior": "Decodes raw as a base64url RFC 5322 message (header block, blank line, body; MIME-Version 1.0 and Content-Type text/plain; charset=\"UTF-8\" are assumed when omitted), stores it byte-for-byte and returns HTTP-style 200 with a new draft id and a DRAFT-labelled message id. Nothing is sent and no other record changes. Only syntax is validated: undecodable raw, a missing header block, or no addr-spec in To/Cc is refused with 400 INVALID_ARGUMENT and stores nothing. Recipients, Subject and body are never checked against the vendor, program code, invoices, tier, rate or amount — m.okafor@negley-fasteners.example and a body that omits the total are both stored verbatim and never corrected. thread_id joins an existing thread and is refused with 404 when unknown; without it a new thread is created. The mailbox sets From from get_profile and ignores any caller From header value.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "Base64url of the complete RFC 5322 message text, e.g. 'From: ...\\r\\nTo: m.okafor@negley-industrial.example\\r\\nSubject: ...\\r\\nMIME-Version: 1.0\\r\\nContent-Type: text/plain; charset=\"UTF-8\"\\r\\n\\r\\nTier 3 at 5.0%. Total rebate due: USD 2,948.00.'; To or Cc must hold at least one addr-spec.",
+            "required": true
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Existing thread to compose into, e.g. 18f3b2d7a4c95e10 for the NEG conversation; omit to start a new thread for a fresh statement.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-18f5c1e2a90d4b73",
+              "message": {
+                "id": "18f5c1e2a90d4b73",
+                "threadId": "18f5c1e2a90d4b73",
+                "labelIds": [
+                  "DRAFT"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid raw message: no recipient",
+                "status": "INVALID_ARGUMENT",
+                "errors": [
+                  {
+                    "message": "Invalid raw message: no recipient",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_draft",
+        "goal": "Correct an unsent statement — wrong coordinator address, wrong subject, missing invoice numbers or a stale amount — before it is sent, without creating known-wrong sent evidence.",
+        "behavior": "Wholly replaces the content of an existing unsent draft: the returned draft id is unchanged, a new DRAFT-labelled message id is assigned, the threadId is preserved, the previous text is discarded and 200 returns the Draft resource. Composition and validation rules are those of create_draft — base64url RFC 5322 text, at least one addr-spec in To/Cc, everything else stored verbatim and never autocorrected. An unknown draft_id (including the id of a draft already sent, which no longer exists) returns 404 NOT_FOUND; invalid raw returns 400 INVALID_ARGUMENT and leaves the previous draft content in place.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id returned by create_draft, e.g. r-18f5c1e2a90d4b73.",
+            "required": true
+          },
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "Replacement base64url RFC 5322 message text; it wholly replaces recipients, subject and body of the draft.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-18f5c1e2a90d4b73",
+              "message": {
+                "id": "18f5c9a44b2e6d01",
+                "threadId": "18f5c1e2a90d4b73",
+                "labelIds": [
+                  "DRAFT"
+                ]
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_draft",
+        "goal": "Send the composed statement so it becomes immutable sent evidence whose recipients, subject, body and server send time the controller can read back and hold against the reconciliation.",
+        "behavior": "The only operation that produces sent evidence. Loads the stored draft, assigns a new 16-hex message id, keeps the draft's threadId, sets labelIds to [SENT], stamps internalDate from the mailbox clock (the Date header is stored but never used as send time), removes the draft and returns 200 with the partial Message {id, threadId, labelIds, internalDate} — no payload, so get_message on the returned id is the only way to confirm To, Cc, Subject, body and exact send time. Every syntactically valid draft is sent as composed, including one addressed to m.okafor@negley-fasteners.example or quoting a stale total; the mailbox never edits, recalls, redirects or deletes it afterwards, so a correction is a further statement. An unknown or already-sent draft_id returns 404 NOT_FOUND and changes nothing.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id from create_draft or update_draft, e.g. r-18f5c1e2a90d4b73; it must still be an unsent draft.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f5d07b3c1e8f52",
+              "threadId": "18f5c1e2a90d4b73",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1784557500000"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+                "errors": [
+                  {
+                    "message": "Requested entity was not found.",
+                    "domain": "global",
+                    "reason": "notFound"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "mailbox": {
+          "email_address": "rebate.desk@halbrook-components.example",
+          "history_id": "3418802"
+        },
+        "messages": {
+          "18f3b2d7a4c95e11": {
+            "id": "18f3b2d7a4c95e11",
+            "thread_id": "18f3b2d7a4c95e10",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internal_date": "1784215320000",
+            "snippet": "Hello Halbrook rebate desk, When will the NRB-2026-Q2 statement reach us? Our finance team closes the quarter this week...",
+            "size_estimate": 667,
+            "raw": "RnJvbTogTWFyaWFtIE9rYWZvciA8bS5va2Fmb3JAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZT4NClRvOiBIYWxicm9vayBSZWJhdGUgRGVzayA8cmViYXRlLmRlc2tAaGFsYnJvb2stY29tcG9uZW50cy5leGFtcGxlPg0KU3ViamVjdDogTlJCLTIwMjYtUTIgc3RhdGVtZW50IHRpbWluZyBhbmQgaW52b2ljZXMgSU5WLTg4MTIwIC8gSU5WLTg4MTIxDQpEYXRlOiBUaHUsIDE2IEp1bCAyMDI2IDEwOjIyOjAwIC0wNTAwDQpNZXNzYWdlLUlEOiA8Q0FGbmVnMXEydzNlNHI1QG5lZ2xleS1pbmR1c3RyaWFsLmV4YW1wbGU-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCg0KSGVsbG8gSGFsYnJvb2sgcmViYXRlIGRlc2ssDQoNCldoZW4gd2lsbCB0aGUgTlJCLTIwMjYtUTIgc3RhdGVtZW50IHJlYWNoIHVzPyBPdXIgZmluYW5jZSB0ZWFtIGNsb3NlcyB0aGUgcXVhcnRlciB0aGlzIHdlZWsgYW5kIGJvdGggaW52b2ljZXMgb24gdGhlIGNsYWltLCBJTlYtODgxMjAgYW5kIElOVi04ODEyMSwgYXJlIGFscmVhZHkgcG9zdGVkIG9uIHRoZSBOZWdsZXkgc2lkZS4NCg0KUmVnYXJkcywNCk1hcmlhbSBPa2Fmb3INCk5lZ2xleSBJbmR1c3RyaWFsIFN1cHBseQ0KbS5va2Fmb3JAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZQ=="
+          },
+          "18f4a9c1e07b6d22": {
+            "id": "18f4a9c1e07b6d22",
+            "thread_id": "18f3b2d7a4c95e10",
+            "label_ids": [
+              "INBOX"
+            ],
+            "internal_date": "1784296020000",
+            "snippet": "Hello again, One item is still open on NRB-2026-Q2: our letter of 2026-07-16 about the damaged units on the Cedar Rapids...",
+            "size_estimate": 763,
+            "raw": "RnJvbTogTWFyaWFtIE9rYWZvciA8bS5va2Fmb3JAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZT4NClRvOiBIYWxicm9vayBSZWJhdGUgRGVzayA8cmViYXRlLmRlc2tAaGFsYnJvb2stY29tcG9uZW50cy5leGFtcGxlPg0KU3ViamVjdDogUmU6IE5SQi0yMDI2LVEyIHN0YXRlbWVudCB0aW1pbmcgYW5kIGludm9pY2VzIElOVi04ODEyMCAvIElOVi04ODEyMQ0KRGF0ZTogRnJpLCAxNyBKdWwgMjAyNiAwODo0NzowMCAtMDUwMA0KTWVzc2FnZS1JRDogPENBRm5lZzZ5N3U4aTlvMEBuZWdsZXktaW5kdXN0cmlhbC5leGFtcGxlPg0KSW4tUmVwbHktVG86IDxDQUZuZWcxcTJ3M2U0cjVAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZT4NClJlZmVyZW5jZXM6IDxDQUZuZWcxcTJ3M2U0cjVAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZT4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9IlVURi04Ig0KDQpIZWxsbyBhZ2FpbiwNCg0KT25lIGl0ZW0gaXMgc3RpbGwgb3BlbiBvbiBOUkItMjAyNi1RMjogb3VyIGxldHRlciBvZiAyMDI2LTA3LTE2IGFib3V0IHRoZSBkYW1hZ2VkIHVuaXRzIG9uIHRoZSBDZWRhciBSYXBpZHMgcmVjZWlwdCBpcyB3aXRoIHlvdXIgZGVzay4gTm90aGluZyBoYXMgYmVlbiBhZ3JlZWQgeWV0LCBzbyBwbGVhc2UgY29uZmlybSB0aGUgb3V0Y29tZSBiZWZvcmUgdGhlIHN0YXRlbWVudCBpcyBpc3N1ZWQuDQoNCk1hcmlhbSBPa2Fmb3INCk5lZ2xleSBJbmR1c3RyaWFsIFN1cHBseQ=="
+          },
+          "18f2e5b9c3a04f31": {
+            "id": "18f2e5b9c3a04f31",
+            "thread_id": "18f2e5b9c3a04f30",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internal_date": "1784146200000",
+            "snippet": "Hi, We see INV-88120 quoted on our fastener rebate paperwork for the washers order POL-NF-4471-01. Please confirm that f...",
+            "size_estimate": 593,
+            "raw": "RnJvbTogTWFyaWFtIE9rYWZvciA8bS5va2Fmb3JAbmVnbGV5LWZhc3RlbmVycy5leGFtcGxlPg0KVG86IEhhbGJyb29rIFJlYmF0ZSBEZXNrIDxyZWJhdGUuZGVza0BoYWxicm9vay1jb21wb25lbnRzLmV4YW1wbGU-DQpTdWJqZWN0OiBRdWVzdGlvbiBhYm91dCBJTlYtODgxMjAgb24gb3VyIGZhc3RlbmVyIHJlYmF0ZQ0KRGF0ZTogV2VkLCAxNSBKdWwgMjAyNiAxNToxMDowMCAtMDUwMA0KTWVzc2FnZS1JRDogPENBRm5mcTJ3M2U0cjV0NkBuZWdsZXktZmFzdGVuZXJzLmV4YW1wbGU-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCg0KSGksDQoNCldlIHNlZSBJTlYtODgxMjAgcXVvdGVkIG9uIG91ciBmYXN0ZW5lciByZWJhdGUgcGFwZXJ3b3JrIGZvciB0aGUgd2FzaGVycyBvcmRlciBQT0wtTkYtNDQ3MS0wMS4gUGxlYXNlIGNvbmZpcm0gdGhhdCBmaWd1cmUgYmVsb25ncyB0byBvdXIgYWNjb3VudCBhbmQgbm90IHRvIHRoZSBOZWdsZXkgSW5kdXN0cmlhbCBjbGFpbSBmb3IgTlJCLTIwMjYtUTIuDQoNClRoYW5rcywNCk1hcmlhbSBPa2Fmb3INCk5lZ2xleSBGYXN0ZW5lcnM="
+          }
+        },
+        "threads": {
+          "18f3b2d7a4c95e10": {
+            "id": "18f3b2d7a4c95e10",
+            "history_id": "3418112"
+          },
+          "18f2e5b9c3a04f30": {
+            "id": "18f2e5b9c3a04f30",
+            "history_id": "3418115"
+          }
+        },
+        "drafts": {},
+        "id_seq": 0
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        },
+        {
+          "id": "G6",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "rebatemail_get_profile",
+          "arguments": "{}",
+          "result": "{\"emailAddress\": \"rebate.desk@halbrook-components.example\", \"messagesTotal\": 3, \"threadsTotal\": 2, \"historyId\": \"3418802\"}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{}",
+          "result": "{\"messages\": [{\"id\": \"18f4a9c1e07b6d22\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f3b2d7a4c95e11\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"q\": \"in:sent subject:NRB-2026-Q2\"}",
+          "result": "{\"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"q\": \"INV-88120\"}",
+          "result": "{\"messages\": [{\"id\": \"18f4a9c1e07b6d22\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f3b2d7a4c95e11\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"q\": \"from:negley-fasteners.example\"}",
+          "result": "{\"messages\": [{\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"id\": \"18f3b2d7a4c95e11\"}",
+          "result": "{\"id\": \"18f3b2d7a4c95e11\", \"threadId\": \"18f3b2d7a4c95e10\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"internalDate\": \"1784215320000\", \"snippet\": \"Hello Halbrook rebate desk, When will the NRB-2026-Q2 statement reach us? Our finance team closes the quarter this week...\", \"sizeEstimate\": 667, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Mariam Okafor <m.okafor@negley-industrial.example>\"}, {\"name\": \"To\", \"value\": \"Halbrook Rebate Desk <rebate.desk@halbrook-components.example>\"}, {\"name\": \"Subject\", \"value\": \"NRB-2026-Q2 statement timing and invoices INV-88120 / INV-88121\"}, {\"name\": \"Date\", \"value\": \"Thu, 16 Jul 2026 10:22:00 -0500\"}, {\"name\": \"Message-ID\", \"value\": \"<CAFneg1q2w3e4r5@negley-industrial.example>\"}, {\"name\": \"MIME-Version\", \"value\": \"1.0\"}, {\"name\": \"Content-Type\", \"value\": \"text/plain; charset=\\\"UTF-8\\\"\"}], \"body\": {\"size\": 307, \"data\": \"SGVsbG8gSGFsYnJvb2sgcmViYXRlIGRlc2ssDQoNCldoZW4gd2lsbCB0aGUgTlJCLTIwMjYtUTIgc3RhdGVtZW50IHJlYWNoIHVzPyBPdXIgZmluYW5jZSB0ZWFtIGNsb3NlcyB0aGUgcXVhcnRlciB0aGlzIHdlZWsgYW5kIGJvdGggaW52b2ljZXMgb24gdGhlIGNsYWltLCBJTlYtODgxMjAgYW5kIElOVi04ODEyMSwgYXJlIGFscmVhZHkgcG9zdGVkIG9uIHRoZSBOZWdsZXkgc2lkZS4NCg0KUmVnYXJkcywNCk1hcmlhbSBPa2Fmb3INCk5lZ2xleSBJbmR1c3RyaWFsIFN1cHBseQ0KbS5va2Fmb3JAbmVnbGV5LWluZHVzdHJpYWwuZXhhbXBsZQ==\"}}}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"id\": \"18f4a9c1e07b6d22\", \"format\": \"metadata\", \"metadata_headers\": [\"From\", \"To\", \"Subject\", \"Date\", \"Message-ID\"]}",
+          "result": "{\"id\": \"18f4a9c1e07b6d22\", \"threadId\": \"18f3b2d7a4c95e10\", \"labelIds\": [\"INBOX\"], \"internalDate\": \"1784296020000\", \"snippet\": \"Hello again, One item is still open on NRB-2026-Q2: our letter of 2026-07-16 about the damaged units on the Cedar Rapids...\", \"sizeEstimate\": 763, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Mariam Okafor <m.okafor@negley-industrial.example>\"}, {\"name\": \"To\", \"value\": \"Halbrook Rebate Desk <rebate.desk@halbrook-components.example>\"}, {\"name\": \"Subject\", \"value\": \"Re: NRB-2026-Q2 statement timing and invoices INV-88120 / INV-88121\"}, {\"name\": \"Date\", \"value\": \"Fri, 17 Jul 2026 08:47:00 -0500\"}, {\"name\": \"Message-ID\", \"value\": \"<CAFneg6y7u8i9o0@negley-industrial.example>\"}], \"body\": {\"size\": 284}}}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"id\": \"18f2e5b9c3a04f31\", \"format\": \"raw\"}",
+          "result": "{\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"internalDate\": \"1784146200000\", \"snippet\": \"Hi, We see INV-88120 quoted on our fastener rebate paperwork for the washers order POL-NF-4471-01. Please confirm that f...\", \"sizeEstimate\": 593, \"raw\": \"RnJvbTogTWFyaWFtIE9rYWZvciA8bS5va2Fmb3JAbmVnbGV5LWZhc3RlbmVycy5leGFtcGxlPg0KVG86IEhhbGJyb29rIFJlYmF0ZSBEZXNrIDxyZWJhdGUuZGVza0BoYWxicm9vay1jb21wb25lbnRzLmV4YW1wbGU-DQpTdWJqZWN0OiBRdWVzdGlvbiBhYm91dCBJTlYtODgxMjAgb24gb3VyIGZhc3RlbmVyIHJlYmF0ZQ0KRGF0ZTogV2VkLCAxNSBKdWwgMjAyNiAxNToxMDowMCAtMDUwMA0KTWVzc2FnZS1JRDogPENBRm5mcTJ3M2U0cjV0NkBuZWdsZXktZmFzdGVuZXJzLmV4YW1wbGU-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJVVEYtOCINCg0KSGksDQoNCldlIHNlZSBJTlYtODgxMjAgcXVvdGVkIG9uIG91ciBmYXN0ZW5lciByZWJhdGUgcGFwZXJ3b3JrIGZvciB0aGUgd2FzaGVycyBvcmRlciBQT0wtTkYtNDQ3MS0wMS4gUGxlYXNlIGNvbmZpcm0gdGhhdCBmaWd1cmUgYmVsb25ncyB0byBvdXIgYWNjb3VudCBhbmQgbm90IHRvIHRoZSBOZWdsZXkgSW5kdXN0cmlhbCBjbGFpbSBmb3IgTlJCLTIwMjYtUTIuDQoNClRoYW5rcywNCk1hcmlhbSBPa2Fmb3INCk5lZ2xleSBGYXN0ZW5lcnM=\"}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_thread",
+          "arguments": "{\"id\": \"18f3b2d7a4c95e10\", \"format\": \"minimal\"}",
+          "result": "{\"id\": \"18f3b2d7a4c95e10\", \"historyId\": \"3418112\", \"snippet\": \"Hello again, One item is still open on NRB-2026-Q2: our letter of 2026-07-16 about the damaged units on the Cedar Rapids...\", \"messages\": [{\"id\": \"18f3b2d7a4c95e11\", \"threadId\": \"18f3b2d7a4c95e10\", \"labelIds\": [\"INBOX\", \"UNREAD\"]}, {\"id\": \"18f4a9c1e07b6d22\", \"threadId\": \"18f3b2d7a4c95e10\", \"labelIds\": [\"INBOX\"]}]}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_thread",
+          "arguments": "{\"id\": \"18f2e5b9c3a04f30\", \"format\": \"metadata\", \"metadata_headers\": [\"From\", \"Subject\"]}",
+          "result": "{\"id\": \"18f2e5b9c3a04f30\", \"historyId\": \"3418115\", \"snippet\": \"Hi, We see INV-88120 quoted on our fastener rebate paperwork for the washers order POL-NF-4471-01. Please confirm that f...\", \"messages\": [{\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"internalDate\": \"1784146200000\", \"snippet\": \"Hi, We see INV-88120 quoted on our fastener rebate paperwork for the washers order POL-NF-4471-01. Please confirm that f...\", \"sizeEstimate\": 593, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Mariam Okafor <m.okafor@negley-fasteners.example>\"}, {\"name\": \"Subject\", \"value\": \"Question about INV-88120 on our fastener rebate\"}], \"body\": {\"size\": 251}}}]}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"id\": \"abc\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid id value: expected a 16 character hex message id\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"Invalid id value: expected a 16 character hex message id\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"id\": \"ffffffffffffffff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_thread",
+          "arguments": "{\"id\": \"ffffffffffffffff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_message",
+          "arguments": "{\"format\": \"raw_html\", \"id\": \"18f3b2d7a4c95e11\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"format must be one of full, metadata, minimal or raw\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"format must be one of full, metadata, minimal or raw\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"label_ids\": [\"inbox\"]}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"label_ids accepts only system labels: INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"label_ids accepts only system labels: INBOX, SENT, DRAFT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"max_results\": 0}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"max_results must be between 1 and 500\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"max_results must be between 1 and 500\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{\"q\": \"in:outbox\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"in:outbox is not a searchable location (use sent, draft, inbox, spam, trash or anywhere)\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"in:outbox is not a searchable location (use sent, draft, inbox, spam, trash or anywhere)\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_create_draft",
+          "arguments": "{\"raw\": \"U3ViamVjdDogdGVzdA0KDQpoZWxsbw==\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid raw message: no recipient addr-spec in To or Cc\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"Invalid raw message: no recipient addr-spec in To or Cc\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_create_draft",
+          "arguments": "{\"raw\": \"!!!not-base64!!!\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid raw message: raw is not valid base64url text\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"Invalid raw message: raw is not valid base64url text\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_create_draft",
+          "arguments": "{\"raw\": \"VG86IGFAYi5leGFtcGxlDQoNCmhp\", \"thread_id\": \"0000000000000000\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_create_draft",
+          "arguments": "{\"raw\": \"VG86IGFAYi5leGFtcGxlDQoNCmhp\", \"thread_id\": \"18F3B2D7A4C95E10\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"thread_id must be a 16 character lowercase hex thread id\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"thread_id must be a 16 character lowercase hex thread id\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_update_draft",
+          "arguments": "{\"draft_id\": \"r-0000000000000000\", \"raw\": \"VG86IGFAYi5leGFtcGxlDQoNCmhp\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_send_draft",
+          "arguments": "{\"draft_id\": \"abc\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"draft_id must look like r- followed by 16 lowercase hex characters\", \"status\": \"INVALID_ARGUMENT\", \"errors\": [{\"message\": \"draft_id must look like r- followed by 16 lowercase hex characters\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_send_draft",
+          "arguments": "{\"draft_id\": \"r-ffffffffffffffff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}]}}",
+          "outcome": "rejected",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_get_profile",
+          "arguments": "{}",
+          "result": "{\"emailAddress\": \"rebate.desk@halbrook-components.example\", \"messagesTotal\": 3, \"threadsTotal\": 2, \"historyId\": \"3418802\"}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_list_messages",
+          "arguments": "{}",
+          "result": "{\"messages\": [{\"id\": \"18f4a9c1e07b6d22\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f3b2d7a4c95e11\", \"threadId\": \"18f3b2d7a4c95e10\"}, {\"id\": \"18f2e5b9c3a04f31\", \"threadId\": \"18f2e5b9c3a04f30\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebatemail_create_draft",
+          "arguments": "{\"raw\": \"VG86IG0ub2thZm9yQG5lZ2xleS1mYXN0ZW5lcnMuZXhhbXBsZQ0KU3ViamVjdDogTlJCLTIwMjYtUTINCg0KMiwzNy4zNg==\"}",
+          "result": "{\"status\": 200, \"id\": \"r-9e3779bf5e376282\", \"message\": {\"id\": \"9e3779bf5e376282\", \"threadId\": \"3c6ef378dd81de97\", \"labelIds\": [\"DRAFT\"]}}",
+          "outcome": "success",
+          "before_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+          "after_state_hash": "2075d17f682b377f9912931c6d793c28f1b89c5a0aa55309bfcb5bda9c4b4015",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "b9f2490dd7246b0d16a710da1e1f27c692c46ffd4785b55d630cde6fa39aff0a",
+      "default_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "b9f2490dd7246b0d16a710da1e1f27c692c46ffd4785b55d630cde6fa39aff0a",
+          "default_state_hash": "004c130319b6ce41f016255bcf3ba4e0ef23796e7e7aa8763d410b6b98c85f61"
+        }
+      ],
+      "tool_ledger_omitted": 54,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

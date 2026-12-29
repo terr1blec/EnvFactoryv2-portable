@@ -1,0 +1,938 @@
+{
+  "name": "BriefHearings",
+  "description": "BriefHearings is the hearing clerk's append-only docket for Penrose Arbitration Services grievance ARB-2026-014. It serves the hearing record — H-1 held 2026-07-08, H-2 calendared 2026-07-22 09:30 EDT — and the dated filing stream with stable filing references, filers and subject keys; it records lodgements, corrections and dispositions but never decides witness effectiveness or evidence tagging.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "HearingRecord",
+      "role": "The tribunal's own record of each Penrose hearing for ARB-2026-014; list_hearings and open_hearing expose it so a cold caller can see that H-1 was held on 2026-07-08 with its preliminary order and that H-2 remains calendared for 2026-07-22 09:30 EDT before the H-2 packet is released.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with H-1 (PRELIMINARY, HELD on 2026-07-08, start 2026-07-08T14:00:00Z, Arbitrator D. Okonkwo, disposition DKT-0003) and H-2 (EVIDENTIARY, SCHEDULED at 2026-07-22T13:30:00Z, Hearing Room 2). record_hearing_disposition moves SCHEDULED to HELD (terminal) or CONTINUED; reschedule_hearing moves a SCHEDULED or CONTINUED hearing back to SCHEDULED at a later instant. list_hearings summarises both records; open_hearing returns one record with its linked docket events.",
+      "fields": [
+        {
+          "name": "hearing_key",
+          "type": "string",
+          "description": "Shared hearing key, H-1 or H-2; immutable, and the value open_hearing, record_hearing_disposition and reschedule_hearing resolve."
+        },
+        {
+          "name": "hearing_type",
+          "type": "string",
+          "description": "PRELIMINARY for H-1 or EVIDENTIARY for H-2, fixed when the hearing is seeded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED, HELD or CONTINUED; HELD is terminal and remains readable with its ruling after the hearing."
+        },
+        {
+          "name": "scheduled_start_utc",
+          "type": "string",
+          "description": "Current calendared start as an RFC 3339 UTC instant with Z, 2026-07-22T13:30:00Z for H-2; replaced by a continuance or reschedule."
+        },
+        {
+          "name": "scheduled_start_local",
+          "type": "string",
+          "description": "America/New_York rendering of scheduled_start_utc such as '2026-07-22 09:30 EDT'; derived, never caller-supplied."
+        },
+        {
+          "name": "original_start_utc",
+          "type": "string",
+          "description": "First calendared start, 2026-07-08T14:00:00Z for H-1 and 2026-07-22T13:30:00Z for H-2; never changes, so history stays distinct from the current date after a continuance."
+        },
+        {
+          "name": "held_on",
+          "type": "string",
+          "description": "America/New_York civil date on which the hearing was held, 2026-07-08 for H-1; null while the hearing has not been held."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Hearing room and address, e.g. 'Hearing Room 2, 400 Byrd Street, Richmond, VA'."
+        },
+        {
+          "name": "presiding_arbitrator",
+          "type": "string",
+          "description": "Presiding arbitrator, 'Arbitrator D. Okonkwo'; used as the filer of a HELD disposition entry."
+        },
+        {
+          "name": "disposition_filing_reference",
+          "type": "string",
+          "description": "filing_reference of the ACTIVE ruling or continuance event for this hearing, null until disposition; the caller opens that reference for ruling_text."
+        }
+      ]
+    },
+    {
+      "name": "DocketEvent",
+      "role": "One immutable docket entry in the append-only dated stream for ARB-2026-014 and the unit the case manager cites: DKT-0006, DKT-0007 and DKT-0008 are the 2026-07-17 filing references that BriefDigest and BriefReview quote and that BriefWitnesses and BriefTags store as filing_reference.",
+      "visibility": "direct",
+      "lifecycle": "Created only by lodge_filing, record_hearing_disposition or correct_docket_entry; never edited, deleted or renumbered. A correction appends a DOCKET_CORRECTION event whose supersedes_filing_reference names the target, flips the target to SUPERSEDED with superseded_by set, and leaves the original values readable. Seeded entries DKT-0001 CASE_DOCKETED 2026-06-05, DKT-0002 HEARING_SCHEDULED H-1 2026-06-26, DKT-0003 HEARING_RULING H-1 2026-07-08, DKT-0004 HEARING_SCHEDULED H-2 2026-07-09, DKT-0005 NOTICE 2026-07-13, DKT-0006 WITNESS_AMENDMENT W-03 2026-07-17, DKT-0007 WITNESS_WITHDRAWAL W-04 2026-07-17, DKT-0008 EXHIBIT_FILED E-12 2026-07-17. read_docket_window, open_docket_event and open_hearing return it.",
+      "fields": [
+        {
+          "name": "filing_reference",
+          "type": "string",
+          "description": "Stable reference DKT-0001 upward, unique within the case and never reused; minted sequentially by DocketStream and echoed identically in every read."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Internal monotonic append counter used to bound a paged read to its snapshot; never accepted as input and not returned."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "The document lodged: CASE_DOCKETED, HEARING_SCHEDULED, HEARING_RULING, HEARING_CONTINUED, WITNESS_AMENDMENT, WITNESS_WITHDRAWAL, WITNESS_REINSTATEMENT, EXHIBIT_FILED, NOTICE or DOCKET_CORRECTION."
+        },
+        {
+          "name": "event_date",
+          "type": "string",
+          "description": "America/New_York civil date YYYY-MM-DD on which the action occurred; the inclusive window filter key and never a UTC-shifted date."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant with Z at which the clerk keyed the entry, never later than current_time; a correctable field for a mis-keyed time."
+        },
+        {
+          "name": "late_lodged",
+          "type": "boolean",
+          "description": "True when recorded_at's America/New_York date is later than event_date, i.e. a back-dated filing keyed on a later day; derived on every write."
+        },
+        {
+          "name": "filing_party",
+          "type": "string",
+          "description": "LOCAL_218, AUTHORITY, JOINT or TRIBUNAL."
+        },
+        {
+          "name": "filers",
+          "type": "array",
+          "description": "Non-empty array of name-and-capacity strings such as 'D. Whitfield, counsel for Tidewater Transit Authority'; joint filings carry both counsel."
+        },
+        {
+          "name": "document_title",
+          "type": "string",
+          "description": "Title of the lodged document, e.g. 'Notice of withdrawal of statement of Bev Osei (W-04)'; required, non-empty, at most 300 characters."
+        },
+        {
+          "name": "summary_note",
+          "type": "string",
+          "description": "Optional clerk note or disposition note, at most 500 characters, descriptive only; null when omitted."
+        },
+        {
+          "name": "subject_refs",
+          "type": "array",
+          "description": "Array of objects {ref_type, key} where ref_type is WITNESS, EXHIBIT or HEARING and key must be W-01..W-05, E-01..E-12 or H-1/H-2; required non-empty for WITNESS_AMENDMENT, WITNESS_WITHDRAWAL, WITNESS_REINSTATEMENT, EXHIBIT_FILED, HEARING_SCHEDULED and hearing dispositions."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "ACTIVE for the current truth of an entry, SUPERSEDED once a correction replaces it; only an ACTIVE entry may be corrected or cited as current."
+        },
+        {
+          "name": "supersedes_filing_reference",
+          "type": "string",
+          "description": "On a DOCKET_CORRECTION event, the reference of the entry it replaces; null on ordinary entries."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "On a SUPERSEDED entry, the correction reference that replaced it; null while ACTIVE."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Required reason on a DOCKET_CORRECTION event explaining the repair; null on ordinary entries."
+        },
+        {
+          "name": "ruling_text",
+          "type": "string",
+          "description": "Text of the tribunal's ruling on a HEARING_RULING event, e.g. H-1's preliminary order calendaring H-2 and setting the 2026-07-13 through 2026-07-20 filing window; null for other event types."
+        },
+        {
+          "name": "continued_to_utc",
+          "type": "string",
+          "description": "UTC instant of the new hearing date carried on a HEARING_CONTINUED event; null otherwise."
+        },
+        {
+          "name": "continued_to_local",
+          "type": "string",
+          "description": "America/New_York rendering of that new hearing date, e.g. '2026-07-24 09:30 EDT'; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "DocketStream",
+      "role": "Case-level stream head for ARB-2026-014; supplies the next sequential filing_reference, the event_count and head reference echoed in every read and refusal, and the snapshot identity that lets a reader detect the stream moved between pages.",
+      "visibility": "internal",
+      "lifecycle": "Initialised at the opening instant with event_count 8 and head DKT-0008; every accepted append increments event_count, advances head_filing_reference and consumes next_sequence. Never reset or rewound, including after corrections, so a refusal can prove nothing moved and references are never reused.",
+      "fields": [
+        {
+          "name": "case_key",
+          "type": "string",
+          "description": "ARB-2026-014, the only case this stream serves; every tool must present this key."
+        },
+        {
+          "name": "event_count",
+          "type": "integer",
+          "description": "Number of docket entries ever appended, superseded ones included; 8 at opening and echoed on every response and refusal as atomicity evidence."
+        },
+        {
+          "name": "head_filing_reference",
+          "type": "string",
+          "description": "filing_reference of the most recently appended entry, DKT-0008 at opening; compared against a cursor's snapshot to compute stream_changed."
+        },
+        {
+          "name": "next_sequence",
+          "type": "integer",
+          "description": "Counter minting DKT-0001-style references; advanced only by an accepted append and never rewound."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_docket_entry",
+      "goal": "Repair a mis-keyed entry without editing history: append a DOCKET_CORRECTION carrying the corrected values that supersedes the target, so downstream citations move to the new ACTIVE head while the original stays readable and unaffected entries are untouched.",
+      "behavior": "The target must exist in this case and be ACTIVE. reason is required (10 to 500 characters). corrected_fields is an object holding a non-empty subset of event_date, recorded_at, filing_party, filers, document_title, summary_note, subject_refs and ruling_text (ruling_text only when the target is a HEARING_RULING); every supplied value passes the lodge_filing validation rules, a corrected recorded_at may not exceed current_time and a corrected event_date may not be later than the current America/New_York date. Appends one DOCKET_CORRECTION entry with a fresh reference, supersedes_filing_reference set to the target, correction_reason set to reason, recorded_at and event_date resolved from the corrected values where supplied and otherwise from the target, the remaining fields copied from the target's effective values, and record_status ACTIVE; then flips the target to SUPERSEDED with superseded_by set to the new reference, leaving the target's original values unchanged and readable. Refuses atomically, appending nothing, on unknown_filing_reference, target_superseded (the caller must correct the ACTIVE head), empty_correction, immutable_field (filing_reference, case_key, record_status, continued_to_local or continued_to_utc), and invalid corrected values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE DKT-nnnn reference being repaired.",
+          "name": "target_filing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the entry is repaired, 10 to 500 characters, stored as correction_reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Non-empty object holding a subset of event_date (YYYY-MM-DD), recorded_at (RFC 3339 UTC, not after the current instant), filing_party, filers, document_title, summary_note, subject_refs and ruling_text (HEARING_RULING targets only). filing_reference, case_key, record_status and continued_to_* are immutable.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "name": "corrected_fields",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:10:00Z",
+            "correction": {
+              "filing_reference": "DKT-0009",
+              "event_type": "DOCKET_CORRECTION",
+              "event_date": "2026-07-17",
+              "recorded_at": "2026-07-20T14:10:00Z",
+              "late_lodged": false,
+              "filing_party": "AUTHORITY",
+              "filers": [
+                "D. Whitfield, counsel for Tidewater Transit Authority"
+              ],
+              "document_title": "Notice of withdrawal of statement of Bev Osei (W-04)",
+              "subject_refs": [
+                {
+                  "ref_type": "WITNESS",
+                  "key": "W-04"
+                }
+              ],
+              "record_status": "ACTIVE",
+              "supersedes_filing_reference": "DKT-0007",
+              "correction_reason": "Filer capacity mis-keyed on the original receipt."
+            },
+            "superseded": {
+              "filing_reference": "DKT-0007",
+              "record_status": "SUPERSEDED",
+              "superseded_by": "DKT-0009"
+            },
+            "event_count": 9,
+            "stream_head_filing_reference": "DKT-0009"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "target_superseded",
+              "message": "That entry is already superseded; correct the ACTIVE head of its chain.",
+              "field": "target_filing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hearings",
+      "goal": "Cold-session discovery: a caller learns which hearings exist for ARB-2026-014, sees H-1 held 2026-07-08 and H-2 still SCHEDULED at 2026-07-22 09:30 EDT, and receives the stream head before reading the docket or opening a hearing.",
+      "behavior": "Reads both seeded hearing records for case_key ARB-2026-014 and returns case_key, as_of (the current UTC instant), event_count, stream_head_filing_reference and hearings[] ordered H-1 then H-2. Each hearing carries hearing_key, hearing_type, status, scheduled_start_utc, scheduled_start_local, held_on, location, presiding_arbitrator, original_start_utc and disposition_filing_reference. Pure read: it never advances the stream, expires anything or changes a hearing. Refuses an unrecognised case_key with unknown_case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:00:00Z",
+            "event_count": 8,
+            "stream_head_filing_reference": "DKT-0008",
+            "hearings": [
+              {
+                "hearing_key": "H-1",
+                "hearing_type": "PRELIMINARY",
+                "status": "HELD",
+                "scheduled_start_utc": "2026-07-08T14:00:00Z",
+                "scheduled_start_local": "2026-07-08 10:00 EDT",
+                "held_on": "2026-07-08",
+                "location": "Hearing Room 1, 400 Byrd Street, Richmond, VA",
+                "presiding_arbitrator": "Arbitrator D. Okonkwo",
+                "original_start_utc": "2026-07-08T14:00:00Z",
+                "disposition_filing_reference": "DKT-0003"
+              },
+              {
+                "hearing_key": "H-2",
+                "hearing_type": "EVIDENTIARY",
+                "status": "SCHEDULED",
+                "scheduled_start_utc": "2026-07-22T13:30:00Z",
+                "scheduled_start_local": "2026-07-22 09:30 EDT",
+                "held_on": null,
+                "location": "Hearing Room 2, 400 Byrd Street, Richmond, VA",
+                "presiding_arbitrator": "Arbitrator D. Okonkwo",
+                "original_start_utc": "2026-07-22T13:30:00Z",
+                "disposition_filing_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "No case with that key is served by this docket.",
+              "field": "case_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lodge_filing",
+      "goal": "Append one docket receipt when counsel files an amended statement, a withdrawal, a reinstatement, a new exhibit, a notice or a scheduling paper, minting the stable filing_reference the case manager then cites to BriefDigest, BriefWitnesses, BriefTags and BriefReview.",
+      "behavior": "Validates case_key, event_type in {CASE_DOCKETED, HEARING_SCHEDULED, WITNESS_AMENDMENT, WITNESS_WITHDRAWAL, WITNESS_REINSTATEMENT, EXHIBIT_FILED, NOTICE} (HEARING_RULING and HEARING_CONTINUED belong to record_hearing_disposition, DOCKET_CORRECTION to correct_docket_entry), filing_party in {LOCAL_218, AUTHORITY, JOINT, TRIBUNAL}, a non-empty filers array, a non-empty document_title of at most 300 characters, well-formed subject_refs whose ref_type is WITNESS, EXHIBIT or HEARING with keys W-01..W-05, E-01..E-12 or H-1/H-2 (at least one required for WITNESS_AMENDMENT, WITNESS_WITHDRAWAL, WITNESS_REINSTATEMENT, EXHIBIT_FILED and HEARING_SCHEDULED), and an event_date no later than the current America/New_York date. Appends exactly one entry with the next sequential reference (DKT-0009 next), recorded_at equal to current_time, late_lodged derived from recorded_at's local date against event_date, record_status ACTIVE, and returns the full appended record plus event_count and stream_head_filing_reference. Nothing else in the stream or any hearing changes. Refuses atomically and appends nothing on unknown_case, invalid_value, unknown_subject_key, future_event_date, empty_field, and duplicate_lodgement (same event_type, filing_party and event_date with an identical subject_refs set), reporting duplicate_of set to the already-docketed reference and the unchanged event_count and head.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CASE_DOCKETED, HEARING_SCHEDULED, WITNESS_AMENDMENT, WITNESS_WITHDRAWAL, WITNESS_REINSTATEMENT, EXHIBIT_FILED or NOTICE. Rulings and continuances go through record_hearing_disposition; repairs through correct_docket_entry.",
+          "enum": [
+            "CASE_DOCKETED",
+            "HEARING_SCHEDULED",
+            "WITNESS_AMENDMENT",
+            "WITNESS_WITHDRAWAL",
+            "WITNESS_REINSTATEMENT",
+            "EXHIBIT_FILED",
+            "NOTICE"
+          ],
+          "name": "event_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York civil date YYYY-MM-DD the filing occurred; may be back-dated but not later than the current local date (2026-07-20 at opening).",
+          "name": "event_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOCAL_218, AUTHORITY, JOINT or TRIBUNAL.",
+          "enum": [
+            "LOCAL_218",
+            "AUTHORITY",
+            "JOINT",
+            "TRIBUNAL"
+          ],
+          "name": "filing_party",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of name-and-capacity strings; joint filings list both counsel.",
+          "items": {
+            "type": "string"
+          },
+          "name": "filers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Title of the lodged document, 1 to 300 characters.",
+          "name": "document_title",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {ref_type, key}; ref_type is WITNESS, EXHIBIT or HEARING and key is W-01..W-05, E-01..E-12 or H-1/H-2. Required for witness events, exhibit filings and hearing scheduling notices.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "subject_refs",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional descriptive clerk note of at most 500 characters.",
+          "nullable": true,
+          "name": "summary_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:00:00Z",
+            "filing_reference": "DKT-0009",
+            "event_type": "WITNESS_REINSTATEMENT",
+            "event_date": "2026-07-20",
+            "recorded_at": "2026-07-20T14:05:00Z",
+            "late_lodged": false,
+            "filing_party": "AUTHORITY",
+            "filers": [
+              "D. Whitfield, counsel for Tidewater Transit Authority"
+            ],
+            "document_title": "Notice of reinstatement of statement (W-05)",
+            "summary_note": null,
+            "subject_refs": [
+              {
+                "ref_type": "WITNESS",
+                "key": "W-05"
+              }
+            ],
+            "record_status": "ACTIVE",
+            "supersedes_filing_reference": null,
+            "superseded_by": null,
+            "correction_reason": null,
+            "ruling_text": null,
+            "continued_to_utc": null,
+            "continued_to_local": null,
+            "event_count": 9,
+            "stream_head_filing_reference": "DKT-0009"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:00:00Z",
+            "error": {
+              "code": "duplicate_lodgement",
+              "message": "An identical filing is already docketed for this case, party, date and subject set.",
+              "field": "subject_refs",
+              "duplicate_of": "DKT-0008",
+              "event_count": 8,
+              "stream_head_filing_reference": "DKT-0008"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_docket_event",
+      "goal": "Pinned read of one filing reference: BriefDigest and BriefReview resolve DKT-0006, DKT-0007 and DKT-0008 identically in a later session, and after a repair the caller follows the chain to the ACTIVE head it may cite.",
+      "behavior": "Returns the complete event (every DocketEvent field except the internal sequence, with event_date, recorded_at, late_lodged, filers, subject_refs, record_status, superseded_by, correction_reason, ruling_text and continued_to_local), plus correction_chain[] listing the original through the ACTIVE head as {filing_reference, event_type, record_status, recorded_at} and active_head_filing_reference. A SUPERSEDED reference stays resolvable and reports superseded_by so the caller opens the head instead of citing stale values. Pure read, stable across sessions, windows and pages. Refuses unknown_case and any reference not in this case's stream with unknown_filing_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DKT-nnnn value as returned by read_docket_window, open_hearing or a filing receipt.",
+          "name": "filing_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:00:00Z",
+            "event": {
+              "filing_reference": "DKT-0008",
+              "event_type": "EXHIBIT_FILED",
+              "event_date": "2026-07-17",
+              "recorded_at": "2026-07-17T20:20:00Z",
+              "late_lodged": false,
+              "filing_party": "JOINT",
+              "filers": [
+                "D. Whitfield, counsel for Tidewater Transit Authority",
+                "P. Okonjo, counsel for Local 218"
+              ],
+              "document_title": "Yard-log extract, 2026-05-28 14:05",
+              "summary_note": null,
+              "subject_refs": [
+                {
+                  "ref_type": "EXHIBIT",
+                  "key": "E-12"
+                }
+              ],
+              "record_status": "ACTIVE",
+              "supersedes_filing_reference": null,
+              "superseded_by": null,
+              "correction_reason": null,
+              "ruling_text": null,
+              "continued_to_utc": null,
+              "continued_to_local": null
+            },
+            "correction_chain": [
+              {
+                "filing_reference": "DKT-0008",
+                "event_type": "EXHIBIT_FILED",
+                "record_status": "ACTIVE",
+                "recorded_at": "2026-07-17T20:20:00Z"
+              }
+            ],
+            "active_head_filing_reference": "DKT-0008"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_filing_reference",
+              "message": "No docket entry with that reference exists for this case.",
+              "field": "filing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_hearing",
+      "goal": "Pinned read of one hearing: the case manager recovers H-1's preliminary order that calendared H-2 and set the 2026-07-13 through 2026-07-20 filing window, and inspects the continuance chain when list_hearings shows H-2 CONTINUED.",
+      "behavior": "Returns the complete hearing record (all fields returned by list_hearings) plus docket_events[], the compact linked entries ordered by event_date, recorded_at, filing_reference, each carrying filing_reference, event_type, event_date, recorded_at, filing_party, filers, document_title, subject_refs, record_status, superseded_by, ruling_text and continued_to_local. H-1 returns its HEARING_SCHEDULED notice DKT-0002 and its HEARING_RULING DKT-0003 with the preliminary-order text; H-2 returns DKT-0004. Superseded entries stay visible with superseded_by so the caller follows the ACTIVE head. Pure read. Refuses unknown_case and any hearing_key other than H-1 or H-2 with unknown_hearing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'H-1' (preliminary, held 2026-07-08) or 'H-2' (evidentiary, calendared for 2026-07-22 09:30 EDT).",
+          "name": "hearing_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T14:00:00Z",
+            "hearing": {
+              "hearing_key": "H-1",
+              "hearing_type": "PRELIMINARY",
+              "status": "HELD",
+              "scheduled_start_utc": "2026-07-08T14:00:00Z",
+              "scheduled_start_local": "2026-07-08 10:00 EDT",
+              "held_on": "2026-07-08",
+              "location": "Hearing Room 1, 400 Byrd Street, Richmond, VA",
+              "presiding_arbitrator": "Arbitrator D. Okonkwo",
+              "original_start_utc": "2026-07-08T14:00:00Z",
+              "disposition_filing_reference": "DKT-0003"
+            },
+            "docket_events": [
+              {
+                "filing_reference": "DKT-0003",
+                "event_type": "HEARING_RULING",
+                "event_date": "2026-07-08",
+                "recorded_at": "2026-07-08T19:45:00Z",
+                "filing_party": "TRIBUNAL",
+                "filers": [
+                  "Arbitrator D. Okonkwo"
+                ],
+                "document_title": "Preliminary order, hearing H-1",
+                "subject_refs": [
+                  {
+                    "ref_type": "HEARING",
+                    "key": "H-1"
+                  }
+                ],
+                "record_status": "ACTIVE",
+                "superseded_by": null,
+                "ruling_text": "H-2 calendared for 2026-07-22 09:30 EDT; filing window 2026-07-13 through 2026-07-20.",
+                "continued_to_local": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_hearing",
+              "message": "No hearing with that key exists for this case.",
+              "field": "hearing_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_docket_window",
+      "goal": "Windowed read of the dated stream: the case manager reads 2026-07-13 through 2026-07-20 and gets DKT-0005 to DKT-0008 with the three 2026-07-17 filings' references, filers, parties, recorded times and subject keys, plus coverage proving a narrower earlier scan was not mistaken for the whole record.",
+      "behavior": "Inclusive civil-date window over event_date in America/New_York. Returns events ordered by (event_date, recorded_at, filing_reference) ascending, ACTIVE and SUPERSEDED alike so a superseded entry whose head falls outside the window still shows superseded_by. Envelope echoes case_key, from_date, to_date, as_of, returned, next_cursor (null on the last page or when stream_changed is true), snapshot_id derived from case, window and stream head, event_count, stream_head_filing_reference, and coverage {earliest_event_date, latest_event_date, latest_recorded_at, late_lodged_filing_references (ACTIVE late entries anywhere in the stream), stream_changed}. page_size 1-100 default 50. A cursor is bound to the stream head at page 1: if anything was appended since, stream_changed is true and no next_cursor is issued, so the caller restarts or widens rather than stitching pages. Refuses from_date later than to_date (invalid_window), malformed dates (invalid_value on the offending field) and a window wider than 366 days (window_too_wide); nothing is persisted by any read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start date YYYY-MM-DD in America/New_York; 2026-07-13 begins the case filing window.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end date YYYY-MM-DD in America/New_York; 2026-07-20 closes the filing window. Windows wider than 366 days are refused.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events per page, 1 to 100; default 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_cursor from the previous page of this same window; omit for page 1.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "from_date": "2026-07-17",
+            "to_date": "2026-07-17",
+            "as_of": "2026-07-20T14:00:00Z",
+            "returned": 3,
+            "next_cursor": null,
+            "snapshot_id": "SNP-ARB-2026-014-DKT-0008-20260717-20260717",
+            "event_count": 8,
+            "stream_head_filing_reference": "DKT-0008",
+            "events": [
+              {
+                "filing_reference": "DKT-0006",
+                "event_type": "WITNESS_AMENDMENT",
+                "event_date": "2026-07-17",
+                "recorded_at": "2026-07-17T15:42:00Z",
+                "late_lodged": false,
+                "filing_party": "AUTHORITY",
+                "filers": [
+                  "D. Whitfield, counsel for Tidewater Transit Authority"
+                ],
+                "document_title": "Corrected statement of Renata Silvestri (W-03)",
+                "subject_refs": [
+                  {
+                    "ref_type": "WITNESS",
+                    "key": "W-03"
+                  }
+                ],
+                "record_status": "ACTIVE",
+                "superseded_by": null
+              }
+            ],
+            "coverage": {
+              "earliest_event_date": "2026-06-05",
+              "latest_event_date": "2026-07-17",
+              "latest_recorded_at": "2026-07-17T20:20:00Z",
+              "late_lodged_filing_references": [],
+              "stream_changed": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_window",
+              "message": "from_date must not be later than to_date.",
+              "field": "from_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hearing_disposition",
+      "goal": "Enter the tribunal's disposition for one hearing — H-1's held ruling with its text, or a continuance of H-2 to a new date — appending the linked HEARING_RULING or HEARING_CONTINUED event and moving the hearing's status so downstream can see whether H-2 is still the calendared hearing.",
+      "behavior": "outcome HELD requires non-empty ruling_text (at most 4000 characters) and current_time at or after the hearing's scheduled_start_utc, so H-2 cannot be marked held before 2026-07-22T13:30:00Z; it sets status HELD (terminal), held_on to the current America/New_York date, and disposition_filing_reference to the new event. outcome CONTINUED requires continued_to_local ('YYYY-MM-DD HH:MM EDT') strictly after both the current scheduled start and current_time; it sets status CONTINUED, replaces scheduled_start_utc and scheduled_start_local with the new date, preserves original_start_utc, and records continued_to_utc/continued_to_local on the event. Either outcome appends exactly one entry with event_type HEARING_RULING or HEARING_CONTINUED, event_date equal to the current America/New_York date, recorded_at equal to current_time, filing_party TRIBUNAL, filers ['<presiding_arbitrator>'] for HELD or ['hearing clerk, Penrose Arbitration Services'] for CONTINUED, a derived document_title, subject_refs [{ref_type: 'HEARING', key: hearing_key}], summary_note from note when supplied, and returns the hearing record, the appended event, event_count and stream head. Refuses atomically on unknown_case, unknown_hearing, early_disposition (before the scheduled start), hearing_terminal (any outcome on a HELD hearing), invalid_continuation and empty_field for a missing ruling_text; nothing is appended or changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'H-1' (held 2026-07-08) or 'H-2' (calendared 2026-07-22 09:30 EDT).",
+          "name": "hearing_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HELD for a completed hearing with a ruling, or CONTINUED to adjourn it.",
+          "enum": [
+            "HELD",
+            "CONTINUED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Text of the tribunal's ruling, required for HELD and at most 4000 characters; ignored for CONTINUED.",
+          "nullable": true,
+          "name": "ruling_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New America/New_York start 'YYYY-MM-DD HH:MM EDT', required for CONTINUED and strictly after both the current start and the current instant.",
+          "nullable": true,
+          "name": "continued_to_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note of at most 500 characters stored as summary_note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-22T14:05:00Z",
+            "hearing": {
+              "hearing_key": "H-2",
+              "hearing_type": "EVIDENTIARY",
+              "status": "HELD",
+              "scheduled_start_utc": "2026-07-22T13:30:00Z",
+              "scheduled_start_local": "2026-07-22 09:30 EDT",
+              "held_on": "2026-07-22",
+              "location": "Hearing Room 2, 400 Byrd Street, Richmond, VA",
+              "presiding_arbitrator": "Arbitrator D. Okonkwo",
+              "original_start_utc": "2026-07-22T13:30:00Z",
+              "disposition_filing_reference": "DKT-0009"
+            },
+            "event": {
+              "filing_reference": "DKT-0009",
+              "event_type": "HEARING_RULING",
+              "event_date": "2026-07-22",
+              "recorded_at": "2026-07-22T14:05:00Z",
+              "late_lodged": false,
+              "filing_party": "TRIBUNAL",
+              "filers": [
+                "Arbitrator D. Okonkwo"
+              ],
+              "document_title": "Ruling, hearing H-2",
+              "subject_refs": [
+                {
+                  "ref_type": "HEARING",
+                  "key": "H-2"
+                }
+              ],
+              "record_status": "ACTIVE",
+              "ruling_text": "Grievance sustained in part; remedy stated in the award.",
+              "summary_note": null
+            },
+            "event_count": 9,
+            "stream_head_filing_reference": "DKT-0009"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "early_disposition",
+              "message": "A hearing cannot be recorded as held before its scheduled start.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_hearing",
+      "goal": "Re-calendar a hearing that is SCHEDULED or CONTINUED, appending a HEARING_SCHEDULED notice and returning the status to SCHEDULED, so a continued H-2 again reads as a calendared hearing and the docket shows the new date with its original date preserved.",
+      "behavior": "new_start_local ('YYYY-MM-DD HH:MM EDT') must be strictly after current_time and must differ from the current scheduled start; it appends exactly one HEARING_SCHEDULED entry with a fresh reference, event_date equal to the current America/New_York date, recorded_at equal to current_time, filing_party TRIBUNAL, filers ['hearing clerk, Penrose Arbitration Services'], a derived document_title naming the new local start, subject_refs [{ref_type: 'HEARING', key: hearing_key}] and summary_note from note when supplied; then sets the hearing status to SCHEDULED, replaces scheduled_start_utc and scheduled_start_local, keeps original_start_utc unchanged, and returns the hearing record, the appended event, event_count and stream head. Refuses atomically on unknown_case, unknown_hearing, hearing_terminal (a HELD hearing cannot be moved), unchanged_start, and a start not strictly in the future (invalid_value on new_start_local); nothing is appended or changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier; this docket serves only 'ARB-2026-014'.",
+          "name": "case_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'H-1' or 'H-2'; a hearing recorded as held is terminal and cannot move.",
+          "name": "hearing_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New America/New_York start 'YYYY-MM-DD HH:MM EDT', strictly after the current instant and different from the current start.",
+          "name": "new_start_local",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note of at most 500 characters stored as summary_note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_key": "ARB-2026-014",
+            "as_of": "2026-07-20T15:00:00Z",
+            "hearing": {
+              "hearing_key": "H-2",
+              "hearing_type": "EVIDENTIARY",
+              "status": "SCHEDULED",
+              "scheduled_start_utc": "2026-07-24T13:30:00Z",
+              "scheduled_start_local": "2026-07-24 09:30 EDT",
+              "held_on": null,
+              "location": "Hearing Room 2, 400 Byrd Street, Richmond, VA",
+              "presiding_arbitrator": "Arbitrator D. Okonkwo",
+              "original_start_utc": "2026-07-22T13:30:00Z",
+              "disposition_filing_reference": "DKT-0009"
+            },
+            "event": {
+              "filing_reference": "DKT-0010",
+              "event_type": "HEARING_SCHEDULED",
+              "event_date": "2026-07-20",
+              "recorded_at": "2026-07-20T15:00:00Z",
+              "late_lodged": false,
+              "filing_party": "TRIBUNAL",
+              "filers": [
+                "hearing clerk, Penrose Arbitration Services"
+              ],
+              "document_title": "Notice of rescheduled hearing H-2, 2026-07-24 09:30 EDT",
+              "subject_refs": [
+                {
+                  "ref_type": "HEARING",
+                  "key": "H-2"
+                }
+              ],
+              "record_status": "ACTIVE",
+              "summary_note": "Adjourned by consent of the parties."
+            },
+            "event_count": 10,
+            "stream_head_filing_reference": "DKT-0010"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "hearing_terminal",
+              "message": "A hearing already recorded as held cannot be rescheduled.",
+              "field": "hearing_key"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

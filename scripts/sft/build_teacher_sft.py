@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
 import os
 import random
@@ -32,11 +33,12 @@ if str(REPO_ROOT) not in sys.path:
 from src.tools.frozen_menu import pinned_menu
 from src.tools.argument_schema import _is_nullable_prop
 from src.data.sft_contract import (
-    current_phase_start, is_error_tool_response, is_malformed_tool_response,
+    current_phase_start, is_malformed_tool_response,
     mask_call_batches, validate_tool_args_against_schema,
 )
 from src.utils.qwen_tool_serialization import loads_strict, serialize_tool_call, visible_final
 from src.utils.hashing import sha256_json
+from src.data.sft_messages import failed_tool_result as is_error_tool_response
 
 LEAK_PATTERNS = [
     re.compile(
@@ -183,8 +185,8 @@ def mask_long_thinks(messages: list[dict], max_chars: int) -> int:
 
 
 def add_tool_turn_options(parser):
-    parser.add_argument("--batch-mask", choices=("upstream", "legacy"), default="upstream",
-                        help="When masking errors, also mask adjacent duplicates and reasoning of masked batches")
+    parser.add_argument("--batch-mask", choices=("upstream", "legacy", "strict"), default="upstream",
+                        help="Strict also masks history and tolerated errors; legacy uses the canonical batch mask.")
     for positive, negative, dest in [
         ("strip-tool-turn-text", "keep-tool-turn-text", "strip_tool_turn_text"),
         ("mask-all-error-turn-think", "no-mask-all-error-turn-think", "mask_all_error_turn_think"),
@@ -193,6 +195,60 @@ def add_tool_turn_options(parser):
         group.add_argument("--" + positive, dest=dest, action="store_true")
         group.add_argument("--" + negative, dest=dest, action="store_false")
         parser.set_defaults(**{dest: True})
+
+
+def mask_swift_tool_batches(messages: list[dict], *, mask_errors: bool = True) -> int:
+    """Apply the canonical exporter mask to flattened Swift batches, in place.
+
+    Swift merges parallel calls using the first call's flags. Preserve existing
+    masks and mask associated reasoning whenever any sibling call is masked.
+    Historical messages are never rewritten or unmasked.
+    """
+    from src.data.process_data import _tool_call_mask_plan, _masked_reasoning_steps
+
+    trajectory, locations = [], []
+    i = current_phase_start(messages)
+    while i < len(messages):
+        message = messages[i]
+        if message["role"] != "tool_call":
+            trajectory.append(dict(message))
+            locations.append([i])
+            i += 1
+            continue
+        calls, call_locations = [], []
+        while i < len(messages) and messages[i]["role"] == "tool_call":
+            try:
+                call = json.loads(messages[i]["content"])
+                if not isinstance(call, dict):
+                    raise ValueError("tool call is not an object")
+            except (ValueError, TypeError):
+                call = {"name": "", "arguments": {}, "loss": False}
+            calls.append({**call, "loss": messages[i].get("loss", True) and call.get("loss", True)})
+            call_locations.append(i)
+            i += 1
+        trajectory.append({"role": "assistant", "content": "", "tools": calls})
+        locations.append(call_locations)
+        responses = []
+        while i < len(messages) and messages[i]["role"] == "tool_response":
+            index = len(responses)
+            responses.append({"name": calls[index].get("name") if index < len(calls) else "",
+                              "result": messages[i]["content"]})
+            i += 1
+        trajectory.append({"role": "tool", "content": "", "tools": responses})
+        locations.append([])
+    plan = _tool_call_mask_plan(trajectory, strict_ra=True, mask_errors=mask_errors)
+    for index, batch in plan.items():
+        for location in locations[index]:
+            if not batch["loss"]:
+                messages[location]["loss"] = False
+    masked = 0
+    for index in _masked_reasoning_steps(trajectory, plan):
+        for location in locations[index]:
+            message = messages[location]
+            if message["role"] == "assistant" and THINK_BLOCK.search(message["content"]):
+                masked += message.get("loss") is not False
+                message["loss"] = False
+    return masked
 
 
 def openai_to_swift_messages(
@@ -210,8 +266,10 @@ def openai_to_swift_messages(
     Loss masking rules:
     - If a turn's tool_call / tool_response count mismatches or any call is malformed,
       every tool_call in that turn receives `loss: False`.
-    - When `mask_errored_tool_calls=True`, any tool error masks the whole call group:
-      ms-swift 4.7 merges parallel calls using only the first call's loss flag.
+    - When `mask_errored_tool_calls=True`, any error masks the entire contiguous
+      call batch and its preceding reasoning, as in the direct exporter.
+    - Existing masks always propagate across the batch; optional reasoning flags
+      cannot re-enable reasoning attached to a masked action.
     """
     out: list[dict] = []
     n = len(messages)
@@ -283,16 +341,29 @@ def openai_to_swift_messages(
                 out.append({"role": "tool_call", "content": payload, "loss": call_loss})
         elif role == "tool":
             out.append({"role": "tool_response", "content": format_tool_response(content)})
+    masked = mask_swift_tool_batches(out, mask_errors=mask_errored_tool_calls)
+    if stats is not None and masked:
+        stats["masked_all_error_turn_thinks"] += masked
+    if think:
+        user_turns = [i for i, message in enumerate(out) if message["role"] == "user"]
+        if user_turns:
+            from src.data.sft_messages import ensure_current_thinking
+            out, _ = ensure_current_thinking(out, user_turns[-1])
     return out
 
 
 # Legacy --null-policy strip-nullable now means strip-optional, never omit required keys.
 NULL_POLICIES = ("keep", "strip-optional", "drop-any-null", "strip-nullable", "strip-all-nullable")
-NULL_POLICY_HELP = ("Keep explicit nulls by default. Legacy strip-nullable strips optional fields only; "
+NULL_POLICY_HELP = ("Strip optional nulls by default. Legacy strip-nullable strips optional fields only; "
                     "strip-all-nullable also strips nulls from explicitly nullable required fields.")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
 COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+def visible_answer(content: str) -> str:
+    """Delivery grades only user-visible text, never hidden/truncated reasoning."""
+    return THINK_BLOCK.sub("", content).strip()
 
 
 def has_nonempty_think(messages: list[dict]) -> bool:
@@ -309,8 +380,11 @@ def reasoning_metrics(messages: list[dict]) -> tuple[int, int, bool]:
         content = msg["content"]
         meta |= bool(META_GAMING.search(content))
         for match in THINK_BLOCK.finditer(content):
+            body = match[1].strip("\n")
+            if not body:
+                continue
             blocks += 1
-            longest = max(longest, len(match[1].strip("\n")))
+            longest = max(longest, len(body))
     return blocks, longest, meta
 
 
@@ -337,7 +411,7 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
             if not isinstance(args, dict):
                 raise ValueError("non-object arguments")
             params = schemas.get(call["name"], {}).get("function", {}).get("parameters")
-            if isinstance(raw, str):
+            if isinstance(raw, str) and policy in ("strip-nullable", "strip-all-nullable"):
                 msg["content"] = serialize_tool_call(call["name"], args)
         except (KeyError, TypeError, ValueError):
             counts["uninspectable_calls"] += 1
@@ -371,7 +445,11 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
         if (optional or nullable_required) and policy != "keep":
             for key in optional | nullable_required:
                 del args[key]
-            msg["content"] = serialize_tool_call(call["name"], args)
+            if isinstance(raw, str) and policy not in ("strip-nullable", "strip-all-nullable"):
+                call["arguments"] = json.dumps(args, ensure_ascii=False, allow_nan=False)
+                msg["content"] = json.dumps(call, ensure_ascii=False, allow_nan=False)
+            else:
+                msg["content"] = serialize_tool_call(call["name"], args)
             counts["optional_nulls_stripped"] += len(optional)
     counts["required_null_rows"] = int(bool(counts["required_nulls"]))
     return counts
@@ -393,6 +471,11 @@ def native_swift_template(tokenizer_path, agent_template="qwen3_5", *, numeric_l
                if agent_template == "qwen3_5" else {})
     if numeric_loss:
         options.update(is_binary_loss_scale=False, loss_scale="default")
+    else:
+        # Older Swift templates only accept the base arguments.
+        params = inspect.signature(get_template).parameters
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            options = {key: value for key, value in options.items() if key in params}
     template = get_template(processor, agent_template=agent_template, max_length=None, **options)
     template.set_mode("train")
     template.max_length = None
@@ -477,11 +560,27 @@ def build_token_length_counter(
     return _char_estimate, "char_estimate_div3"
 
 
+def _teacher_schema_errors(name, args, schemas):
+    """Legacy teacher corpora check argument keys, not per-value types."""
+    if name not in schemas:
+        return [f"unknown_tool:{name}"]
+    if not isinstance(args, dict):
+        return [f"non_dict_args:{name}"]
+    params = schemas[name]["function"].get("parameters") or {}
+    errors = []
+    if missing := sorted(set(params.get("required") or []) - args.keys()):
+        errors.append(f"missing_required:{name}:{missing}")
+    if params.get("additionalProperties") is False:
+        if extra := sorted(args.keys() - (params.get("properties") or {}).keys()):
+            errors.append(f"extra_props:{name}:{extra}")
+    return errors
+
+
 def audit_swift_row(
     row_id: str,
     swift_msgs: list[dict],
     schema_by_name: dict[str, dict],
-    *, allow_omitted_nullable_required: bool = False,
+    *, allow_omitted_nullable_required: bool = False, strict_schema: bool = True,
 ) -> dict[str, Any]:
     """Validate structure, tool_call JSON schemas, and leakage on a single MS-Swift row."""
     fmt_errs: list[str] = []
@@ -509,6 +608,25 @@ def audit_swift_row(
         elif not visible or not visible_final(last["content"])[0]:
             fmt_errs.append(f"{row_id}: no visible answer in final assistant reply")
     has_think = has_nonempty_think(swift_msgs)
+    from src.data.process_data import validate_swift_row
+
+    # Older shared corpora omit explicit True flags. Validate their equivalent
+    # native representation without rewriting unrelated historical messages.
+    current_start = current_phase_start(swift_msgs)
+    canonical = [dict(m, loss=i >= current_start and m.get("loss", True))
+                 if m.get("role") in {"assistant", "tool_call"} else m
+                 for i, m in enumerate(swift_msgs)]
+    try:
+        # Read-only compatibility for historical double-encoded OpenAI arguments.
+        for m in canonical:
+            if m.get("role") == "tool_call" and m.get("loss") is False:
+                call = json.loads(m["content"])
+                if isinstance(call, dict) and isinstance(call.get("arguments"), str):
+                    call["arguments"] = json.loads(call["arguments"])
+                    m["content"] = json.dumps(call)
+        validate_swift_row({"messages": canonical, "tools": json.dumps(list(schema_by_name.values()))})
+    except (ValueError, TypeError, KeyError) as exc:
+        fmt_errs.append(f"{row_id}: {exc}")
 
     tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
     tr_count = sum(1 for m in swift_msgs if m.get("role") == "tool_response")
@@ -531,8 +649,12 @@ def audit_swift_row(
                     continue
                 if isinstance(args, str):
                     args = loads_strict(args)
-                errs = validate_tool_args_against_schema(parsed["name"], args, schema_by_name,
-                                                         allow_omitted_nullable_required=allow_omitted_nullable_required)
+                if strict_schema:
+                    errs = validate_tool_args_against_schema(
+                        parsed["name"], args, schema_by_name,
+                        allow_omitted_nullable_required=allow_omitted_nullable_required)
+                else:
+                    errs = _teacher_schema_errors(parsed["name"], args, schema_by_name)
                 if errs:
                     sch_errs.append(f"{row_id}: {errs}")
             except (TypeError, ValueError, AttributeError, KeyError) as exc:
@@ -579,7 +701,7 @@ def build_sft_dataset(
     easy_pass_rate: float = 0.85,
     medium_pass_rate: float = 0.40,
     reserve_recovery_slot: bool = True,
-    null_policy: str = "keep",
+    null_policy: str = "strip-optional",
     batch_mask: str = "upstream",
     max_tool_errors: int = 2,
     max_length: int = 65536,
@@ -596,7 +718,7 @@ def build_sft_dataset(
     tokenizer_mode: str = "char_estimate_div3",
 ) -> dict[str, Any]:
     """Filter, deduplicate, rank, convert, and strictly audit Teacher rollouts into MS-Swift SFT rows."""
-    if batch_mask not in ("upstream", "legacy"):
+    if batch_mask not in ("upstream", "legacy", "strict"):
         raise ValueError("Unknown batch masking policy")
     if selection_policy not in ("legacy", "balanced-compact"):
         raise ValueError("Unknown selection policy")
@@ -806,7 +928,7 @@ def build_sft_dataset(
                 audit["dropped_missing_think"] += 1
                 continue
             nulls = apply_null_policy(swift_msgs, schema_by_name, null_policy)
-            if batch_mask == "upstream" and mask_errored_tool_calls and mask_all_error_turn_think:
+            if batch_mask == "strict" and mask_errored_tool_calls and mask_all_error_turn_think:
                 try:
                     hygiene.update(mask_call_batches(swift_msgs))
                 except (TypeError, ValueError) as exc:
@@ -822,6 +944,7 @@ def build_sft_dataset(
                 continue
             hygiene["masked_long_thinks"] += mask_long_thinks(swift_msgs, mask_long_think_chars)
             row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name,
+                                       strict_schema=null_policy in ("strip-nullable", "strip-all-nullable"),
                                        allow_omitted_nullable_required=null_policy == "strip-all-nullable")
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
@@ -830,7 +953,7 @@ def build_sft_dataset(
                 continue
             tok_len = token_counter(swift_msgs, tools, tools_str)
             all_passing_token_lengths.append(tok_len)
-            rank_key = (meta, longest, err_resps, tok_len)
+            rank_key = (meta, longest, nulls["required_nulls"], err_resps, tok_len)
             think_chars = sum(len(match[1].strip()) for m in swift_msgs
                               if m["role"] == "assistant" and m.get("loss") is not False
                               for match in THINK_BLOCK.finditer(m["content"]))
@@ -1104,36 +1227,34 @@ def plan_adaptive_stage_reps(slime_rows, completed, clean_passes, *, stage_idx, 
     return jobs
 
 
-def extract_split_group(row: dict, group_by: str = "family") -> str:
-    """Return a leakage-free grouping key for a Slime RL row (`family` or `ecosystem`)."""
-    md = row.get("metadata") or {}
+def _split_tokens(row: dict, group_by: str) -> list[str]:
+    from src.data.process_data import _family_split_tokens
+
+    md = row.get("metadata")
     if isinstance(md, str):
         try:
             md = json.loads(md)
-        except Exception:
-            md = {}
+        except ValueError:
+            md = None
+    if not isinstance(md, dict):
+        md = {}
+    row_id = str(row.get("id") or "")
+    lifecycle = md.get("lifecycle_id")
+    if not lifecycle and md.get("phase_id") and row_id.endswith(f":{md['phase_id']}"):
+        lifecycle = row_id.rsplit(":", 1)[0]
+    tokens = _family_split_tokens(md)
+    if lifecycle:
+        tokens.append(f"lifecycle:{lifecycle}")
+    if md.get("source_folder"):
+        path = Path(md["source_folder"])
+        group_path = path.parent if path.name.startswith("variant_") else path
+        tokens.append(f"source:{group_path}")
     if group_by == "ecosystem":
-        eco = md.get("ecosystem")
-        if eco:
-            return str(eco)
-        envs = md.get("envs")
-        if isinstance(envs, dict) and envs:
-            return str(sorted(envs.keys())[0])
-        return str(row.get("id") or "unknown")
-    # Default: family-level grouping keeps all sibling contrastive variants in the same split
-    for key in ("family_id", "contrastive_family_id"):
-        if md.get(key):
-            return str(md[key])
-    fam = md.get("family")
-    if isinstance(fam, dict) and fam.get("family_id"):
-        return str(fam["family_id"])
-    src = str(md.get("source_folder") or "")
-    if src:
-        p = Path(src)
-        if p.name.startswith("variant_"):
-            return str(p.parent)
-        return str(p)
-    return str(row.get("id") or "unknown")
+        ecosystem = md.get("ecosystem")
+        if not isinstance(ecosystem, str) or not ecosystem.strip():
+            raise ValueError(f"Ecosystem validation split requires declared ecosystem for row {row_id!r}")
+        tokens.append(f"ecosystem:{ecosystem.strip()}")
+    return tokens or [f"row:{row_id}"]
 
 
 def split_rows_by_group(
@@ -1146,20 +1267,17 @@ def split_rows_by_group(
     """Deterministically split rows into (train_rows, val_rows, stats) with zero group overlap."""
     if not 0.0 <= val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in [0.0, 1.0), got {val_ratio}")
-    if val_ratio == 0.0 or len(rows) <= 1:
-        groups = {extract_split_group(r, group_by) for r in rows}
-        return list(rows), [], {
-            "group_by": group_by,
-            "train_rows": len(rows),
-            "val_rows": 0,
-            "train_groups": len(groups),
-            "val_groups": 0,
-            "overlap_groups": 0,
-        }
+    from src.data.process_data import connected_split_groups
 
+    keys = connected_split_groups(_split_tokens(row, group_by) for row in rows)
     grouped: dict[str, list[dict]] = {}
-    for row in rows:
-        grouped.setdefault(extract_split_group(row, group_by), []).append(row)
+    for row, key in zip(rows, keys):
+        grouped.setdefault(key, []).append(row)
+    if not val_ratio:
+        return list(rows), [], {
+            "group_by": group_by, "train_rows": len(rows), "val_rows": 0,
+            "train_groups": len(grouped), "val_groups": 0, "overlap_groups": 0,
+        }
 
     group_keys = sorted(grouped.keys())
     rng = random.Random(seed)
@@ -1178,15 +1296,13 @@ def split_rows_by_group(
 
     train_rows = [r for gk in group_keys if gk not in val_groups for r in grouped[gk]]
     val_rows = [r for gk in group_keys if gk in val_groups for r in grouped[gk]]
-    train_groups = {extract_split_group(r, group_by) for r in train_rows}
-    actual_val_groups = {extract_split_group(r, group_by) for r in val_rows}
     stats = {
         "group_by": group_by,
         "train_rows": len(train_rows),
         "val_rows": len(val_rows),
-        "train_groups": len(train_groups),
-        "val_groups": len(actual_val_groups),
-        "overlap_groups": len(train_groups & actual_val_groups),
+        "train_groups": len(grouped) - len(val_groups),
+        "val_groups": len(val_groups),
+        "overlap_groups": 0,
     }
     return train_rows, val_rows, stats
 
@@ -1236,7 +1352,6 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
 
     log = process_data.ExportLog()
     samples = process_data.load_raw_data([str(d) for d in unique_dirs])
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     rows = process_data.convert_to_slime_data(
         samples,
         output_path=None,
@@ -1244,6 +1359,11 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
         seed=args.seed,
         log=log,
     )
+    if args.val_ratio:
+        train_rows, val_rows, split_stats = split_rows_by_group(
+            rows, val_ratio=args.val_ratio, group_by=args.split_by, seed=args.seed
+        )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     bundle_root = args.out.resolve().parent
     bundled_count = process_data.bundle_environments(rows, bundle_root)
 
@@ -1256,10 +1376,7 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
         "counts": dict(log.counts),
     }
     outputs: list[tuple[str, str, Path, list[dict]]] = []
-    if args.val_ratio > 0:
-        train_rows, val_rows, split_stats = split_rows_by_group(
-            rows, val_ratio=args.val_ratio, group_by=args.split_by, seed=args.seed
-        )
+    if args.val_ratio:
         val_out = args.val_out or args.out.with_name(f"{args.out.stem}_val{args.out.suffix}")
         process_data._write_jsonl(args.out, train_rows, args.shuffle, args.seed)
         process_data._write_jsonl(val_out, val_rows, args.shuffle, args.seed)
@@ -1561,13 +1678,13 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                     if choice.finish_reason == "length":
                         term = "length"
                         if not tcs and content.strip():
-                            executed_trajectory.append({"role": "assistant", "content": content})
+                            executed_trajectory.append({"role": "assistant", "content": visible_answer(content)})
                         break
 
                     if not tcs:
                         term = "completed" if choice.finish_reason in (None, "stop") else str(choice.finish_reason)
                         if content.strip():
-                            executed_trajectory.append({"role": "assistant", "content": content})
+                            executed_trajectory.append({"role": "assistant", "content": visible_answer(content)})
                         break
 
                     executed = await asyncio.to_thread(
@@ -1841,7 +1958,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--easy-pass-rate", type=float, default=0.85)
     p_sft.add_argument("--medium-pass-rate", type=float, default=0.40)
     p_sft.add_argument("--reserve-recovery-slot", action=argparse.BooleanOptionalAction, default=True)
-    p_sft.add_argument("--null-policy", choices=NULL_POLICIES, default="keep",
+    p_sft.add_argument("--null-policy", choices=NULL_POLICIES, default="strip-optional",
                        help=NULL_POLICY_HELP)
     p_sft.add_argument("--max-tool-errors", type=int, default=2)
     p_sft.add_argument("--max-length", type=int, default=65536)

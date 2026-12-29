@@ -1,0 +1,813 @@
+{
+  "name": "AlumniGifts",
+  "description": "AlumniGifts is Calderbrook University Advancement Services' gift-record system. A gift processor works FY27 opening batch OB-2026-07 row by row, resolves donor identity, contact flags and authoritative email addresses, separates duplicate imports from legitimate repeated gifts, verifies deduplicated posted totals, and cancels, corrects or replaces a posted gift.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Batch",
+      "role": "Owns the FY27 opening batch scope: the inclusive gift post-date window, time zone, currency and acknowledgement run reference that every import line and both downstream members must agree with.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with OB-2026-07 and read by read_batch and get_batch_summary; no tool changes or closes it. Its stored window governs which post dates list_batch_rows filters and create_gift accepts, and its row_count grows when create_gift appends an import line.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Stable batch identifier; the FY27 opening batch is OB-2026-07, the only batch that exists. Supplied to every batch read and to create_gift."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human label shown to the gift processor: \"FY27 Opening Gift Batch\"."
+        },
+        {
+          "name": "post_date_start",
+          "type": "string",
+          "description": "First gift post date included in the batch, 2026-07-01, inclusive, read as a calendar date in timezone."
+        },
+        {
+          "name": "post_date_end",
+          "type": "string",
+          "description": "Last gift post date included in the batch, 2026-07-15, inclusive; a gift posted 2026-07-16 00:00 EDT is outside the batch."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/New_York (EDT, UTC-4); the zone every post date, date filter and amendment effective date is interpreted in."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD; every amount in this batch is in US dollars with exactly two decimals."
+        },
+        {
+          "name": "acknowledgement_run_ref",
+          "type": "string",
+          "description": "ACK-2026-07-OB, the reconciliation and acknowledgement run this batch feeds; cited by the downstream worksheet and messages."
+        },
+        {
+          "name": "acknowledgement_due",
+          "type": "string",
+          "description": "2026-07-24, the date the acknowledgement run is due. A legitimate future attribute read by the processor and never modified here."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Number of import lines currently in the batch, including duplicate lines (13 at opening); incremented when create_gift appends a row."
+        }
+      ]
+    },
+    {
+      "name": "Gift",
+      "role": "The gift record keyed by a stable gift ID that carries donor, post date, USD amount, designation and status — the authoritative facts the reconciliation worksheet and the acknowledgement messages must key on.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the opening batch and read through read_gift, list_batch_rows and get_batch_summary; status and amount change only through amend_gift, which appends a GiftAmendment; create_gift adds a new gift that may cite the cancelled gift it replaces; CANCELLED is terminal and the record stays readable with its trail.",
+      "fields": [
+        {
+          "name": "gift_id",
+          "type": "string",
+          "description": "Stable immutable gift identifier in the form GF-YYYY-MMDD-NNNN (anchor GF-2026-0709-0114). Never changes across status changes or amount corrections, and is the key both downstream members cite."
+        },
+        {
+          "name": "donor_id",
+          "type": "string",
+          "description": "Donor record that owns the gift, e.g. D-20851 or D-31172. Immutable; the only key used to match or route a gift."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch the gift was imported into, OB-2026-07. Immutable, so a cancelled gift remains in the batch and on the worksheet."
+        },
+        {
+          "name": "post_date",
+          "type": "string",
+          "description": "Date the gift posted, a calendar date in America/New_York (anchor 2026-07-09). Immutable and the field that anchors batch-window membership."
+        },
+        {
+          "name": "amount",
+          "type": "string",
+          "description": "Gift amount in USD as an exact two-decimal string such as \"500.00\" (stored as minor units, never floating point). Changed only by amend_gift, which keeps the prior value in the trail."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD, matching the batch currency."
+        },
+        {
+          "name": "designation_code",
+          "type": "string",
+          "description": "Closed set: ANNUAL, SCHOLARSHIP, LIBRARY, ATHLETICS. Fixed at import; one designation per gift in this batch."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: POSTED, PENDING, CANCELLED. Set at import and changed only by amend_gift; CANCELLED never leaves that state."
+        },
+        {
+          "name": "replaces_gift_id",
+          "type": "string|null",
+          "description": "Cancelled gift this record replaces, set only when create_gift supplies replaces_gift_id; null for original import lines. Makes replacement identity readable after a terminal cancellation."
+        }
+      ]
+    },
+    {
+      "name": "BatchRow",
+      "role": "The import line the reconciliation worksheet mirrors row for row; two rows may cite the same gift ID, which is how a duplicate import is represented and detected.",
+      "visibility": "direct",
+      "lifecycle": "Seeded in stable row order and appended by create_gift with the next row_number; never deleted, merged or renumbered, and amending a gift never changes its rows or duplicate flags. Read through list_batch_rows and read_gift; the duplicate flags are derived on read from row order, so they cannot disagree with the row set.",
+      "fields": [
+        {
+          "name": "row_number",
+          "type": "integer",
+          "description": "1-based position in the batch, ascending and stable for the life of the batch; the order the worksheet sheet OB-2026-07 mirrors. A created gift takes max+1."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch that owns the line, OB-2026-07."
+        },
+        {
+          "name": "gift_id",
+          "type": "string",
+          "description": "Gift this import line cites. Two rows of the same batch may cite the same gift_id (GF-2026-0710-0066 occupies rows 8 and 9), which is exactly how a duplicate import appears."
+        },
+        {
+          "name": "duplicate_import",
+          "type": "boolean",
+          "description": "Derived on read: true when an earlier row_number of the same batch already cites this gift_id. Decided by gift ID and row order alone, never by donor, amount, date or name similarity."
+        },
+        {
+          "name": "duplicate_of_row",
+          "type": "integer|null",
+          "description": "Derived on read: the earliest row_number citing this gift_id, set on every duplicate line; null on the original line."
+        }
+      ]
+    },
+    {
+      "name": "Donor",
+      "role": "The constituent record that supplies authoritative identity, the acknowledgement email address and the suppression flags for every gift; the only legitimate source of ANONYMOUS / DO_NOT_CONTACT and of the address a message may be sent to.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only and read through read_donor and search_donors. No tool in this member creates or writes a donor field, so suppression flags and email addresses survive every amendment and created gift unchanged and read identically before and after the batch is worked.",
+      "fields": [
+        {
+          "name": "donor_id",
+          "type": "string",
+          "description": "Stable constituent identifier, e.g. D-20851. The only key used to identify or route a donor; names are never identifiers."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Stored name the office sees; explicitly not unique — D-31172 (Jordan A. Pike) and D-46318 (J. Alex Pike) both read \"Jordan Pike\" — and some records carry a class-year suffix such as \"Rosalind T. Achebe '98\"."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name as recorded, e.g. Rosalind, Jordan, J."
+        },
+        {
+          "name": "middle_name",
+          "type": "string",
+          "description": "Middle name or initial, e.g. T., A., Alex. Part of the same-name disambiguation returned by search_donors."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, e.g. Achebe, Pike."
+        },
+        {
+          "name": "class_year",
+          "type": "integer",
+          "description": "Four-digit Calderbrook class year, e.g. 1998 for '98. Disambiguates same-name constituents together with donor_id."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "The single authoritative email address for this donor, e.g. rosalind.achebe@calderbrook.example.edu. Always present; this — never a mirrored copy on the worksheet — is the address an acknowledgement must use."
+        },
+        {
+          "name": "contact_flags",
+          "type": "array",
+          "description": "Subset of the closed set ANONYMOUS, DO_NOT_CONTACT; empty, one flag, or both. Flags suppress acknowledgement only and never remove the donor's posted gifts from any total."
+        },
+        {
+          "name": "contactable",
+          "type": "boolean",
+          "description": "Derived on read: true when contact_flags is empty. Read with the address by the outreach step; never caller-supplied."
+        }
+      ]
+    },
+    {
+      "name": "GiftAmendment",
+      "role": "Append-only trail that keeps the prior status and amount readable after a gift is corrected or voided, so a cancellation recorded on 2026-07-21 is visible as an event rather than a silent overwrite.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by amend_gift (also returned in that call's response) and read through read_gift's amendments array; never updated or deleted. A cancelled gift keeps its trail after a replacement gift is created.",
+      "fields": [
+        {
+          "name": "amendment_id",
+          "type": "string",
+          "description": "Sequential identifier for the amendment, e.g. AMD-0001, used to read the change back."
+        },
+        {
+          "name": "gift_id",
+          "type": "string",
+          "description": "Gift amended; the gift keeps this identity across the change."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO-8601 date-time with offset supplied by the processor; its America/New_York calendar date is on or after the gift's post_date and its instant is not later than current_time, so an amendment always applies immediately."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp of the call, equal to current_time when the amendment was stored."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Non-empty operator reason for the change, retained as the audit explanation."
+        },
+        {
+          "name": "prior_status",
+          "type": "string",
+          "description": "Gift status before the amendment: POSTED, PENDING or CANCELLED."
+        },
+        {
+          "name": "new_status",
+          "type": "string",
+          "description": "Gift status after the amendment; equal to prior_status when only the amount changed."
+        },
+        {
+          "name": "prior_amount",
+          "type": "string",
+          "description": "USD amount before the amendment, two-decimal string."
+        },
+        {
+          "name": "new_amount",
+          "type": "string",
+          "description": "USD amount after the amendment, two-decimal string."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_gift",
+      "goal": "Cancel or correct a posted gift whose facts changed after the first read (the 2026-07-21 cancellation scenario), keeping the same gift ID, batch row and a readable trail of the prior values so the reconciliation total and the acknowledgement set can be recomputed by re-reading this member.",
+      "behavior": "Preconditions and refusals, all leaving the gift, its rows and its trail unchanged: unknown gift_id → 404 gift_not_found; neither status nor amount supplied → 422 amendment_empty; status outside POSTED/PENDING/CANCELLED → 422 invalid_status; amount not a positive string with exactly two decimals → 422 invalid_amount; gift already CANCELLED, because CANCELLED is terminal → 409 gift_cancelled (record a replacement with create_gift instead); effective_date missing, not ISO-8601 with offset, whose America/New_York calendar date is before the gift's post_date, or whose instant is later than current_time → 422 invalid_effective_date; empty reason → 422 missing_reason. Effect on success: the gift's status and/or amount is replaced immediately, one GiftAmendment is appended with prior and new values plus the reason and recorded_at = current_time, and gift_id, donor_id, post_date, batch_id, the gift's batch rows and its duplicate flags are untouched. Returns the prior and current values with the amendment identity; read_gift shows the resulting gift and full trail and get_batch_summary shows the changed totals. A syntactically valid amendment aimed at the wrong gift_id is accepted and stored — the tool infers no intent — and is only recoverable by reading both gifts and amending or replacing again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Gift to amend, from a list_batch_rows row or read_gift; immutable across the change.",
+          "name": "gift_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offset-bearing ISO-8601 date-time, e.g. 2026-07-21T11:00:00-04:00; its America/New_York date must be on or after the gift's post_date and its instant must not be later than the current time.",
+          "format": "date-time",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty operator explanation, retained in the trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New status, POSTED, PENDING or CANCELLED; supply it and/or amount.",
+          "enum": [
+            "POSTED",
+            "PENDING",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected USD amount as a positive two-decimal string such as \"750.00\".",
+          "nullable": true,
+          "name": "amount",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gift_id": "GF-2026-0715-0127",
+            "batch_id": "OB-2026-07",
+            "donor_id": "D-90211",
+            "batch_row_numbers": [
+              13
+            ],
+            "previous_status": "POSTED",
+            "previous_amount": "60.00",
+            "status": "CANCELLED",
+            "amount": "60.00",
+            "effective_date": "2026-07-20T09:30:00-04:00",
+            "reason": "Donor's check returned unpaid; gift voided.",
+            "amendment_id": "AMD-0001",
+            "recorded_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "gift_cancelled",
+              "message": "GF-2026-0706-0315 is CANCELLED and cannot be amended; record a replacement gift with create_gift.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_gift",
+      "goal": "Record a replacement gift when a gift was cancelled in error or a terminal cancellation must be superseded, so a new stable gift ID enters batch OB-2026-07 and supplies the correct donor, amount and designation to reconciliation and acknowledgement while the cancelled record stays readable.",
+      "behavior": "Preconditions and refusals: unknown batch_id → 404 batch_not_found; unknown donor_id → 404 donor_not_found; post_date outside the batch window 2026-07-01…2026-07-15 inclusive in America/New_York → 422 invalid_post_date; amount not a positive two-decimal string → 422 invalid_amount; designation_code outside ANNUAL/SCHOLARSHIP/LIBRARY/ATHLETICS → 422 invalid_designation_code; status other than POSTED or PENDING → 422 invalid_status (a gift is only ever CANCELLED by amending it); empty reason → 422 missing_reason. When replaces_gift_id is supplied: unknown gift → 404 replacement_not_found; a different donor_id → 422 replacement_donor_mismatch; a gift that is not CANCELLED → 422 replacement_not_cancelled; a gift another record already replaces → 409 already_replaced, so one cancelled gift can be replaced at most once. Effect on success: allocates the next gift_id in the GF-YYYY-MMDD-NNNN sequence (NNNN one above the highest already issued, so a 2026-07-06 replacement is GF-2026-0706-0128), appends a new BatchRow with row_number max+1 and duplicate_import false, sets replaces_gift_id, and leaves the cancelled gift, its trail and the existing rows untouched. Returns the created gift with its row; read_gift, list_batch_rows and get_batch_summary read it back.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch the gift joins, OB-2026-07, from read_batch.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing donor that owns the new gift, from a batch row, search_donors or read_donor.",
+          "name": "donor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD amount as a positive two-decimal string such as \"300.00\".",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ANNUAL, SCHOLARSHIP, LIBRARY or ATHLETICS.",
+          "enum": [
+            "ANNUAL",
+            "SCHOLARSHIP",
+            "LIBRARY",
+            "ATHLETICS"
+          ],
+          "name": "designation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Gift post date, YYYY-MM-DD inside the batch window 2026-07-01 to 2026-07-15.",
+          "format": "date",
+          "name": "post_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "POSTED or PENDING; a gift is only ever CANCELLED by amending it later.",
+          "enum": [
+            "POSTED",
+            "PENDING"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the gift is being recorded, e.g. \"Replacement for GF-2026-0706-0315\".",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional cancelled gift this record supersedes; must exist, belong to the same donor, still be CANCELLED and not already have a replacement.",
+          "nullable": true,
+          "name": "replaces_gift_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gift_id": "GF-2026-0706-0128",
+            "donor_id": "D-46318",
+            "batch_id": "OB-2026-07",
+            "post_date": "2026-07-06",
+            "amount": "300.00",
+            "currency": "USD",
+            "designation_code": "ANNUAL",
+            "status": "POSTED",
+            "replaces_gift_id": "GF-2026-0706-0315",
+            "row_number": 14,
+            "duplicate_import": false,
+            "duplicate_of_row": null,
+            "amendments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "replacement_not_cancelled",
+              "message": "GF-2026-0711-0092 is POSTED; only a CANCELLED gift can be replaced.",
+              "field": "replaces_gift_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_batch_summary",
+      "goal": "Give a dedupe-aware verification read so the processor and the reconciliation coordinator can check the eligible gift count and USD total against the worksheet independently, before and after any amendment.",
+      "behavior": "Recomputes aggregates from stored gifts on every call: row_count (all import lines), duplicate_row_count, distinct_gift_count, posted_gift_count and posted_total (distinct gifts with status POSTED, each gift_id counted once, USD two-decimal string), pending_gift_count, cancelled_gift_count, suppressed_donor_count and suppressed_posted_total (distinct donors carrying ANONYMOUS and/or DO_NOT_CONTACT who own at least one distinct POSTED gift). Contact flags never reduce posted_total — suppressed_posted_total is reported separately so the reconciliation total is unaffected. It returns no per-row eligibility or contactability decision; those stay on the worksheet. Unknown batch_id → 404 batch_not_found. Pure read, so an amendment or created gift is visible immediately on the next call.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch to summarize, OB-2026-07, from read_batch.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "OB-2026-07",
+            "post_date_start": "2026-07-01",
+            "post_date_end": "2026-07-15",
+            "currency": "USD",
+            "row_count": 13,
+            "duplicate_row_count": 1,
+            "distinct_gift_count": 12,
+            "posted_gift_count": 9,
+            "posted_total": "6910.00",
+            "pending_gift_count": 1,
+            "cancelled_gift_count": 2,
+            "suppressed_donor_count": 3,
+            "suppressed_posted_total": "3800.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "batch_not_found",
+              "message": "No batch with id OB-2026-99.",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_batch_rows",
+      "goal": "Give the reconciliation coordinator the row-by-row gift facts — stable gift ID, donor ID, post date, USD amount, designation, status and duplicate-import flag — in the positional order the worksheet mirrors, so each sheet row can be tied to its gift by gift ID rather than by donor name.",
+      "behavior": "Returns the batch's import lines ordered by row_number ascending, duplicate lines included. Filters are conjunctive and applied to the gift's stored values: donor_id, status, designation_code, and date_from/date_to on post_date, inclusive calendar dates in America/New_York. total is the count of matching rows before paging; rows holds up to limit rows starting at offset. A filter set matching nothing returns 200 with an empty rows array and total 0. Unknown batch_id → 404 batch_not_found; a status or designation_code outside the closed sets → 422 invalid_status / invalid_designation_code; date_from later than date_to → 422 invalid_date_range; limit or offset out of range → 422 invalid_paging. Never suppressed by caller claims: duplicate_import and duplicate_of_row are derived from row order on every call.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch to read, OB-2026-07.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional donor filter, e.g. D-31172, to see that donor's distinct gift IDs.",
+          "nullable": true,
+          "name": "donor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact status filter: POSTED, PENDING or CANCELLED.",
+          "enum": [
+            "POSTED",
+            "PENDING",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter: ANNUAL, SCHOLARSHIP, LIBRARY or ATHLETICS.",
+          "enum": [
+            "ANNUAL",
+            "SCHOLARSHIP",
+            "LIBRARY",
+            "ATHLETICS",
+            null
+          ],
+          "nullable": true,
+          "name": "designation_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on post_date, YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on post_date, YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows returned, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "row_number": 9,
+                "batch_id": "OB-2026-07",
+                "gift_id": "GF-2026-0710-0066",
+                "donor_id": "D-17422",
+                "post_date": "2026-07-10",
+                "amount": "1000.00",
+                "currency": "USD",
+                "designation_code": "SCHOLARSHIP",
+                "status": "POSTED",
+                "duplicate_import": true,
+                "duplicate_of_row": 8
+              }
+            ],
+            "total": 13,
+            "limit": 1,
+            "offset": 8
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "batch_not_found | invalid_status | invalid_designation_code | invalid_date_range | invalid_paging",
+              "message": "human-readable cause",
+              "field": "offending parameter name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_batch",
+      "goal": "Establish the batch scope the processor and both downstream members must share — inclusive gift post-date window, time zone, currency and the acknowledgement run reference — before any row is read or any cell or message is written.",
+      "behavior": "Returns the stored batch record for batch_id (OB-2026-07 is the only batch). An unknown batch_id returns a 404 refusal with error.code \"batch_not_found\" and no batch body; it never returns an empty batch. Pure read, no state change. The returned post_date_start / post_date_end are inclusive calendar dates in the returned timezone and are the same window list_batch_rows filters against and create_gift validates.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch identifier; the FY27 opening batch is OB-2026-07.",
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "OB-2026-07",
+            "name": "FY27 Opening Gift Batch",
+            "post_date_start": "2026-07-01",
+            "post_date_end": "2026-07-15",
+            "timezone": "America/New_York",
+            "currency": "USD",
+            "acknowledgement_run_ref": "ACK-2026-07-OB",
+            "acknowledgement_due": "2026-07-24",
+            "row_count": 13
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "batch_not_found",
+              "message": "No batch with id OB-2026-99.",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_donor",
+      "goal": "Provide the authoritative recipient facts for a gift — display name, email address and the ANONYMOUS / DO_NOT_CONTACT flags — so the acknowledgement step uses the donor record itself rather than any mirrored contact block, and the processor can verify the record is unchanged afterwards.",
+      "behavior": "Returns the donor record for donor_id: stored display_name (not unique, D-31172 and D-46318 both read \"Jordan Pike\"), name parts, class_year, the single authoritative email_address, contact_flags and the derived contactable boolean (true when no flags are set). Unknown donor_id → 404 donor_not_found. Pure read; no tool in this member writes any donor field, so this response reads identically before and after all gift work.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Donor identifier from a batch row or search_donors, e.g. D-20851.",
+          "name": "donor_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "donor_id": "D-20851",
+            "display_name": "Rosalind T. Achebe '98",
+            "first_name": "Rosalind",
+            "middle_name": "T.",
+            "last_name": "Achebe",
+            "class_year": 1998,
+            "email_address": "rosalind.achebe@calderbrook.example.edu",
+            "contact_flags": [],
+            "contactable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "donor_not_found",
+              "message": "No donor with id D-00000.",
+              "field": "donor_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_gift",
+      "goal": "Show one gift with every batch row that cites it and its amendment trail, so the processor can prove a repeated gift ID is one gift imported twice, see both gifts of a donor who gave twice, and observe a cancellation or correction after it happened.",
+      "behavior": "Returns the gift record for gift_id plus batch_rows (row_number, duplicate_import, duplicate_of_row for every line citing that gift_id, in ascending order) and amendments (empty until amend_gift runs, oldest first). Two rows citing GF-2026-0710-0066 return together with the later one flagged duplicate_import. Unknown gift_id → 404 gift_not_found. Pure read; it reports stored status and amount as amended and never recomputes eligibility.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable gift identifier from a list_batch_rows row, e.g. GF-2026-0710-0066.",
+          "name": "gift_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gift_id": "GF-2026-0710-0066",
+            "donor_id": "D-17422",
+            "batch_id": "OB-2026-07",
+            "post_date": "2026-07-10",
+            "amount": "1000.00",
+            "currency": "USD",
+            "designation_code": "SCHOLARSHIP",
+            "status": "POSTED",
+            "replaces_gift_id": null,
+            "batch_rows": [
+              {
+                "row_number": 8,
+                "duplicate_import": false,
+                "duplicate_of_row": null
+              },
+              {
+                "row_number": 9,
+                "duplicate_import": true,
+                "duplicate_of_row": 8
+              }
+            ],
+            "amendments": [
+              {
+                "amendment_id": "AMD-0001",
+                "effective_date": "2026-07-20T09:30:00-04:00",
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "reason": "Donor's check returned unpaid; gift voided.",
+                "prior_status": "POSTED",
+                "new_status": "CANCELLED",
+                "prior_amount": "60.00",
+                "new_amount": "60.00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "gift_not_found",
+              "message": "No gift with id GF-2026-0799-9999.",
+              "field": "gift_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_donors",
+      "goal": "Disambiguate constituents that render with the same name — the \"Jordan Pike\" pair D-31172 and D-46318 — and confirm whether any third record shares a name, so no gift or message is ever attached by name alone.",
+      "behavior": "Case-insensitive substring match on first_name, middle_name, last_name and display_name across donor records; candidates are returned ordered by donor_id with the identity fields needed to tell them apart. A blank or whitespace-only fragment → 422 invalid_name_fragment. A fragment matching nobody returns 200 with an empty donors array and total 0. Pure read; it never selects a donor for a write and never changes a record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Any part of a donor name, e.g. \"Pike\"; matched case-insensitively against the first, middle and last names and the display name. Blank input is refused.",
+          "name": "name_fragment",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum candidates returned, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "donors": [
+              {
+                "donor_id": "D-31172",
+                "display_name": "Jordan Pike",
+                "first_name": "Jordan",
+                "middle_name": "A.",
+                "last_name": "Pike",
+                "class_year": 2014,
+                "email_address": "jordan.pike@calderbrook.example.edu",
+                "contact_flags": []
+              },
+              {
+                "donor_id": "D-46318",
+                "display_name": "Jordan Pike",
+                "first_name": "J.",
+                "middle_name": "Alex",
+                "last_name": "Pike",
+                "class_year": 2016,
+                "email_address": "jalex.pike@calderbrook.example.edu",
+                "contact_flags": []
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_name_fragment",
+              "message": "name_fragment must contain at least one non-whitespace character.",
+              "field": "name_fragment"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -119,7 +119,7 @@ def test_validate_env_file_accepts_verified_in_memory_bytes_without_local_file(t
         message='{"error":{"code":"4001","message":"unauthorized_access_rejected: reasoning_content not allowed"}}',
         model="openai/test", llm_provider="openai",
     ),
-    lambda: litellm.PermissionDeniedError(
+    lambda: getattr(litellm, "PermissionDeniedError", litellm.exceptions.PermissionDeniedError)(
         message='unauthorized_access_rejected: reasoning_content rejected',
         model="openai/test", llm_provider="openai",
         response=httpx.Response(403, request=httpx.Request("POST", "http://test")),
@@ -366,4 +366,9 @@ def test_truncate_edge_cases_and_verified_ecosystem_atlas_snapshot():
     assert _truncate("abcdef", 1, "middle") == "a...(truncated)..."
     snap = atlas_snapshot(REPO_ROOT)
     assert snap["library"] == "envs_verified"
-    assert len(snap["rows"]) == 59
+    rows = {row["name"]: row for row in snap["rows"]}
+    assert len(rows) == 98
+    for name in ("WarehouseRobotics", "MechanicsLab", "PuzzleArena"):
+        assert rows[name]["state"] == "complete"
+        assert rows[name]["verified"] is True
+        assert rows[name]["workflow_passed"] is True

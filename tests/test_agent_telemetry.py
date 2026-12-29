@@ -501,6 +501,19 @@ async def test_report_unions_snapshots_finals_and_copies_without_double_counting
     _assert_sanitized([json.loads(p.read_text()).get(telemetry.BUCKET) for p in finals])  # Prompt logs are unchanged
 
 
+async def test_rapid_log_dumps_do_not_overwrite_a_previous_bucket(tmp_path):
+    gen = _probe(tmp_path)
+    gen.logger.task_logs["life-1"] = tmp_path / "logs"
+    gen.logger.add_log("life-1", "PlanAgent", {"step": "plan"})
+    first = await gen.dump_log("life-1")
+    gen.logger.add_log("life-1", "SeedAgent", {"step": "seed"})
+    second = await gen.dump_log("life-1")
+    assert first != second
+    folder = gen.logger.folder("life-1")
+    assert json.loads((folder / first).read_text())["PlanAgent"] == [{"step": "plan"}]
+    assert json.loads((folder / second).read_text())["SeedAgent"] == [{"step": "seed"}]
+
+
 async def test_report_prices_a_fully_measured_ledger(monkeypatch, tmp_path):
     batch = _batch(tmp_path)
     Wire(monkeypatch, reply("<answer>a</answer>", _usage(1000, 100, 500)))

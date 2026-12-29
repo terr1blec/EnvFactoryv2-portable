@@ -1,0 +1,946 @@
+{
+  "name": "MechanicsParameterFit",
+  "description": "MechanicsParameterFit is the identification station of the MechanicsLab bench-dynamics lab. The identification engineer ingests a Bench 1 excitation trace, fits hidden stiffness and damping by auditable two-variable least squares, and publishes either identified coefficients with diagnostics or a stored insufficient-excitation rejection for downstream verification.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "ExcitationSubmission",
+      "role": "Immutable member-local copy of one rig-published excitation trace; the sole evidence input to identification and the source record for a FitRecord.",
+      "visibility": "direct",
+      "lifecycle": "Created by submit_excitation_trace as state `unfitted`; read by read_excitation_traces; consumed by fit_parameters, which sets state `fitted` and links fit_id/revision; an unfitted draft may be deleted by discard_excitation_trace. Fitted drafts are never modified or deleted.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Member-local ID `DRAFT-000001`; allocated by submit_excitation_trace and used by read, fit and discard."
+        },
+        {
+          "name": "run_label",
+          "type": "string",
+          "description": "Opaque rig-assigned run label; copied unchanged and used with bench and module as the revision identity."
+        },
+        {
+          "name": "bench",
+          "type": "string",
+          "description": "Bench name; must be exactly `Bench 1`."
+        },
+        {
+          "name": "module",
+          "type": "string",
+          "description": "Module name, e.g. `Module 4`; copied unchanged and used in the revision identity."
+        },
+        {
+          "name": "run_role",
+          "type": "string",
+          "description": "Always `excitation` for stored drafts; `held_out` submissions are refused before storage."
+        },
+        {
+          "name": "dt_s",
+          "type": "number",
+          "description": "Fixed timestep in seconds; must equal Bench 1's 0.001 within 1e-9 relative; provenance only for the fit."
+        },
+        {
+          "name": "mass_kg",
+          "type": "number",
+          "description": "Known moving mass in kg; must equal Bench 1's 2.0 within 1e-9 relative; used to form b_i = F_i − m·a_i."
+        },
+        {
+          "name": "samples",
+          "type": "array",
+          "description": "Ordered rows `{index, x_m, v_m_per_s, a_m_per_s2, force_n}` in SI units; indices contiguous from 0; positive force and positive displacement share one axis; every row is the pre-step sample that produced that row's acceleration."
+        },
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "len(samples); copied to diagnostics and FitRecord."
+        },
+        {
+          "name": "index_first",
+          "type": "integer",
+          "description": "First sample index, always 0; returned by submit and read."
+        },
+        {
+          "name": "index_last",
+          "type": "integer",
+          "description": "Last sample index, sample_count−1; returned by submit and read."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "SHA-256 of canonical JSON of run identity, dt, mass and samples; source_digest of the resulting FitRecord."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Member clock timestamp when stored; ISO 8601 with the offset of current_time."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "`unfitted` or `fitted`; set by submit and fit; controls whether discard is allowed."
+        },
+        {
+          "name": "fit_id",
+          "type": "string",
+          "description": "FitRecord created from this draft, or null while unfitted."
+        },
+        {
+          "name": "fit_revision",
+          "type": "integer",
+          "description": "Revision number of that FitRecord, or null while unfitted."
+        }
+      ]
+    },
+    {
+      "name": "FitRecord",
+      "role": "Published identification revision; the member's public result for downstream verification and the campaign record.",
+      "visibility": "direct",
+      "lifecycle": "Created by fit_parameters as revision 1 or n+1 for the same (bench, module, run_label); simulator choice: sample_count is copied for alignment but is not part of the revision key, so a corrected trace with a changed row count still supersedes. Immutable thereafter. A newer revision marks the prior current record `superseded`; old revisions remain readable by fit_id and through list_fits with include_superseded. Status `identified` or `rejected_insufficient_excitation` is terminal for that revision.",
+      "fields": [
+        {
+          "name": "fit_id",
+          "type": "string",
+          "description": "Member-local ID `FIT-000001`; allocated by fit_parameters and used by get_fit."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "1-based revision within the run identity; increases only when a new draft for the same identity is fitted."
+        },
+        {
+          "name": "run_label",
+          "type": "string",
+          "description": "Copied from the draft."
+        },
+        {
+          "name": "bench",
+          "type": "string",
+          "description": "Copied from the draft."
+        },
+        {
+          "name": "module",
+          "type": "string",
+          "description": "Copied from the draft."
+        },
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "Copied from the draft; the fit uses every row."
+        },
+        {
+          "name": "mass_kg",
+          "type": "number",
+          "description": "Copied from the draft; used in the residual."
+        },
+        {
+          "name": "dt_s",
+          "type": "number",
+          "description": "Copied from the draft; provenance only, not used in the algebra."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`identified` or `rejected_insufficient_excitation`; computed, never caller-set."
+        },
+        {
+          "name": "k_hat_N_per_m",
+          "type": "number",
+          "description": "Estimated stiffness in N/m; null when rejected."
+        },
+        {
+          "name": "c_hat_N_per_s_per_m",
+          "type": "number",
+          "description": "Estimated damping in N·s/m; null when rejected."
+        },
+        {
+          "name": "residual_rms_n",
+          "type": "number",
+          "description": "sqrt(mean(r_i²)) in N; null when rejected."
+        },
+        {
+          "name": "diagnostics",
+          "type": "object",
+          "description": "Embedded FitDiagnostics object; always populated."
+        },
+        {
+          "name": "method_version",
+          "type": "string",
+          "description": "`mechanics-fit-2var-v1`."
+        },
+        {
+          "name": "fitted_at",
+          "type": "string",
+          "description": "Member clock timestamp; ISO 8601 with current_time's offset."
+        },
+        {
+          "name": "lifecycle",
+          "type": "string",
+          "description": "`current` or `superseded`; only one current per run identity."
+        },
+        {
+          "name": "supersedes",
+          "type": "object",
+          "description": "`{fit_id, revision}` of the immediately prior current record, or null for revision 1."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason supplied when superseding an identified record; null otherwise."
+        },
+        {
+          "name": "source_draft_id",
+          "type": "string",
+          "description": "Draft consumed by this revision."
+        },
+        {
+          "name": "source_digest",
+          "type": "string",
+          "description": "Digest of that draft; ties the published coefficients to the exact numeric evidence."
+        }
+      ]
+    },
+    {
+      "name": "FitDiagnostics",
+      "role": "Auditable identifiability and residual diagnostics embedded in every FitRecord.",
+      "visibility": "indirect",
+      "lifecycle": "Computed during fit_parameters and stored immutably with the FitRecord; read through get_fit and list_fits summaries where applicable. Never updated.",
+      "fields": [
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "Number of rows used; same as FitRecord.sample_count."
+        },
+        {
+          "name": "max_abs_x_m",
+          "type": "number",
+          "description": "max |x_i| in m; compared with the 1e-4 m excitation floor."
+        },
+        {
+          "name": "max_abs_v_m_per_s",
+          "type": "number",
+          "description": "max |v_i| in m/s; compared with the 1e-3 m/s excitation floor."
+        },
+        {
+          "name": "rms_x_m",
+          "type": "number",
+          "description": "sqrt(mean(x_i²)) in m."
+        },
+        {
+          "name": "rms_v_m_per_s",
+          "type": "number",
+          "description": "sqrt(mean(v_i²)) in m/s."
+        },
+        {
+          "name": "singular_value_max",
+          "type": "number",
+          "description": "Larger singular value of the column-equilibrated design matrix A_s."
+        },
+        {
+          "name": "singular_value_min",
+          "type": "number",
+          "description": "Smaller singular value of A_s; 0 when rank-deficient."
+        },
+        {
+          "name": "condition_number",
+          "type": "number",
+          "description": "sigma_max/sigma_min after equilibration; null when sigma_min is 0 (infinite condition number). Identified requires <=1e6."
+        },
+        {
+          "name": "numerical_rank",
+          "type": "integer",
+          "description": "0, 1, or 2, the number of positive equilibrated singular values; identified requires 2."
+        },
+        {
+          "name": "determinant_of_gram",
+          "type": "number",
+          "description": "Raw unscaled 2x2 Gram determinant sum(x^2)*sum(v^2)-(sum(x*v))^2; zero when rank-deficient."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "`too_few_samples`, `no_motion`, `rank_deficient`, `ill_conditioned`, or null when identified. no_motion requires both max|x|<1e-4 m and max|v|<1e-3 m/s; a displaced but stationary trace proceeds to the rank test."
+        },
+        {
+          "name": "max_abs_residual_n",
+          "type": "number",
+          "description": "max |r_i| in N for identified records; null when rejected."
+        },
+        {
+          "name": "relative_residual",
+          "type": "number",
+          "description": "residual_rms_n divided by RMS(F−m·a); 0 if that denominator is 0; null when rejected."
+        }
+      ]
+    },
+    {
+      "name": "BenchReference",
+      "role": "Internal static calibration record for Bench 1; validates that a submitted trace declares the bench's known mass and timestep.",
+      "visibility": "internal",
+      "lifecycle": "Static; read by submit_excitation_trace; never created or changed through a public tool.",
+      "fields": [
+        {
+          "name": "bench",
+          "type": "string",
+          "description": "`Bench 1`."
+        },
+        {
+          "name": "mass_kg",
+          "type": "number",
+          "description": "2.0 kg known moving mass."
+        },
+        {
+          "name": "dt_s",
+          "type": "number",
+          "description": "0.001 s fixed timestep."
+        },
+        {
+          "name": "relative_tolerance",
+          "type": "number",
+          "description": "1e-9 relative tolerance for mass and dt matching."
+        }
+      ]
+    },
+    {
+      "name": "MethodPolicy",
+      "role": "Internal fixed identification policy and method version used by submit validation and fit_parameters.",
+      "visibility": "internal",
+      "lifecycle": "Static; read by submit_excitation_trace and fit_parameters; never changed through a public tool.",
+      "fields": [
+        {
+          "name": "method_version",
+          "type": "string",
+          "description": "`mechanics-fit-2var-v1`."
+        },
+        {
+          "name": "max_samples_accepted",
+          "type": "integer",
+          "description": "200000; larger submissions are refused."
+        },
+        {
+          "name": "min_samples_for_identification",
+          "type": "integer",
+          "description": "100; smaller traces are stored but fit as `too_few_samples`."
+        },
+        {
+          "name": "x_excitation_floor_m",
+          "type": "number",
+          "description": "1e-4 m."
+        },
+        {
+          "name": "v_excitation_floor_m_per_s",
+          "type": "number",
+          "description": "1e-3 m/s."
+        },
+        {
+          "name": "condition_ceiling",
+          "type": "number",
+          "description": "1e6; identified requires condition_number <= ceiling."
+        },
+        {
+          "name": "plausible_x_max_m",
+          "type": "number",
+          "description": "1.0 m."
+        },
+        {
+          "name": "plausible_v_max_m_per_s",
+          "type": "number",
+          "description": "100.0 m/s."
+        },
+        {
+          "name": "plausible_a_max_m_per_s2",
+          "type": "number",
+          "description": "1e4 m/s²."
+        },
+        {
+          "name": "plausible_force_max_n",
+          "type": "number",
+          "description": "1e4 N."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_excitation_trace",
+      "goal": "Void an unfitted draft so a mistyped or unwanted trace does not reach identification and its run label can be reused.",
+      "behavior": "Preconditions: draft_id must name an existing draft (`unknown_draft`). If state is `fitted`, refuse `draft_already_fitted` on `draft_id` and change nothing; fitted drafts are immutable evidence and corrections use a new draft and a new revision. If state is `unfitted`, delete the draft and return its summary. The run_label remains reusable and no FitRecord is created or changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from submit_excitation_trace or read_excitation_traces.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-000001",
+            "deleted": true,
+            "run_label": "EXC-M4-20260720-A",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "sample_count": 3021
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_already_fitted",
+              "message": "a fitted draft is immutable; submit a new draft for a correction",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fit_parameters",
+      "goal": "Identify stiffness and damping from one unfitted excitation draft by a two-variable linear least-squares fit, publishing a FitRecord revision with diagnostics or a stored insufficient-excitation rejection.",
+      "behavior": "Preconditions: draft_id must name an existing draft (`unknown_draft`) whose state is `unfitted` (`draft_already_fitted`). Determine the run identity (bench, module, run_label). If a current FitRecord exists for that identity, the new revision is current.revision + 1; if the current status is `identified` and correction_reason is missing or blank, refuse `correction_reason_required` on `correction_reason` and leave every record unchanged; otherwise mark the current record `superseded` and create the new revision. With no current record, create revision 1 and ignore any correction_reason. Compute diagnostics: sample_count; max|x|, max|v|, rms(x), rms(v); column-equilibrate A=[[x_i,v_i]] by Euclidean norm; form the 2x2 Gram matrix; take its eigenvalues and singular values; numerical_rank = number of positive singular values; condition_number = sigma_max/sigma_min or null when sigma_min=0; determinant_of_gram = raw sum(x^2)*sum(v^2)-(sum(x*v))^2. Decide in fixed precedence: sample_count < 100 -> status `rejected_insufficient_excitation`, reason `too_few_samples`; max|x|<1e-4 AND max|v|<1e-3 -> `no_motion`; numerical_rank < 2 -> `rank_deficient`; condition_number > 1e6 -> `ill_conditioned`. A rejected record stores null k_hat, c_hat, residual_rms, max_abs_residual and relative_residual. Otherwise solve the equilibrated 2x2 normal equations for (k,c), unscale, and compute r_i=(F_i−m*a_i)−c*v_i−k*x_i; publish status `identified` with k_hat, c_hat, residual_rms=sqrt(mean(r_i²)), max_abs_residual=max|r_i|, and relative_residual=residual_rms/RMS(F−m*a) (0 if that denominator is 0). Mark the draft state `fitted`, link fit_id/revision, stamp fitted_at from current_time, and return the full FitRecord with method_version `mechanics-fit-2var-v1`. dt_s is validated at ingestion and carried as provenance only; the fit uses every row and the known mass, and never integrates or differentiates.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID of an unfitted stored excitation trace.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason for superseding a current fit; required when the current fit is identified, optional when it is rejected, ignored on revision 1.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "identified",
+          "return": {
+            "fit_id": "FIT-000001",
+            "revision": 1,
+            "run_label": "EXC-M4-20260720-A",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "sample_count": 3021,
+            "mass_kg": 2.0,
+            "dt_s": 0.001,
+            "status": "identified",
+            "k_hat_N_per_m": 120.0,
+            "c_hat_N_per_s_per_m": 8.0,
+            "residual_rms_n": 0.0,
+            "diagnostics": {
+              "sample_count": 3021,
+              "max_abs_x_m": 0.0123,
+              "max_abs_v_m_per_s": 0.456,
+              "rms_x_m": 0.0056,
+              "rms_v_m_per_s": 0.201,
+              "singular_value_max": 12.34,
+              "singular_value_min": 0.567,
+              "condition_number": 21.76,
+              "numerical_rank": 2,
+              "determinant_of_gram": 1.23e-07,
+              "reason_code": null,
+              "max_abs_residual_n": 0.0,
+              "relative_residual": 0.0
+            },
+            "method_version": "mechanics-fit-2var-v1",
+            "fitted_at": "2026-07-20T14:00:00+00:00",
+            "lifecycle": "current",
+            "supersedes": null,
+            "correction_reason": null,
+            "source_draft_id": "DRAFT-000001",
+            "source_digest": "sha256:9f2c1a4e7b3d5c6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+          },
+          "writes": true
+        },
+        {
+          "label": "rejected_insufficient_excitation",
+          "return": {
+            "fit_id": "FIT-000002",
+            "revision": 1,
+            "run_label": "EXC-M4-20260720-B",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "sample_count": 400,
+            "mass_kg": 2.0,
+            "dt_s": 0.001,
+            "status": "rejected_insufficient_excitation",
+            "k_hat_N_per_m": null,
+            "c_hat_N_per_s_per_m": null,
+            "residual_rms_n": null,
+            "diagnostics": {
+              "sample_count": 400,
+              "max_abs_x_m": 0.01,
+              "max_abs_v_m_per_s": 0.0,
+              "rms_x_m": 0.01,
+              "rms_v_m_per_s": 0.0,
+              "singular_value_max": 1.0,
+              "singular_value_min": 0.0,
+              "condition_number": null,
+              "numerical_rank": 1,
+              "determinant_of_gram": 0.0,
+              "reason_code": "rank_deficient",
+              "max_abs_residual_n": null,
+              "relative_residual": null
+            },
+            "method_version": "mechanics-fit-2var-v1",
+            "fitted_at": "2026-07-20T14:00:00+00:00",
+            "lifecycle": "current",
+            "supersedes": null,
+            "correction_reason": null,
+            "source_draft_id": "DRAFT-000002",
+            "source_digest": "sha256:7a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5"
+          },
+          "writes": true
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "correction_reason_required",
+              "message": "a correction reason is required when superseding an identified fit",
+              "field": "correction_reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fit",
+      "goal": "Read one published FitRecord by fit_id for downstream verification, including superseded revisions and full diagnostics.",
+      "behavior": "Returns the exact FitRecord for fit_id, including its status, coefficients or nulls, diagnostics, lifecycle, supersedes link, correction_reason and source evidence identifiers. Unknown id is `unknown_fit`. No lookup by run identity is provided here; use list_fits to discover the current fit_id for a run. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fit ID from fit_parameters or list_fits.",
+          "name": "fit_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fit_id": "FIT-000001",
+            "revision": 1,
+            "run_label": "EXC-M4-20260720-A",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "sample_count": 3021,
+            "mass_kg": 2.0,
+            "dt_s": 0.001,
+            "status": "identified",
+            "k_hat_N_per_m": 120.0,
+            "c_hat_N_per_s_per_m": 8.0,
+            "residual_rms_n": 0.0,
+            "diagnostics": {
+              "sample_count": 3021,
+              "max_abs_x_m": 0.0123,
+              "max_abs_v_m_per_s": 0.456,
+              "rms_x_m": 0.0056,
+              "rms_v_m_per_s": 0.201,
+              "singular_value_max": 12.34,
+              "singular_value_min": 0.567,
+              "condition_number": 21.76,
+              "numerical_rank": 2,
+              "determinant_of_gram": 1.23e-07,
+              "reason_code": null,
+              "max_abs_residual_n": 0.0,
+              "relative_residual": 0.0
+            },
+            "method_version": "mechanics-fit-2var-v1",
+            "fitted_at": "2026-07-20T14:00:00+00:00",
+            "lifecycle": "current",
+            "supersedes": null,
+            "correction_reason": null,
+            "source_draft_id": "DRAFT-000001",
+            "source_digest": "sha256:9f2c1a4e7b3d5c6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_fit",
+              "message": "no fit with that id",
+              "field": "fit_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fits",
+      "goal": "Discover published fits for a case or module without knowing fit IDs, and read the revision chain for downstream verification.",
+      "behavior": "Applies optional filters status (`identified` or `rejected_insufficient_excitation`), run_label, bench, module and sample_count; include_superseded defaults to false, so only current revisions are listed; when true, all revisions are listed. Orders by fitted_at descending then fit_id ascending, returns summaries with total, limit and offset. limit defaults to 50 and must be 1..200; offset defaults to 0 and must be >=0. Invalid status or pagination is `value_out_of_plausible_range` naming the field. Full diagnostics are available from get_fit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, `identified` or `rejected_insufficient_excitation`.",
+          "enum": [
+            "identified",
+            "rejected_insufficient_excitation",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter for the rig run label.",
+          "nullable": true,
+          "name": "run_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter for the bench name.",
+          "nullable": true,
+          "name": "bench",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter for the module name.",
+          "nullable": true,
+          "name": "module",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional filter for the fit's copied sample count.",
+          "nullable": true,
+          "name": "sample_count",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, superseded revisions are listed too; default false.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1..200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page offset >= 0, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fits": [
+              {
+                "fit_id": "FIT-000001",
+                "revision": 1,
+                "run_label": "EXC-M4-20260720-A",
+                "bench": "Bench 1",
+                "module": "Module 4",
+                "sample_count": 3021,
+                "status": "identified",
+                "k_hat_N_per_m": 120.0,
+                "c_hat_N_per_s_per_m": 8.0,
+                "residual_rms_n": 0.0,
+                "lifecycle": "current",
+                "fitted_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "value_out_of_plausible_range",
+              "message": "status must be identified or rejected_insufficient_excitation",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_excitation_traces",
+      "goal": "Discover stored drafts and read the exact samples of one draft so the operator can audit the evidence before fitting and trace a FitRecord back to its source.",
+      "behavior": "With draft_id, returns that draft's full record including every sample row; unknown id is `unknown_draft`; draft_id cannot be explicitly combined with state, run_label, bench, module, limit or offset, and doing so is refused with `value_out_of_plausible_range` on `draft_id`. Without draft_id, filters by optional state (`unfitted` or `fitted`), run_label, bench and module, orders by submitted_at descending then draft_id ascending, and returns a page of summaries with total, limit and offset. limit defaults to 50 and must be 1..200; offset defaults to 0 and must be >=0; invalid filter values are `value_out_of_plausible_range` naming the field. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Draft ID from submit_excitation_trace; selects single-draft mode.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional list filter, `unfitted` or `fitted`.",
+          "enum": [
+            "unfitted",
+            "fitted",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional list filter for the rig run label.",
+          "nullable": true,
+          "name": "run_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional list filter for the bench name.",
+          "nullable": true,
+          "name": "bench",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional list filter for the module name.",
+          "nullable": true,
+          "name": "module",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1..200, default 50; only used when draft_id is omitted.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page offset >= 0, default 0; only used when draft_id is omitted.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "draft",
+          "return": {
+            "draft_id": "DRAFT-000001",
+            "run_label": "EXC-M4-20260720-A",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "run_role": "excitation",
+            "dt_s": 0.001,
+            "mass_kg": 2.0,
+            "sample_count": 2,
+            "index_first": 0,
+            "index_last": 1,
+            "digest": "sha256:9f2c1a4e7b3d5c6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+            "submitted_at": "2026-07-20T14:00:00+00:00",
+            "state": "unfitted",
+            "fit_id": null,
+            "fit_revision": null,
+            "samples": [
+              {
+                "index": 0,
+                "x_m": 0.0,
+                "v_m_per_s": 0.0,
+                "a_m_per_s2": 0.06,
+                "force_n": 0.12
+              },
+              {
+                "index": 1,
+                "x_m": 1e-06,
+                "v_m_per_s": 6e-05,
+                "a_m_per_s2": 0.0597,
+                "force_n": 0.1194
+              }
+            ]
+          }
+        },
+        {
+          "label": "list",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRAFT-000001",
+                "run_label": "EXC-M4-20260720-A",
+                "bench": "Bench 1",
+                "module": "Module 4",
+                "run_role": "excitation",
+                "dt_s": 0.001,
+                "mass_kg": 2.0,
+                "sample_count": 3021,
+                "submitted_at": "2026-07-20T14:00:00+00:00",
+                "state": "unfitted",
+                "fit_id": null,
+                "fit_revision": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_draft",
+              "message": "no draft with that id",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_excitation_trace",
+      "goal": "Receive one rig-published excitation trace for Bench 1 and store it as an immutable unfitted draft, the only evidence that fit_parameters may identify from.",
+      "behavior": "Validates the closed input shape and Bench 1 reference: run_label, bench, module and run_role must be non-empty strings; run_role must be `excitation`, and a `held_out` trace is refused with `held_out_run_refused` and stores nothing; bench must be `Bench 1` and mass_kg/dt_s must match 2.0 kg/0.001 s within 1e-9 relative, else `bench_reference_mismatch`; dt_s and mass_kg must be positive and finite, else `negative_or_zero_dt`, `negative_or_zero_mass` or `value_out_of_plausible_range`; sample_count must be 1..200000, else `sample_count_out_of_bounds`; sample indices must be contiguous from 0, else `non_monotone_or_duplicate_index`; every row must contain finite index/x_m/v_m_per_s/a_m_per_s2/force_n, else `non_finite_sample` or `missing_field` naming `samples[i].field`; and |x|<=1 m, |v|<=100 m/s, |a|<=1e4 m/s², |F|<=1e4 N, else `value_out_of_plausible_range`. On success allocates `DRAFT-000001`, computes a SHA-256 canonical digest over run identity, dt, mass and samples, stores state `unfitted`, stamps submitted_at from current_time, and returns the summary only (no coefficients, no FitRecord).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque rig-assigned run label, copied unchanged; identifies the run.",
+          "name": "run_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bench name; must be exactly `Bench 1`.",
+          "name": "bench",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Module name, e.g. `Module 4`; copied unchanged.",
+          "name": "module",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "`excitation` to store the run; `held_out` is refused and stores nothing.",
+          "enum": [
+            "excitation",
+            "held_out"
+          ],
+          "name": "run_role",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Fixed timestep in seconds; must equal 0.001 (provenance only for the fit).",
+          "name": "dt_s",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Known moving mass in kg; must equal 2.0 and forms b_i = F_i - m*a_i.",
+          "name": "mass_kg",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered rows of {index, x_m, v_m_per_s, a_m_per_s2, force_n} in SI units, indices contiguous from 0, each row the pre-step state that produced its force.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number"
+              ]
+            }
+          },
+          "name": "samples",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-000001",
+            "run_label": "EXC-M4-20260720-A",
+            "bench": "Bench 1",
+            "module": "Module 4",
+            "run_role": "excitation",
+            "dt_s": 0.001,
+            "mass_kg": 2.0,
+            "sample_count": 3021,
+            "index_first": 0,
+            "index_last": 3020,
+            "digest": "sha256:9f2c1a4e7b3d5c6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+            "submitted_at": "2026-07-20T14:00:00+00:00",
+            "state": "unfitted",
+            "fit_id": null,
+            "fit_revision": null,
+            "validation": {
+              "samples_in_range": true,
+              "bench_reference_match": true,
+              "index_contiguous": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "held_out_run_refused",
+              "message": "held_out traces are not accepted for fitting; submit the excitation run",
+              "field": "run_role"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

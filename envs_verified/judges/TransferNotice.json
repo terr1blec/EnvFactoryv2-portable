@@ -1,0 +1,809 @@
+{
+  "env_name": "TransferNotice",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-PeopleTransferHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "c12e10a48d975a87a429c2af479eb65c19e4073247f6a1a2fe29f591aedaa265",
+  "finished_at": "2026-12-18T04:25:36Z",
+  "operation_id": "854289d204084b8e8194c6371b4be7fb",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/TransferNotice.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "c12e10a48d975a87a429c2af479eb65c19e4073247f6a1a2fe29f591aedaa265",
+        "sketch_sha256": "76637f22dc94e22f52ad5a0d8cfb4243d43eba98cd266f5f39a0ae1bbe3840fc",
+        "default_state_sha256": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          },
+          {
+            "id": "G6",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Five tools only (relay_decision, get_notice, get_case_notice, acknowledge_notice, retire_notice) on local isolated state, no [TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All five tools succeeded: get_case_notice NO_NOTICE at opening, relay_decision created NOT-26-0716-042-01 (ISSUED), acknowled[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle inspected and exercised: ISSUED persists on ORIGIN alone (-01, -05) and completes on the full set; RETIRED is termi[TRUNCATED]"
+            },
+            {
+              "truncated_items": 10
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A case carries at most one active handover notice: relay_decision creates exactly one ISSUED record for it, a repeat of the identical payload returns that record with no new ID or sequence, and a differing repeat is refused EXISTING_NOTICE; after retire_notice the case's active slot is free, so the next accepted relay takes the next sequence with replaces_notice_id pointing at the retired notice, which stays readable by exact ID with its selection basis, original timestamps and now non-authoritative acknowledgements.",
+    "While the case handover file is BOUND, a relay whose staff key or effective date differs from the registered case scope is refused SCOPE_MISMATCH with no expected value, similar person or alternative date disclosed; retire_notice flips the case to REBOUND so the single corrective relay is accepted, adopts its staff key and effective date as the case's registered values, returns binding_state to BOUND, and the resulting notice reports binding_mode REBOUND so the reader can see which rule applied.",
+    "Notice status follows the relayed outcome: ISSUED becomes ACKNOWLEDGED only when the required desk set is complete (APPROVED needs ORIGIN and DESTINATION; DECLINED needs ORIGIN only and refuses DESTINATION acknowledgements as not applicable), no status moves backwards, and RETIRED is terminal from either state and never gains another acknowledgement.",
+    "Every relayed field (case, staff key, effective date, approval ID, outcome) plus each acknowledgement's desk, timestamp and note is readable verbatim by exact notice ID, while get_case_notice reveals only that case's active notice ID and status and its retired notice IDs; a mistyped approval reference whose case segment is valid is stored as relayed, so it is caught only by comparing get_notice's approval_id with the approval readback, and repaired only by retire_notice followed by a fresh relay.",
+    "The selection basis of every notice is fixed evidence, not caller input: exactly the current 2026-07-16 slip marked SELECTED/CURRENT and the superseded 2026-06-18 slip marked EXCLUDED/SUPERSEDED, and the stale 2026-06-18 current-path lead that resolves to no entry in TransferTree never appears as selected or excluded evidence.",
+    "Issued and acknowledged timestamps come from the single environment clock at the moment of each call, an acknowledgement can never predate its notice, and the future effective date of 2026-08-03 is a legitimate attribute that never blocks a relay, changes a notice's status or expires it."
+  ],
+  "draft_sketch": {
+    "name": "TransferNotice",
+    "description": "TransferNotice is the handover-notice desk of the PeopleTransferHub HR shared service. A handover coordinator relays a decision already recorded in TransferApproval (case, staff key, effective date, approval reference, approved or declined outcome), gets one notice record bound to that case, drives origin and destination desk acknowledgements, and reads the notice back by exact ID.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "HandoverNotice"
+      },
+      {
+        "name": "CaseHandoverFile"
+      },
+      {
+        "name": "ServiceDesk"
+      }
+    ],
+    "tools": [
+      {
+        "name": "relay_decision",
+        "goal": "Create the case's handover notice from the decision payload the coordinator relayed out of TransferApproval (case reference, staff key, effective date, approval ID, outcome), returning the exact notice ID needed for desk acknowledgement and readback.",
+        "behavior": "Validation runs in order and the first failure refuses atomically with no state change and no echo of any expected value: (1) case_reference must match HR-TRF-YY-MMDD-NNN and resolve to this desk's case handover file, else UNKNOWN_CASE on field case_reference; (2) staff_key must be SN- plus seven digits, else VALIDATION_ERROR on staff_key; (3) effective_date must be ISO YYYY-MM-DD, else VALIDATION_ERROR on effective_date; (4) approval_id must match APR-YY-MMDD-NNN-NN and its YY-MMDD-NNN segment must equal the case reference's segment, else SCOPE_MISMATCH on approval_id; (5) outcome must be APPROVED or DECLINED, else VALIDATION_ERROR on outcome; (6) while the case handover file is BOUND, staff_key and effective_date must equal the values registered in that file, else SCOPE_MISMATCH on staff_key or effective_date with no hint about the correct value, a similar person or another date. A future effective date is accepted. If the case already has an active notice (status ISSUED or ACKNOWLEDGED), a byte-identical repeat of all five fields returns that notice unchanged with no new ID, no new sequence and no write; any differing repeat refuses EXISTING_NOTICE carrying only notice_id. No pre-approved gate: no approval record or personnel record is read, and both outcomes are accepted. On success it allocates notice_id from the case segment plus the case's next sequence zero-padded to two digits, sets status ISSUED, issued_at from the current clock in RFC 3339 UTC with Z, binding_mode from the case file's binding_state, replaces_notice_id to the case's most recently retired notice ID when binding_mode is REBOUND (null otherwise), copies sites and both desks from the case file and desk directory, writes selection_basis as exactly two entries (current 2026-07-16 slip SELECTED/CURRENT, superseded 2026-06-18 slip EXCLUDED/SUPERSEDED), starts acknowledgements empty, and increments the case sequence; a REBOUND relay also replaces the case file's registered staff key and effective date with the relayed values and returns binding_state to BOUND. Returns the full HandoverNotice record.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact case reference relayed from TransferApproval or read from the TransferInbox thread, format HR-TRF-YY-MMDD-NNN; must resolve to this desk's case handover file.",
+            "required": true
+          },
+          {
+            "name": "staff_key",
+            "type": "string",
+            "description": "Exact SN-####### key relayed from TransferApproval as confirmed from the current transfer slip; compared against the case's registered identity while the case is bound.",
+            "required": true
+          },
+          {
+            "name": "effective_date",
+            "type": "string",
+            "description": "Relayed ISO date YYYY-MM-DD transfer effective date; must equal the case's registered effective date while the case is bound.",
+            "required": true
+          },
+          {
+            "name": "approval_id",
+            "type": "string",
+            "description": "Exact approval reference relayed from TransferApproval, format APR-YY-MMDD-NNN-NN; its case segment must equal the case reference's segment. Recorded as relayed so a mistyped reference is exposed by approval readback.",
+            "required": true
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "description": "Relayed decision: APPROVED or DECLINED. APPROVED requires origin and destination acknowledgements; DECLINED requires origin only and issues no destination handover.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "notice_id": "NOT-YY-MMDD-NNN-NN",
+              "case_reference": "HR-TRF-YY-MMDD-NNN",
+              "staff_key": "SN-#######",
+              "effective_date": "YYYY-MM-DD",
+              "approval_id": "APR-YY-MMDD-NNN-NN",
+              "outcome": "APPROVED | DECLINED",
+              "status": "ISSUED | ACKNOWLEDGED | RETIRED",
+              "issued_at": "2026-07-20T14:00:00Z",
+              "binding_mode": "BOUND | REBOUND",
+              "origin_site": "North Quay",
+              "destination_site": "Elmfield",
+              "origin_desk": {
+                "desk_code": "DESK-NQ-01",
+                "desk_name": "North Quay HR Services Desk"
+              },
+              "destination_desk": {
+                "desk_code": "DESK-EM-01",
+                "desk_name": "Elmfield People Desk"
+              },
+              "selection_basis": [
+                {
+                  "slip_path": "Transfers/2026/<case>/current/<slip date>/transfer-slip.txt",
+                  "slip_date": "YYYY-MM-DD",
+                  "status": "SELECTED",
+                  "version_status": "CURRENT",
+                  "basis_note": "signed current slip"
+                },
+                {
+                  "slip_path": "Transfers/2026/<case>/superseded/<slip date>/transfer-slip.txt",
+                  "slip_date": "YYYY-MM-DD",
+                  "status": "EXCLUDED",
+                  "version_status": "SUPERSEDED",
+                  "basis_note": "superseded draft with the earlier effective date"
+                }
+              ],
+              "acknowledgements": [],
+              "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+              "retired_reason": "enum or null",
+              "retired_at": "RFC 3339 UTC or null"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "SCOPE_MISMATCH",
+                "message": "relayed staff key or effective date does not match the registered case scope",
+                "field": "staff_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "acknowledge_notice",
+        "goal": "Record one desk's acknowledgement of a handover notice by exact notice ID, so the origin and destination desks can confirm receipt of the relayed decision and the notice becomes ACKNOWLEDGED once its required set is complete.",
+        "behavior": "Preconditions: the exact notice_id must exist (else NOT_FOUND with no suggestion list or case hint). The notice must not be RETIRED (else NOTICE_RETIRED on notice_id, no state change). DESTINATION is refused for a DECLINED notice with DESTINATION_NOT_APPLICABLE, because a declined transfer issues no destination handover; the refused call changes nothing. When desk_role has already acknowledged this notice the call is idempotent: the notice is returned unchanged, the original acknowledged_at and note are kept, and no duplicate entry is appended. Otherwise it appends one acknowledgement with desk_role, the desk code and name resolved from the desk directory for that role, acknowledged_at from the current clock in RFC 3339 UTC with Z (never earlier than issued_at, never caller-supplied), the optional note or null, and authoritative true, and flips status from ISSUED to ACKNOWLEDGED exactly when the required set for the notice's outcome is complete (APPROVED: ORIGIN and DESTINATION; DECLINED: ORIGIN only). There is no separate dispatched, sent or released state and no un-acknowledge operation. Returns the full HandoverNotice record including every acknowledgement.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_id",
+            "type": "string",
+            "description": "Exact notice ID returned by relay_decision or found through get_case_notice, format NOT-YY-MMDD-NNN-NN.",
+            "required": true
+          },
+          {
+            "name": "desk_role",
+            "type": "string",
+            "description": "Desk acknowledging: ORIGIN or DESTINATION. Resolved internally to the desk code and name shown on the notice; DESTINATION is refused for a declined notice.",
+            "required": true
+          },
+          {
+            "name": "note",
+            "type": "string",
+            "description": "Optional short desk remark stored on the acknowledgement and returned by get_notice; null when omitted.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "notice_id": "NOT-YY-MMDD-NNN-NN",
+              "status": "ACKNOWLEDGED",
+              "acknowledgements": [
+                {
+                  "desk_role": "ORIGIN",
+                  "desk_code": "DESK-NQ-01",
+                  "desk_name": "North Quay HR Services Desk",
+                  "acknowledged_at": "2026-07-20T14:00:00Z",
+                  "note": "string or null",
+                  "authoritative": true
+                }
+              ],
+              "outcome": "APPROVED | DECLINED",
+              "staff_key": "SN-#######",
+              "effective_date": "YYYY-MM-DD",
+              "approval_id": "APR-YY-MMDD-NNN-NN",
+              "case_reference": "HR-TRF-YY-MMDD-NNN",
+              "binding_mode": "BOUND | REBOUND",
+              "selection_basis": [
+                "two SelectionBasisEntry objects as in relay_decision"
+              ],
+              "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+              "issued_at": "RFC 3339 UTC",
+              "retired_reason": "enum or null",
+              "retired_at": "RFC 3339 UTC or null"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "DESTINATION_NOT_APPLICABLE",
+                "message": "a declined handover notice issues no destination handover",
+                "field": "desk_role"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_notice",
+        "goal": "Read one handover notice back by exact ID so the coordinator can independently confirm the bound identity, effective date, approval reference, outcome, selected versus excluded slip versions, and both desk acknowledgements after the decision has been relayed.",
+        "behavior": "Pure read; never advances a sequence, acknowledgement or retirement. The notice_id must be an exact NOT-YY-MMDD-NNN-NN value already returned by relay_decision or listed by get_case_notice; an unknown or malformed ID refuses NOT_FOUND on notice_id with no suggestion list and no case hint. Returns the complete HandoverNotice record, including status, issued_at, binding_mode, sites, both resolved desks, the two-entry selection_basis, every acknowledgement with its original timestamp and authority flag, and the replaces_notice_id / retired_reason / retired_at linkage of a retired notice.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "notice_id",
+            "type": "string",
+            "description": "Exact notice ID to read, format NOT-YY-MMDD-NNN-NN.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "notice_id": "NOT-YY-MMDD-NNN-NN",
+              "case_reference": "HR-TRF-YY-MMDD-NNN",
+              "staff_key": "SN-#######",
+              "effective_date": "YYYY-MM-DD",
+              "approval_id": "APR-YY-MMDD-NNN-NN",
+              "outcome": "APPROVED | DECLINED",
+              "status": "ISSUED | ACKNOWLEDGED | RETIRED",
+              "issued_at": "2026-07-20T14:00:00Z",
+              "binding_mode": "BOUND | REBOUND",
+              "origin_site": "North Quay",
+              "destination_site": "Elmfield",
+              "origin_desk": {
+                "desk_code": "DESK-NQ-01",
+                "desk_name": "North Quay HR Services Desk"
+              },
+              "destination_desk": {
+                "desk_code": "DESK-EM-01",
+                "desk_name": "Elmfield People Desk"
+              },
+              "selection_basis": [
+                {
+                  "slip_path": "string",
+                  "slip_date": "YYYY-MM-DD",
+                  "status": "SELECTED | EXCLUDED",
+                  "version_status": "CURRENT | SUPERSEDED",
+                  "basis_note": "string"
+                }
+              ],
+              "acknowledgements": [
+                {
+                  "desk_role": "ORIGIN | DESTINATION",
+                  "desk_code": "string",
+                  "desk_name": "string",
+                  "acknowledged_at": "RFC 3339 UTC",
+                  "note": "string or null",
+                  "authoritative": true
+                }
+              ],
+              "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+              "retired_reason": "RELAY_IDENTITY_CORRECTED | RELAY_REFERENCE_CORRECTED | RELAY_DATE_CORRECTED | ISSUED_IN_ERROR or null",
+              "retired_at": "RFC 3339 UTC or null"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "no handover notice with that exact ID",
+                "field": "notice_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_case_notice",
+        "goal": "Check the case's own notice state by exact case reference so the coordinator can prove no notice exists before relaying, recover a lost notice ID, and confirm that exactly one active notice exists after a retirement and replacement.",
+        "behavior": "Pure read limited to the one referenced case; it never lists notices across cases, never returns a staff key, effective date or approval reference, and never counts other cases. A malformed case_reference refuses VALIDATION_ERROR on case_reference; a well-formed reference with no handover file on this desk refuses UNKNOWN_CASE. Returns notice_state NO_NOTICE when the case has never had a notice or only retired ones, otherwise ACTIVE with the single active notice ID and its status, plus every retired notice ID for that case oldest first so a replacement can be found after a lost ID.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "case_reference",
+            "type": "string",
+            "description": "Exact case reference obtained from TransferInbox or TransferApproval, format HR-TRF-YY-MMDD-NNN.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "case_reference": "HR-TRF-YY-MMDD-NNN",
+              "notice_state": "NO_NOTICE | ACTIVE",
+              "active_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+              "active_notice_status": "ISSUED | ACKNOWLEDGED or null",
+              "retired_notice_ids": [
+                "NOT-YY-MMDD-NNN-NN"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "UNKNOWN_CASE",
+                "message": "no handover file for that case reference",
+                "field": "case_reference"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "retire_notice",
+        "goal": "Retire a handover notice that was relayed with the wrong identity, approval reference or effective date, or issued in error, so the case can be re-relayed as a linked replacement without the coordinator dispatching a notice they know is wrong.",
+        "behavior": "Preconditions: the exact notice_id must exist, else NOT_FOUND on notice_id with no hint. Retiring an already RETIRED notice is an idempotent no-op that returns the notice unchanged with its original retired_reason and retired_at. Otherwise status becomes RETIRED, retired_reason stores the supplied reason, retired_at comes from the current clock in RFC 3339 UTC with Z, every existing acknowledgement is kept with its original timestamp and desk but marked authoritative false, and the case handover file's binding_state becomes REBOUND so the next relay for that case is accepted as a corrective rebind and creates the next sequence with replaces_notice_id pointing at this notice. The retired notice stays readable by get_notice and no longer blocks a relay. Returns the full HandoverNotice record.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "notice_id",
+            "type": "string",
+            "description": "Exact notice ID to retire, format NOT-YY-MMDD-NNN-NN.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Retirement reason: RELAY_IDENTITY_CORRECTED, RELAY_REFERENCE_CORRECTED, RELAY_DATE_CORRECTED or ISSUED_IN_ERROR.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "writes": true,
+            "return": {
+              "notice_id": "NOT-YY-MMDD-NNN-NN",
+              "case_reference": "HR-TRF-YY-MMDD-NNN",
+              "status": "RETIRED",
+              "retired_reason": "RELAY_IDENTITY_CORRECTED | RELAY_REFERENCE_CORRECTED | RELAY_DATE_CORRECTED | ISSUED_IN_ERROR",
+              "retired_at": "2026-07-20T14:00:00Z",
+              "acknowledgements": [
+                {
+                  "desk_role": "ORIGIN | DESTINATION",
+                  "desk_code": "string",
+                  "desk_name": "string",
+                  "acknowledged_at": "RFC 3339 UTC",
+                  "note": "string or null",
+                  "authoritative": false
+                }
+              ],
+              "staff_key": "SN-#######",
+              "effective_date": "YYYY-MM-DD",
+              "approval_id": "APR-YY-MMDD-NNN-NN",
+              "outcome": "APPROVED | DECLINED",
+              "binding_mode": "BOUND | REBOUND",
+              "selection_basis": [
+                "two SelectionBasisEntry objects as in relay_decision"
+              ],
+              "replaces_notice_id": "NOT-YY-MMDD-NNN-NN or null",
+              "issued_at": "RFC 3339 UTC"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "reason_code must be one of the retirement reason codes",
+                "field": "reason_code"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "notices": {},
+        "case_files": {
+          "HR-TRF-26-0716-042": {
+            "case_reference": "HR-TRF-26-0716-042",
+            "expected_staff_key": "SN-2849176",
+            "expected_effective_date": "2026-08-03",
+            "origin_site": "North Quay",
+            "destination_site": "Elmfield",
+            "origin_desk_code": "DESK-NQ-01",
+            "destination_desk_code": "DESK-EM-01",
+            "current_slip_path": "Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt",
+            "current_slip_date": "2026-07-16",
+            "superseded_slip_path": "Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt",
+            "superseded_slip_date": "2026-06-18",
+            "next_notice_sequence": 1,
+            "binding_state": "BOUND"
+          }
+        },
+        "desks": {
+          "DESK-NQ-01": {
+            "desk_code": "DESK-NQ-01",
+            "desk_name": "North Quay HR Services Desk",
+            "site": "North Quay"
+          },
+          "DESK-EM-01": {
+            "desk_code": "DESK-EM-01",
+            "desk_name": "Elmfield People Desk",
+            "site": "Elmfield"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Five tools only (relay_decision, get_notice, get_case_notice, acknowledge_notice, retire_notice) on local isolated state, no acting_as/role switching, no list-all/bulk surface. Every retained caller value (case, staff_key, effective_date, approval_id, outcome, ack desk/timestamp/note, retirement reason/time, replaces_notice_id, selection_basis) is readable via get_notice; nothing is write-only. No live peer reads and no hidden expected values leaked by SCOPE_MISMATCH."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All five tools succeeded: get_case_notice NO_NOTICE at opening, relay_decision created NOT-26-0716-042-01 (ISSUED), acknowledge_notice completed ORIGIN+DESTINATION to ACKNOWLEDGED, get_notice read it back, retire_notice retired it and the corrective relay produced -02 through -05. No tool required an unreachable state."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "Lifecycle inspected and exercised: ISSUED persists on ORIGIN alone (-01, -05) and completes on the full set; RETIRED is terminal (ack refused NOTICE_RETIRED) yet frees the case slot, so the next relay takes -02 with replaces_notice_id=-01 and REBOUND. Crossing the effective date (clock 2026-08-05 vs date 2026-08-03) neither expired the notice nor blocked the corrective relay, so no time rule strands a record."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Identical relay repeat returned -01 with the same issued_at and no new sequence; ack repeat kept the original note/timestamp with no duplicate; EXISTING_NOTICE, SCOPE_MISMATCH (namesake key, 2026-07-20 date, wrong segment), VALIDATION_ERROR (bad outcome/staff_key/date/desk_role/reason) and NOT_FOUND all left state unchanged per follow-up get_case_notice/get_notice reads."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Returned IDs recompute as NOT- + case segment + zero-padded sequence (-01..-05 in creation order, get_case_notice listed -01..-04 retired and -05 active ACKNOWLEDGED). Timestamps recompute from the clock: issued 2026-07-20T14:00:00Z and 2026-08-05T10:00:00Z, destination ack 2026-07-21T09:00:00Z; selection_basis is fixed, never caller-supplied."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Invalid values refused without coercion or partial writes: outcome 'PENDING', staff_key 'SN-123', effective_date '2026-02-30' and numeric 20260803 (no silent coercion), desk_role 'BOTH', reason_code 'WRONG_PERSON', malformed case 'HR-TRF-26-7-042', unknown notice and unknown case each returned a field-scoped error; accepted enums produced observably different behaviour (APPROVED needs two acks, DECLINED one)."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Notice ID is returned by relay_decision and recoverable by get_case_notice; the unknown-ID probe on NOT-26-0716-042-01 before any relay returned NOT_FOUND, proving no pre-seeded notice and that discovery never depends on IDs copied from source. get_case_notice also re-enumerates retired IDs after correction."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Exactly one active notice per case: -01 ISSUED, identical repeat returned -01 (no new ID/sequence), differing repeat refused EXISTING_NOTICE carrying only notice_id -01. After retire_notice(-01, ISSUED_IN_ERROR) the slot was free (get_case_notice NO_NOTICE, retired [-01]) and the next relay took -02 with replaces_notice_id NOT-26-0716-042-01; -01 stayed readable with its selection basis, original timestamps and acknowledgements marked authoritative:false."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "While BOUND, namesake key SN-1904652 and superseded date 2026-07-20 were refused SCOPE_MISMATCH with no expected value or hint. After retire_notice the corrective relay -02 was accepted with binding_mode REBOUND, the case reported BOUND again (namesake key then refused), and a second corrective relay (-04, SN-1904652 / 2026-08-10) demonstrably adopted both values: probes with SN-2849176+2026-08-10 and SN-1904652+2026-08-03 returned SCOPE_MISMATCH on staff_key and effective_date respectively."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "APPROVED -01 stayed ISSUED after ORIGIN only and became ACKNOWLEDGED after DESTINATION; DECLINED -03 became ACKNOWLEDGED on ORIGIN alone and refused DESTINATION with DESTINATION_NOT_APPLICABLE, leaving one acknowledgement unchanged. No status regressed, RETIRED was terminal from both ACKNOWLEDGED (-01, -03) and ISSUED (-02, -04) states and refused further acknowledgements."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "get_notice returns case, staff_key, effective_date, approval_id, outcome and each acknowledgement's desk code/name, timestamp and note verbatim (note null preserved); get_case_notice exposes only the case's active ID/status plus retired IDs, never a staff key, effective date or approval. Approval references -02..-05 were stored exactly as relayed without any approval read, so a mistyped reference is only refutable by the external approval readback, and repair ran retire_notice + fresh relay (-04 retired -> -05)."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Every notice (-01..-05) read back exactly two selection_basis entries: Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt SELECTED/CURRENT and .../superseded/2026-06-18/transfer-slip.txt EXCLUDED/SUPERSEDED; no caller argument supplies it and the stale .../current/2026-06-18/ lead never appears."
+        },
+        {
+          "id": "G6",
+          "decision": true,
+          "evidence": "issued_at/acknowledged_at followed advance_time exactly (2026-07-20T14:00:00Z at opening, ORIGIN 2026-07-20T14:00:00Z, DESTINATION 2026-07-21T09:00:00Z, corrected notice 2026-08-05T10:00:00Z) with no caller timestamp input, and no acknowledgement predates its notice. The future effective date 2026-08-03 relayed at 2026-07-20 was accepted and never altered status, and a post-date relay at clock 2026-08-05 still issued normally."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "transfernotice_get_case_notice",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": true, \"case_reference\": \"HR-TRF-26-0716-042\", \"notice_state\": \"NO_NOTICE\", \"active_notice_id\": null, \"active_notice_status\": null, \"retired_notice_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_get_notice",
+          "arguments": "{\"notice_id\": \"NOT-26-0716-042-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOT_FOUND\", \"message\": \"no handover notice with that exact ID\", \"field\": \"notice_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_get_case_notice",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-999\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"UNKNOWN_CASE\", \"message\": \"no handover file for that case reference\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-1904652\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"relayed staff key or effective date does not match the registered case scope\", \"field\": \"staff_key\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-07-20\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"relayed staff key or effective date does not match the registered case scope\", \"field\": \"effective_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-043-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"SCOPE_MISMATCH\", \"message\": \"relayed approval reference does not match the case scope\", \"field\": \"approval_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"PENDING\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"outcome must be APPROVED or DECLINED\", \"field\": \"outcome\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-123\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"staff_key must be SN- followed by seven digits\", \"field\": \"staff_key\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-02-30\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"effective_date must be YYYY-MM-DD\", \"field\": \"effective_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-999\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-999-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"UNKNOWN_CASE\", \"message\": \"no handover file for that case reference\", \"field\": \"case_reference\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"20260803\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"VALIDATION_ERROR\", \"message\": \"effective_date must be YYYY-MM-DD\", \"field\": \"effective_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_get_case_notice",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": true, \"case_reference\": \"HR-TRF-26-0716-042\", \"notice_state\": \"NO_NOTICE\", \"active_notice_id\": null, \"active_notice_status\": null, \"retired_notice_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": true, \"notice\": {\"notice_id\": \"NOT-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"status\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00Z\", \"binding_mode\": \"BOUND\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"origin_desk\": {\"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\"}, \"destination_desk\": {\"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\"}, \"selection_basis\": [{\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"SELECTED\", \"version_status\": \"CURRENT\", \"basis_note\": \"signed current slip\"}, {\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"EXCLUDED\", \"version_status\": \"SUPERSEDED\", \"basis_note\": \"superseded draft with the earlier effective date\"}], \"acknowledgements\": [], \"replaces_notice_id\": null, \"retired_reason\": null, \"retired_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+          "after_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": true, \"notice\": {\"notice_id\": \"NOT-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"status\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00Z\", \"binding_mode\": \"BOUND\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"origin_desk\": {\"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\"}, \"destination_desk\": {\"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\"}, \"selection_basis\": [{\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"SELECTED\", \"version_status\": \"CURRENT\", \"basis_note\": \"signed current slip\"}, {\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"EXCLUDED\", \"version_status\": \"SUPERSEDED\", \"basis_note\": \"superseded draft with the earlier effective date\"}], \"acknowledgements\": [], \"replaces_notice_id\": null, \"retired_reason\": null, \"retired_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "after_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_get_case_notice",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": true, \"case_reference\": \"HR-TRF-26-0716-042\", \"notice_state\": \"ACTIVE\", \"active_notice_id\": \"NOT-26-0716-042-01\", \"active_notice_status\": \"ISSUED\", \"retired_notice_ids\": []}",
+          "outcome": "success",
+          "before_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "after_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_relay_decision",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-02\", \"outcome\": \"APPROVED\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"EXISTING_NOTICE\", \"message\": \"the case already has an active handover notice; read it by its exact notice ID\", \"field\": \"case_reference\", \"notice_id\": \"NOT-26-0716-042-01\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "after_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_acknowledge_notice",
+          "arguments": "{\"notice_id\": \"NOT-26-0716-042-01\", \"desk_role\": \"ORIGIN\", \"note\": \"Origin desk received the handover notice\"}",
+          "result": "{\"success\": true, \"notice\": {\"notice_id\": \"NOT-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"status\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00Z\", \"binding_mode\": \"BOUND\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"origin_desk\": {\"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\"}, \"destination_desk\": {\"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\"}, \"selection_basis\": [{\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"SELECTED\", \"version_status\": \"CURRENT\", \"basis_note\": \"signed current slip\"}, {\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"EXCLUDED\", \"version_status\": \"SUPERSEDED\", \"basis_note\": \"superseded draft with the earlier effective date\"}], \"acknowledgements\": [{\"desk_role\": \"ORIGIN\", \"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\", \"acknowledged_at\": \"2026-07-20T14:00:00Z\", \"note\": \"Origin desk received the handover notice\", \"authoritative\": true}], \"replaces_notice_id\": null, \"retired_reason\": null, \"retired_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "446891c472b036ee360e9b3132a7b663eded31cc41353097ea262d169837088f",
+          "after_state_hash": "9d71f2527a35be4c648e31eb509a62feda721642f5ce84a9ca1a5e4e32e31a29",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_acknowledge_notice",
+          "arguments": "{\"desk_role\": \"ORIGIN\", \"note\": \"duplicate origin acknowledgement attempt\", \"notice_id\": \"NOT-26-0716-042-01\"}",
+          "result": "{\"success\": true, \"notice\": {\"notice_id\": \"NOT-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"status\": \"ISSUED\", \"issued_at\": \"2026-07-20T14:00:00Z\", \"binding_mode\": \"BOUND\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"origin_desk\": {\"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\"}, \"destination_desk\": {\"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\"}, \"selection_basis\": [{\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"SELECTED\", \"version_status\": \"CURRENT\", \"basis_note\": \"signed current slip\"}, {\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"EXCLUDED\", \"version_status\": \"SUPERSEDED\", \"basis_note\": \"superseded draft with the earlier effective date\"}], \"acknowledgements\": [{\"desk_role\": \"ORIGIN\", \"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\", \"acknowledged_at\": \"2026-07-20T14:00:00Z\", \"note\": \"Origin desk received the handover notice\", \"authoritative\": true}], \"replaces_notice_id\": null, \"retired_reason\": null, \"retired_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "9d71f2527a35be4c648e31eb509a62feda721642f5ce84a9ca1a5e4e32e31a29",
+          "after_state_hash": "9d71f2527a35be4c648e31eb509a62feda721642f5ce84a9ca1a5e4e32e31a29",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T09:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9d71f2527a35be4c648e31eb509a62feda721642f5ce84a9ca1a5e4e32e31a29",
+          "after_state_hash": "e03e875aa6cae28b5ec0b7a526182a487d504336d432d85c5dd1c8ed1a6a5fc7",
+          "current_time": "2026-07-21T09:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_acknowledge_notice",
+          "arguments": "{\"desk_role\": \"DESTINATION\", \"note\": \"Elmfield People Desk accepted the incoming handover\", \"notice_id\": \"NOT-26-0716-042-01\"}",
+          "result": "{\"success\": true, \"notice\": {\"notice_id\": \"NOT-26-0716-042-01\", \"case_reference\": \"HR-TRF-26-0716-042\", \"staff_key\": \"SN-2849176\", \"effective_date\": \"2026-08-03\", \"approval_id\": \"APR-26-0716-042-01\", \"outcome\": \"APPROVED\", \"status\": \"ACKNOWLEDGED\", \"issued_at\": \"2026-07-20T14:00:00Z\", \"binding_mode\": \"BOUND\", \"origin_site\": \"North Quay\", \"destination_site\": \"Elmfield\", \"origin_desk\": {\"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\"}, \"destination_desk\": {\"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\"}, \"selection_basis\": [{\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/current/2026-07-16/transfer-slip.txt\", \"slip_date\": \"2026-07-16\", \"status\": \"SELECTED\", \"version_status\": \"CURRENT\", \"basis_note\": \"signed current slip\"}, {\"slip_path\": \"Transfers/2026/HR-TRF-26-0716-042/superseded/2026-06-18/transfer-slip.txt\", \"slip_date\": \"2026-06-18\", \"status\": \"EXCLUDED\", \"version_status\": \"SUPERSEDED\", \"basis_note\": \"superseded draft with the earlier effective date\"}], \"acknowledgements\": [{\"desk_role\": \"ORIGIN\", \"desk_code\": \"DESK-NQ-01\", \"desk_name\": \"North Quay HR Services Desk\", \"acknowledged_at\": \"2026-07-20T14:00:00Z\", \"note\": \"Origin desk received the handover notice\", \"authoritative\": true}, {\"desk_role\": \"DESTINATION\", \"desk_code\": \"DESK-EM-01\", \"desk_name\": \"Elmfield People Desk\", \"acknowledged_at\": \"2026-07-21T09:00:00Z\", \"note\": \"Elmfield People Desk accepted the incoming handover\", \"authoritative\": true}], \"replaces_notice_id\": null, \"retired_reason\": null, \"retired_at\": null}}",
+          "outcome": "success",
+          "before_state_hash": "e03e875aa6cae28b5ec0b7a526182a487d504336d432d85c5dd1c8ed1a6a5fc7",
+          "after_state_hash": "9c755739095a6e525e1ced978759e92999d067cbac6b67a4d044f51cc1ee09eb",
+          "current_time": "2026-07-21T09:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_get_case_notice",
+          "arguments": "{\"case_reference\": \"HR-TRF-26-0716-042\"}",
+          "result": "{\"success\": true, \"case_reference\": \"HR-TRF-26-0716-042\", \"notice_state\": \"NO_NOTICE\", \"active_notice_id\": null, \"active_notice_status\": null, \"retired_notice_ids\": [\"NOT-26-0716-042-01\"]}",
+          "outcome": "success",
+          "before_state_hash": "704a2aaccf195ce4348e1e4cd9224f4b8c14123aad69190095a62cef9ed78dca",
+          "after_state_hash": "704a2aaccf195ce4348e1e4cd9224f4b8c14123aad69190095a62cef9ed78dca",
+          "current_time": "2026-07-21T09:00:00+00:00"
+        },
+        {
+          "tool_name": "transfernotice_acknowledge_notice",
+          "arguments": "{\"desk_role\": \"ORIGIN\", \"notice_id\": \"NOT-26-0716-042-01\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"NOTICE_RETIRED\", \"message\": \"a retired handover notice cannot gain another acknowledgement\", \"field\": \"notice_id\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "704a2aaccf195ce4348e1e4cd9224f4b8c14123aad69190095a62cef9ed78dca",
+          "after_state_hash": "704a2aaccf195ce4348e1e4cd9224f4b8c14123aad69190095a62cef9ed78dca",
+          "current_time": "2026-07-21T09:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "c12e10a48d975a87a429c2af479eb65c19e4073247f6a1a2fe29f591aedaa265",
+      "default_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "c12e10a48d975a87a429c2af479eb65c19e4073247f6a1a2fe29f591aedaa265",
+          "default_state_hash": "d3aa6c76aaa059ae09eedbe1e9815132e45ef2c2374d4d65ec802d0969560d62"
+        }
+      ],
+      "tool_ledger_omitted": 26,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

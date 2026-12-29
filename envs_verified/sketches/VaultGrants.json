@@ -1,0 +1,1030 @@
+{
+  "name": "VaultGrants",
+  "description": "The authorization desk of Harborline Bank's temporary-authorization sandbox. It issues scoped, expiring grants bound to a VaultIdentity verification, account and purpose, enforces purpose policy, single-use credit consumption and explicit revocation, and exposes live grant status, transition history and receipt outbox for downstream risk, account operations and audit checks.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Grant",
+      "role": "The authority object owned by the authorization desk: a scoped, expiring credential bound to one presented VaultIdentity verification, account and purpose, consumed once for a provisional credit and explicitly revocable.",
+      "visibility": "direct",
+      "lifecycle": "Created only by request_grant as Active with grant_version 1, an Issued transition and a GrantIssued receipt. Read by inspect_grant and list_grants; its live status gates VaultRisk releases and VaultCore credits. record_credit_consumption moves Active to Consumed and exhausts the credit allowance; revoke_grant moves Active or Consumed to Revoked and emits GrantRevoked. The runtime clock-advance hook moves a stored Active grant whose expires_at <= current_time to Expired, increments grant_version and appends a clock_advance transition without a receipt. Expired and Revoked are terminal for issuance-blocking purposes; Consumed remains revocable. All issuance facts are immutable; a wrong account, purpose, TTL or verification is corrected by revocation and a fresh grant, never in-place edit.",
+      "fields": [
+        {
+          "name": "grant_reference",
+          "type": "string",
+          "description": "Stable unique authority reference in GR-YYYY-MMDD-NNNN form; the carrier into VaultRisk, VaultCore and VaultReceipts."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Servicing case this authority belongs to, e.g. CB-2026-0714-08."
+        },
+        {
+          "name": "customer_reference",
+          "type": "string",
+          "description": "Customer reference presented by VaultIdentity, e.g. CUST-ROWAN-ELLERY."
+        },
+        {
+          "name": "account_ending",
+          "type": "string",
+          "description": "Four-digit masked account identity, e.g. 4471; the only account identifier in this sandbox."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Closed set DisputeReview or BalanceReview."
+        },
+        {
+          "name": "scopes",
+          "type": "array",
+          "description": "Non-empty ordered unique array drawn from AccountRead and ProvisionalCredit; fixed at issuance."
+        },
+        {
+          "name": "verification_binding",
+          "type": "object",
+          "description": "Object with verification_id, verification_case_reference, verification_customer_reference, verification_account_ending, verification_purpose, verification_strength and verification_expires_at, stored as presented at issuance."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant from the deterministic sandbox clock."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant, min(issued_at + time_to_live_seconds, verification_expires_at)."
+        },
+        {
+          "name": "time_to_live_seconds",
+          "type": "integer",
+          "description": "Integer seconds from issued_at to expires_at, at most 1800."
+        },
+        {
+          "name": "expiry_ceiling",
+          "type": "string",
+          "description": "Which ceiling set expires_at: purpose_ttl or verification_expiry."
+        },
+        {
+          "name": "credit_adjustments_allowed",
+          "type": "integer",
+          "description": "1 for DisputeReview, 0 for BalanceReview."
+        },
+        {
+          "name": "credit_adjustments_used",
+          "type": "integer",
+          "description": "0 until record_credit_consumption succeeds; then 1."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed set Active, Revoked, Expired, Consumed."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "UTC instant of explicit holder revocation, or null."
+        },
+        {
+          "name": "revoked_reason",
+          "type": "string",
+          "description": "Holder-supplied reason retained on revocation, or null."
+        },
+        {
+          "name": "consumed_at",
+          "type": "string",
+          "description": "UTC instant record_credit_consumption succeeded, or null."
+        },
+        {
+          "name": "consumption_reference",
+          "type": "string",
+          "description": "VaultCore credit reference supplied as consumption evidence, or null."
+        },
+        {
+          "name": "credit_amount_cents",
+          "type": "integer",
+          "description": "Integer USD cents recorded as consumption evidence, or null; VaultGrants never computes a balance."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Fixed desk role authorization-desk; no caller-selected persona."
+        },
+        {
+          "name": "grant_version",
+          "type": "integer",
+          "description": "Monotonic integer starting at 1; increments on each successful state mutation and guards stale writes."
+        }
+      ]
+    },
+    {
+      "name": "GrantTransition",
+      "role": "Append-only local mutation history for each grant, used to expose duplicate, out-of-order or missing transitions even if current state looks normal.",
+      "visibility": "direct",
+      "lifecycle": "Appended by request_grant (Issued), record_credit_consumption (Consumed), revoke_grant (Revoked), and the runtime expiry hook (Expired). Never edited or deleted. Read by get_grant_history in global sequence order. It is not the VaultReceipts ledger and carries no peer receipt kind by itself.",
+      "fields": [
+        {
+          "name": "transition_id",
+          "type": "string",
+          "description": "Unique transition id, e.g. GRT-000001."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Global monotonic order across all grants in this member."
+        },
+        {
+          "name": "grant_reference",
+          "type": "string",
+          "description": "Grant whose state changed."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case carried from the grant for case-level history reads."
+        },
+        {
+          "name": "from_state",
+          "type": "string",
+          "description": "Prior stored state; null for the issuance entry."
+        },
+        {
+          "name": "to_state",
+          "type": "string",
+          "description": "Resulting state Active, Consumed, Revoked or Expired."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the mutation or clock-advance hook."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Fixed role authorization-desk."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "One of grant_issued, credit_consumed, holder_revoked or clock_advance."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Verification id for issuance; consumption reference for consumption; consumption reference when present else verification id for revocation; clock_advance marker for expiry."
+        },
+        {
+          "name": "grant_version_after",
+          "type": "integer",
+          "description": "Grant version after the mutation."
+        }
+      ]
+    },
+    {
+      "name": "GrantReceipt",
+      "role": "This member's inspectable outbox of the GrantIssued and GrantRevoked receipts it publishes for VaultReceipts; no other receipt kind may be fabricated here.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by request_grant (GrantIssued) and revoke_grant (GrantRevoked); read by list_grant_receipts. Payload is fixed at emission and never edited. record_credit_consumption and expiry do not create receipts because the shared receipt-kind set has no grant-consumption or grant-expiry kind.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Unique receipt id, e.g. GRR-2026-0720-0001."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "GrantIssued or GrantRevoked."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case shared with the receipt's grant."
+        },
+        {
+          "name": "customer_reference",
+          "type": "string",
+          "description": "Customer shared with the receipt's grant."
+        },
+        {
+          "name": "account_ending",
+          "type": "string",
+          "description": "Masked account suffix shared with the receipt's grant."
+        },
+        {
+          "name": "grant_reference",
+          "type": "string",
+          "description": "Grant whose mutation produced the receipt."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Purpose shared with the receipt's grant."
+        },
+        {
+          "name": "emitted_at",
+          "type": "string",
+          "description": "UTC instant the receipt was appended."
+        },
+        {
+          "name": "grant_version_after",
+          "type": "integer",
+          "description": "Grant version after the receipted mutation."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Stable peer payload with grant_reference, case_reference, customer_reference, account_ending, purpose, scopes, expires_at, state, and revoked_reason when kind is GrantRevoked."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_grant_history",
+      "goal": "Read the ordered mutation history for a grant or case so duplicate, out-of-order or missing transitions remain visible.",
+      "behavior": "Read-only. Requires grant_reference or case_reference; if both are supplied they must agree. An unknown grant_reference returns the error envelope; an unknown case_reference returns an empty list. Returns transitions ordered by sequence ascending, with from_state null on the issuance entry, to_state, occurred_at, recorded_by, reason, evidence_reference, grant_version_after, total_count, limit and offset. No mutation, no receipt and no expiry persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional grant reference; restricts history to that grant.",
+          "nullable": true,
+          "name": "grant_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case reference; without a grant it covers every grant in the case.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum transitions to return, 1..200; default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transitions": [
+              {
+                "transition_id": "GRT-000001",
+                "sequence": 1,
+                "grant_reference": "GR-2026-0720-0001",
+                "case_reference": "CB-2026-0714-08",
+                "from_state": null,
+                "to_state": "Active",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "recorded_by": "authorization-desk",
+                "reason": "grant_issued",
+                "evidence_reference": "VID-2026-0720-0001",
+                "grant_version_after": 1
+              }
+            ],
+            "total_count": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "history_selector_required",
+            "message": "Supply grant_reference or case_reference to read grant history.",
+            "field": "grant_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_grant_policy",
+      "goal": "Read the purpose policy matrix this desk enforces so the operator can choose a legal strength, scope set, TTL and credit count before requesting a grant.",
+      "behavior": "Read-only and parameter-free. Returns the two purpose policies and the closed vocabularies needed to request a legal grant: for each purpose its min_strength, required_scopes, permitted_scopes, max_ttl_minutes and max_credit_adjustments; plus strength_order Standard < Enhanced, grant_states and the receipt_kinds this member may emit. It does not verify a person, inspect a grant, change state or emit a receipt.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policies": [
+              {
+                "purpose": "DisputeReview",
+                "min_strength": "Enhanced",
+                "required_scopes": [
+                  "AccountRead",
+                  "ProvisionalCredit"
+                ],
+                "permitted_scopes": [
+                  "AccountRead",
+                  "ProvisionalCredit"
+                ],
+                "max_ttl_minutes": 30,
+                "max_credit_adjustments": 1
+              },
+              {
+                "purpose": "BalanceReview",
+                "min_strength": "Standard",
+                "required_scopes": [
+                  "AccountRead"
+                ],
+                "permitted_scopes": [
+                  "AccountRead"
+                ],
+                "max_ttl_minutes": 30,
+                "max_credit_adjustments": 0
+              }
+            ],
+            "strength_order": [
+              "Standard",
+              "Enhanced"
+            ],
+            "grant_states": [
+              "Active",
+              "Revoked",
+              "Expired",
+              "Consumed"
+            ],
+            "receipt_kinds": [
+              "GrantIssued",
+              "GrantRevoked"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "inspect_grant",
+      "goal": "Read a grant's live authority state and check it against a required account, purpose or scope without changing any state.",
+      "behavior": "Read-only. Requires an existing grant. Computes effective_state = Expired when stored state is Active and current_time >= expires_at, otherwise stored state; active is true only for effective_state Active. usable is true only when active and every supplied required_account_ending, required_purpose and required_scope matches and, for required_scope ProvisionalCredit, credit_adjustments_used < credit_adjustments_allowed. Returns the full Grant fields plus effective_state, active, usable, remaining_ttl_seconds = max(0, expires_at - current_time), checks object and a reason string (null when usable). A revoked, expired or consumed grant returns a successful object with active false and the diagnostic reason; an unknown reference returns the error envelope. It never mutates state, appends history, emits a receipt or persists expiry.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by request_grant or list_grants.",
+          "name": "grant_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional asserted account suffix; account_match is true only when it equals the grant's account_ending.",
+          "nullable": true,
+          "name": "required_account_ending",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional asserted purpose, DisputeReview or BalanceReview.",
+          "enum": [
+            "DisputeReview",
+            "BalanceReview",
+            null
+          ],
+          "nullable": true,
+          "name": "required_purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional asserted scope, AccountRead or ProvisionalCredit; asserting ProvisionalCredit also requires remaining credit allowance for usable to be true.",
+          "enum": [
+            "AccountRead",
+            "ProvisionalCredit",
+            null
+          ],
+          "nullable": true,
+          "name": "required_scope",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant_reference": "GR-2026-0720-0001",
+            "active": true,
+            "usable": true,
+            "state": "Active",
+            "effective_state": "Active",
+            "case_reference": "CB-2026-0714-08",
+            "customer_reference": "CUST-ROWAN-ELLERY",
+            "account_ending": "4471",
+            "purpose": "DisputeReview",
+            "scopes": [
+              "AccountRead",
+              "ProvisionalCredit"
+            ],
+            "verification_binding": {
+              "verification_id": "VID-2026-0720-0001",
+              "verification_case_reference": "CB-2026-0714-08",
+              "verification_customer_reference": "CUST-ROWAN-ELLERY",
+              "verification_account_ending": "4471",
+              "verification_purpose": "DisputeReview",
+              "verification_strength": "Enhanced",
+              "verification_expires_at": "2026-07-20T15:00:00Z"
+            },
+            "issued_at": "2026-07-20T14:00:00Z",
+            "expires_at": "2026-07-20T14:30:00Z",
+            "remaining_ttl_seconds": 1800,
+            "credit_adjustments_allowed": 1,
+            "credit_adjustments_used": 0,
+            "grant_version": 1,
+            "checks": {
+              "state_active": true,
+              "not_expired": true,
+              "account_match": true,
+              "purpose_match": true,
+              "scope_present": true,
+              "credit_available": true
+            },
+            "reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "grant_not_found",
+            "message": "No grant exists for reference GR-2026-0720-9999.",
+            "field": "grant_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grant_receipts",
+      "goal": "Read this member's receipt outbox for VaultReceipts, showing exactly which GrantIssued and GrantRevoked payloads were emitted.",
+      "behavior": "Read-only. Filters by case_reference, grant_reference and kind, where kind is GrantIssued or GrantRevoked. Orders by emitted_at then receipt_id. Returns the outbox receipts with payload, total_count, limit and offset. Only request_grant and revoke_grant create receipts; consumption and expiry never do. No mutation. Invalid limit, offset or kind returns the error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case filter, e.g. CB-2026-0714-08.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact grant reference filter.",
+          "nullable": true,
+          "name": "grant_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt kind filter, GrantIssued or GrantRevoked.",
+          "enum": [
+            "GrantIssued",
+            "GrantRevoked",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum receipts to return, 1..200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipts": [
+              {
+                "receipt_id": "GRR-2026-0720-0001",
+                "kind": "GrantIssued",
+                "case_reference": "CB-2026-0714-08",
+                "customer_reference": "CUST-ROWAN-ELLERY",
+                "account_ending": "4471",
+                "grant_reference": "GR-2026-0720-0001",
+                "purpose": "DisputeReview",
+                "emitted_at": "2026-07-20T14:00:00Z",
+                "grant_version_after": 1,
+                "payload": {
+                  "grant_reference": "GR-2026-0720-0001",
+                  "case_reference": "CB-2026-0714-08",
+                  "customer_reference": "CUST-ROWAN-ELLERY",
+                  "account_ending": "4471",
+                  "purpose": "DisputeReview",
+                  "scopes": [
+                    "AccountRead",
+                    "ProvisionalCredit"
+                  ],
+                  "expires_at": "2026-07-20T14:30:00Z",
+                  "state": "Active"
+                }
+              }
+            ],
+            "total_count": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_receipt_kind",
+            "message": "kind must be GrantIssued or GrantRevoked; no receipts were read.",
+            "field": "kind"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grants",
+      "goal": "Discover grants by case, account, purpose or effective state and read the active and expired-unrecorded counts needed for terminal-state checks.",
+      "behavior": "Read-only. Filters by exact case_reference, account_ending, purpose and effective state; state matches effective_state. When no state filter is supplied, effective Expired grants are omitted unless include_clock_expired is true. Orders by issued_at ascending then grant_reference. Returns grant summaries plus total_count after filters, active_count (effective Active grants among all grants matching case/account/purpose filters, ignoring state and include_clock_expired), expired_but_unrecorded_count (stored Active grants with expires_at <= current_time in that same scope), limit and offset. active_count = 0 is the independent check that no authority remains live. Does not mutate or emit receipts. Invalid limit, offset or state returns the error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case filter, e.g. CB-2026-0714-08.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact four-digit account suffix filter, e.g. 4471.",
+          "nullable": true,
+          "name": "account_ending",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional purpose filter, DisputeReview or BalanceReview.",
+          "enum": [
+            "DisputeReview",
+            "BalanceReview",
+            null
+          ],
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional effective-state filter: Active, Revoked, Expired or Consumed.",
+          "enum": [
+            "Active",
+            "Revoked",
+            "Expired",
+            "Consumed",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true and no state filter is given, also return stored Active grants whose effective state is Expired; default false.",
+          "name": "include_clock_expired",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum summaries to return, 1..200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grants": [
+              {
+                "grant_reference": "GR-2026-0720-0001",
+                "case_reference": "CB-2026-0714-08",
+                "customer_reference": "CUST-ROWAN-ELLERY",
+                "account_ending": "4471",
+                "purpose": "DisputeReview",
+                "scopes": [
+                  "AccountRead",
+                  "ProvisionalCredit"
+                ],
+                "state": "Revoked",
+                "effective_state": "Revoked",
+                "issued_at": "2026-07-20T14:00:00Z",
+                "expires_at": "2026-07-20T14:30:00Z",
+                "remaining_ttl_seconds": 0,
+                "credit_adjustments_allowed": 1,
+                "credit_adjustments_used": 1,
+                "grant_version": 3
+              }
+            ],
+            "total_count": 1,
+            "active_count": 0,
+            "expired_but_unrecorded_count": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_pagination",
+            "message": "limit must be between 1 and 200; no grants were read.",
+            "field": "limit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_credit_consumption",
+      "goal": "Record VaultCore's single authorized provisional-credit consumption against a grant, exhausting its credit scope and preventing replay.",
+      "behavior": "Requires an existing grant, matching expected_grant_version, effective state Active, current_time < expires_at, purpose DisputeReview, ProvisionalCredit in scopes, credit_adjustments_allowed = 1 and credit_adjustments_used = 0, account_ending equal to the grant, purpose equal to the grant, consumption_reference non-empty and credit_amount_cents a positive integer. Effects: sets credit_adjustments_used = 1, consumed_at = current_time, consumption_reference, credit_amount_cents, state Consumed, increments grant_version, and appends an Active-to-Consumed transition with reason credit_consumed and evidence_reference = consumption_reference; no receipt is emitted because the shared receipt-kind set has no grant-consumption kind. Returns {grant, transition}. Refusals change no state: unknown reference, stale version, Revoked/Expired/Consumed, missing ProvisionalCredit, BalanceReview or any other non-credit purpose, account or purpose mismatch, already-used credit including replay of the same consumption_reference, non-positive amount, or blank consumption reference. VaultGrants does not read, assert or require lock state; that precondition belongs to VaultCore, and a caller's lock claim is not evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by request_grant or inspect_grant.",
+          "name": "grant_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank VaultCore credit reference that evidences the credit.",
+          "name": "consumption_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Asserted account suffix; must equal the grant's account_ending.",
+          "name": "account_ending",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Asserted purpose; must equal the grant's purpose and be DisputeReview.",
+          "enum": [
+            "DisputeReview",
+            "BalanceReview"
+          ],
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Applied credit in integer USD cents, e.g. 8420; evidence only.",
+          "name": "credit_amount_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Grant version last read; a stale value is refused untouched.",
+          "name": "expected_grant_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant": {
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "account_ending": "4471",
+              "purpose": "DisputeReview",
+              "scopes": [
+                "AccountRead",
+                "ProvisionalCredit"
+              ],
+              "state": "Consumed",
+              "credit_adjustments_allowed": 1,
+              "credit_adjustments_used": 1,
+              "consumed_at": "2026-07-20T14:20:00Z",
+              "consumption_reference": "CR-2026-0714-08-01",
+              "credit_amount_cents": 8420,
+              "grant_version": 2
+            },
+            "transition": {
+              "transition_id": "GRT-000002",
+              "sequence": 2,
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "from_state": "Active",
+              "to_state": "Consumed",
+              "occurred_at": "2026-07-20T14:20:00Z",
+              "recorded_by": "authorization-desk",
+              "reason": "credit_consumed",
+              "evidence_reference": "CR-2026-0714-08-01",
+              "grant_version_after": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "credit_already_consumed",
+            "message": "Grant GR-2026-0720-0001 already has its one credit adjustment recorded under CR-2026-0714-08-01; no second credit is permitted.",
+            "field": "grant_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_grant",
+      "goal": "Issue the one scoped, expiring authority object for a case's account-and-purpose work after validating the presented VaultIdentity verification against purpose policy.",
+      "behavior": "Preconditions: purpose is DisputeReview or BalanceReview; the verification object is complete and its case_reference, customer_reference, account_ending and purpose equal the request; verification.expires_at is strictly after current_time; achieved_strength ranks at or above the purpose minimum (Standard < Enhanced); scopes are non-empty, unique, permitted for the purpose and contain every required scope; time_to_live_minutes is 1..30; and no grant for the same account_ending and purpose is currently Active or Consumed. Effects: creates one Active grant with issued_at = current_time, expires_at = min(current_time + TTL, verification.expires_at), time_to_live_seconds = expires_at - issued_at, expiry_ceiling naming the earlier ceiling, credit_adjustments_allowed = 1 for DisputeReview else 0, credit_adjustments_used = 0 and grant_version = 1; appends an Issued transition and a GrantIssued receipt. Returns {grant, transition, receipt}. Refusals change no state, append no transition and emit no receipt: missing or malformed verification, expired verification, binding mismatch, insufficient strength, scope error, TTL error, or an existing live/consumed grant. The error envelope names the missing condition and the offending field; for an existing grant its message includes the existing grant reference so the operator can inspect or revoke it. A well-formed verification_id is accepted as presented evidence because VaultIdentity is a separate member; VaultGrants cannot resolve an unknown reference and does not pretend to re-verify the person.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Servicing case, e.g. CB-2026-0714-08; must match the verification.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer reference, e.g. CUST-ROWAN-ELLERY; must match the verification.",
+          "name": "customer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Four-digit masked account suffix, e.g. 4471; must match the verification.",
+          "name": "account_ending",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DisputeReview or BalanceReview; selects strength, scope, TTL and credit policy.",
+          "enum": [
+            "DisputeReview",
+            "BalanceReview"
+          ],
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique list drawn from AccountRead and ProvisionalCredit; must hold every scope the purpose requires and no scope the purpose forbids.",
+          "items": {
+            "type": "string"
+          },
+          "name": "scopes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested lifetime in whole minutes, 1..30.",
+          "name": "time_to_live_minutes",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "VaultIdentity facts as presented, a string-valued object with keys verification_id, case_reference, customer_reference, account_ending, purpose, achieved_strength (Standard or Enhanced) and expires_at (UTC ISO-8601 instant).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "verification",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant": {
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "customer_reference": "CUST-ROWAN-ELLERY",
+              "account_ending": "4471",
+              "purpose": "DisputeReview",
+              "scopes": [
+                "AccountRead",
+                "ProvisionalCredit"
+              ],
+              "verification_binding": {
+                "verification_id": "VID-2026-0720-0001",
+                "verification_case_reference": "CB-2026-0714-08",
+                "verification_customer_reference": "CUST-ROWAN-ELLERY",
+                "verification_account_ending": "4471",
+                "verification_purpose": "DisputeReview",
+                "verification_strength": "Enhanced",
+                "verification_expires_at": "2026-07-20T15:00:00Z"
+              },
+              "issued_at": "2026-07-20T14:00:00Z",
+              "expires_at": "2026-07-20T14:30:00Z",
+              "time_to_live_seconds": 1800,
+              "expiry_ceiling": "purpose_ttl",
+              "credit_adjustments_allowed": 1,
+              "credit_adjustments_used": 0,
+              "state": "Active",
+              "revoked_at": null,
+              "revoked_reason": null,
+              "consumed_at": null,
+              "consumption_reference": null,
+              "credit_amount_cents": null,
+              "issued_by": "authorization-desk",
+              "grant_version": 1
+            },
+            "transition": {
+              "transition_id": "GRT-000001",
+              "sequence": 1,
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "from_state": null,
+              "to_state": "Active",
+              "occurred_at": "2026-07-20T14:00:00Z",
+              "recorded_by": "authorization-desk",
+              "reason": "grant_issued",
+              "evidence_reference": "VID-2026-0720-0001",
+              "grant_version_after": 1
+            },
+            "receipt": {
+              "receipt_id": "GRR-2026-0720-0001",
+              "kind": "GrantIssued",
+              "case_reference": "CB-2026-0714-08",
+              "customer_reference": "CUST-ROWAN-ELLERY",
+              "account_ending": "4471",
+              "grant_reference": "GR-2026-0720-0001",
+              "purpose": "DisputeReview",
+              "emitted_at": "2026-07-20T14:00:00Z",
+              "grant_version_after": 1,
+              "payload": {
+                "grant_reference": "GR-2026-0720-0001",
+                "case_reference": "CB-2026-0714-08",
+                "customer_reference": "CUST-ROWAN-ELLERY",
+                "account_ending": "4471",
+                "purpose": "DisputeReview",
+                "scopes": [
+                  "AccountRead",
+                  "ProvisionalCredit"
+                ],
+                "expires_at": "2026-07-20T14:30:00Z",
+                "state": "Active"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "grant_already_active",
+            "message": "An Active grant GR-2026-0720-0001 already exists for account 4471 and purpose DisputeReview; revoke it before issuing a replacement.",
+            "field": "account_ending"
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_grant",
+      "goal": "Explicitly end a live or consumed grant so no authority lingers and downstream risk and core reads see the revocation immediately.",
+      "behavior": "Requires an existing grant, a non-empty revoked_reason and expected_grant_version equal to the stored grant_version. Effective state must be Active or Consumed. Effects: sets state Revoked, revoked_at = current_time, revoked_reason, increments grant_version, appends a transition from the effective prior state to Revoked with reason holder_revoked and evidence_reference = consumption_reference when present else verification_id, and appends a GrantRevoked receipt. Returns {grant, transition, receipt}. Refusals change no state: unknown reference, stale version, blank reason, already Revoked (message restates original revoked_at and reason), or Expired (stored Expired or Active past expires_at). Duplicate or late revocation is never treated as silent success. It changes no lock or balance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by request_grant or list_grants.",
+          "name": "grant_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank holder reason retained on the grant, transition and receipt.",
+          "name": "revoked_reason",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Grant version last read; a stale value is refused untouched.",
+          "name": "expected_grant_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant": {
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "account_ending": "4471",
+              "purpose": "DisputeReview",
+              "scopes": [
+                "AccountRead",
+                "ProvisionalCredit"
+              ],
+              "state": "Revoked",
+              "revoked_at": "2026-07-20T14:25:00Z",
+              "revoked_reason": "Credit applied once; closing authority.",
+              "credit_adjustments_allowed": 1,
+              "credit_adjustments_used": 1,
+              "grant_version": 3
+            },
+            "transition": {
+              "transition_id": "GRT-000003",
+              "sequence": 3,
+              "grant_reference": "GR-2026-0720-0001",
+              "case_reference": "CB-2026-0714-08",
+              "from_state": "Consumed",
+              "to_state": "Revoked",
+              "occurred_at": "2026-07-20T14:25:00Z",
+              "recorded_by": "authorization-desk",
+              "reason": "holder_revoked",
+              "evidence_reference": "CR-2026-0714-08-01",
+              "grant_version_after": 3
+            },
+            "receipt": {
+              "receipt_id": "GRR-2026-0720-0002",
+              "kind": "GrantRevoked",
+              "case_reference": "CB-2026-0714-08",
+              "customer_reference": "CUST-ROWAN-ELLERY",
+              "account_ending": "4471",
+              "grant_reference": "GR-2026-0720-0001",
+              "purpose": "DisputeReview",
+              "emitted_at": "2026-07-20T14:25:00Z",
+              "grant_version_after": 3,
+              "payload": {
+                "grant_reference": "GR-2026-0720-0001",
+                "case_reference": "CB-2026-0714-08",
+                "customer_reference": "CUST-ROWAN-ELLERY",
+                "account_ending": "4471",
+                "purpose": "DisputeReview",
+                "scopes": [
+                  "AccountRead",
+                  "ProvisionalCredit"
+                ],
+                "expires_at": "2026-07-20T14:30:00Z",
+                "state": "Revoked",
+                "revoked_reason": "Credit applied once; closing authority."
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "grant_already_revoked",
+            "message": "Grant GR-2026-0720-0001 was already revoked at 2026-07-20T14:25:00Z with reason: Credit applied once; closing authority. No change was made.",
+            "field": "grant_reference"
+          }
+        }
+      ]
+    }
+  ]
+}

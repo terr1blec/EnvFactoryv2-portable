@@ -153,9 +153,12 @@ are reported rather than rebuilt. Missing members are built in parallel with
 `concurrency` from configuration. The canonical configuration uses member concurrency 2,
 a shared request cap of 4 and one additional full EnvGen retry, without guidance.
 
-`--enable-envs-extension` (configuration: `enable_envs_extension`, default true) lets
+`--enable-envs-extension` (configuration: `enable_envs_extension`) lets
 the same Design agent assess the saved `--ecosystem NAME` before construction. It may
 add useful compatible members, or return the ecosystem unchanged; no addition is required.
+The Python/API fallback is true when the option is omitted, but the shipped canonical
+`configs/gen/gen.yaml` sets it to false; generation therefore requires the explicit flag
+to enable extension unless another YAML overrides it.
 
 ### Existing ecosystems with structured handoffs
 
@@ -505,7 +508,7 @@ The binding command also accepts `--env-config`.
 |---|---|
 | `ecosystem_guidance` | Short description of the desired shared setting |
 | `environment_guidance` | Short description applied to member construction; omitted values inherit EnvGen config |
-| `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; default true |
+| `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; Python/API fallback true, canonical `configs/gen/gen.yaml` default false |
 | `max_env_retries` | Additional attempts per missing environment; shipped YAML: 1 |
 | `concurrency` | Parallel member builds; shipped YAML: 2 |
 | `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shared YAML: 4 |

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.eval.toolagent.runtime.backends import api_messages, APIBackend, SGLangBackend
-from src.eval.toolagent.core.config import ROOT, CONFIG_DIR, OUTPUT_DIR, load
+from src.eval.toolagent.core.config import ROOT, CONFIG_DIR, load
 from src.eval.toolagent.evaluation.judge import inspect_state, validate_verdict, parse_verdict, reparse_errors
 from src.eval.toolagent.evaluation.metrics import pass_at_k, summarize
 from src.eval.toolagent.runtime.rollout import rollout
@@ -107,7 +107,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
                                     'DEEPSEEK_OFFICIAL_API_KEY': 'test',
                                     'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             with patch.object(Path, 'read_text', read_without_training):
-                load(CONFIG_DIR / 'eval_api.yaml', input_path='/tmp/example.jsonl')
+                load(CONFIG_DIR / 'eval_ds41.yaml', input_path='/tmp/example.jsonl')
 
     def test_independence_replay_and_uncalled_states(self):
         source = task()
@@ -249,7 +249,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('current answer', json.dumps(selected[1]['messages']))
         self.assertEqual(selected[1]['private']['construction_difficulty']['level'], 'high')
         self.assertNotIn('grade_fcn', selected[1]['private'])
-        config = CONFIG_DIR / 'eval_api.yaml'
+        config = CONFIG_DIR / 'eval_ds41.yaml'
         with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
                                      'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             defaults = load(config, query_json_path=source)
@@ -1030,7 +1030,7 @@ def evaluate(trajectory, initial_state, final_state):
             self.assertIn(f'task-0000__fake__{i:03d}', output.getvalue())
 
     def test_short_cli_input_overrides_placeholder_before_expansion(self):
-        config = CONFIG_DIR / 'eval_api.yaml'
+        config = CONFIG_DIR / 'eval_ds41.yaml'
         with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
                                      'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             cfg = load(config, input_path='/tmp/example.jsonl', row=2, samples=4)
@@ -1095,6 +1095,89 @@ def evaluate(trajectory, initial_state, final_state):
                 self.assertEqual(before, {p: p.read_bytes() for p in before})
                 self.assertEqual(read(manifest_path), manifest)
 
+    async def test_external_phase_output_layout_and_resume(self):
+        from src.eval.toolagent import evaluate
+
+        bundle = self.directory / 'human-readable-bundle'
+        lifecycle_id = 'canonical-id'
+        phase = 'phase_0'
+        write(bundle / 'lifecycle.json', {'id': lifecycle_id})
+        grade_fcn = """CONSTRAINTS = []
+SUBGOALS = [{'id': 'done', 'description': 'Complete the task'}]
+def evaluate(trajectory, initial_state, final_state):
+    return {'constraints': [], 'subgoals': [{'id': 'done', 'passed': True, 'evidence': {}}]}
+"""
+        source = {**task(), 'query': 'Add one', 'source': {},
+                  'task_binding': {'task_dir': str(bundle), 'lifecycle_id': lifecycle_id, 'phase': phase},
+                  'private': {'grade_fcn': grade_fcn}}
+        config = self.directory / 'eval.json'
+        write(config, {'tasks': [], 'solvers': [dict(self.model, backend='api', n_samples=8)],
+                       'runtime': self.runtime, 'judge': {}, 'judge_modes': ['grade']})
+
+        def freeze(tasks, directory):
+            write(directory / 'private.json', {t['id']: t.pop('private') for t in tasks})
+            for t in tasks:
+                t['registry'] = {}
+            write(directory / 'tasks.json', tasks)
+            return tasks
+
+        output = self.directory / 'phase-outputs'
+        run_dir = self.directory / 'run'
+        eval_dir = output / 'tasks' / lifecycle_id / phase / 'eval'
+        with patch('src.eval.toolagent.run.load_tasks', side_effect=lambda _: [copy.deepcopy(source)]), \
+             patch('src.eval.toolagent.run.freeze_tasks', side_effect=freeze):
+            with patch('src.eval.toolagent.run.make_manager', return_value=Manager()), \
+                 patch('src.eval.toolagent.runtime.rollout.backend',
+                       side_effect=lambda _: FakeBackend([([], 'done', False, None)])):
+                result = await evaluate(config=config, run_dir=run_dir, output_dir=output)
+
+            self.assertTrue(result['complete'])
+            self.assertEqual(read(run_dir / 'details/manifest.json')['config']['output_dir'], str(output))
+            self.assertFalse((bundle / phase / 'eval').exists())
+            receipt = read(eval_dir / 'solvers/fake.json')
+            self.assertEqual(receipt['run_dir'], str(run_dir))
+            self.assertEqual(receipt['pass_at_k']['8'], 1.0)
+            self.assertTrue((eval_dir / 'summary.json').is_file())
+            for index in range(8):
+                name = f'fake__{index:03d}.json'
+                attempt = read(eval_dir / 'attempts' / name)
+                verdict = read(eval_dir / 'judgments/grade' / name)
+                self.assertEqual(attempt['session_id'], verdict['attempt_session_id'])
+                self.assertEqual(attempt['session_id'], receipt['samples'][index]['session_id'])
+
+            with patch('src.eval.toolagent.run.rollout', side_effect=AssertionError('must reuse rollout')):
+                resumed = await evaluate(run_dir=run_dir)
+                new_run = await evaluate(config=config, run_dir=self.directory / 'new-run', output_dir=output)
+            self.assertTrue(resumed['complete'])
+            self.assertTrue(new_run['complete'])
+            self.assertEqual(read(eval_dir / 'solvers/fake.json')['samples'], receipt['samples'])
+
+        rebound = self.directory / 'rebound'
+        with patch('src.eval.toolagent.run.rollout', side_effect=AssertionError('bind must not sample')), \
+             patch('src.eval.toolagent.evaluation.grade.grade_judge',
+                   side_effect=AssertionError('bind must not grade')):
+            code = await main(['bind', '--run-dir', str(run_dir), '--output-dir', str(rebound),
+                               '--display', 'quiet'])
+        self.assertEqual(code, 0)
+        self.assertEqual(read(rebound / 'tasks' / lifecycle_id / phase / 'eval/solvers/fake.json')['samples'],
+                         receipt['samples'])
+
+        default_work = self.directory / 'default-work'
+        with patch.dict('os.environ', {'TOOLAGENT_EVAL_WORK_DIR': str(default_work)}), \
+             patch('src.eval.toolagent.run.load_tasks', side_effect=lambda _: [copy.deepcopy(source)]), \
+             patch('src.eval.toolagent.run.freeze_tasks', side_effect=freeze):
+            with patch('src.eval.toolagent.run.make_manager', return_value=Manager()), \
+                 patch('src.eval.toolagent.runtime.rollout.backend',
+                       side_effect=lambda _: FakeBackend([([], 'done', False, None)])):
+                default_result = await evaluate(config=config)
+        self.assertTrue(default_result['complete'])
+        default_run = Path(default_result['run_dir'])
+        self.assertTrue(default_run.is_relative_to(default_work))
+        self.assertFalse(default_run.is_relative_to(ROOT / 'outputs'))
+        self.assertIsNone(read(default_run / 'details/manifest.json')['config'].get('output_dir'))
+        self.assertTrue((bundle / phase / 'eval/attempts/fake__000.json').is_file())
+        self.assertTrue((bundle / phase / 'eval/summary.json').is_file())
+
     def test_replay_is_read_only_and_rejects_stale_judgment(self):
         source = task()
         source['query'] = 'Add one'
@@ -1114,8 +1197,7 @@ def evaluate(trajectory, initial_state, final_state):
         self.assertIn('旧轨迹', output.getvalue())
 
     async def test_output_layout_snapshot_exclusion_and_cli_consumers(self):
-        output = OUTPUT_DIR
-        output.mkdir(parents=True, exist_ok=True)
+        output = self.directory
         source = task()
         source.update(query='Add one', source={'rl_jsonl': 'train.jsonl', 'row': 0})
         cfg = {'tasks': [], 'solvers': [dict(self.model, backend='api')], 'runtime': self.runtime,
@@ -1136,6 +1218,8 @@ def evaluate(trajectory, initial_state, final_state):
             self.assertFalse((snapshot / 'output').exists())
             self.assertFalse((snapshot / 'view').exists())
             self.assertFalse((records / 'implementation/src/app').exists())
+            for source_file in ('src/tools/discovery.py', 'src/data/discovery.py', 'src/utils/strict_json.py'):
+                self.assertTrue((records / 'implementation' / source_file).is_file())
             config_snapshot = records / 'implementation/configs/eval'
             for config in CONFIG_DIR.glob('*.yaml'):
                 self.assertEqual((config_snapshot / config.name).read_bytes(), config.read_bytes())

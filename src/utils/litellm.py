@@ -292,14 +292,28 @@ def _reported_usage(raw) -> Optional[dict]:
 
 class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
     hpc4_sse = False
+    # Queue/connect time precedes a stream; do not charge it to the chunk-idle budget.
+    request_timeout: Optional[float] = 900.0
 
     async def _open(self, system_instructions, input, settings, args, kwargs, *, traced: bool):
         """Open one streamed request; a traced one is a telemetry request row until its stream ends."""
         request = telemetry.Request(self.model) if traced else None
         try:
-            response, chunks = await super()._fetch_response(
-                system_instructions, input, settings, *args, stream=True, **kwargs,
-            )
+            try:
+                response, chunks = await asyncio.wait_for(
+                    super()._fetch_response(
+                        system_instructions, input, settings, *args, stream=True, **kwargs,
+                    ),
+                    self.request_timeout,
+                )
+            except asyncio.TimeoutError as exc:
+                if self.request_timeout is None:
+                    raise  # No local deadline: preserve an upstream timeout without formatting None.
+                self.aborted_requests += 1
+                raise litellm.Timeout(
+                    f"No response headers within {self.request_timeout:.0f}s",
+                    model=self.model, llm_provider="litellm",
+                ) from exc
         except BaseException as exc:
             if request is not None:
                 request.finish(error=exc)
@@ -359,7 +373,7 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
                             f"Context limit reached: a {room}-token completion still overflows the {limit}-token context."
                         ) from retry_exc
                     raise
-        except (litellm.APIError, litellm.PermissionDeniedError) as exc:
+        except (litellm.APIError, getattr(litellm, "PermissionDeniedError", litellm.exceptions.PermissionDeniedError)) as exc:
             if not _is_reasoning_content_rejection(exc):
                 raise
             stripped, removed = _strip_reasoning_items(input)

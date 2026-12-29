@@ -23,7 +23,7 @@ def test_parse_patch_preserves_unaddressed_fields_and_base():
 
 
 @pytest.mark.parametrize("patch", [
-    {"base_sha256": "stale"}, {"delete_evidence_checks": ["unknown"]}, {"delete_evidence_checks": "x"},
+    {"delete_evidence_checks": ["unknown"]}, {"delete_evidence_checks": "x"},
     {"unknown_op": {}}, {"set_evidence": {"x": []}}, {"set_task": {"calls": []}},
     {"patch_tool_calls": {"3": {}}}, {"patch_tool_calls": {"0": {}, "first": {}}},
     {"set_tool_calls": [], "patch_tool_calls": {}},

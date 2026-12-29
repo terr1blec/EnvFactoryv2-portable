@@ -1,0 +1,1196 @@
+{
+  "env_name": "DiscoveryTree",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-LegalDiscoveryHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "7dcfce0d194e9c23a9df6e46e31b0c573b2147cec5dc76d3ca2cf5ed45f75e38",
+  "finished_at": "2026-12-17T19:23:52Z",
+  "operation_id": "13d4b9ecdaf04b1bba85554ece052da9",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/DiscoveryTree.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "7dcfce0d194e9c23a9df6e46e31b0c573b2147cec5dc76d3ca2cf5ed45f75e38",
+        "sketch_sha256": "a4f3f62d40becd96bd31a7cff8417fedb680f06cfec249473d8d61aec76cc062",
+        "default_state_sha256": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Coherent single-operator folder library: folder metadata, files, immutable versions, attachment descriptors and a pointer ind[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six tools succeeded from the default state: resolve_folder_pointer('PTR-FLD-2026-07-16-0003') RESOLVED FLD-00A7; lookup_c[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycle: ACTIVE leaves only via terminate_file_version to VOID/WITHDRAWN (3.0 -> WITHDRAWN, effective_version_id null); VOI[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A file has exactly one ACTIVE version at a time; read_file_versions marks as effective only an ACTIVE version with publication_level published whose America/New_York publication date is on or before the requested as_of_date, and read_attachment_descriptor returns a descriptor only for that same effective version.",
+    "Terminating an ACTIVE version with terminate_file_version sets VOID or WITHDRAWN at current_time with the supplied authority, makes the file's effective_version_id null, and causes every later attachment read for that version to return only its status and recovery route; VOID and WITHDRAWN are terminal and cannot be re-terminated.",
+    "resolve_folder_pointer returns NO-MATCH identically for unknown and retired pointers and VOID or WITHDRAWN for a version-pinned pointer whose version is not active; NO-MATCH names no folder, and VOID or WITHDRAWN names no other version or vault reference, so recovery is a current folder pointer or lookup_case_folders with all four criteria.",
+    "lookup_case_folders returns only non-retired folders whose opened_on through closed_on window contains the as-of date and that exactly match matter number, court code and folder type, treats 2026-CV-04178 as a different matter, and refuses rather than pages when more than five folders match.",
+    "Case folder metadata, file keys, effective version ids and attachment descriptors are the only handoff values DiscoveryTree exposes; confidentiality, permitted audiences and exhibit verification remain outside this member and must be checked against the exact matter and document version before disclosure."
+  ],
+  "draft_sketch": {
+    "name": "DiscoveryTree",
+    "description": "DiscoveryTree is the case-folder library for Harlow & Finch's litigation support coordinator, holding matter folders, file metadata and revision-aware attachment versions. It resolves exact counsel pointers or selective matter/court/type/date composites, serves effective version history, and exposes only active attachment descriptors for downstream exhibit verification.",
+    "domain": "legal",
+    "entities": [
+      {
+        "name": "CaseFolder"
+      },
+      {
+        "name": "FolderFile"
+      },
+      {
+        "name": "FileVersion"
+      },
+      {
+        "name": "AttachmentDescriptor"
+      },
+      {
+        "name": "PointerIndex"
+      }
+    ],
+    "tools": [
+      {
+        "name": "resolve_folder_pointer",
+        "goal": "Resolve a counsel-supplied folder or version-pinned pointer to exactly one case folder, or return a non-leaking NO-MATCH, VOID or WITHDRAWN outcome. The resulting folder key is consumed by list_folder_files, and stale pointers are recovered through the selective lookup.",
+        "behavior": "Requires a non-empty pointer matching PTR-FLD- or PTR-VER-; blank or malformed input returns 400 invalidRequest with field pointer. Looks up PointerIndex case-sensitively. If no entry exists, or the target folder has retired_on non-null, returns 200 with outcome NO-MATCH, folder null, pinnedVersion null, effectiveDate null and a fixed recoveryRoute naming only lookup_case_folders with matter_number, court_code, folder_type and as_of_date; this response is identical for unknown and retired pointers. For a FOLDER pointer, returns 200 outcome RESOLVED with CaseFolder metadata and pinnedVersion null. For a VERSION pointer, also returns the pinned FileVersion id, status, status_changed_on and publication_level; outcome is RESOLVED when status ACTIVE, otherwise VOID or WITHDRAWN. In VOID or WITHDRAWN outcomes the response contains no attachment descriptor and no vault_reference and never names another version. Echoes pointer and effectiveDate for live targets; does not list candidate pointers.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "pointer",
+            "type": "string",
+            "description": "Exact counsel pointer obtained from DiscoveryMail, beginning PTR-FLD- or PTR-VER-. Case-sensitive; no wildcard or prefix matching.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "RESOLVED",
+              "pointer": "PTR-FLD-2026-07-16-0003",
+              "effectiveDate": "2026-07-16",
+              "folder": {
+                "id": "FLD-00A7",
+                "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+                "matterNumber": "2026-CV-04187",
+                "courtCode": "SUFFOLK-SUPERIOR",
+                "cycleCode": "SUPP-2026-07",
+                "folderType": "CONTRACT-EXHIBITS",
+                "openedOn": "2026-07-02",
+                "closedOn": null,
+                "retiredOn": null,
+                "folder": {
+                  "childCount": 2
+                }
+              },
+              "pinnedVersion": null
+            }
+          },
+          {
+            "label": "negative_outcome",
+            "return": {
+              "outcome": "VOID",
+              "pointer": "PTR-VER-2026-07-09-0002",
+              "effectiveDate": "2026-07-09",
+              "folder": {
+                "id": "FLD-00A7",
+                "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+                "matterNumber": "2026-CV-04187",
+                "courtCode": "SUFFOLK-SUPERIOR",
+                "cycleCode": "SUPP-2026-07",
+                "folderType": "CONTRACT-EXHIBITS",
+                "openedOn": "2026-07-02",
+                "closedOn": null,
+                "retiredOn": null,
+                "folder": {
+                  "childCount": 2
+                }
+              },
+              "pinnedVersion": {
+                "id": "2.0",
+                "status": "VOID",
+                "status_changed_on": "2026-07-16T20:41:00Z",
+                "publication_level": "published"
+              },
+              "recoveryRoute": "Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date."
+            }
+          },
+          {
+            "label": "no_match",
+            "return": {
+              "outcome": "NO-MATCH",
+              "pointer": "PTR-FLD-2025-11-14-0009",
+              "folder": null,
+              "pinnedVersion": null,
+              "effectiveDate": null,
+              "recoveryRoute": "Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date."
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalidRequest",
+                "message": "pointer must be a non-empty PTR-FLD- or PTR-VER- token",
+                "field": "pointer"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "lookup_case_folders",
+        "goal": "Select case folders by the required four-part composite of matter number, court code, folder type and as-of date, providing the recovery route after a stale pointer. The returned folder key is consumed by list_folder_files.",
+        "behavior": "Requires all four parameters non-blank; court_code must be one of SUFFOLK-SUPERIOR, MIDDLESEX-SUPERIOR, BOSTON-MUNICIPAL and folder_type one of CONTRACT-EXHIBITS, PLEADINGS, CORRESPONDENCE, EXPERT-MATERIALS; as_of_date must be yyyy-MM-dd. Missing, blank, wildcard or invalid values return 400 invalidRequest with the offending field. Returns only non-retired folders whose opened_on is on or before as_of_date and whose closed_on is null or on or after as_of_date, matching matter_number, court_code and folder_type exactly. Sorts by opened_on descending then folder_key and returns at most five folder metadata objects in value. Zero matches returns 200 outcome NO-MATCH with value empty. Simulator choice: more than five matches returns 400 invalidRequest rather than a page, because the composite is not selective enough. Never returns files, versions or attachments.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "matter_number",
+            "type": "string",
+            "description": "Public docket number, such as 2026-CV-04187; exact match, no partial or similar-matter matching.",
+            "required": true
+          },
+          {
+            "name": "court_code",
+            "type": "string",
+            "description": "Court code; one of SUFFOLK-SUPERIOR, MIDDLESEX-SUPERIOR, BOSTON-MUNICIPAL.",
+            "required": true
+          },
+          {
+            "name": "folder_type",
+            "type": "string",
+            "description": "Folder type; one of CONTRACT-EXHIBITS, PLEADINGS, CORRESPONDENCE, EXPERT-MATERIALS.",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Business date yyyy-MM-dd used to test the folder's opened_on through closed_on active window.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "RESOLVED",
+              "criteria": {
+                "matter_number": "2026-CV-04187",
+                "court_code": "SUFFOLK-SUPERIOR",
+                "folder_type": "CONTRACT-EXHIBITS",
+                "as_of_date": "2026-07-20"
+              },
+              "value": [
+                {
+                  "id": "FLD-00A7",
+                  "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+                  "matterNumber": "2026-CV-04187",
+                  "courtCode": "SUFFOLK-SUPERIOR",
+                  "cycleCode": "SUPP-2026-07",
+                  "folderType": "CONTRACT-EXHIBITS",
+                  "openedOn": "2026-07-02",
+                  "closedOn": null,
+                  "retiredOn": null,
+                  "folder": {
+                    "childCount": 2
+                  }
+                }
+              ],
+              "@odata.nextLink": null
+            }
+          },
+          {
+            "label": "negative_outcome",
+            "return": {
+              "outcome": "NO-MATCH",
+              "criteria": {
+                "matter_number": "2026-CV-04187",
+                "court_code": "SUFFOLK-SUPERIOR",
+                "folder_type": "CONTRACT-EXHIBITS",
+                "as_of_date": "2026-06-01"
+              },
+              "value": [],
+              "@odata.nextLink": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalidRequest",
+                "message": "matter_number is required and cannot be blank",
+                "field": "matter_number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_folder_files",
+        "goal": "List the files inside an exact case folder so the coordinator can select the schedule file and obtain its file key for version history. Returns bounded Graph-style file metadata.",
+        "behavior": "Requires a non-blank folder_key obtained from resolve_folder_pointer or lookup_case_folders. If no CaseFolder has that exact folder_key, or the key is a file key rather than a folder key, returns 404 itemNotFound with field folder_key and no siblings. For a valid folder, returns up to 50 files sorted by name; cursor is an opaque non-negative offset returned in @odata.nextLink and an invalid cursor returns 400 invalidRequest with field cursor. Each row includes id, name, size, createdDateTime, lastModifiedDateTime, file.mimeType, publication.level, publication.versionId, versionCount and parentReference. Does not return version history, attachment descriptors or vault references.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "folder_key",
+            "type": "string",
+            "description": "Exact folder key, such as FLD-00A7, from resolve_folder_pointer or lookup_case_folders.",
+            "required": true
+          },
+          {
+            "name": "cursor",
+            "type": "string",
+            "description": "Opaque non-negative offset cursor returned as @odata.nextLink; omit for the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FLD-00A7')/children",
+              "value": [
+                {
+                  "id": "FIL-01D2",
+                  "name": "Supplemental Exhibit Schedule.docx",
+                  "size": 48213,
+                  "createdDateTime": "2026-07-06T19:12:00Z",
+                  "lastModifiedDateTime": "2026-07-16T20:41:00Z",
+                  "file": {
+                    "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  },
+                  "publication": {
+                    "level": "published",
+                    "versionId": "3.0"
+                  },
+                  "versionCount": 3,
+                  "parentReference": {
+                    "driveId": "b!Lit",
+                    "driveType": "documentLibrary",
+                    "id": "FLD-00A7",
+                    "path": "/drives/b!Lit/root:/2026-CV-04187/SUPP-2026-07/Contract-Exhibits"
+                  }
+                }
+              ],
+              "@odata.nextLink": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "itemNotFound",
+                "message": "The folder could not be found.",
+                "field": "folder_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_file_versions",
+        "goal": "Read a file's ordered version history as of a counsel instruction date, including governance status, supersession links and the single effective version id consumed by read_attachment_descriptor.",
+        "behavior": "Requires non-blank file_key and a valid yyyy-MM-dd as_of_date. Unknown file_key returns 404 itemNotFound with field file_key. Loads every FileVersion for the file, ordered by published_on then version_id, and returns them all so voided or withdrawn candidates remain available for exclusion recording. Computes effective_version_id as the one version with status ACTIVE and publication_level published whose published_on date in America/New_York is on or before as_of_date; returns null when no such version exists, including dates before the active version or after the file's active version is terminated. Each row includes Graph version fields plus status, status_changed_on, status_authority, supersedes_version_id, superseded_by_version_id and effective boolean. Does not return attachment descriptors or vault references.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "file_key",
+            "type": "string",
+            "description": "Exact file key, such as FIL-01D2, obtained from list_folder_files.",
+            "required": true
+          },
+          {
+            "name": "as_of_date",
+            "type": "string",
+            "description": "Counsel instruction effective date in yyyy-MM-dd; the effective version must have an America/New_York publication date on or before this date.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FIL-01D2')/versions",
+              "as_of_date": "2026-07-16",
+              "effective_version_id": "3.0",
+              "value": [
+                {
+                  "id": "3.0",
+                  "lastModifiedDateTime": "2026-07-16T20:41:00Z",
+                  "lastModifiedBy": {
+                    "user": {
+                      "displayName": "Elena Ruiz",
+                      "id": "b40c"
+                    }
+                  },
+                  "publication": {
+                    "level": "published"
+                  },
+                  "size": 48213,
+                  "status": "ACTIVE",
+                  "status_changed_on": null,
+                  "status_authority": null,
+                  "supersedes_version_id": "2.0",
+                  "superseded_by_version_id": null,
+                  "effective": true
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "itemNotFound",
+                "message": "The file could not be found.",
+                "field": "file_key"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_attachment_descriptor",
+        "goal": "Read the attachment descriptor for an exact file version only when that version is ACTIVE and published, supplying the document type, execution date, document version and vault exhibit reference consumed by DiscoveryVault. Non-active or attachment-less versions return a non-leaking outcome.",
+        "behavior": "Requires non-blank file_key and version_id. Unknown file or version returns 404 itemNotFound with field version_id. For a VOID or WITHDRAWN version, returns 200 with outcome VOID or WITHDRAWN, the status and status_changed_on, and a recoveryRoute; it returns no descriptor, no vault_reference, and no hint of another version. For an ACTIVE version whose publication_level is checkout, returns 200 outcome NOT-EFFECTIVE with publication_level and recoveryRoute. For an ACTIVE published version with no descriptor or present false, returns 200 outcome ATTACHMENT-ABSENT with recoveryRoute. For an ACTIVE published version with present true, returns 200 outcome RESOLVED with status ACTIVE, publication_level published, and descriptor fields document_title, document_type (MSA, SOW-DRAFT, AMENDMENT or COVER-SHEET), document_date, document_version, vault_reference when present, page_count and digest_sha256. Never returns confidentiality codes or permitted audiences.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "file_key",
+            "type": "string",
+            "description": "Exact file key, such as FIL-01D2, obtained from list_folder_files.",
+            "required": true
+          },
+          {
+            "name": "version_id",
+            "type": "string",
+            "description": "Exact version id, such as 3.0, selected from read_file_versions.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "outcome": "RESOLVED",
+              "file_key": "FIL-01D2",
+              "version_id": "3.0",
+              "status": "ACTIVE",
+              "publication_level": "published",
+              "descriptor": {
+                "document_title": "Master Services Agreement",
+                "document_type": "MSA",
+                "document_date": "2024-11-12",
+                "document_version": "2.0",
+                "vault_reference": "EXH-TSNQL-MSA-2024-1112",
+                "page_count": 42,
+                "digest_sha256": "a3f5c1e9d7b24a8f6c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+              }
+            }
+          },
+          {
+            "label": "negative_outcome",
+            "return": {
+              "outcome": "VOID",
+              "file_key": "FIL-01D2",
+              "version_id": "2.0",
+              "status": "VOID",
+              "status_changed_on": "2026-07-16T20:41:00Z",
+              "recoveryRoute": "Use read_file_versions with the current instruction's as_of_date and read the effective version's descriptor."
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "itemNotFound",
+                "message": "The file version could not be found.",
+                "field": "version_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "terminate_file_version",
+        "goal": "Terminate an ACTIVE file version as VOID or WITHDRAWN with an authority reference, making the attachment unreadable and the file's effective version null. Supports the alternate disclosure outcome and leaves the file inspectable.",
+        "behavior": "Requires non-blank file_key, version_id and authority_reference; reason_code must be VOID or WITHDRAWN. Unknown file or version returns 404 itemNotFound with field version_id. If the version is not ACTIVE, returns 400 invalidRequest with a message that the version is already VOID or WITHDRAWN and a new version must be published instead; no state changes. On success sets status to reason_code, status_changed_on to current_time in UTC ISO-8601, and status_authority to authority_reference; sets superseded_by_version_id to the next later version id if one exists. Returns the updated version row and effective_version_id null. Subsequent read_file_versions shows the new status and null effective version, and read_attachment_descriptor for that version returns the new status without a descriptor. Reactivation is not supported.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "file_key",
+            "type": "string",
+            "description": "Exact file key, such as FIL-01D2, obtained from list_folder_files.",
+            "required": true
+          },
+          {
+            "name": "version_id",
+            "type": "string",
+            "description": "Exact ACTIVE version id to terminate, such as 3.0.",
+            "required": true
+          },
+          {
+            "name": "reason_code",
+            "type": "string",
+            "description": "Closed termination status: VOID or WITHDRAWN.",
+            "required": true
+          },
+          {
+            "name": "authority_reference",
+            "type": "string",
+            "description": "Free reference to the counsel instruction or coordinator authority for the termination.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "file_key": "FIL-01D2",
+              "version_id": "3.0",
+              "status": "WITHDRAWN",
+              "status_changed_on": "2026-07-20T14:00:00Z",
+              "status_authority": "counsel-2026-07-20-withdrawal",
+              "supersedes_version_id": "2.0",
+              "superseded_by_version_id": null,
+              "effective_version_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalidRequest",
+                "message": "Version is already VOID; a new version must be published instead.",
+                "field": "version_id"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "timezone": "America/New_York",
+        "folders": {
+          "FLD-00A7": {
+            "id": "FLD-00A7",
+            "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits",
+            "matter_number": "2026-CV-04187",
+            "court_code": "SUFFOLK-SUPERIOR",
+            "cycle_code": "SUPP-2026-07",
+            "folder_type": "CONTRACT-EXHIBITS",
+            "opened_on": "2026-07-02",
+            "closed_on": null,
+            "retired_on": null
+          },
+          "FLD-00A1": {
+            "id": "FLD-00A1",
+            "name": "Tessellate Systems v. North Quarry Logistics - Contract Exhibits (Mar cycle)",
+            "matter_number": "2026-CV-04187",
+            "court_code": "SUFFOLK-SUPERIOR",
+            "cycle_code": "SUPP-2026-03",
+            "folder_type": "CONTRACT-EXHIBITS",
+            "opened_on": "2026-03-04",
+            "closed_on": "2026-04-30",
+            "retired_on": null
+          },
+          "FLD-00A2": {
+            "id": "FLD-00A2",
+            "name": "Tessellate Systems v. North Quarry Logistics - Pleadings",
+            "matter_number": "2026-CV-04187",
+            "court_code": "SUFFOLK-SUPERIOR",
+            "cycle_code": "SUPP-2026-07",
+            "folder_type": "PLEADINGS",
+            "opened_on": "2026-05-01",
+            "closed_on": null,
+            "retired_on": null
+          },
+          "FLD-00B3": {
+            "id": "FLD-00B3",
+            "name": "Narragansett Coach Lines v. Pike Hollow Storage - Contract Exhibits",
+            "matter_number": "2026-CV-04178",
+            "court_code": "SUFFOLK-SUPERIOR",
+            "cycle_code": "SUPP-2026-07",
+            "folder_type": "CONTRACT-EXHIBITS",
+            "opened_on": "2026-07-08",
+            "closed_on": null,
+            "retired_on": null
+          },
+          "FLD-00C5": {
+            "id": "FLD-00C5",
+            "name": "Weston Boiler Works v. Concord Paper Group - Contract Exhibits",
+            "matter_number": "2026-CV-03011",
+            "court_code": "MIDDLESEX-SUPERIOR",
+            "cycle_code": "SUPP-2026-07",
+            "folder_type": "CONTRACT-EXHIBITS",
+            "opened_on": "2026-06-15",
+            "closed_on": null,
+            "retired_on": null
+          },
+          "FLD-0913": {
+            "id": "FLD-0913",
+            "name": "Quarry Logistics v. Tessellate Systems - Contract Exhibits (2025)",
+            "matter_number": "2025-CV-00913",
+            "court_code": "SUFFOLK-SUPERIOR",
+            "cycle_code": "RESP-2025-11",
+            "folder_type": "CONTRACT-EXHIBITS",
+            "opened_on": "2025-11-03",
+            "closed_on": "2025-12-20",
+            "retired_on": "2025-12-31"
+          }
+        },
+        "files": {
+          "FIL-01D2": {
+            "id": "FIL-01D2",
+            "folder_key": "FLD-00A7",
+            "name": "Supplemental Exhibit Schedule.docx",
+            "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size": 48213,
+            "created_at": "2026-07-06T19:12:00Z",
+            "last_modified_at": "2026-07-16T20:41:00Z",
+            "current_version_id": "3.0",
+            "publication_level": "published"
+          },
+          "FIL-01DA": {
+            "id": "FIL-01DA",
+            "folder_key": "FLD-00A7",
+            "name": "Cover Sheet - SUPP-2026-07.pdf",
+            "mime_type": "application/pdf",
+            "size": 91240,
+            "created_at": "2026-07-02T15:04:00Z",
+            "last_modified_at": "2026-07-17T18:20:00Z",
+            "current_version_id": "2.0",
+            "publication_level": "checkout"
+          },
+          "FIL-00E1": {
+            "id": "FIL-00E1",
+            "folder_key": "FLD-00A2",
+            "name": "Answer and Counterclaims.pdf",
+            "mime_type": "application/pdf",
+            "size": 210455,
+            "created_at": "2026-05-04T14:22:00Z",
+            "last_modified_at": "2026-05-04T14:22:00Z",
+            "current_version_id": "1.0",
+            "publication_level": "published"
+          },
+          "FIL-00F1": {
+            "id": "FIL-00F1",
+            "folder_key": "FLD-00A1",
+            "name": "Exhibit Index - SUPP-2026-03.pdf",
+            "mime_type": "application/pdf",
+            "size": 66400,
+            "created_at": "2026-03-05T17:10:00Z",
+            "last_modified_at": "2026-03-05T17:10:00Z",
+            "current_version_id": "1.0",
+            "publication_level": "published"
+          },
+          "FIL-02C1": {
+            "id": "FIL-02C1",
+            "folder_key": "FLD-00B3",
+            "name": "Supplemental Exhibit Schedule.docx",
+            "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size": 47020,
+            "created_at": "2026-07-08T16:30:00Z",
+            "last_modified_at": "2026-07-08T16:30:00Z",
+            "current_version_id": "1.0",
+            "publication_level": "published"
+          }
+        },
+        "versions": {
+          "FIL-01D2:1.0": {
+            "file_key": "FIL-01D2",
+            "version_id": "1.0",
+            "published_on": "2026-07-06T19:12:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 44110,
+            "status": "VOID",
+            "status_changed_on": "2026-07-09T21:05:00Z",
+            "status_authority": "PTR-VER-2026-07-09-0002",
+            "supersedes_version_id": null,
+            "superseded_by_version_id": "2.0",
+            "descriptor": {
+              "present": false,
+              "document_title": null,
+              "document_type": null,
+              "document_date": null,
+              "document_version": null,
+              "vault_reference": null,
+              "page_count": null,
+              "digest_sha256": null
+            }
+          },
+          "FIL-01D2:2.0": {
+            "file_key": "FIL-01D2",
+            "version_id": "2.0",
+            "published_on": "2026-07-09T21:05:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 45880,
+            "status": "VOID",
+            "status_changed_on": "2026-07-16T20:41:00Z",
+            "status_authority": "PTR-FLD-2026-07-16-0003",
+            "supersedes_version_id": "1.0",
+            "superseded_by_version_id": "3.0",
+            "descriptor": {
+              "present": true,
+              "document_title": "Supplemental Statement of Work (draft)",
+              "document_type": "SOW-DRAFT",
+              "document_date": "2025-02-03",
+              "document_version": "0.9",
+              "vault_reference": null,
+              "page_count": 7,
+              "digest_sha256": "5b0d2f7c1e9a3b4c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e"
+            }
+          },
+          "FIL-01D2:3.0": {
+            "file_key": "FIL-01D2",
+            "version_id": "3.0",
+            "published_on": "2026-07-16T20:41:00Z",
+            "published_by": "Elena Ruiz",
+            "published_by_id": "b40c",
+            "publication_level": "published",
+            "size_bytes": 48213,
+            "status": "ACTIVE",
+            "status_changed_on": null,
+            "status_authority": null,
+            "supersedes_version_id": "2.0",
+            "superseded_by_version_id": null,
+            "descriptor": {
+              "present": true,
+              "document_title": "Master Services Agreement",
+              "document_type": "MSA",
+              "document_date": "2024-11-12",
+              "document_version": "2.0",
+              "vault_reference": "EXH-TSNQL-MSA-2024-1112",
+              "page_count": 42,
+              "digest_sha256": "a3f5c1e9d7b24a8f6c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+            }
+          },
+          "FIL-01DA:1.0": {
+            "file_key": "FIL-01DA",
+            "version_id": "1.0",
+            "published_on": "2026-07-02T15:04:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 91240,
+            "status": "VOID",
+            "status_changed_on": "2026-07-17T18:20:00Z",
+            "status_authority": "coordinator-2026-07-17-cycle-refresh",
+            "supersedes_version_id": null,
+            "superseded_by_version_id": "2.0",
+            "descriptor": {
+              "present": true,
+              "document_title": "Cover Sheet - SUPP-2026-07",
+              "document_type": "COVER-SHEET",
+              "document_date": "2026-07-02",
+              "document_version": "1.0",
+              "vault_reference": null,
+              "page_count": 1,
+              "digest_sha256": "c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2"
+            }
+          },
+          "FIL-01DA:2.0": {
+            "file_key": "FIL-01DA",
+            "version_id": "2.0",
+            "published_on": "2026-07-17T18:20:00Z",
+            "published_by": "Elena Ruiz",
+            "published_by_id": "b40c",
+            "publication_level": "checkout",
+            "size_bytes": 93110,
+            "status": "ACTIVE",
+            "status_changed_on": null,
+            "status_authority": null,
+            "supersedes_version_id": "1.0",
+            "superseded_by_version_id": null,
+            "descriptor": {
+              "present": true,
+              "document_title": "Cover Sheet - SUPP-2026-07",
+              "document_type": "COVER-SHEET",
+              "document_date": "2026-07-17",
+              "document_version": "2.0",
+              "vault_reference": null,
+              "page_count": 1,
+              "digest_sha256": null
+            }
+          },
+          "FIL-00E1:1.0": {
+            "file_key": "FIL-00E1",
+            "version_id": "1.0",
+            "published_on": "2026-05-04T14:22:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 210455,
+            "status": "ACTIVE",
+            "status_changed_on": null,
+            "status_authority": null,
+            "supersedes_version_id": null,
+            "superseded_by_version_id": null,
+            "descriptor": {
+              "present": false,
+              "document_title": null,
+              "document_type": null,
+              "document_date": null,
+              "document_version": null,
+              "vault_reference": null,
+              "page_count": null,
+              "digest_sha256": null
+            }
+          },
+          "FIL-00F1:1.0": {
+            "file_key": "FIL-00F1",
+            "version_id": "1.0",
+            "published_on": "2026-03-05T17:10:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 66400,
+            "status": "ACTIVE",
+            "status_changed_on": null,
+            "status_authority": null,
+            "supersedes_version_id": null,
+            "superseded_by_version_id": null,
+            "descriptor": {
+              "present": false,
+              "document_title": null,
+              "document_type": null,
+              "document_date": null,
+              "document_version": null,
+              "vault_reference": null,
+              "page_count": null,
+              "digest_sha256": null
+            }
+          },
+          "FIL-02C1:1.0": {
+            "file_key": "FIL-02C1",
+            "version_id": "1.0",
+            "published_on": "2026-07-08T16:30:00Z",
+            "published_by": "Marcus Bell",
+            "published_by_id": "8f21",
+            "publication_level": "published",
+            "size_bytes": 47020,
+            "status": "ACTIVE",
+            "status_changed_on": null,
+            "status_authority": null,
+            "supersedes_version_id": null,
+            "superseded_by_version_id": null,
+            "descriptor": {
+              "present": true,
+              "document_title": "Master Services Agreement",
+              "document_type": "MSA",
+              "document_date": "2024-11-12",
+              "document_version": "2.0",
+              "vault_reference": "EXH-NQL-04178-MSA-2024-1112",
+              "page_count": 38,
+              "digest_sha256": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d"
+            }
+          }
+        },
+        "pointers": {
+          "PTR-FLD-2026-07-16-0003": {
+            "pointer": "PTR-FLD-2026-07-16-0003",
+            "folder_key": "FLD-00A7",
+            "pinned_file_key": null,
+            "pinned_version_id": null,
+            "effective_date": "2026-07-16"
+          },
+          "PTR-VER-2026-07-09-0002": {
+            "pointer": "PTR-VER-2026-07-09-0002",
+            "folder_key": "FLD-00A7",
+            "pinned_file_key": "FIL-01D2",
+            "pinned_version_id": "2.0",
+            "effective_date": "2026-07-09"
+          },
+          "PTR-FLD-2026-07-08-0001": {
+            "pointer": "PTR-FLD-2026-07-08-0001",
+            "folder_key": "FLD-00B3",
+            "pinned_file_key": null,
+            "pinned_version_id": null,
+            "effective_date": "2026-07-08"
+          },
+          "PTR-FLD-2025-11-14-0009": {
+            "pointer": "PTR-FLD-2025-11-14-0009",
+            "folder_key": "FLD-0913",
+            "pinned_file_key": null,
+            "pinned_version_id": null,
+            "effective_date": "2025-11-14"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-07-20\"}",
+          "result": "{\"outcome\": \"RESOLVED\", \"criteria\": {\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-07-20\"}, \"value\": [{\"id\": \"FLD-00A7\", \"name\": \"Tessellate Systems v. North Quarry Logistics - Contract Exhibits\", \"matterNumber\": \"2026-CV-04187\", \"courtCode\": \"SUFFOLK-SUPERIOR\", \"cycleCode\": \"SUPP-2026-07\", \"folderType\": \"CONTRACT-EXHIBITS\", \"openedOn\": \"2026-07-02\", \"closedOn\": null, \"retiredOn\": null, \"folder\": {\"childCount\": 2}}], \"@odata.nextLink\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-06-01\"}",
+          "result": "{\"outcome\": \"NO-MATCH\", \"criteria\": {\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-06-01\"}, \"value\": [], \"@odata.nextLink\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"matter_number\": \"2026-CV-04178\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-07-20\"}",
+          "result": "{\"outcome\": \"RESOLVED\", \"criteria\": {\"matter_number\": \"2026-CV-04178\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-07-20\"}, \"value\": [{\"id\": \"FLD-00B3\", \"name\": \"Narragansett Coach Lines v. Pike Hollow Storage - Contract Exhibits\", \"matterNumber\": \"2026-CV-04178\", \"courtCode\": \"SUFFOLK-SUPERIOR\", \"cycleCode\": \"SUPP-2026-07\", \"folderType\": \"CONTRACT-EXHIBITS\", \"openedOn\": \"2026-07-08\", \"closedOn\": null, \"retiredOn\": null, \"folder\": {\"childCount\": 1}}], \"@odata.nextLink\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-04-01\"}",
+          "result": "{\"outcome\": \"RESOLVED\", \"criteria\": {\"matter_number\": \"2026-CV-04187\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"as_of_date\": \"2026-04-01\"}, \"value\": [{\"id\": \"FLD-00A1\", \"name\": \"Tessellate Systems v. North Quarry Logistics - Contract Exhibits (Mar cycle)\", \"matterNumber\": \"2026-CV-04187\", \"courtCode\": \"SUFFOLK-SUPERIOR\", \"cycleCode\": \"SUPP-2026-03\", \"folderType\": \"CONTRACT-EXHIBITS\", \"openedOn\": \"2026-03-04\", \"closedOn\": \"2026-04-30\", \"retiredOn\": null, \"folder\": {\"childCount\": 1}}], \"@odata.nextLink\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"PTR-FLD-2026-07-16-0003\"}",
+          "result": "{\"outcome\": \"RESOLVED\", \"pointer\": \"PTR-FLD-2026-07-16-0003\", \"effectiveDate\": \"2026-07-16\", \"folder\": {\"id\": \"FLD-00A7\", \"name\": \"Tessellate Systems v. North Quarry Logistics - Contract Exhibits\", \"matterNumber\": \"2026-CV-04187\", \"courtCode\": \"SUFFOLK-SUPERIOR\", \"cycleCode\": \"SUPP-2026-07\", \"folderType\": \"CONTRACT-EXHIBITS\", \"openedOn\": \"2026-07-02\", \"closedOn\": null, \"retiredOn\": null, \"folder\": {\"childCount\": 2}}, \"pinnedVersion\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"PTR-VER-2026-07-09-0002\"}",
+          "result": "{\"outcome\": \"VOID\", \"pointer\": \"PTR-VER-2026-07-09-0002\", \"effectiveDate\": \"2026-07-09\", \"folder\": {\"id\": \"FLD-00A7\", \"name\": \"Tessellate Systems v. North Quarry Logistics - Contract Exhibits\", \"matterNumber\": \"2026-CV-04187\", \"courtCode\": \"SUFFOLK-SUPERIOR\", \"cycleCode\": \"SUPP-2026-07\", \"folderType\": \"CONTRACT-EXHIBITS\", \"openedOn\": \"2026-07-02\", \"closedOn\": null, \"retiredOn\": null, \"folder\": {\"childCount\": 2}}, \"pinnedVersion\": {\"id\": \"2.0\", \"status\": \"VOID\", \"status_changed_on\": \"2026-07-16T20:41:00Z\", \"publication_level\": \"published\"}, \"recoveryRoute\": \"Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date.\"}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"PTR-FLD-2025-11-14-0009\"}",
+          "result": "{\"outcome\": \"NO-MATCH\", \"pointer\": \"PTR-FLD-2025-11-14-0009\", \"folder\": null, \"pinnedVersion\": null, \"effectiveDate\": null, \"recoveryRoute\": \"Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date.\"}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"PTR-FLD-2025-11-14-0099\"}",
+          "result": "{\"outcome\": \"NO-MATCH\", \"pointer\": \"PTR-FLD-2025-11-14-0099\", \"folder\": null, \"pinnedVersion\": null, \"effectiveDate\": null, \"recoveryRoute\": \"Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date.\"}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"pointer must be a non-empty PTR-FLD- or PTR-VER- token\", \"field\": \"pointer\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_list_folder_files",
+          "arguments": "{\"folder_key\": \"FLD-00A7\"}",
+          "result": "{\"@odata.context\": \"https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FLD-00A7')/children\", \"value\": [{\"id\": \"FIL-01DA\", \"name\": \"Cover Sheet - SUPP-2026-07.pdf\", \"size\": 91240, \"createdDateTime\": \"2026-07-02T15:04:00Z\", \"lastModifiedDateTime\": \"2026-07-17T18:20:00Z\", \"file\": {\"mimeType\": \"application/pdf\"}, \"publication\": {\"level\": \"checkout\", \"versionId\": \"2.0\"}, \"versionCount\": 2, \"parentReference\": {\"driveId\": \"b!Lit\", \"driveType\": \"documentLibrary\", \"id\": \"FLD-00A7\", \"path\": \"/drives/b!Lit/root:/2026-CV-04187/SUPP-2026-07/Contract-Exhibits\"}}, {\"id\": \"FIL-01D2\", \"name\": \"Supplemental Exhibit Schedule.docx\", \"size\": 48213, \"createdDateTime\": \"2026-07-06T19:12:00Z\", \"lastModifiedDateTime\": \"2026-07-16T20:41:00Z\", \"file\": {\"mimeType\": \"application/vnd.openxmlformats-officedocument.wordprocessingml.document\"}, \"publication\": {\"level\": \"published\", \"versionId\": \"3.0\"}, \"versionCount\": 3, \"parentReference\": {\"driveId\": \"b!Lit\", \"driveType\": \"documentLibrary\", \"id\": \"FLD-00A7\", \"path\": \"/drives/b!Lit/root:/2026-CV-04187/SUPP-2026-07/Contract-Exhibits\"}}], \"@odata.nextLink\": null}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_list_folder_files",
+          "arguments": "{\"folder_key\": \"FIL-01D2\"}",
+          "result": "{\"error\": {\"code\": \"itemNotFound\", \"message\": \"The folder could not be found.\", \"field\": \"folder_key\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_list_folder_files",
+          "arguments": "{\"folder_key\": \"\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"folder_key is required and cannot be blank\", \"field\": \"folder_key\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_list_folder_files",
+          "arguments": "{\"folder_key\": \"FLD-00A7\", \"cursor\": \"abc\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"cursor must be the non-negative offset returned in odata.nextLink\", \"field\": \"cursor\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \" PTR-FLD-2026-07-16-0003 \"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"pointer must be a non-empty PTR-FLD- or PTR-VER- token\", \"field\": \"pointer\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_resolve_folder_pointer",
+          "arguments": "{\"pointer\": \"PTR-FLD-*\"}",
+          "result": "{\"outcome\": \"NO-MATCH\", \"pointer\": \"PTR-FLD-*\", \"folder\": null, \"pinnedVersion\": null, \"effectiveDate\": null, \"recoveryRoute\": \"Use the current counsel folder pointer or lookup_case_folders with matter_number, court_code, folder_type, and as_of_date.\"}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"as_of_date\": \"2026-07-20\", \"court_code\": \"FEDERAL-DISTRICT\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"matter_number\": \"2026-CV-04187\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"court_code must be one of SUFFOLK-SUPERIOR, MIDDLESEX-SUPERIOR, BOSTON-MUNICIPAL\", \"field\": \"court_code\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"as_of_date\": \"2026-13-01\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"matter_number\": \"2026-CV-04187\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"as_of_date must be a yyyy-MM-dd date\", \"field\": \"as_of_date\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_lookup_case_folders",
+          "arguments": "{\"as_of_date\": \"2026-07-20\", \"court_code\": \"SUFFOLK-SUPERIOR\", \"folder_type\": \"CONTRACT-EXHIBITS\", \"matter_number\": \"2026-CV-*\"}",
+          "result": "{\"error\": {\"code\": \"invalidRequest\", \"message\": \"matter_number must be an exact docket number without wildcards\", \"field\": \"matter_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_read_file_versions",
+          "arguments": "{\"as_of_date\": \"2026-07-16\", \"file_key\": \"FIL-01D2\"}",
+          "result": "{\"@odata.context\": \"https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FIL-01D2')/versions\", \"as_of_date\": \"2026-07-16\", \"effective_version_id\": \"3.0\", \"value\": [{\"id\": \"1.0\", \"lastModifiedDateTime\": \"2026-07-06T19:12:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 44110, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-09T21:05:00Z\", \"status_authority\": \"PTR-VER-2026-07-09-0002\", \"supersedes_version_id\": null, \"superseded_by_version_id\": \"2.0\", \"effective\": false}, {\"id\": \"2.0\", \"lastModifiedDateTime\": \"2026-07-09T21:05:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 45880, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-16T20:41:00Z\", \"status_authority\": \"PTR-FLD-2026-07-16-0003\", \"supersedes_version_id\": \"1.0\", \"superseded_by_version_id\": \"3.0\", \"effective\": false}, {\"id\": \"3.0\", \"lastModifiedDateTime\": \"2026-07-16T20:41:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Elena Ruiz\", \"id\": \"b40c\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 48213, \"status\": \"ACTIVE\", \"status_changed_on\": null, \"status_authority\": null, \"supersedes_version_id\": \"2.0\", \"superseded_by_version_id\": null, \"effective\": true}]}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_read_file_versions",
+          "arguments": "{\"as_of_date\": \"2026-07-15\", \"file_key\": \"FIL-01D2\"}",
+          "result": "{\"@odata.context\": \"https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FIL-01D2')/versions\", \"as_of_date\": \"2026-07-15\", \"effective_version_id\": null, \"value\": [{\"id\": \"1.0\", \"lastModifiedDateTime\": \"2026-07-06T19:12:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 44110, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-09T21:05:00Z\", \"status_authority\": \"PTR-VER-2026-07-09-0002\", \"supersedes_version_id\": null, \"superseded_by_version_id\": \"2.0\", \"effective\": false}, {\"id\": \"2.0\", \"lastModifiedDateTime\": \"2026-07-09T21:05:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 45880, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-16T20:41:00Z\", \"status_authority\": \"PTR-FLD-2026-07-16-0003\", \"supersedes_version_id\": \"1.0\", \"superseded_by_version_id\": \"3.0\", \"effective\": false}, {\"id\": \"3.0\", \"lastModifiedDateTime\": \"2026-07-16T20:41:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Elena Ruiz\", \"id\": \"b40c\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 48213, \"status\": \"ACTIVE\", \"status_changed_on\": null, \"status_authority\": null, \"supersedes_version_id\": \"2.0\", \"superseded_by_version_id\": null, \"effective\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "discoverytree_read_file_versions",
+          "arguments": "{\"as_of_date\": \"2026-07-09\", \"file_key\": \"FIL-01D2\"}",
+          "result": "{\"@odata.context\": \"https://graph.microsoft.com/v1.0/$metadata#drives('b!Lit')/items('FIL-01D2')/versions\", \"as_of_date\": \"2026-07-09\", \"effective_version_id\": null, \"value\": [{\"id\": \"1.0\", \"lastModifiedDateTime\": \"2026-07-06T19:12:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 44110, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-09T21:05:00Z\", \"status_authority\": \"PTR-VER-2026-07-09-0002\", \"supersedes_version_id\": null, \"superseded_by_version_id\": \"2.0\", \"effective\": false}, {\"id\": \"2.0\", \"lastModifiedDateTime\": \"2026-07-09T21:05:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Marcus Bell\", \"id\": \"8f21\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 45880, \"status\": \"VOID\", \"status_changed_on\": \"2026-07-16T20:41:00Z\", \"status_authority\": \"PTR-FLD-2026-07-16-0003\", \"supersedes_version_id\": \"1.0\", \"superseded_by_version_id\": \"3.0\", \"effective\": false}, {\"id\": \"3.0\", \"lastModifiedDateTime\": \"2026-07-16T20:41:00Z\", \"lastModifiedBy\": {\"user\": {\"displayName\": \"Elena Ruiz\", \"id\": \"b40c\"}}, \"publication\": {\"level\": \"published\"}, \"size\": 48213, \"status\": \"ACTIVE\", \"status_changed_on\": null, \"status_authority\": null, \"supersedes_version_id\": \"2.0\", \"superseded_by_version_id\": null, \"effective\": false}]}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-21T15:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-21T15:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+          "after_state_hash": "590c80dfda5e391553a92cf23c39b8130692b63ef8825279bad8a0c71da50839",
+          "current_time": "2026-07-21T15:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "7dcfce0d194e9c23a9df6e46e31b0c573b2147cec5dc76d3ca2cf5ed45f75e38",
+      "default_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "7dcfce0d194e9c23a9df6e46e31b0c573b2147cec5dc76d3ca2cf5ed45f75e38",
+          "default_state_hash": "0af943241974a455b6258a4dafed09d2039c6b3e6ca9ba36174a9478d81aafd6"
+        }
+      ],
+      "tool_ledger_omitted": 36,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

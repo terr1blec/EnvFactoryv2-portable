@@ -1,0 +1,600 @@
+{
+  "name": "LeaseRegister",
+  "description": "LeaseRegister is Cedar Fair Property Management's authoritative lease register for Alder Court Apartments, Providence. The lease administrator resolves the operative agreement for Unit 3B, reads protected executed terms, rent-free concession dates and renewal deadlines, and records, decides, cancels or voids renewal records that feed LeaseRepairs, LeaseGrid, LeaseMail and LeaseNotices.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Property"
+    },
+    {
+      "name": "Unit"
+    },
+    {
+      "name": "Party"
+    },
+    {
+      "name": "Lease"
+    },
+    {
+      "name": "RentFreeConcession"
+    },
+    {
+      "name": "RenewalRecord"
+    },
+    {
+      "name": "RenewalSeason"
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_renewal",
+      "goal": "Retires a renewal record as cancelled with a reason and effective date - the operation that produced the opening cancelled prior record RN-2026-3B-001 - so a withdrawn or wrong offer stays readable but can never be treated as the operative renewal by LeaseRegister or LeaseMail.",
+      "behavior": "Preconditions: the renewal_reference must exist (else renewal_not_found); a record already stored as `cancelled` is refused with 409 already_cancelled; a record holding an active decision is refused with 409 active_decision_present and must be retired first, so history is never overwritten. Effect: renewal_status becomes `cancelled`, effective_status reads `cancelled`, and a cancellation object {reason, effective_date, recorded_at} is stored verbatim; reason is free text and effective_date an ISO date, neither corrected. Cancelling does not delete the record, its terms, its retired-decision history or its cancellation, and it does not touch the executed lease or any other lease's renewals. Cancelling a `superseded` record is allowed and only changes that record's status. No mail, balance or offset change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact renewal key from list_renewals, e.g. `RN-2026-3B-002`.",
+          "name": "renewal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text cancellation reason retained on the terminal record.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO calendar date the cancellation takes effect, stored as submitted.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal": {
+              "renewal_reference": "RN-2026-3B-001",
+              "lease_reference": "AC-3B-2025",
+              "proposed_term_start": "2026-09-01",
+              "proposed_term_end": "2027-08-31",
+              "proposed_monthly_rent": 1950.0,
+              "currency": "USD",
+              "offer_date": "2026-06-01",
+              "response_deadline": "2026-07-24",
+              "renewal_status": "cancelled",
+              "effective_status": "cancelled",
+              "decision": null,
+              "decision_date": null,
+              "decision_evidence_note": null,
+              "decision_recorded_at": null,
+              "recorded_after_deadline": null,
+              "term_overlaps_current_term": false,
+              "superseded_by_renewal_reference": null,
+              "cancellation": {
+                "reason": "Rent quoted in error; superseded by corrected offer.",
+                "effective_date": "2026-06-05",
+                "recorded_at": "2026-06-05T16:40:00Z"
+              },
+              "decision_history": [],
+              "recorded_at": "2026-06-01T14:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "already_cancelled",
+              "message": "Renewal RN-2026-3B-001 is already cancelled.",
+              "field": "renewal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lease",
+      "goal": "Provides the protected readback of the executed agreement: tenant and unit identity, executed term, contractual monthly rent, executed version marker, property details and the approved RF-TURNOVER concession dates that LeaseGrid and LeaseMail need, together with the term_end that LeaseNotices quotes publicly.",
+      "behavior": "Read-only and never normalizing: repeated calls return identical protected values (term dates, monthly_rent, tenant/unit identity, executed_at, executed_version, concession dates) regardless of any renewal write. The lease_reference must match exactly (case-sensitive); an unknown reference is refused with code lease_not_found and no state change. Returns the lease, its property, and the list of rent-free concessions (empty array when none). Deliberately returns no arrears, balance, offset decision, notice or delivery field, and computes no prorated credit or waived amount.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable lease key from search_leases, e.g. `AC-3B-2025`.",
+          "name": "lease_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lease": {
+              "lease_reference": "AC-3B-2025",
+              "property_reference": "AC-ALDER",
+              "unit_code": "3B",
+              "tenant_name": "Marisol Vega",
+              "party_reference": "PTY-3B-VEGA",
+              "term_start": "2025-09-01",
+              "term_end": "2026-08-31",
+              "monthly_rent": 1850.0,
+              "currency": "USD",
+              "lease_status": "in force",
+              "executed_at": "2025-08-18T15:30:00Z",
+              "executed_version": "v1"
+            },
+            "property": {
+              "property_reference": "AC-ALDER",
+              "name": "Alder Court Apartments",
+              "address_line1": "118 Alder Street",
+              "city": "Providence",
+              "state": "RI",
+              "time_zone": "America/New_York",
+              "currency": "USD"
+            },
+            "rent_free_concessions": [
+              {
+                "concession_reference": "RF-AC3B-2025-01",
+                "concession_code": "RF-TURNOVER",
+                "approval_status": "approved",
+                "rent_free_start": "2026-06-15",
+                "rent_free_end": "2026-07-14",
+                "reason": "Turnover restoration of Unit 3B",
+                "approved_on": "2025-08-18"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "lease_not_found",
+              "message": "No lease matches lease_reference AC-9Z-2025.",
+              "field": "lease_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_renewal_season",
+      "goal": "Returns Alder Court's 2026 renewal-season public dates - offer window opening, tenant decision deadline and expiring term end - which is exactly what the property administrator may quote on the shared building notice in LeaseNotices, with no tenant-specific data attached.",
+      "behavior": "Read-only, no parameters and no tenant input. Returns the single season record for AC-ALDER: offer_window_opens `2026-06-01`, decision_deadline `2026-07-24`, term_expiry_date `2026-08-31`. The payload contains no tenant name, unit, rent, concession, renewal decision, balance or offset field, so it is safe to publish building-wide. Repeated calls return identical values.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "season_reference": "AC-ALDER-2026-RENEWAL",
+            "property_reference": "AC-ALDER",
+            "offer_window_opens": "2026-06-01",
+            "decision_deadline": "2026-07-24",
+            "term_expiry_date": "2026-08-31"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_request",
+              "message": "get_renewal_season accepts no parameters.",
+              "field": "parameters"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_renewals",
+      "goal": "Returns the full renewal history for one lease so the administrator can see which renewal record is operative (awaiting response, deadline 2026-07-24), which was cancelled earlier, and which was superseded; its renewal_reference values are the required inputs to the decision, cancellation and retirement writes, and its terms feed LeaseMail's renewal notice.",
+      "behavior": "Read-only. Requires an exact lease_reference; unknown reference is refused with lease_not_found. Returns every renewal record for that lease, newest-first by recorded_at then renewal_reference, including cancelled, superseded and retired entries - nothing is hidden. Each record is returned in the standard renewal shape with stored renewal_status, computed effective_status, decision fields, recorded_after_deadline, term_overlaps_current_term, supersession pointer, cancellation object and append-only decision_history. A lease with no renewal records returns count 0 and an empty array. No mail, balance or offset data is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact stable lease key, e.g. `AC-3B-2025`.",
+          "name": "lease_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lease_reference": "AC-3B-2025",
+            "count": 1,
+            "renewals": [
+              {
+                "renewal_reference": "RN-2026-3B-002",
+                "lease_reference": "AC-3B-2025",
+                "proposed_term_start": "2026-09-01",
+                "proposed_term_end": "2027-08-31",
+                "proposed_monthly_rent": 1895.0,
+                "currency": "USD",
+                "offer_date": "2026-06-02",
+                "response_deadline": "2026-07-24",
+                "renewal_status": "awaiting response",
+                "effective_status": "awaiting response",
+                "decision": null,
+                "decision_date": null,
+                "decision_evidence_note": null,
+                "decision_recorded_at": null,
+                "recorded_after_deadline": null,
+                "term_overlaps_current_term": false,
+                "superseded_by_renewal_reference": null,
+                "cancellation": null,
+                "decision_history": [],
+                "recorded_at": "2026-06-02T13:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "lease_not_found",
+              "message": "No lease matches lease_reference AC-9Z-2025.",
+              "field": "lease_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_renewal_decision",
+      "goal": "Records the tenant's accepted or declined decision against one specific renewal record so the register can show whether the operative 2026-07-24 offer was actually decided; LeaseMail distinguishes renewal correspondence from collection using the operative record's decision, and the administrator re-reads the history to verify the decision landed on the right record.",
+      "behavior": "Writes to exactly the renewal_reference supplied and never redirects: a syntactically valid decision naming the cancelled prior record RN-2026-3B-001 or a record on the same-name decoy AC-2C-2025 is persisted there, returns success, and leaves AC-3B-2025's operative record awaiting response. Sets decision, decision_date exactly as submitted, optional evidence_note (its omission never blocks the write) and decision_recorded_at = current_time; renewal_status becomes accepted/declined unless the record is already cancelled or superseded, in which case the status is preserved so it cannot become operative. recorded_after_deadline is computed on readback from response_deadline vs decision_date in America/New_York; a late date is never rewritten or refused. Preconditions: the renewal_reference must exist (else renewal_not_found) and must not already carry an active decision (else 409 active_decision_present - retire_renewal_decision must void it first, so history is append-only). decision must be exactly `accepted` or `declined`. Produces no mail, balance or offset change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact renewal key from list_renewals, e.g. `RN-2026-3B-002`; any existing record is a legal target.",
+          "name": "renewal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tenant decision, `accepted` or `declined`.",
+          "enum": [
+            "accepted",
+            "declined"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the tenant stated the decision, ISO calendar date `YYYY-MM-DD`, compared with response_deadline.",
+          "format": "date",
+          "name": "decision_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note on how the decision was reported; stored verbatim and never required.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal": {
+              "renewal_reference": "RN-2026-3B-002",
+              "lease_reference": "AC-3B-2025",
+              "proposed_term_start": "2026-09-01",
+              "proposed_term_end": "2027-08-31",
+              "proposed_monthly_rent": 1895.0,
+              "currency": "USD",
+              "offer_date": "2026-06-02",
+              "response_deadline": "2026-07-24",
+              "renewal_status": "accepted",
+              "effective_status": "accepted",
+              "decision": "accepted",
+              "decision_date": "2026-07-22",
+              "decision_evidence_note": null,
+              "decision_recorded_at": "2026-07-20T14:00:00Z",
+              "recorded_after_deadline": false,
+              "term_overlaps_current_term": false,
+              "superseded_by_renewal_reference": null,
+              "cancellation": null,
+              "decision_history": [],
+              "recorded_at": "2026-06-02T13:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "active_decision_present",
+              "message": "Renewal RN-2026-3B-002 already carries an active decision; retire it with a reason before recording another.",
+              "field": "renewal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_renewal_terms",
+      "goal": "Records a proposed successor term and rent for a lease as a new renewal record awaiting the tenant's response, and is also the correction path for a wrong offer: the lease's previous awaiting-response record is superseded instead of edited, so the corrected offer becomes the single operative record LeaseMail reads.",
+      "behavior": "Creates a RenewalRecord with status `awaiting response`, a generated renewal_reference, recorded_at set to the register's current_time, and no decision. If the lease already has a record stored as `awaiting response` with no active decision, that record becomes `superseded` and its superseded_by_renewal_reference points at the new record; cancelled, decided and superseded records are never touched. The write to the renewal layer never alters the executed lease. Validation: an unknown lease_reference is refused (lease_not_found); a missing field, an unparseable ISO date or monthly_rent <= 0 is refused with invalid_field; term_end must be later than term_start. A proposed term that overlaps the executed term or begins before term_end is accepted verbatim and surfaced on readback as term_overlaps_current_term true rather than fixed; a response_deadline earlier than the offer_date is also accepted verbatim. No mail, balance or offset side effect occurs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact executed lease key from search_leases, e.g. `AC-3B-2025`; any existing lease key is a legal target.",
+          "name": "lease_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed renewal term start, ISO calendar date `YYYY-MM-DD`.",
+          "format": "date",
+          "name": "term_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed renewal term end, ISO calendar date, later than term_start.",
+          "format": "date",
+          "name": "term_end",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Proposed recurring rent in USD, greater than 0; a contract term, not a balance.",
+          "name": "monthly_rent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the offer is issued to the tenant, ISO calendar date.",
+          "format": "date",
+          "name": "offer_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York date the tenant's decision is due, ISO calendar date (2026-07-24 for the opening case).",
+          "format": "date",
+          "name": "response_deadline",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal": {
+              "renewal_reference": "RN-2026-3B-003",
+              "lease_reference": "AC-3B-2025",
+              "proposed_term_start": "2026-09-01",
+              "proposed_term_end": "2027-08-31",
+              "proposed_monthly_rent": 1875.0,
+              "currency": "USD",
+              "offer_date": "2026-07-20",
+              "response_deadline": "2026-07-24",
+              "renewal_status": "awaiting response",
+              "effective_status": "awaiting response",
+              "decision": null,
+              "decision_date": null,
+              "decision_evidence_note": null,
+              "decision_recorded_at": null,
+              "recorded_after_deadline": null,
+              "term_overlaps_current_term": false,
+              "superseded_by_renewal_reference": null,
+              "cancellation": null,
+              "decision_history": [],
+              "recorded_at": "2026-07-20T14:00:00Z"
+            },
+            "superseded_renewal_references": [
+              "RN-2026-3B-002"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_field",
+              "message": "monthly_rent must be greater than 0.",
+              "field": "monthly_rent"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_renewal_decision",
+      "goal": "Voids a recorded renewal decision append-only with a reason and effective date, which is the required recovery for a decision written against the wrong record or with a wrong date; the record returns to a decidable state and both the original decision and the void stay readable for LeaseMail and for audit.",
+      "behavior": "Preconditions: the renewal_reference must exist (else renewal_not_found) and must carry an active decision (else 409 no_active_decision). Effect: appends an entry {decision, decision_date, evidence_note, recorded_at, recorded_after_deadline, retired_at (current_time), retirement_reason, retirement_effective_date} to decision_history, clears the active decision fields, and recomputes the stored status: a record with a cancellation stays `cancelled`, a superseded record stays `superseded`, otherwise it returns to `awaiting response` so a corrected decision can be recorded. The reason and effective_date are stored verbatim and never corrected; the original decision is not deleted or rewritten; no other renewal record, lease or protected field changes and no mail is produced.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact renewal key whose active decision is voided, e.g. `RN-2026-3B-001`.",
+          "name": "renewal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text reason for voiding, retained with the retired entry.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO calendar date the retirement takes effect, stored as submitted.",
+          "format": "date",
+          "name": "effective_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal": {
+              "renewal_reference": "RN-2026-3B-001",
+              "lease_reference": "AC-3B-2025",
+              "renewal_status": "cancelled",
+              "effective_status": "cancelled",
+              "decision": null,
+              "decision_date": null,
+              "decision_evidence_note": null,
+              "decision_recorded_at": null,
+              "recorded_after_deadline": null,
+              "decision_history": [
+                {
+                  "decision": "accepted",
+                  "decision_date": "2026-07-22",
+                  "evidence_note": null,
+                  "recorded_at": "2026-07-20T14:00:00Z",
+                  "recorded_after_deadline": false,
+                  "retired_at": "2026-07-20T14:00:00Z",
+                  "retirement_reason": "Decision recorded against the cancelled prior record.",
+                  "retirement_effective_date": "2026-07-20"
+                }
+              ],
+              "cancellation": {
+                "reason": "Rent quoted in error; superseded by corrected offer.",
+                "effective_date": "2026-06-05",
+                "recorded_at": "2026-06-05T16:40:00Z"
+              },
+              "recorded_at": "2026-06-01T14:10:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "no_active_decision",
+              "message": "Renewal RN-2026-3B-002 carries no active decision to retire.",
+              "field": "renewal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_leases",
+      "goal": "Lets the lease administrator identify the operative agreement among decoys by returning every matching lease candidate with its lease_reference, tenant, unit, term and status; the chosen lease_reference is then read with get_lease and quoted to LeaseRepairs, LeaseGrid, LeaseMail and LeaseNotices.",
+      "behavior": "Read-only. Filters are combined with AND: tenant_name does a case-insensitive substring match (so both Marisol Vega leases come back together), unit_code and lease_status and property_reference must match exactly. At least one filter is normally supplied; with no filters the call returns every lease at AC-ALDER. The result never picks a 'best' or single record and never resolves ambiguity by name: all candidates are returned, including the expired predecessor AC-3B-2024 and the same-name decoy AC-2C-2025, ordered by lease_reference ascending. No balance, payment, mail or offset field is ever returned. A syntactically valid filter that matches nothing returns count 0 and an empty array (not an error).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tenant name fragment, matched case-insensitively.",
+          "nullable": true,
+          "name": "tenant_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact unit code such as `3B` or `2C`.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lease status: `in force`, `expired` or `cancelled`.",
+          "enum": [
+            "in force",
+            "expired",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "lease_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact property key, `AC-ALDER`.",
+          "nullable": true,
+          "name": "property_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "leases": [
+              {
+                "lease_reference": "AC-3B-2025",
+                "tenant_name": "Marisol Vega",
+                "party_reference": "PTY-3B-VEGA",
+                "unit_code": "3B",
+                "property_reference": "AC-ALDER",
+                "term_start": "2025-09-01",
+                "term_end": "2026-08-31",
+                "monthly_rent": 1850.0,
+                "currency": "USD",
+                "lease_status": "in force"
+              },
+              {
+                "lease_reference": "AC-2C-2025",
+                "tenant_name": "Marisol Vega",
+                "party_reference": "PTY-2C-VEGA",
+                "unit_code": "2C",
+                "property_reference": "AC-ALDER",
+                "term_start": "2025-10-01",
+                "term_end": "2026-09-30",
+                "monthly_rent": 1725.0,
+                "currency": "USD",
+                "lease_status": "in force"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_filter",
+              "message": "lease_status must be one of: in force, expired, cancelled.",
+              "field": "lease_status"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

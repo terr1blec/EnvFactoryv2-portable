@@ -288,11 +288,11 @@ def test_evolution_request_citations_refresh_without_losing_authority(monkeypatc
     task = _task(1, parent.spec, PARENT_CALLS)
     if not refresh:
         with pytest.raises(ModelOutputValidationError, match="must quote the child request"):
-            asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="child", preserved_evidence=frozen))
+            asyncio.run(propose_stage.propose(gen, context, task, sub_id="child", preserved_evidence=frozen))
         choices.assert_not_called()
     else:
         monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args: None)
-        result = asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="child", preserved_evidence=frozen))
+        result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="child", preserved_evidence=frozen))
         parsed = parse_proposal(result, design=parent.spec, tool_names={call[0] for call in PARENT_CALLS},
                                 max_steps=20, require_bindings=True)
         sources = parsed["evidence"]["refund"]["binding"]["assertions"][0]["sources"]
@@ -477,10 +477,15 @@ def test_a_fixed_spec_child_skips_design_and_is_repaired_and_judged_like_a_paren
     monkeypatch.setattr(execute_stage, "execute_plan", lambda *args: Attempt(termination_reason="assistant_final"))
     gen = _construct_gen(context)
 
-    # Leaks only, once repairs run out: accepted with its leaks, as a parent would be
-    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value=_review(leaks_only=True)))
+    # A rejected Review is repaired, not waived by a legacy leaks_only flag.
+    # Only the subsequent genuinely accepted verdict admits the fixed-spec child.
+    judge_mock = AsyncMock(side_effect=[_review(leaks_only=True),
+                                      {"accepted": True, "feedback": [], "route": "", "reason": ""}])
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge_mock)
     child = asyncio.run(gen.construct_task(context, spec=_spec(), start_plan="PLAN"))
-    assert child is not None and "lever_leaks" in child.construction and child.candidate_index == 2
+    assert child is not None and "lever_leaks" not in child.construction and child.candidate_index == 2
+    assert context.current_turn.tasks[1].validity_status != "valid"
+    assert judge_mock.await_count == 2 and child.validity_status == "valid"
     assert [call.kwargs["start_plan"] for call in propose_mock.await_args_list] == ["PLAN", "PLAN"]
     # Every child candidate is tagged so EnvGen evidence never reads it as an environment defect
     assert [task.construction["evolution"] for task in context.current_turn.tasks[1:]] == [{"role": "child", "parent": 0}] * 2
@@ -544,23 +549,9 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
         assert review_context.preserved_check_ids == ["refund"]
         first = len(reviewed) == 1
         output = {
-            "query_writing": {"decisions": [], "omissions": []},
             "checks": [{"check_id": check.id, "verdict": "ok", "problem": ""} for check in child_spec.checks],
-            "levers": [{"lever": lever["lever"], "leak": ""} for lever in child_spec.levers],
-            "clauses": [{"sentence": index, "kind": "obligation", "assertions": mapping,
-                         "mandatory_fields": {}, "answer_fields": {}, "reply_obligations": [],
-                         "why": "The named fields establish the requested outcome",
-                         "problem": "", "violation": ""} for index, mapping in enumerate([
-                             {"refund": {"refund_facts": ["line_id", "amount"]}},
-                             {"notify": {"credit": ["amount"]}},
-                         ], 1)],
+            "request_gaps": [],
         }
-        from src.gen.query_gen.value_grounding import frozen_value_targets
-        output["value_grounding"] = [
-            {**target, "classification": "unique_derivation", "sources": [0], "alternatives": [],
-             "reason": "The new credit follows the public order amount and relationship."}
-            for target in frozen_value_targets(review_context.evidence, review_context.preserved_check_ids)
-        ]
         if first and finding in {"binding_conflict", "request"}:
             output["checks"][0].update(
                 verdict="design" if finding == "binding_conflict" else "propose",
@@ -568,8 +559,7 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
                         else "The request needs to identify the late line",
             )
         if first and finding == "mixed_clause":
-            output["clauses"][1]["assertions"]["refund"] = {"refund_facts": ["line_id"]}
-            output["clauses"][1]["problem"] = "The new credit needs its refund-line relationship bound"
+            output["checks"][1].update(verdict="propose", problem="The new credit needs its refund-line relationship bound")
         outputs.append(output)
         return {"review": output}
 
@@ -583,7 +573,7 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
     gen.tool_manager = SimpleNamespace(filter_tools=lambda _active, *, exporter_version=2: [])
     gen._run_stage = run_review
     context.assistant_tools = [{"function": {"name": name}} for name in {call[0] for call in CHILD_CALLS}]
-    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)
+    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose)
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", explore)
     monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args: Attempt(
         trajectory=_trajectory(*CHILD_CALLS), termination_reason="assistant_final",
@@ -1101,7 +1091,7 @@ def test_named_evolution_bindings_still_fail_normal_proposal_validation(monkeypa
     gen = _construct_gen(context)
     gen.config.max_plan_calls = 20
     with pytest.raises(ModelOutputValidationError, match="unique field names"):
-        asyncio.run(propose_stage.propose.__wrapped__(gen, context, _child(), sub_id="child", preserved_evidence=frozen))
+        asyncio.run(propose_stage.propose(gen, context, _child(), sub_id="child", preserved_evidence=frozen))
     choices.assert_not_called()
 
 
@@ -1272,7 +1262,7 @@ async def test_binding_repair_cannot_change_an_unnamed_inherited_binding(monkeyp
     gen.context_manager = GenContextManager()
     trajectory = _trajectory(("Desk_send", {}))
     trajectory[-1]["content"] = json.dumps(packet)
-    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)
+    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose)
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
     monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args, **kwargs: deepcopy(original.reference))
     judge = AsyncMock(side_effect=AssertionError("A frozen-only rewrite must not be judged"))

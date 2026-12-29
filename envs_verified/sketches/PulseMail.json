@@ -1,0 +1,580 @@
+{
+  "name": "PulseMail",
+  "description": "PulseMail is the shared customer-service mailbox for Kestrel Outfitters' Retail Support desk. The support operations analyst composes and sends the weekly quality-and-satisfaction review, then proves exactly what was published by reading back sent copies, recipients, subjects, bodies, server timestamps, threads and unsent drafts; at opening it holds ordinary correspondence and the Week 27 review, but no Week 28 summary.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Mailbox",
+      "role": "The single shared Retail Support quality mailbox; establishes the From identity and baseline totals used to prove what was sent and that refusals left no residue.",
+      "visibility": "direct",
+      "lifecycle": "Fixed at opening and read by get_profile. messagesTotal, threadsTotal and historyId advance on every successful send_message, create_draft or send_draft; refused requests leave all three unchanged. The address itself is never editable.",
+      "fields": [
+        {
+          "name": "emailAddress",
+          "type": "string",
+          "description": "Fixed sending identity support-quality@kestreloutfitters.com; appears in the From header of every stored message."
+        },
+        {
+          "name": "messagesTotal",
+          "type": "integer",
+          "description": "Total stored messages, including inbound, SENT and DRAFT messages; increments once per successful send_message or create_draft and is unchanged by send_draft, which reuses the draft message."
+        },
+        {
+          "name": "threadsTotal",
+          "type": "integer",
+          "description": "Total threads; increments when send_message or send_draft opens a new thread and is unchanged when a message is appended to an existing thread or a fresh draft is created."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Decimal counter of the latest mailbox change, returned as a string; every successful mutation increments it and each message stores the historyId current at its creation."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "An immutable stored email - inbound customer correspondence, a SENT copy, or a DRAFT message - carrying the exact recipients, subject, body, labels and server-assigned time that readback must prove.",
+      "visibility": "direct",
+      "lifecycle": "Opening inbound and prior-week SENT messages exist. send_message creates a SENT message; create_draft creates a DRAFT message with no SENT; send_draft changes that same draft message to SENT and removes the draft. Public tools never edit or delete a SENT message; a correction is a new message. Read through list_messages, get_message, get_thread and list_drafts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque Gmail-style message identifier, stable for the life of the message."
+        },
+        {
+          "name": "threadId",
+          "type": "string",
+          "description": "Identifier of the containing thread; equal to the message id when a new thread is opened."
+        },
+        {
+          "name": "labelIds",
+          "type": "array",
+          "description": "Closed set of labels: INBOX, UNREAD, SENT and DRAFT. Sent copies carry SENT; drafts carry DRAFT and never SENT; inbound fixture messages may carry INBOX and UNREAD."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short display excerpt derived from the body with whitespace collapsed and truncation; never used in place of the verbatim body."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Mailbox history counter captured when the message was created."
+        },
+        {
+          "name": "internalDate",
+          "type": "string",
+          "description": "Server-assigned creation or send time as decimal milliseconds since the Unix epoch in UTC, for example 1784556000000 at the opening instant; the authoritative send time, not a caller Date header."
+        },
+        {
+          "name": "sizeEstimate",
+          "type": "integer",
+          "description": "Estimated size of the stored message in bytes."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Parsed MIME payload with partId, mimeType, filename (empty for non-attachments), headers as an array of name/value pairs (From, To, Cc only when supplied, Subject, Date, Message-ID), body with size and base64url data, and parts for multipart messages. Structured sends use a single text/plain part."
+        },
+        {
+          "name": "raw",
+          "type": "string",
+          "description": "Base64url RFC 2822 bytes, returned only when get_message uses format=raw."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "Gmail-style conversation grouping that lets the analyst read the original Week 28 review and a later correction together while keeping timestamp ordering authoritative.",
+      "visibility": "direct",
+      "lifecycle": "Created implicitly when a message opens a new thread; read by get_thread. send_message and send_draft append to an existing thread when threadId is supplied, otherwise they open a new thread. Thread assignment is explicit and is never inferred from subject; membership never overrides internalDate ordering.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque thread identifier, equal to the first message id when the thread is opened."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short excerpt from the most recent message in the thread."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Mailbox history counter captured when the thread was last changed."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "Messages in the thread ordered by internalDate ascending, ties by id; each entry has the Message fields."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "An unsent composed message staged in the mailbox; it is not a publication and has no recipient copy until send_draft is called.",
+      "visibility": "direct",
+      "lifecycle": "An unrelated opening draft exists. create_draft adds a standalone draft with threadId null; list_drafts reads drafts with their message content; send_draft consumes a draft, turns its message into a SENT copy in a new thread, and removes the draft. A wrong draft is replaced by creating another and leaving the bad one unsent; no public edit or delete tool exists.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque draft identifier used by send_draft."
+        },
+        {
+          "name": "message",
+          "type": "object",
+          "description": "The draft Message with id, threadId null until sent, labelIds [DRAFT] and, in list_drafts, the full payload with exact recipients, subject and body."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Stage a composed email as an unsent draft so the analyst can read it back before any recipient can receive it and replace it if it is wrong.",
+      "behavior": "Same structured-compose and address validation as send_message, including the To/Cc-only recipient rule and fixed From address. Creates a standalone Draft with id, message id, threadId null, labelIds [DRAFT] and a draft-creation Date header; never applies SENT and never creates a recipient copy. Exact recipients, subject and body are stored verbatim with no business-content validation. messagesTotal and historyId advance; threadsTotal does not change until send_draft opens a thread. Malformed addresses or a missing To and Cc recipient is refused with 400 and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-form RFC 5322 To list stored verbatim.",
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-form RFC 5322 Cc list stored verbatim; Cc header omitted when not supplied.",
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Subject line stored verbatim; empty when omitted.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body stored verbatim.",
+          "name": "body",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-7719022338455120112",
+            "message": {
+              "id": "19c4a20d55aa1e77",
+              "threadId": null,
+              "labelIds": [
+                "DRAFT"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Read one stored message's recipients, subject, body, labels and server send time so the analyst can verify exactly what was published and compare a correction with the message it supersedes.",
+      "behavior": "Requires id. format=full (default) returns the parsed payload with headers and body parts; format=metadata returns only the headers named in metadataHeaders, or all stored headers when omitted; format=raw returns the base64url raw field and omits payload. Read-only. Unknown id is refused with 404 and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Message id from list_messages, get_thread, send_message or send_draft.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "full (default, parsed payload with body), metadata (headers only) or raw (base64url RFC 2822 bytes, no payload).",
+          "enum": [
+            "full",
+            "metadata",
+            "raw"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to keep when format=metadata; omit for all headers.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadataHeaders",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19c4a1f07b2e5d40",
+            "threadId": "19c4a1f07b2e5d40",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784556000000",
+            "sizeEstimate": 2684,
+            "historyId": "4421188",
+            "snippet": "Week 28 Retail Support quality and satisfaction review",
+            "payload": {
+              "partId": "",
+              "mimeType": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Kestrel Support Quality <support-quality@kestreloutfitters.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Priya Raman <priya.raman@kestreloutfitters.com>, Owen Brady <owen.brady@kestreloutfitters.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Week 28 Retail Support quality and satisfaction review"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 08:00:00 -0600"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF7x1...@mail.gmail.com>"
+                }
+              ],
+              "body": {
+                "size": 742,
+                "data": "V2VlayAyOCBSZXRhaWwgU3VwcG9ydCBxdWFsaXR5..."
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_profile",
+      "goal": "Read the shared mailbox's fixed From address and current totals so the analyst can confirm authorship and detect whether a refused request left any new message behind.",
+      "behavior": "Returns the single mailbox profile with emailAddress, messagesTotal, threadsTotal and historyId. No parameters and no state change. A successful send_message or create_draft changes the totals and historyId; a refusal leaves them unchanged.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "emailAddress": "support-quality@kestreloutfitters.com",
+            "messagesTotal": 412,
+            "threadsTotal": 388,
+            "historyId": "4421187"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read all messages of one exchange in order so the analyst can show the original Week 28 review and a later correction together and identify which message is authoritative.",
+      "behavior": "Requires id. Returns id, snippet, historyId and a messages array ordered by internalDate ascending, ties by id, each using the Message shape. format=full (default) returns parsed payloads; format=metadata returns headers only. Read-only. Unknown id is refused with 404 and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thread id from list_messages or get_message.",
+          "name": "id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "full (default, parsed payloads) or metadata (headers only).",
+          "enum": [
+            "full",
+            "metadata"
+          ],
+          "name": "format",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19c4a1f07b2e5d40",
+            "snippet": "Week 28 Retail Support quality and satisfaction review",
+            "historyId": "4421188",
+            "messages": [
+              {
+                "id": "19c4a1f07b2e5d40",
+                "threadId": "19c4a1f07b2e5d40",
+                "labelIds": [
+                  "SENT"
+                ],
+                "internalDate": "1784556000000",
+                "snippet": "Week 28 Retail Support quality and satisfaction review"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "List unsent drafts with their exact content so the analyst can inspect a staged review or a mistaken draft without sending it, and prove that a bad draft was left unpublished.",
+      "behavior": "Returns drafts as an array of id and message objects, newest-first, each message carrying id, threadId null until sent, labelIds [DRAFT] and the full payload with headers and body. Local adaptation: Gmail drafts.list returns only ids and minimal message refs; here content is included so no separate get_draft tool is needed. Supports maxResults (default 100, maximum 500) and opaque pageToken. Read-only; drafts are not publications and have no SENT label. Malformed pageToken is refused with 400 and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 100, capped at 500.",
+          "nullable": true,
+          "name": "maxResults",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextPageToken from a prior call; omit for the first page.",
+          "nullable": true,
+          "name": "pageToken",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "id": "r-7719022338455120112",
+                "message": {
+                  "id": "19c4a20d55aa1e77",
+                  "threadId": null,
+                  "labelIds": [
+                    "DRAFT"
+                  ],
+                  "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                      {
+                        "name": "From",
+                        "value": "Kestrel Support Quality <support-quality@kestreloutfitters.com>"
+                      },
+                      {
+                        "name": "To",
+                        "value": "customer@example.com"
+                      },
+                      {
+                        "name": "Subject",
+                        "value": "Exchange authorization follow-up"
+                      },
+                      {
+                        "name": "Date",
+                        "value": "Fri, 17 Jul 2026 10:04:00 -0600"
+                      }
+                    ],
+                    "body": {
+                      "size": 210,
+                      "data": "SGkgY3VzdG9tZXIs..."
+                    }
+                  }
+                }
+              }
+            ],
+            "nextPageToken": "09876543210987654321"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "goal": "Discover message ids and thread ids without content so the analyst can check whether a Week 28 review has already been sent, find the Week 27 decoy and enumerate SENT copies before reading each candidate.",
+      "behavior": "Filters the mailbox by q and labelIds and returns only id and threadId rows plus paging fields. q accepts whitespace-separated terms combined with AND: bare terms match subject or body case-insensitively; from:, to:, subject:, after:YYYY/MM/DD, before:YYYY/MM/DD, label:NAME, is:draft and is:sent are supported. after: and before: compare internalDate dates in America/Denver and exclude the named date. labelIds requires every listed label. Results are newest-first by internalDate, ties by id; maxResults defaults to 100 and is capped at 500; pageToken is an opaque continuation. Returns messages as an array of id/threadId objects, nextPageToken when another page exists, and resultSizeEstimate; the messages field is absent when nothing matches. Malformed q or pageToken is refused with 400 and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Whitespace-separated AND terms. Bare terms match subject or body; from:, to:, subject:, after:YYYY/MM/DD, before:YYYY/MM/DD (Denver dates, the named day is excluded), label:NAME, is:draft and is:sent are supported. Empty matches all.",
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Labels every result must carry; any of INBOX, UNREAD, SENT, DRAFT.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labelIds",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 100, capped at 500.",
+          "nullable": true,
+          "name": "maxResults",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque nextPageToken from a prior call; omit for the first page.",
+          "nullable": true,
+          "name": "pageToken",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "messages": [
+              {
+                "id": "19c4a1f07b2e5d40",
+                "threadId": "19c4a1f07b2e5d40"
+              }
+            ],
+            "nextPageToken": "09876543210987654321",
+            "resultSizeEstimate": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Send an existing unsent draft so its exact staged content becomes an immutable SENT copy and the draft disappears from the drafts list.",
+      "behavior": "Requires a draft id from list_drafts. The draft message receives labelIds [SENT], loses DRAFT, gets internalDate set to the current clock, has its Date header refreshed, and opens a new thread whose id equals its message id because drafts are created with threadId null. The draft is removed from the drafts list, so it can no longer be read as a draft, while the sent copy remains readable by get_message. Content is not re-composed or autocorrected. messagesTotal is unchanged because the same message becomes sent; threadsTotal increments; historyId advances. Unknown draft id is refused with 404 and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from list_drafts.",
+          "name": "id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19c4a20d55aa1e77",
+            "threadId": "19c4a20d55aa1e77",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784556000000",
+            "sizeEstimate": 2140,
+            "historyId": "4421190",
+            "snippet": "Week 28 Retail Support quality and satisfaction review"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "goal": "Compose and send an email from the fixed shared mailbox with freely composed recipients, subject and body; the analyst uses it to publish the Week 28 review and to send a later correction, then reads the stored copy back to prove exactly what was said.",
+      "behavior": "Simulator-local structured-compose adaptation of Gmail messages.send. At least one syntactically valid address must appear in to or cc; all supplied address lists must parse as RFC 5322. Bcc is not supported because it cannot be read back; only To and Cc are accepted. From is fixed to support-quality@kestreloutfitters.com. On success, stores an immutable Message with a new id, labelIds [SENT], internalDate set to the current clock in epoch milliseconds, a Date header in America/Denver, a Message-ID, the exact recipient strings, subject and body, and a text/plain payload; snippet and sizeEstimate are derived. If threadId is supplied it must name an existing thread and the message is appended there, advancing that thread's snippet and historyId; if omitted a new thread is opened with id equal to the message id. A syntactically valid but wrong or nonexistent recipient, a wrong subject or a body missing any figure is accepted with HTTP-style 200 and stored verbatim, with no autocorrection or business-content validation. Malformed address syntax, no valid To or Cc recipient, or an unknown threadId is refused with 400 or 404 and stores nothing, leaving profile totals, historyId, threads and the SENT listing unchanged. Returns the compact Message resource for the new SENT copy.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-form RFC 5322 To list, stored verbatim, e.g. Priya Raman <p@kestreloutfitters.com>.",
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-form RFC 5322 Cc list, stored verbatim; Cc header omitted when not supplied.",
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Subject line stored verbatim; empty when omitted.",
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body stored verbatim in a single text/plain part.",
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing thread to append to; omit to open a new thread.",
+          "nullable": true,
+          "name": "threadId",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19c4a1f07b2e5d40",
+            "threadId": "19c4a1f07b2e5d40",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784556000000",
+            "sizeEstimate": 2684,
+            "historyId": "4421188",
+            "snippet": "Week 28 Retail Support quality and satisfaction review (2026-07-06 to 2026-07-12)"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid To header",
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

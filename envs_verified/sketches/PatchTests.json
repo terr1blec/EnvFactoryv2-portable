@@ -1,0 +1,836 @@
+{
+  "name": "PatchTests",
+  "description": "QA review desk for Halcyon Systems' CodePatchBench. The QA reviewer owns the required pytest regression inventory inv-2041-v1, imports the bench's complete run manifests for candidate revisions of halcyon/pricing-core, and approves or rejects each manifest by exact node-ID comparison, skip policy and recomputed totals.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "RegressionInventory",
+      "role": "The QA-owned requirement record: which exact pytest node IDs a candidate revision of halcyon/pricing-core must satisfy. It is revision-independent and is the only thing an imported manifest may be judged against.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-07-20T14:00:00Z with inv-2041-v1 (status active, ticket CHG-2041, six required nodes, skip_policy no_skips) and decoy inv-2036-v2 (status closed, ticket CHG-2036, three nodes). Read by get_inventory, paged by list_inventory_nodes, referenced by every review_manifest call. open_inventory_revision creates a draft successor from an active inventory; review_manifest that approves a manifest bound to a draft sets that draft active and closes its supersedes predecessor. A closed inventory stays readable but can no longer produce an approval.",
+      "fields": [
+        {
+          "name": "inventory_id",
+          "type": "string",
+          "description": "Stable requirement id, e.g. inv-2041-v1; the join key used by PatchRepo manifests, reviews and PatchMerge evidence."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Change ticket the requirement belongs to; CHG-2041 for inv-2041-v1, CHG-2036 for the closed decoy."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Repository the requirement covers; always halcyon/pricing-core in this store."
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Target branch the requirement guards; always main."
+        },
+        {
+          "name": "skip_policy",
+          "type": "string",
+          "description": "Requirement-level skip rule; always no_skips here, so any node the bench reports as skipped fails the inventory."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft (newly opened successor, reviewable but not yet binding), active (current requirement) or closed (superseded; readable but cannot approve)."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Inventory id this record was opened to replace, or null for an original inventory."
+        },
+        {
+          "name": "node_set_fingerprint",
+          "type": "string",
+          "description": "16 lowercase hex characters: the first 16 hex chars of sha256 over this inventory's node_id strings sorted ascending and joined with a single newline; recomputed on every read so a roster change is visible without trusting a stored value."
+        },
+        {
+          "name": "required_count",
+          "type": "integer",
+          "description": "Derived on read from the InventoryNode rows of this inventory; never stored."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC creation time; inv-2041-v1 is fixed at 2026-07-17T10:00:00Z, the decoy at 2026-05-04T08:30:00Z, drafts use the current clock."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Operator that created the requirement; qa.reviewer for every record in this store."
+        }
+      ]
+    },
+    {
+      "name": "InventoryNode",
+      "role": "One required pytest node ID of an inventory, compared as an opaque exact string against manifest node IDs; the ordinal gives a stable page order and the audit trail of the required set.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for inv-2041-v1 (six rows) and inv-2036-v2 (three rows) and created only by open_inventory_revision for a draft successor. Read by list_inventory_nodes, counted by get_inventory and consumed by review_manifest's set comparison. Never edited or deleted, so a rejection cannot move the requirement.",
+      "fields": [
+        {
+          "name": "inventory_id",
+          "type": "string",
+          "description": "Owning inventory id."
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Exact pytest node ID in path::[Class::]name form, e.g. tests/test_shipping.py::test_zone_matrix; never normalized, lower-cased or prefix-matched."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Test file portion of the node ID before the first ::, e.g. tests/test_shipping.py."
+        },
+        {
+          "name": "ordinal",
+          "type": "integer",
+          "description": "1-based position within the inventory; drives page order and is unchanged for the life of the record."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "true for every node in this store; every row counted towards required_count is required."
+        },
+        {
+          "name": "expected_status",
+          "type": "string",
+          "description": "Status the manifest must report for this node; always passed."
+        },
+        {
+          "name": "allow_skip",
+          "type": "boolean",
+          "description": "false for every node in this store, restating the no_skips policy per node."
+        }
+      ]
+    },
+    {
+      "name": "BaseRevisionReference",
+      "role": "Fixed lookup naming the base revision of halcyon/pricing-core main, so a manifest bound to the starting revision can never be approved as a candidate change.",
+      "visibility": "internal",
+      "lifecycle": "Fixed opening fixture consulted by review_manifest to produce the not_candidate_revision outcome; never written, never listed, and no tool creates another row.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "CHG-2041, the ticket the base revision belongs to."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Short base label 8e5a2f0."
+        },
+        {
+          "name": "digest",
+          "type": "string",
+          "description": "Full base digest 8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21; a manifest carrying it is not a candidate."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "base; the only value, keeping the reference self-describing."
+        }
+      ]
+    },
+    {
+      "name": "RunManifestImport",
+      "role": "Immutable copy of the complete manifest that PatchRepo produced for one run, stored verbatim so a review is reproducible without trusting producer totals.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_run_manifest after structural validation; re-importing identical content returns the same record with stored=false and no new sequence, while different content for the same run_id is refused. Read back through read_manifest_nodes and consumed by review_manifest. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "import_id",
+          "type": "string",
+          "description": "Local import handle, imp-<global import_seq padded to 3>, e.g. imp-001."
+        },
+        {
+          "name": "import_seq",
+          "type": "integer",
+          "description": "Store-wide monotonic receipt counter starting at 1; the newest import_seq for a ticket is the only manifest that can be approved."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Producer run identifier from PatchRepo, e.g. run-2041-002; the join key used by review_manifest and read_manifest_nodes."
+        },
+        {
+          "name": "revision_label",
+          "type": "string",
+          "description": "Candidate revision label carried by the manifest, e.g. r-2041-a."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "40 lowercase hex revision digest the run was executed against, e.g. 3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034."
+        },
+        {
+          "name": "inventory_id",
+          "type": "string",
+          "description": "Inventory the producer ran against; must name an existing inventory at import time."
+        },
+        {
+          "name": "totals",
+          "type": "object",
+          "description": "Producer rollup with integer keys collected, passed, skipped and failed; validated against the node list and stored verbatim."
+        },
+        {
+          "name": "node_count",
+          "type": "integer",
+          "description": "Derived length of the stored node list; equals totals.collected for every stored import."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Producer verdict: verified (no skips, no failures), partial (selected subset only), incomplete_skipped (a skip occurred) or failed (a test failed)."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC receipt time from this member's clock; never before 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "64 lowercase hex hash of the canonical received payload (sorted keys, nodes in arrival order); used only for duplicate detection."
+        }
+      ]
+    },
+    {
+      "name": "ManifestNode",
+      "role": "The per-test observation inside an imported manifest: one exact pytest node ID with the status the producer reported and an optional skip or assertion reason.",
+      "visibility": "indirect",
+      "lifecycle": "Arrives inside import_run_manifest, stored verbatim and immutable, read back through read_manifest_nodes and consumed by review_manifest's exact-string set comparison. Producer statuses are never rewritten by this member.",
+      "fields": [
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Exact pytest node ID reported by the bench; compared byte-for-byte with InventoryNode.node_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "passed, failed or skipped — the closed three-value vocabulary of pytest per-test outcomes; a skip fails the requirement regardless of cause."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional producer text (skip reason such as 'zone table fixture pending', or assertion text); absent when the producer sent none, and absence never turns a skipped node into a pass."
+        }
+      ]
+    },
+    {
+      "name": "ManifestReview",
+      "role": "Immutable adjudication of one imported manifest against one inventory; the only record PatchDiff and PatchMerge can read to know whether a revision's regression evidence is acceptable.",
+      "visibility": "direct",
+      "lifecycle": "Created once per run_id by review_manifest from the stored import, read by get_review, listed by list_reviews; approving a manifest bound to a draft inventory also activates that draft and closes its predecessor. Never edited; repeating the same call returns the identical review.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "inv-review- plus the run_id without its run- prefix, e.g. run-2041-002 yields inv-review-2041-002."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket of the inventory named by the import; CHG-2041 in the main workflow."
+        },
+        {
+          "name": "inventory_id",
+          "type": "string",
+          "description": "Inventory the manifest was actually compared against, i.e. the import's inventory id; this is what PatchMerge cites as approved."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Imported run this review adjudicates."
+        },
+        {
+          "name": "revision_label",
+          "type": "string",
+          "description": "Revision label the manifest carried, e.g. r-2041-b."
+        },
+        {
+          "name": "revision_digest",
+          "type": "string",
+          "description": "40-hex digest the review is bound to; a review for another digest is never reusable evidence."
+        },
+        {
+          "name": "required_count",
+          "type": "integer",
+          "description": "Number of node IDs in the compared inventory at review time."
+        },
+        {
+          "name": "observed_count",
+          "type": "integer",
+          "description": "Number of distinct node IDs actually present in the manifest, recomputed from the stored nodes rather than taken from totals.collected."
+        },
+        {
+          "name": "missing",
+          "type": "array",
+          "description": "Sorted required node IDs absent from the manifest."
+        },
+        {
+          "name": "extra",
+          "type": "array",
+          "description": "Sorted observed node IDs that are not in the inventory."
+        },
+        {
+          "name": "skipped",
+          "type": "array",
+          "description": "Sorted observed node IDs reported skipped."
+        },
+        {
+          "name": "failed",
+          "type": "array",
+          "description": "Sorted observed node IDs reported failed."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "approved or rejected; the only two legal outcomes, stored as a completed business result."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed set, first-match order: inventory_mismatch, not_candidate_revision, stale_revision, partial_selection, required_case_failed, required_case_skipped, required_case_missing, unexpected_case, all_required_passed."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO-8601 UTC time from this member's clock, never before 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "reviewer",
+          "type": "string",
+          "description": "qa.reviewer, the only operator of this store."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_inventory",
+      "goal": "Obtain the QA requirement before reviewing anything: the operator supplies the inventory id cited on the ticket (inv-2041-v1) and reads the required count, skip policy, status and node-set fingerprint. The same call is the readback proving a rejection did not move the requirement.",
+      "behavior": "Looks up RegressionInventory by inventory_id and returns its header with required_count recomputed as the number of InventoryNode rows and node_set_fingerprint recomputed over the current roster, so no stored count is trusted. Works for draft, active and closed inventories and never changes state. Unknown id returns the shared error envelope with code unknown_inventory and no partial object.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requirement id, e.g. ``inv-2041-v1``; the closed decoy ``inv-2036-v2`` also resolves.",
+          "name": "inventory_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inventory_id": "inv-2041-v1",
+            "ticket_id": "CHG-2041",
+            "service": "halcyon/pricing-core",
+            "branch": "main",
+            "status": "active",
+            "skip_policy": "no_skips",
+            "required_count": 6,
+            "node_set_fingerprint": "6a1f0c9d2b7e4a83",
+            "supersedes": null,
+            "created_at": "2026-07-17T10:00:00Z",
+            "created_by": "qa.reviewer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_inventory",
+              "message": "no inventory inv-2041-v9 in this store",
+              "field": "inventory_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review",
+      "goal": "Read back a stored review by its id so PatchDiff, PatchMerge or an auditor can cite the verdict, reason code, digest and node lists later without re-running the adjudication.",
+      "behavior": "Returns the stored ManifestReview exactly as created, including verdict, reason_code, the four node-ID lists, revision label and digest, reviewed_at and reviewer; repeated reads return identical bodies and no state changes. Unknown review_id returns the shared error envelope with code unknown_review.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review handle, e.g. ``inv-review-2041-002``, as returned by ``review_manifest``.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "inv-review-2041-001",
+            "ticket_id": "CHG-2041",
+            "inventory_id": "inv-2041-v1",
+            "run_id": "run-2041-001",
+            "revision_label": "r-2041-a",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "required_count": 6,
+            "observed_count": 3,
+            "missing": [
+              "tests/test_quotes.py::test_currency_pair",
+              "tests/test_quotes.py::test_quote_total_rounding",
+              "tests/test_shipping.py::test_zone_matrix"
+            ],
+            "extra": [],
+            "skipped": [],
+            "failed": [],
+            "verdict": "rejected",
+            "reason_code": "partial_selection",
+            "reviewed_at": "2026-07-20T14:18:55Z",
+            "reviewer": "qa.reviewer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_review",
+              "message": "no review inv-review-2041-007 in this store",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_run_manifest",
+      "goal": "Receive the complete full-run manifest that PatchRepo produced (run id, revision label and digest, inventory id, per-node statuses, totals, verdict) so QA can adjudicate it later; the operator copies those fields from the bench run readback.",
+      "behavior": "Stores the manifest verbatim after validation, reading nothing from the peer at call time. inventory_id must name an existing inventory (otherwise error unknown_inventory, nothing stored). Refused with error invalid_manifest or totals_mismatch, storing nothing and naming the offending field, when: revision_digest is not 40 lowercase hex; a node_id is not of the form path::[Class::]name with a .py path and no whitespace; two node_ids in one manifest are equal; a status is outside passed|failed|skipped; len(nodes) differs from totals.collected; passed+skipped+failed differs from totals.collected; the recomputed passed/skipped/failed counts differ from the supplied totals; or the verdict contradicts the statuses (verified needs zero skipped and zero failed, incomplete_skipped needs at least one skipped, failed needs at least one failed). content_sha256 is computed over the canonical received payload (sorted keys, nodes in arrival order); the same run_id with the same content_sha256 returns the existing import unchanged with stored=false and no new import_seq, while the same run_id with different content returns error duplicate_conflict and stores nothing. On success it stores the import with the next global import_seq, import_id imp-<seq padded to 3>, received_at from the current clock, and returns the header; the nodes are read back through read_manifest_nodes. Importing never approves or rejects anything.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run identifier from PatchRepo, e.g. ``run-2041-002``.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate revision label, e.g. ``r-2041-a``.",
+          "name": "revision_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40 lowercase hex revision digest the run executed against.",
+          "name": "revision_digest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inventory the producer ran against; must already exist here.",
+          "name": "inventory_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Per-test observations, each ``{node_id, status, reason?}`` where status is ``passed``, ``failed`` or ``skipped`` and reason is optional producer text (skip reason or assertion text).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "nodes",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Producer rollup with integer keys ``collected``, ``passed``, ``skipped`` and ``failed``.",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "name": "totals",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer verdict: ``verified``, ``partial``, ``incomplete_skipped`` or ``failed``.",
+          "enum": [
+            "verified",
+            "partial",
+            "incomplete_skipped",
+            "failed"
+          ],
+          "name": "verdict",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "import_id": "imp-002",
+            "import_seq": 2,
+            "run_id": "run-2041-002",
+            "revision_label": "r-2041-a",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "inventory_id": "inv-2041-v1",
+            "node_count": 6,
+            "totals": {
+              "collected": 6,
+              "passed": 5,
+              "skipped": 1,
+              "failed": 0
+            },
+            "verdict": "incomplete_skipped",
+            "received_at": "2026-07-20T14:26:41Z",
+            "content_sha256": "3b6f0d9a4c71e2580b3d6f9a4c71e2580b3d6f9a4c71e2580b3d6f9a4c71e258",
+            "stored": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_conflict",
+              "message": "run-2041-002 is already stored with different content",
+              "field": "run_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inventory_nodes",
+      "goal": "Page the exact required pytest node IDs of an inventory so the operator can see, node by node, what a manifest must match; also the short-page readback used to prove the roster is unchanged after a rejection.",
+      "behavior": "Returns one bounded page of InventoryNode rows ordered by ordinal. offset is the number of rows already read and limit is capped at 50; next_offset is offset plus the number of rows returned, or null when the page is the last one, and truncated is true exactly when more rows remain. limit outside 1-50 or a negative offset returns the shared error envelope with code invalid_page and stores nothing. Unknown inventory returns unknown_inventory. A limit=4 page of the six-node inv-2041-v1 returns four rows with next_offset=4 and truncated=true.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inventory whose roster is paged, e.g. ``inv-2041-v1``.",
+          "name": "inventory_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows already read, normally the previous next_offset; default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50 inclusive; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inventory_id": "inv-2041-v1",
+            "offset": 0,
+            "limit": 1,
+            "items": [
+              {
+                "ordinal": 1,
+                "node_id": "tests/test_discounts.py::test_flat_discount",
+                "path": "tests/test_discounts.py",
+                "required": true,
+                "allow_skip": false,
+                "expected_status": "passed"
+              }
+            ],
+            "next_offset": 1,
+            "truncated": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_page",
+              "message": "limit must be between 1 and 50",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reviews",
+      "goal": "Bounded newest-first index of stored reviews, so an operator can find the review for a ticket or a verdict without already knowing a review id, and can confirm the opening store is empty.",
+      "behavior": "Returns at most 50 ManifestReview summaries per page, newest import first, optionally filtered by ticket_id and by verdict. offset counts rows already read; next_offset is offset plus the returned row count or null on the last page; truncated is true exactly when more rows remain. limit outside 1-50 or a negative offset returns error invalid_page. At the opening state no review exists, so the call legitimately returns items=[], next_offset=null and truncated=false. Each item carries review_id, ticket_id, inventory_id, run_id, revision_digest, verdict, reason_code and reviewed_at; get_review returns the full node lists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ticket filter, e.g. ``CHG-2041``; omit to list every ticket.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, ``approved`` or ``rejected``; omit to list both.",
+          "enum": [
+            "approved",
+            "rejected",
+            null
+          ],
+          "nullable": true,
+          "name": "verdict",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows already read, normally the previous next_offset; default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50 inclusive; default 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offset": 0,
+            "limit": 20,
+            "items": [],
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_page",
+              "message": "offset must not be negative",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_inventory_revision",
+      "goal": "Executable node-set-change rule: when a candidate really adds or removes a required test, the operator opens a draft successor inventory from the active one instead of bending inv-2041-v1, and that draft only becomes binding when a manifest bound to it is approved.",
+      "behavior": "Requires ticket_id to equal the ticket of the superseded inventory (otherwise error ticket_mismatch), supersedes to name an active inventory (unknown -> unknown_inventory, draft or closed -> not_active), and node_ids to be 1-50 well-formed unique pytest node IDs in path::[Class::]name form whose set differs from the predecessor's (otherwise invalid_manifest naming the offending field or duplicate index; an identical set -> unchanged_node_set). On success it derives the new id by incrementing the predecessor's -vN suffix (inv-2041-v1 -> inv-2041-v2, skipping ids already taken), stores the roster in array order with ordinal, required=true, expected_status=passed and allow_skip=false at status draft, sets supersedes, recomputes node_set_fingerprint and returns the new header. The draft is reviewable; review_manifest approving a manifest bound to it makes it active and closes the predecessor, whose earlier reviews stay readable but can no longer approve a manifest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ticket the new requirement belongs to, e.g. ``CHG-2041``; must match the superseded inventory's ticket.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active inventory id being replaced, e.g. ``inv-2041-v1``.",
+          "name": "supersedes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete new required node-ID list (1-50 unique exact pytest node IDs in ``path::[Class::]name`` form) in the order to be numbered; the set must differ from the predecessor's.",
+          "items": {
+            "type": "string"
+          },
+          "name": "node_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inventory_id": "inv-2041-v2",
+            "ticket_id": "CHG-2041",
+            "service": "halcyon/pricing-core",
+            "branch": "main",
+            "status": "draft",
+            "skip_policy": "no_skips",
+            "required_count": 7,
+            "node_set_fingerprint": "c07b5e14a93d2f68",
+            "supersedes": "inv-2041-v1",
+            "created_at": "2026-07-20T16:05:12Z",
+            "created_by": "qa.reviewer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unchanged_node_set",
+              "message": "node_ids match inv-2041-v1 exactly; an unchanged set reuses the existing inventory",
+              "field": "node_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_manifest_nodes",
+      "goal": "Reproducible read-only comparison of a stored manifest against its inventory, giving the per-node proof behind a review (or the independent coverage check even after a review already says approved) without writing anything.",
+      "behavior": "Resolves the stored import by run_id (unknown -> error unknown_run) and walks its stored nodes in arrival order, reporting for each row the node_id, observed_status, reason (null when the producer sent none), in_inventory computed against the inventory named by the import, expected_status from that inventory (null when the node is not required) and match = in_inventory and observed_status equals expected_status. Optional filters status (passed|failed|skipped) and matched (boolean) restrict the page; an unrecognised status value returns error invalid_filter. Bounded to 50 rows: offset counts rows already returned by the filtered view, next_offset is offset plus returned rows or null on the last page, truncated is true exactly when more rows remain. Filtering matched=false on a fully approved run returns items=[], next_offset=null, truncated=false. The call never creates a review and never alters an import.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run id of an already imported manifest, e.g. ``run-2041-003``.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip in the filtered view; default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50 inclusive; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the observed status: ``passed``, ``failed`` or ``skipped``.",
+          "enum": [
+            "passed",
+            "failed",
+            "skipped",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional filter on the match flag: false shows only rows that break the requirement, true only conforming rows.",
+          "nullable": true,
+          "name": "matched",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_id": "run-2041-002",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "inventory_id": "inv-2041-v1",
+            "offset": 0,
+            "limit": 20,
+            "items": [
+              {
+                "node_id": "tests/test_shipping.py::test_zone_matrix",
+                "observed_status": "skipped",
+                "reason": "zone table fixture pending",
+                "in_inventory": true,
+                "expected_status": "passed",
+                "match": false
+              }
+            ],
+            "next_offset": null,
+            "truncated": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_run",
+              "message": "no manifest with run_id run-2041-004 has been imported",
+              "field": "run_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_manifest",
+      "goal": "Adjudicate one stored manifest against the QA requirement and persist the verdict PatchDiff and PatchMerge read: the operator names the run id from the bench readback and the inventory id from get_inventory, then gets approved or rejected with a reason code.",
+      "behavior": "Resolves the stored import by run_id (unknown -> error unknown_run, nothing stored) and the requested inventory (unknown -> error unknown_inventory, nothing stored). A manifest is adjudicated once: if a review already exists for that run_id it is returned unchanged when inventory_id matches the stored review, and the call is refused with error review_exists naming the stored review_id when it differs. Otherwise observed_count is recomputed as the number of distinct node_ids in the stored nodes (never totals.collected) and missing = sorted(required minus observed), extra = sorted(observed minus required), skipped and failed = sorted observed node_ids with that status, all by exact string against the inventory named by the import. The first matching rule decides: (1) inventory_id differs from the import's inventory_id, or that inventory is closed -> rejected/inventory_mismatch; (2) revision_digest equals the base digest 8e5a2f0c1d7b4a6f9e3c2d8b1f0a7c6e5d4b3a21 -> rejected/not_candidate_revision; (3) the import is not the newest import_seq among imports of the same ticket -> rejected/stale_revision; (4) verdict is partial, or observed_count is below required_count -> rejected/partial_selection; (5) any failed node -> rejected/required_case_failed; (6) any skipped node -> rejected/required_case_skipped; (7) any required node missing -> rejected/required_case_missing; (8) any observed node not required -> rejected/unexpected_case; (9) otherwise approved/all_required_passed, which the import rules make equivalent to verdict verified with required_count == observed_count and empty missing, extra, skipped and failed. Approving a manifest bound to a draft inventory sets that draft active and closes its supersedes predecessor without touching the earlier reviews. The review records the import's inventory id, ticket, label and digest, reviewed_at from the current clock and reviewer qa.reviewer, and is returned in the PatchDiff handoff shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run id of an already imported manifest, e.g. ``run-2041-002``.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requirement to judge against, from ``get_inventory``, e.g. ``inv-2041-v1``. An approval is possible only when it equals the import's inventory id and that inventory is not closed.",
+          "name": "inventory_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "inv-review-2041-002",
+            "ticket_id": "CHG-2041",
+            "inventory_id": "inv-2041-v1",
+            "run_id": "run-2041-002",
+            "revision_label": "r-2041-a",
+            "revision_digest": "3f9c1a7d5b2e6480c9d1b0a6f4e2d7c8b5a19034",
+            "required_count": 6,
+            "observed_count": 6,
+            "missing": [],
+            "extra": [],
+            "skipped": [
+              "tests/test_shipping.py::test_zone_matrix"
+            ],
+            "failed": [],
+            "verdict": "rejected",
+            "reason_code": "required_case_skipped",
+            "reviewed_at": "2026-07-20T14:41:07Z",
+            "reviewer": "qa.reviewer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_run",
+              "message": "no manifest with run_id run-2041-009 has been imported",
+              "field": "run_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

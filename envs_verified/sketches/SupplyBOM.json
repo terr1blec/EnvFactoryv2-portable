@@ -1,0 +1,350 @@
+{
+  "name": "SupplyBOM",
+  "description": "Restricted where-used registry at Kestrel Aerostructures' Wichita configuration desk. The configuration analyst resolves one exact item number, revision and supplier site to its assemblies, contributing supplier process sites and affected serial block, and reads a single assembly's routing and serial applicability. There is no listing, search, count, bulk or export operation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "WhereUsedRecord",
+      "role": "Access-restricted as-built installation link turning one part revision from one manufacturing source into the exposed assemblies, contributing process sites and serial block.",
+      "visibility": "direct",
+      "lifecycle": "Created and reissued only by configuration management under an approved engineering change notice; this member has read authority only and ships no write tool. Read by lookup_where_used; affected_sites are carried to the supplier mailbox and serials to the receipt desk. record_version and last_verified_at advance only on reissue; a record whose links have all expired stops being addressable and yields the uniform no-record body.",
+      "fields": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Stable local key derived from the composite; identical across repeated reads of an unchanged record."
+        },
+        {
+          "name": "item_number",
+          "type": "string",
+          "description": "Hyphenated, case-sensitive item number echoed from the matched key; exact matching, no family or wildcard expansion."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Single uppercase revision letter echoed from the matched key."
+        },
+        {
+          "name": "supplier_site",
+          "type": "string",
+          "description": "Site code of the manufacturing source whose hardware is installed; never a process site, never a Kestrel internal site."
+        },
+        {
+          "name": "assemblies",
+          "type": "array",
+          "description": "Ordered lowest level first: assembly_number, assembly_name, assembly_type ('subassembly'|'parent-assembly'), level (1 immediate, 2 next higher), parent_assembly (string or null), serials block. Supplies the assembly numbers read_assembly_configuration accepts."
+        },
+        {
+          "name": "affected_sites",
+          "type": "array",
+          "description": "Sorted verbatim contributing supplier process site codes; distinct from supplier_site and used unchanged as supplier-mailbox query keys."
+        },
+        {
+          "name": "process_sites",
+          "type": "array",
+          "description": "Objects of site_code, process_code ('casting','machining','heat-treat','plating','assembly') and serials block; no certificate lots, inspection references or dimensions."
+        },
+        {
+          "name": "serials",
+          "type": "string",
+          "description": "Inclusive serial block 'first-last', copied verbatim downstream and never expanded, re-padded or normalised."
+        },
+        {
+          "name": "serial_count",
+          "type": "integer",
+          "description": "Inclusive count of the block at this version; presentation only, never used to re-derive the block."
+        },
+        {
+          "name": "revision_effective_on",
+          "type": "string",
+          "description": "Revision effective date (YYYY-MM-DD) copied from the change notice that created the link; not a live read of the change desk."
+        },
+        {
+          "name": "record_version",
+          "type": "integer",
+          "description": "Monotonic reissue counter; a bump between reads requires re-deriving affected sites and serials."
+        },
+        {
+          "name": "last_verified_at",
+          "type": "string",
+          "description": "ISO-8601 UTC verification timestamp; no age limit applied."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "Restricted-access marking returned with every record."
+        }
+      ]
+    },
+    {
+      "name": "AssemblyConfiguration",
+      "role": "Per-assembly configuration view showing which process site ran which process on which serial ranges, so a routing site can be placed inside or outside the exposed block without exposing any other part.",
+      "visibility": "direct",
+      "lifecycle": "Read by read_assembly_configuration only after its assembly number was returned by a current where-used record for the same item and revision; amended only when configuration management revises the routing. Never enumerated.",
+      "fields": [
+        {
+          "name": "assembly_number",
+          "type": "string",
+          "description": "Assembly identifier as returned in a where-used record's assemblies array; the only accepted addressing value."
+        },
+        {
+          "name": "assembly_name",
+          "type": "string",
+          "description": "Local display name (housing subassembly, parent assembly)."
+        },
+        {
+          "name": "assembly_type",
+          "type": "string",
+          "description": "'subassembly' or 'parent-assembly'."
+        },
+        {
+          "name": "parent_assembly",
+          "type": "string",
+          "description": "Next-higher assembly number, or null at the top of the chain."
+        },
+        {
+          "name": "item_number",
+          "type": "string",
+          "description": "Item number the read was filtered to; other installed parts are never returned."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Revision the read was filtered to."
+        },
+        {
+          "name": "serial_block",
+          "type": "string",
+          "description": "Inclusive serial block of the addressed part at this assembly."
+        },
+        {
+          "name": "routing",
+          "type": "array",
+          "description": "Ordered operation_sequence, process_code, site_code, site_name, serial_ranges (array of inclusive 'first-last' strings). A range disjoint from serial_block places that site outside the exposure."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Static in-memory reference of site codes, names, locations and roles used to label routing operations and to keep supplier sources distinct from process and Kestrel sites; never exposed.",
+      "visibility": "internal",
+      "lifecycle": "Loaded with the member and consulted only when read_assembly_configuration renders a routing site. No tool reads, lists, counts or searches it; it is not a mirror of any supplier master or peer table.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site code; supplier and process sites use the S-xxxxx form, Kestrel's own Wichita receiving and final-assembly site is WIC-01."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Display name copied into routing operations."
+        },
+        {
+          "name": "site_role",
+          "type": "string",
+          "description": "'supplier-source', 'process-site' or 'kestrel-site'; a composite supplier_site must be a supplier-source code."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "City and state, display only."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "lookup_where_used",
+      "goal": "Resolve one exact item number, revision and supplier site to the as-built record of assemblies, contributing supplier process sites and affected serial block; its assembly numbers feed read_assembly_configuration and its affected_sites/serials are carried unchanged to the mailbox and receipt desks.",
+      "behavior": "All three parameters required, each a single exact scalar string, trimmed of leading/trailing whitespace only; after trimming non-empty, at most 32 characters, containing no whitespace, no comma and none of * ? % _; revision a single uppercase letter A-Z. Blank, list, batch, wildcard, pattern, over-long or lowercase-revision input returns the shared refusal envelope and reads nothing. Valid triples are matched exactly and case-sensitively against currently effective records. A match returns result 'where_used_found' with the full record, identical between calls. Any well-formed triple with no current record - unknown item, unknown or stale revision, unknown site, namesake site, approved-but-unlinked source, a process site used as supplier_site, or an invented key - returns result 'no_current_where_used_record' with a fixed message and nothing else: no echo, suggestion, nearest match, supersession pointer, count or timing difference. Never writes, lists, searches, counts or exports.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact hyphenated item number published by the change desk for the revision in question; blank, wildcard, pattern, list and batch values are refused.",
+          "name": "item_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single uppercase revision letter A-Z published as current by the change desk; never a free-text suspect configuration, and lowercase or multi-character values are refused.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Manufacturing source site code read from the quality alert or the receiving inspection record; process and Kestrel internal sites are never valid sources.",
+          "name": "supplier_site",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "where_used_found",
+            "record": {
+              "record_id": "WU-2204-4412-03-C-S-10392",
+              "item_number": "2204-4412-03",
+              "revision": "C",
+              "supplier_site": "S-10392",
+              "assemblies": [
+                {
+                  "assembly_number": "HSG-44",
+                  "assembly_name": "housing subassembly",
+                  "assembly_type": "subassembly",
+                  "level": 1,
+                  "parent_assembly": "FB-2200",
+                  "serials": "1042-1057"
+                },
+                {
+                  "assembly_number": "FB-2200",
+                  "assembly_name": "parent assembly",
+                  "assembly_type": "parent-assembly",
+                  "level": 2,
+                  "parent_assembly": null,
+                  "serials": "1042-1057"
+                }
+              ],
+              "affected_sites": [
+                "S-10392",
+                "S-30418"
+              ],
+              "process_sites": [
+                {
+                  "site_code": "S-10392",
+                  "process_code": "casting",
+                  "serials": "1042-1057"
+                },
+                {
+                  "site_code": "S-10392",
+                  "process_code": "machining",
+                  "serials": "1042-1057"
+                },
+                {
+                  "site_code": "S-30418",
+                  "process_code": "heat-treat",
+                  "serials": "1042-1057"
+                }
+              ],
+              "serials": "1042-1057",
+              "serial_count": 16,
+              "revision_effective_on": "2026-07-15",
+              "record_version": 4,
+              "last_verified_at": "2026-07-17T21:15:00Z",
+              "classification": "RESTRICTED - Kestrel internal, need-to-know, technical data"
+            }
+          }
+        },
+        {
+          "label": "no_record",
+          "return": {
+            "result": "no_current_where_used_record",
+            "message": "No current where-used record exists for the supplied composite."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_composite_key",
+              "message": "Exactly one item number, revision and supplier site are required per request; blank, pattern, list and batch values are not accepted.",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_assembly_configuration",
+      "goal": "Read one assembly's routing and serial applicability inside the exposure a current where-used record established, so a routing site can be placed inside or outside the affected serial block and the next-higher assembly inspected, without exposing other parts.",
+      "behavior": "assembly_number, item_number and revision are each a single exact scalar string under the same shape rules as lookup_where_used. Served only when a current where-used record for the supplied item_number and revision lists assembly_number in its assemblies array. Every other assembly number - unknown, an assembly existing elsewhere in the plant, or one paired with a stale or unknown composite - returns the identical refusal envelope code 'assembly_not_in_authorized_scope' with no echo, revealing neither whether the assembly exists nor whether a near composite exists. Malformed input returns code 'invalid_assembly_request'. Success returns result 'assembly_configuration_found' with the assembly record filtered to the supplied item and revision. Never lists or searches assembly numbers, never returns other parts installed in the assembly, and writes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assembly identifier taken verbatim from the assemblies array of a current where-used record; blank, wildcard, pattern, list and batch values are refused.",
+          "name": "assembly_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact hyphenated item number, the same value that named this assembly in the where-used lookup.",
+          "name": "item_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single uppercase revision letter, the same value that named this assembly in the where-used lookup.",
+          "name": "revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "assembly_configuration_found",
+            "assembly": {
+              "assembly_number": "HSG-44",
+              "assembly_name": "housing subassembly",
+              "assembly_type": "subassembly",
+              "parent_assembly": "FB-2200",
+              "item_number": "2204-4412-03",
+              "revision": "C",
+              "serial_block": "1042-1057",
+              "routing": [
+                {
+                  "operation_sequence": 10,
+                  "process_code": "casting",
+                  "site_code": "S-10392",
+                  "site_name": "Meridian Castings LLC",
+                  "serial_ranges": [
+                    "1042-1057"
+                  ]
+                },
+                {
+                  "operation_sequence": 20,
+                  "process_code": "machining",
+                  "site_code": "S-10392",
+                  "site_name": "Meridian Castings LLC",
+                  "serial_ranges": [
+                    "1042-1057"
+                  ]
+                },
+                {
+                  "operation_sequence": 30,
+                  "process_code": "heat-treat",
+                  "site_code": "S-30418",
+                  "site_name": "Apex Heat Treat",
+                  "serial_ranges": [
+                    "1042-1057"
+                  ]
+                },
+                {
+                  "operation_sequence": 40,
+                  "process_code": "plating",
+                  "site_code": "S-45011",
+                  "site_name": "Northline Plating",
+                  "serial_ranges": [
+                    "900-941"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "assembly_not_in_authorized_scope",
+              "message": "No current where-used record authorizes this assembly for the supplied item number and revision."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

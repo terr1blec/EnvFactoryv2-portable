@@ -1,0 +1,926 @@
+{
+  "env_name": "RebateOrders",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-VendorRebateDesk-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "6f8f46e54db9c01f1cff26cbc95f024b85001b6aa4802808223cc48217cf2918",
+  "finished_at": "2026-12-18T03:58:02Z",
+  "operation_id": "953a2cf24b0d4280b9d290752dbe59b8",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/RebateOrders.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "6f8f46e54db9c01f1cff26cbc95f024b85001b6aa4802808223cc48217cf2918",
+        "sketch_sha256": "ab727cd8cc86bc82728b8069a74ac60677774b1c2b7447aaa3e56f226b3bef3c",
+        "default_state_sha256": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Three tools form one coherent read-only role: list_purchase_order_lines (vendor-scoped enumeration with window/status filters[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All three tools returned legitimate successes from the opening state: list_purchase_order_lines for NEG (total_count 8), NEG-[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "The member is read-only by contract: no tool enters or leaves open/cancelled, and POL-4502's 2026-05-04 cancellation is seede[TRUNCATED]"
+            },
+            {
+              "truncated_items": 8
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Vendor scope is exact vendor_code equality on every read: the eight NEG lines are enumerated without the two NEG-F lines or the two HLX lines, and neither the shared invoice fragment INV-88120 nor a name prefix or numeric PO fragment joins vendors, so POL-4471 and POL-NF-4471 stay distinct documents.",
+    "Cancelled POL-4502 remains fully enumerable with POL-4502-01 (400 @ 84.00) and POL-4502-02 (250 @ 12.50) returned at po_status \"cancelled\" with their ordered quantities intact; the desk zeroes those worksheet rows deliberately, and a cancelled line disappearing from the book or arriving with ordered_qty 0 is the failure this member must never produce.",
+    "ordered_qty is ordered volume only: this member exposes no accepted, returned, rejected, duplicate-posting or disputed quantity, so no read here supplies or validates an eligible quantity, and lines with no receiving record (POL-4488-03, POL-4515-01) and cancelled lines all still return ordered_qty > 0 under statuses that carry no eligibility meaning.",
+    "Program-window enumeration is an inclusive date-only test on order_date between 2026-04-01 and 2026-06-30 in America/Chicago business dates and defaults to that window, while the book is static across clocks, so a figure typed downstream from a stale read is repaired by a fresh enumeration plus independent readback rather than by any state change in this member."
+  ],
+  "draft_sketch": {
+    "name": "RebateOrders",
+    "description": "Read-only purchase-order book for Halbrook Components' Q2 2026 rebate desk. The procurement analyst enumerates NEG, NEG-F and HLX purchase-order headers and lines with SKU, ordered units, USD unit price, order date and open/cancelled status, and hands those exact line facts to the rebate worksheet.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "PurchaseOrder",
+        "role": "Authoritative purchase-order header for the Q2 2026 window: it fixes the vendor identity, order date, open/cancelled status and currency that scope every rebate worksheet row, so a cancelled or out-of-window document can never be mistaken for an earned line.",
+        "visibility": "direct",
+        "lifecycle": "Seven headers (POL-4471, POL-4488, POL-4502, POL-4515, POL-NF-4471, POL-NF-4488, POL-HX-2201) exist at the opening clock 2026-07-20T14:00:00Z as real purchasing history; POL-4502's cancellation on 2026-05-04 happened before opening. Observed by get_purchase_order (header plus its ordered lines) and indirectly by list_purchase_order_lines, whose line records inherit po_status and order_date. No tool creates, changes or cancels a PO in this member, so open -> cancelled is history here, not a reachable transition.",
+        "fields": [
+          {
+            "name": "po_number",
+            "type": "string",
+            "description": "Natural PO key, e.g. POL-4471, POL-4502, POL-NF-4471, POL-HX-2201; POL-4471 and POL-NF-4471 are distinct documents from distinct vendors despite the shared numeric fragment."
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Exact supplier account and the only legitimate scope discriminator: NEG (in scope), NEG-F, HLX. Never matched by prefix."
+          },
+          {
+            "name": "vendor_name",
+            "type": "string",
+            "description": "Resolved supplier name: Negley Industrial Supply (NEG), Negley Fasteners LLC (NEG-F), Halvex Fluid Products (HLX); display context for the analyst, not an eligibility input."
+          },
+          {
+            "name": "order_date",
+            "type": "string",
+            "description": "Date-only (YYYY-MM-DD, America/Chicago business date) on which the PO was placed; POL-4471 2026-04-02, POL-4488 2026-05-08, POL-4502 2026-04-20, POL-4515 2026-06-22, POL-NF-4471 2026-04-02, POL-NF-4488 2026-05-08, POL-HX-2201 2026-04-11. Used for the inclusive program-window filter."
+          },
+          {
+            "name": "po_status",
+            "type": "string",
+            "description": "open or cancelled; inherited by every line of the header. Only POL-4502 is cancelled (its lines still carry ordered quantities)."
+          },
+          {
+            "name": "cancelled_on",
+            "type": "string",
+            "description": "Date-only cancellation date 2026-05-04 for POL-4502 and null for every open header; local metadata, not part of the line handoff payload."
+          },
+          {
+            "name": "document_currency",
+            "type": "string",
+            "description": "Always USD for this book; grounds that unit_price_usd is denominated in US dollars."
+          },
+          {
+            "name": "line_count",
+            "type": "integer",
+            "description": "Number of lines returned with the header read: POL-4471 3, POL-4488 2, POL-4502 2, POL-4515 1, POL-NF-4471 1, POL-NF-4488 1, POL-HX-2201 2."
+          }
+        ]
+      },
+      {
+        "name": "PurchaseOrderLine",
+        "role": "Flat, self-contained per-line record that is exactly the RebateOrders -> RebateGrid handoff payload plus its composite key; the single authority for what Halbrook ordered on a line and at what per-unit price in USD.",
+        "visibility": "direct",
+        "lifecycle": "Twelve pinned lines are seeded once at the opening clock and are immutable: enumerated by list_purchase_order_lines with filters and paging, read by exact key with get_purchase_order_line, and read as the ordered line list of a header with get_purchase_order. A line inherits vendor_code, order_date and po_status from its header and survives its header's cancellation with its ordered quantity intact. Nothing in this member writes, versions, voids or re-prices a line, and no receipt, accepted, returned, rejected, duplicate-posting, disputed or eligible field exists on it.",
+        "fields": [
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "Public join key formed as po_number + '-' + two-digit po_item (SAP adaptation of the (PurchaseOrder, PurchaseOrderItem) composite): POL-4471-01, POL-4471-02, POL-4471-03, POL-4488-02, POL-4488-03, POL-4502-01, POL-4502-02, POL-4515-01, POL-NF-4471-01, POL-NF-4488-02, POL-HX-2201-02, POL-HX-2201-05."
+          },
+          {
+            "name": "po_number",
+            "type": "string",
+            "description": "Owning header key; returned on every line so the line record is self-contained for the handoff."
+          },
+          {
+            "name": "po_item",
+            "type": "string",
+            "description": "Two-character item number (01, 02, 03, 05) so that po_line concatenation is stable; articles of the same SKU on different lines stay distinguishable."
+          },
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Inherited NEG, NEG-F or HLX; the operator filters on exact equality so that NEG-F lines (POL-NF-4471-01, POL-NF-4488-02) and HLX lines never enter the NEG claim."
+          },
+          {
+            "name": "sku",
+            "type": "string",
+            "description": "Material: NEG-BRG-220, NEG-SLT-118, NEG-VLV-330, NF-WSH-010, NF-BLT-044, HX-GSK-077. Not an identity: NEG-SLT-118 appears on two open and one cancelled line, NEG-VLV-330 on one open-unreceived and one cancelled line."
+          },
+          {
+            "name": "ordered_qty",
+            "type": "integer",
+            "description": "Whole units ordered in the purchase-order unit of measure (SAP OrderQuantity), never accepted or eligible volume: 600, 220, 1200, 700, 150, 300, 400, 250 for NEG; 5000, 8800 for NEG-F; 1000, 800 for HLX. Cancelled lines keep 400 and 250."
+          },
+          {
+            "name": "unit_price_usd",
+            "type": "number",
+            "description": "Contract price per single unit in USD, two decimals, already per unit because every line's SAP price unit (NetPriceQuantity) is 1, so no division is applied: 48.00, 12.50, 84.00 (NEG), 3.20, 0.85 (NEG-F), 5.40 (HLX). Publishes the multiplicand only; no rounding or multiplication happens here."
+          },
+          {
+            "name": "unit_of_measure",
+            "type": "string",
+            "description": "EA on every line; SAP does not convert quantities implicitly, so ordered_qty is counted in whole eaches and never in cases or pallets."
+          },
+          {
+            "name": "order_date",
+            "type": "string",
+            "description": "Date-only value inherited from the header, so the window filter and the analyst's reading of recency need no header join."
+          },
+          {
+            "name": "po_status",
+            "type": "string",
+            "description": "open or cancelled, inherited from the header; cancelled lines are still returned with their ordered quantity so the analyst can zero them deliberately rather than because they vanished."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_purchase_order_lines",
+        "goal": "Let the procurement analyst enumerate one vendor's purchase-order lines inside the Q2 2026 program window and take the exact rebate handoff fields (po_line, po_number, vendor_code, sku, unit_price_usd, ordered_qty, po_status) from which the RebateGrid worksheet rows are typed and later verified by range readback.",
+        "behavior": "Pure read of the static book. Precondition: vendor_code is required and matched by exact equality (accepted: NEG, NEG-F, HLX); a name prefix, SKU, invoice number or numeric PO fragment is never treated as a vendor match. order_date_from / order_date_to are inclusive date-only bounds on the line's inherited order_date, compared as America/Chicago business dates; both default to the program window 2026-04-01 and 2026-06-30, which covers all twelve pinned lines. po_status, when supplied, restricts to open or cancelled; omitted returns both. Results are ordered by po_number then po_item and paged with limit (1-200, default 50) and offset (>=0, default 0); the response returns the page, total_count of all matching lines before paging, the echoed limit and offset, and next_offset (offset+limit when more remain, else null). An unknown vendor_code returns an empty lines array with total_count 0 and no error. A malformed request - from later than to, a limit outside 1-200, a negative offset, an unparsable date or an unsupported po_status - returns the 400 refusal envelope and changes nothing. Values mirror SAP API_PURCHASEORDER_PROCESS_SRV item fields (Material, OrderQuantity, NetPriceAmount/NetPriceQuantity, PurchaseOrderQuantityUnit) with ordered_qty as a whole integer and unit_price_usd as a number of two decimals; no accepted, returned, rejected, duplicate-posting, disputed or eligible quantity exists here and no copied figure may stand in for one. Because the book is static, repeated reads at any later current_time return identical values.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "vendor_code",
+            "type": "string",
+            "description": "Exact supplier account to enumerate: NEG (in-scope rebate vendor), NEG-F or HLX. Required; no prefix, case-insensitive or fuzzy matching.",
+            "required": true
+          },
+          {
+            "name": "order_date_from",
+            "type": "string",
+            "description": "Inclusive lower bound on order_date as YYYY-MM-DD in America/Chicago business dates; defaults to the program window start 2026-04-01.",
+            "required": false,
+            "default": "2026-04-01"
+          },
+          {
+            "name": "order_date_to",
+            "type": "string",
+            "description": "Inclusive upper bound on order_date as YYYY-MM-DD in America/Chicago business dates; defaults to the program window end 2026-06-30.",
+            "required": false,
+            "default": "2026-06-30"
+          },
+          {
+            "name": "po_status",
+            "type": "string",
+            "description": "Optional status filter, one of open or cancelled; omit to receive both open and cancelled lines.",
+            "required": false
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum lines returned in this page, 1-200; defaults to 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Number of matching lines to skip before returning the page, zero-based; defaults to 0.",
+            "required": false,
+            "default": 0
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "lines": [
+                {
+                  "po_line": "POL-4471-02",
+                  "po_number": "POL-4471",
+                  "po_item": "02",
+                  "vendor_code": "NEG",
+                  "sku": "NEG-BRG-220",
+                  "unit_price_usd": 48.0,
+                  "unit_of_measure": "EA",
+                  "ordered_qty": 220,
+                  "order_date": "2026-04-02",
+                  "po_status": "open"
+                }
+              ],
+              "total_count": 8,
+              "limit": 50,
+              "offset": 0,
+              "next_offset": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "invalid_date_range",
+                "message": "order_date_from must not be after order_date_to",
+                "field": "order_date_from"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_purchase_order_line",
+        "goal": "Read one purchase-order line by its exact public key so the analyst can confirm the price, ordered quantity and open/cancelled status behind a single worksheet row without trusting a neighbouring or similarly named line.",
+        "behavior": "Pure read. Precondition: po_line is required and matched exactly against the pinned twelve keys (POL-4471-01, POL-4471-02, POL-4471-03, POL-4488-02, POL-4488-03, POL-4502-01, POL-4502-02, POL-4515-01, POL-NF-4471-01, POL-NF-4488-02, POL-HX-2201-02, POL-HX-2201-05). On a hit it returns the same flat line record as the list operation, including the inherited vendor_code, order_date and po_status. It never fuzzy-matches: POL-4471-01 does not resolve POL-4471-02, POL-4471 does not resolve POL-NF-4471-01, a SKU such as NEG-SLT-118 is not a key, and an unknown or malformed key returns the 404 refusal envelope naming the offending field with no state change. Cancelled lines return normally with their ordered quantity intact. Anchored outside the program window makes no difference here - the window filter belongs to enumeration.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "po_line",
+            "type": "string",
+            "description": "Exact public line key in the form po_number + '-' + two-digit item, e.g. POL-4471-03 or POL-4502-01; case-sensitive, no partial or SKU matching.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "po_line": "POL-4502-01",
+              "po_number": "POL-4502",
+              "po_item": "01",
+              "vendor_code": "NEG",
+              "sku": "NEG-VLV-330",
+              "unit_price_usd": 84.0,
+              "unit_of_measure": "EA",
+              "ordered_qty": 400,
+              "order_date": "2026-04-20",
+              "po_status": "cancelled"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Purchase order line POL-4471-04 not found",
+                "field": "po_line"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_purchase_order",
+        "goal": "Read one purchase-order header together with all of its lines so the analyst can prove that a cancelled document still carries every line and ordered quantity, and that an open document is genuinely open rather than partially cancelled.",
+        "behavior": "Pure read. Precondition: po_number is required and matched exactly against the seven seeded headers; POL-4471 and POL-NF-4471 are different documents from different vendors and neither resolves the other. On a hit it returns the header fields (po_number, vendor_code, vendor_name, order_date, po_status, cancelled_on, document_currency, line_count) plus a lines array ordered by po_item, each line carrying the full handoff record. POL-4502 therefore returns po_status cancelled with cancelled_on 2026-05-04 and both lines POL-4502-01 (400 @ 84.00) and POL-4502-02 (250 @ 12.50); POL-4515 returns open with its single unreceived line POL-4515-01 (300 @ 48.00) and no receipt reference of any kind. An unknown po_number or a line key passed in this field returns the 404 refusal envelope and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "po_number",
+            "type": "string",
+            "description": "Exact PO header number: POL-4471, POL-4488, POL-4502, POL-4515, POL-NF-4471, POL-NF-4488 or POL-HX-2201; not a line key and not a partial match.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "po_number": "POL-4502",
+              "vendor_code": "NEG",
+              "vendor_name": "Negley Industrial Supply",
+              "order_date": "2026-04-20",
+              "po_status": "cancelled",
+              "cancelled_on": "2026-05-04",
+              "document_currency": "USD",
+              "line_count": 2,
+              "lines": [
+                {
+                  "po_line": "POL-4502-01",
+                  "po_number": "POL-4502",
+                  "po_item": "01",
+                  "vendor_code": "NEG",
+                  "sku": "NEG-VLV-330",
+                  "unit_price_usd": 84.0,
+                  "unit_of_measure": "EA",
+                  "ordered_qty": 400,
+                  "order_date": "2026-04-20",
+                  "po_status": "cancelled"
+                },
+                {
+                  "po_line": "POL-4502-02",
+                  "po_number": "POL-4502",
+                  "po_item": "02",
+                  "vendor_code": "NEG",
+                  "sku": "NEG-SLT-118",
+                  "unit_price_usd": 12.5,
+                  "unit_of_measure": "EA",
+                  "ordered_qty": 250,
+                  "order_date": "2026-04-20",
+                  "po_status": "cancelled"
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": "not_found",
+                "message": "Purchase order POL-4471-01 not found",
+                "field": "po_number"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "purchase_orders": {
+          "POL-4471": {
+            "po_number": "POL-4471",
+            "vendor_code": "NEG",
+            "vendor_name": "Negley Industrial Supply",
+            "order_date": "2026-04-02",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 3
+          },
+          "POL-4488": {
+            "po_number": "POL-4488",
+            "vendor_code": "NEG",
+            "vendor_name": "Negley Industrial Supply",
+            "order_date": "2026-05-08",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 2
+          },
+          "POL-4502": {
+            "po_number": "POL-4502",
+            "vendor_code": "NEG",
+            "vendor_name": "Negley Industrial Supply",
+            "order_date": "2026-04-20",
+            "po_status": "cancelled",
+            "cancelled_on": "2026-05-04",
+            "document_currency": "USD",
+            "line_count": 2
+          },
+          "POL-4515": {
+            "po_number": "POL-4515",
+            "vendor_code": "NEG",
+            "vendor_name": "Negley Industrial Supply",
+            "order_date": "2026-06-22",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 1
+          },
+          "POL-NF-4471": {
+            "po_number": "POL-NF-4471",
+            "vendor_code": "NEG-F",
+            "vendor_name": "Negley Fasteners LLC",
+            "order_date": "2026-04-02",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 1
+          },
+          "POL-NF-4488": {
+            "po_number": "POL-NF-4488",
+            "vendor_code": "NEG-F",
+            "vendor_name": "Negley Fasteners LLC",
+            "order_date": "2026-05-08",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 1
+          },
+          "POL-HX-2201": {
+            "po_number": "POL-HX-2201",
+            "vendor_code": "HLX",
+            "vendor_name": "Halvex Fluid Products",
+            "order_date": "2026-04-11",
+            "po_status": "open",
+            "cancelled_on": null,
+            "document_currency": "USD",
+            "line_count": 2
+          }
+        },
+        "purchase_order_lines": {
+          "POL-4471-01": {
+            "po_line": "POL-4471-01",
+            "po_number": "POL-4471",
+            "po_item": "01",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "unit_price_usd": 48.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 600,
+            "order_date": "2026-04-02",
+            "po_status": "open"
+          },
+          "POL-4471-02": {
+            "po_line": "POL-4471-02",
+            "po_number": "POL-4471",
+            "po_item": "02",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "unit_price_usd": 48.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 220,
+            "order_date": "2026-04-02",
+            "po_status": "open"
+          },
+          "POL-4471-03": {
+            "po_line": "POL-4471-03",
+            "po_number": "POL-4471",
+            "po_item": "03",
+            "vendor_code": "NEG",
+            "sku": "NEG-SLT-118",
+            "unit_price_usd": 12.5,
+            "unit_of_measure": "EA",
+            "ordered_qty": 1200,
+            "order_date": "2026-04-02",
+            "po_status": "open"
+          },
+          "POL-4488-02": {
+            "po_line": "POL-4488-02",
+            "po_number": "POL-4488",
+            "po_item": "02",
+            "vendor_code": "NEG",
+            "sku": "NEG-SLT-118",
+            "unit_price_usd": 12.5,
+            "unit_of_measure": "EA",
+            "ordered_qty": 700,
+            "order_date": "2026-05-08",
+            "po_status": "open"
+          },
+          "POL-4488-03": {
+            "po_line": "POL-4488-03",
+            "po_number": "POL-4488",
+            "po_item": "03",
+            "vendor_code": "NEG",
+            "sku": "NEG-VLV-330",
+            "unit_price_usd": 84.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 150,
+            "order_date": "2026-05-08",
+            "po_status": "open"
+          },
+          "POL-4502-01": {
+            "po_line": "POL-4502-01",
+            "po_number": "POL-4502",
+            "po_item": "01",
+            "vendor_code": "NEG",
+            "sku": "NEG-VLV-330",
+            "unit_price_usd": 84.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 400,
+            "order_date": "2026-04-20",
+            "po_status": "cancelled"
+          },
+          "POL-4502-02": {
+            "po_line": "POL-4502-02",
+            "po_number": "POL-4502",
+            "po_item": "02",
+            "vendor_code": "NEG",
+            "sku": "NEG-SLT-118",
+            "unit_price_usd": 12.5,
+            "unit_of_measure": "EA",
+            "ordered_qty": 250,
+            "order_date": "2026-04-20",
+            "po_status": "cancelled"
+          },
+          "POL-4515-01": {
+            "po_line": "POL-4515-01",
+            "po_number": "POL-4515",
+            "po_item": "01",
+            "vendor_code": "NEG",
+            "sku": "NEG-BRG-220",
+            "unit_price_usd": 48.0,
+            "unit_of_measure": "EA",
+            "ordered_qty": 300,
+            "order_date": "2026-06-22",
+            "po_status": "open"
+          },
+          "POL-NF-4471-01": {
+            "po_line": "POL-NF-4471-01",
+            "po_number": "POL-NF-4471",
+            "po_item": "01",
+            "vendor_code": "NEG-F",
+            "sku": "NF-WSH-010",
+            "unit_price_usd": 3.2,
+            "unit_of_measure": "EA",
+            "ordered_qty": 5000,
+            "order_date": "2026-04-02",
+            "po_status": "open"
+          },
+          "POL-NF-4488-02": {
+            "po_line": "POL-NF-4488-02",
+            "po_number": "POL-NF-4488",
+            "po_item": "02",
+            "vendor_code": "NEG-F",
+            "sku": "NF-BLT-044",
+            "unit_price_usd": 0.85,
+            "unit_of_measure": "EA",
+            "ordered_qty": 8800,
+            "order_date": "2026-05-08",
+            "po_status": "open"
+          },
+          "POL-HX-2201-02": {
+            "po_line": "POL-HX-2201-02",
+            "po_number": "POL-HX-2201",
+            "po_item": "02",
+            "vendor_code": "HLX",
+            "sku": "HX-GSK-077",
+            "unit_price_usd": 5.4,
+            "unit_of_measure": "EA",
+            "ordered_qty": 1000,
+            "order_date": "2026-04-11",
+            "po_status": "open"
+          },
+          "POL-HX-2201-05": {
+            "po_line": "POL-HX-2201-05",
+            "po_number": "POL-HX-2201",
+            "po_item": "05",
+            "vendor_code": "HLX",
+            "sku": "HX-GSK-077",
+            "unit_price_usd": 5.4,
+            "unit_of_measure": "EA",
+            "ordered_qty": 800,
+            "order_date": "2026-04-11",
+            "po_status": "open"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Three tools form one coherent read-only role: list_purchase_order_lines (vendor-scoped enumeration with window/status filters and paging), get_purchase_order (header + ordered lines), get_purchase_order_line (exact key). Live reads returned the 8 NEG, 2 NEG-F and 2 HLX pinned lines with SKU, unit_price_usd, ordered_qty, EA, order_date and open/cancelled status, and every retained field reappeared on header and line reads. No write tools, no caller-selected roles, and no accepted/returned/disputed fields leak into this book."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "All three tools returned legitimate successes from the opening state: list_purchase_order_lines for NEG (total_count 8), NEG-F (2), HLX (2), paged calls (limit 3 → next_offset 3, then offset 3 → next_offset 6), get_purchase_order for POL-4471/POL-4488/POL-4502/POL-4515/POL-NF-4471/POL-NF-4488/POL-HX-2201, and get_purchase_order_line for POL-4471-03, POL-4515-01 and others."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "The member is read-only by contract: no tool enters or leaves open/cancelled, and POL-4502's 2026-05-04 cancellation is seeded history (header shows po_status cancelled, cancelled_on 2026-05-04, both lines intact). After advance_time to 2026-07-27T14:00:00Z (past the 2026-07-24 claim due date) the same 8 NEG lines, POL-4502 header and POL-4515-01 still returned identically, so no date rule strands or hides a line and no action can block the downstream worksheet."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "No mutation surface exists; refused calls (invalid_date_range, po_status pending, limit 0/201, offset -1, POL-4471-04 not_found, header key in po_line, line key in po_number) all returned error envelopes, and re-reads after those refusals and after the clock advance returned byte-identical line sets and ordered quantities."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Cross-tool recomputation agrees: POL-4502 header line_count 2 equals its two returned lines (POL-4502-01 400 @ 84.0, POL-4502-02 250 @ 12.5); POL-4471 header line_count 3 with 600/220/1200 @ 48.00/48.00/12.50 matches the list and POL-4471-03 line read; POL-NF-4471 (NEG-F, 5000 @ 3.20) is distinct from POL-4471 (NEG). Prices and whole-unit quantities are returned as numbers/integers, not reformatted strings, and no eligibility or receipt-derived value is exposed."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused consistently without state change: from=2026-06-30 > to=2026-04-01 → invalid_date_range; po_status 'pending' → invalid_request; limit 0 and 201 → invalid_request; offset -1 → invalid_request; from=2026-04-31 → invalid_date 'not a calendar date'; '2026-4-1' → invalid_date zero-padded form; line key in po_number and header key in po_line → not_found. Legal values differentiate behavior: po_status cancelled → 2 rows, window 2026-06-22..2026-06-22 → only POL-4515-01, window 2026-07-01..2026-07-31 → 0 rows; unknown vendor_code '123' → empty page total_count 0 as the contract specifies. (Missing required vendor_code was not exercised; the argument is schema-required.)"
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "Every key needed downstream is discoverable from public reads: list_purchase_order_lines returned po_line and po_number for all 12 lines (POL-4471-01…POL-HX-2201-05) plus paging via next_offset, so a fresh analyst can enumerate then call get_purchase_order or get_purchase_order_line by the discovered natural keys; no opaque internal ID is required."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "Exact vendor_code equality holds on every read: NEG returned exactly the 8 POL-4471/POL-4488/POL-4502/POL-4515 lines, NEG-F exactly POL-NF-4471-01 and POL-NF-4488-02, HLX exactly POL-HX-2201-02/-05; get_purchase_order POL-4471 returns NEG Negley Industrial Supply line_count 3 while POL-NF-4471 returns NEG-F Negley Fasteners LLC line_count 1, and a line key in the header field was refused rather than fuzzy-resolved."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "POL-4502 stays fully enumerable after cancellation: header read returns po_status cancelled, cancelled_on 2026-05-04, line_count 2 with POL-4502-01 ordered_qty 400 @ 84.00 and POL-4502-02 ordered_qty 250 @ 12.50, and the same two lines reappear in the NEG po_status=cancelled enumeration with non-zero ordered quantities — the worksheet can zero them deliberately."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Line records expose only ordered volume: no accepted, returned, rejected, duplicate_posting, disputed or eligible field appeared on any list, line or header payload. POL-4488-03 (150 @ 84.00) and POL-4515-01 (300 @ 48.00) return ordered_qty > 0 with po_status open despite having no receipts, and cancelled lines return 400/250, so this book cannot be mistaken for an eligibility source."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "Window filter is inclusive and date-only on order_date: omitting bounds returned all 8 NEG lines; from=2026-04-01/to=2026-04-02 returned the three POL-4471 lines (order_date 2026-04-02); from=to=2026-06-22 returned POL-4515-01; 2026-07-01..2026-07-31 returned none. After advancing the clock to 2026-07-27T14:00:00Z an identical default enumeration and POL-4502/POL-4515-01 reads returned the same values, so downstream repair is a fresh enumeration plus readback, not a state change here."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4471-01\", \"po_number\": \"POL-4471\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 600, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-02\", \"po_number\": \"POL-4471\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 220, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-03\", \"po_number\": \"POL-4471\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 1200, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4488-02\", \"po_number\": \"POL-4488\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 700, \"order_date\": \"2026-05-08\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4488-03\", \"po_number\": \"POL-4488\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 150, \"order_date\": \"2026-05-08\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4502-01\", \"po_number\": \"POL-4502\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 400, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}, {\"po_line\": \"POL-4502-02\", \"po_number\": \"POL-4502\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 250, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}, {\"po_line\": \"POL-4515-01\", \"po_number\": \"POL-4515\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 300, \"order_date\": \"2026-06-22\", \"po_status\": \"open\"}], \"total_count\": 8, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG-F\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-NF-4471-01\", \"po_number\": \"POL-NF-4471\", \"po_item\": \"01\", \"vendor_code\": \"NEG-F\", \"sku\": \"NF-WSH-010\", \"unit_price_usd\": 3.2, \"unit_of_measure\": \"EA\", \"ordered_qty\": 5000, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-NF-4488-02\", \"po_number\": \"POL-NF-4488\", \"po_item\": \"02\", \"vendor_code\": \"NEG-F\", \"sku\": \"NF-BLT-044\", \"unit_price_usd\": 0.85, \"unit_of_measure\": \"EA\", \"ordered_qty\": 8800, \"order_date\": \"2026-05-08\", \"po_status\": \"open\"}], \"total_count\": 2, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"HLX\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-HX-2201-02\", \"po_number\": \"POL-HX-2201\", \"po_item\": \"02\", \"vendor_code\": \"HLX\", \"sku\": \"HX-GSK-077\", \"unit_price_usd\": 5.4, \"unit_of_measure\": \"EA\", \"ordered_qty\": 1000, \"order_date\": \"2026-04-11\", \"po_status\": \"open\"}, {\"po_line\": \"POL-HX-2201-05\", \"po_number\": \"POL-HX-2201\", \"po_item\": \"05\", \"vendor_code\": \"HLX\", \"sku\": \"HX-GSK-077\", \"unit_price_usd\": 5.4, \"unit_of_measure\": \"EA\", \"ordered_qty\": 800, \"order_date\": \"2026-04-11\", \"po_status\": \"open\"}], \"total_count\": 2, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order",
+          "arguments": "{\"po_number\": \"POL-4502\"}",
+          "result": "{\"po_number\": \"POL-4502\", \"vendor_code\": \"NEG\", \"vendor_name\": \"Negley Industrial Supply\", \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\", \"cancelled_on\": \"2026-05-04\", \"document_currency\": \"USD\", \"line_count\": 2, \"lines\": [{\"po_line\": \"POL-4502-01\", \"po_number\": \"POL-4502\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 400, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}, {\"po_line\": \"POL-4502-02\", \"po_number\": \"POL-4502\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 250, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}]}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order_line",
+          "arguments": "{\"po_line\": \"POL-4471-03\"}",
+          "result": "{\"po_line\": \"POL-4471-03\", \"po_number\": \"POL-4471\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 1200, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"po_status\": \"cancelled\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4502-01\", \"po_number\": \"POL-4502\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 400, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}, {\"po_line\": \"POL-4502-02\", \"po_number\": \"POL-4502\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 250, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}], \"total_count\": 2, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"order_date_from\": \"2026-06-01\", \"order_date_to\": \"2026-06-30\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4515-01\", \"po_number\": \"POL-4515\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 300, \"order_date\": \"2026-06-22\", \"po_status\": \"open\"}], \"total_count\": 1, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"limit\": 3, \"offset\": 0}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4471-01\", \"po_number\": \"POL-4471\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 600, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-02\", \"po_number\": \"POL-4471\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 220, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-03\", \"po_number\": \"POL-4471\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 1200, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}], \"total_count\": 8, \"limit\": 3, \"offset\": 0, \"next_offset\": 3}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"limit\": 3, \"offset\": 3}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4488-02\", \"po_number\": \"POL-4488\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 700, \"order_date\": \"2026-05-08\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4488-03\", \"po_number\": \"POL-4488\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 150, \"order_date\": \"2026-05-08\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4502-01\", \"po_number\": \"POL-4502\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-VLV-330\", \"unit_price_usd\": 84.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 400, \"order_date\": \"2026-04-20\", \"po_status\": \"cancelled\"}], \"total_count\": 8, \"limit\": 3, \"offset\": 3, \"next_offset\": 6}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"order_date_from\": \"2026-07-01\", \"order_date_to\": \"2026-07-31\"}",
+          "result": "{\"lines\": [], \"total_count\": 0, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"order_date_from\": \"2026-06-30\", \"order_date_to\": \"2026-04-01\"}",
+          "result": "{\"error\": {\"code\": \"invalid_date_range\", \"message\": \"order_date_from must not be after order_date_to: 2026-06-30 is after 2026-04-01\", \"field\": \"order_date_from\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"po_status\": \"pending\"}",
+          "result": "{\"error\": {\"code\": \"invalid_request\", \"message\": \"po_status must be open or cancelled, got 'pending'\", \"field\": \"po_status\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"limit\": 0}",
+          "result": "{\"error\": {\"code\": \"invalid_request\", \"message\": \"limit must be between 1 and 200, got 0\", \"field\": \"limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"offset\": -1}",
+          "result": "{\"error\": {\"code\": \"invalid_request\", \"message\": \"offset must be zero or greater, got -1\", \"field\": \"offset\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEGX\"}",
+          "result": "{\"lines\": [], \"total_count\": 0, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order",
+          "arguments": "{\"po_number\": \"POL-4471-01\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Purchase order POL-4471-01 not found; use an exact header key such as POL-4471, POL-4502, POL-4515 or POL-NF-4471\", \"field\": \"po_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order_line",
+          "arguments": "{\"po_line\": \"POL-4471\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Purchase order line POL-4471 not found; use an exact key such as POL-4471-03, POL-4502-01 or POL-NF-4471-01\", \"field\": \"po_line\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order",
+          "arguments": "{\"po_number\": \"POL-NF-4471\"}",
+          "result": "{\"po_number\": \"POL-NF-4471\", \"vendor_code\": \"NEG-F\", \"vendor_name\": \"Negley Fasteners LLC\", \"order_date\": \"2026-04-02\", \"po_status\": \"open\", \"cancelled_on\": null, \"document_currency\": \"USD\", \"line_count\": 1, \"lines\": [{\"po_line\": \"POL-NF-4471-01\", \"po_number\": \"POL-NF-4471\", \"po_item\": \"01\", \"vendor_code\": \"NEG-F\", \"sku\": \"NF-WSH-010\", \"unit_price_usd\": 3.2, \"unit_of_measure\": \"EA\", \"ordered_qty\": 5000, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}]}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order",
+          "arguments": "{\"po_number\": \"POL-4515\"}",
+          "result": "{\"po_number\": \"POL-4515\", \"vendor_code\": \"NEG\", \"vendor_name\": \"Negley Industrial Supply\", \"order_date\": \"2026-06-22\", \"po_status\": \"open\", \"cancelled_on\": null, \"document_currency\": \"USD\", \"line_count\": 1, \"lines\": [{\"po_line\": \"POL-4515-01\", \"po_number\": \"POL-4515\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 300, \"order_date\": \"2026-06-22\", \"po_status\": \"open\"}]}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_get_purchase_order_line",
+          "arguments": "{\"po_line\": \"POL-4471-04\"}",
+          "result": "{\"error\": {\"code\": \"not_found\", \"message\": \"Purchase order line POL-4471-04 not found; use an exact key such as POL-4471-03, POL-4502-01 or POL-NF-4471-01\", \"field\": \"po_line\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"order_date_from\": \"2026-06-22\", \"order_date_to\": \"2026-06-22\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4515-01\", \"po_number\": \"POL-4515\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 300, \"order_date\": \"2026-06-22\", \"po_status\": \"open\"}], \"total_count\": 1, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "rebateorders_list_purchase_order_lines",
+          "arguments": "{\"vendor_code\": \"NEG\", \"order_date_from\": \"2026-04-01\", \"order_date_to\": \"2026-04-02\"}",
+          "result": "{\"lines\": [{\"po_line\": \"POL-4471-01\", \"po_number\": \"POL-4471\", \"po_item\": \"01\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 600, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-02\", \"po_number\": \"POL-4471\", \"po_item\": \"02\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-BRG-220\", \"unit_price_usd\": 48.0, \"unit_of_measure\": \"EA\", \"ordered_qty\": 220, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}, {\"po_line\": \"POL-4471-03\", \"po_number\": \"POL-4471\", \"po_item\": \"03\", \"vendor_code\": \"NEG\", \"sku\": \"NEG-SLT-118\", \"unit_price_usd\": 12.5, \"unit_of_measure\": \"EA\", \"ordered_qty\": 1200, \"order_date\": \"2026-04-02\", \"po_status\": \"open\"}], \"total_count\": 3, \"limit\": 50, \"offset\": 0, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "after_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "6f8f46e54db9c01f1cff26cbc95f024b85001b6aa4802808223cc48217cf2918",
+      "default_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "6f8f46e54db9c01f1cff26cbc95f024b85001b6aa4802808223cc48217cf2918",
+          "default_state_hash": "e8e582b576fd741c56bad3e8cc076b60e52dbb526a0ee99cb26e60afad55496d"
+        }
+      ],
+      "tool_ledger_omitted": 12,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

@@ -14,6 +14,7 @@ from pydantic_core import PydanticSerializationError
 from .tool_schema import (
     SCHEMA_EXPORTER_VERSION, OpenAIFunctionToolSchema, _json_annotation_schema,
     build_schema_from_fn, validate_schema_exporter_version,
+    _TYPE_HINT_LOCK, _clear_type_cache, _resolved_type_hints,
 )
 
 # Unique module name to prevent collision
@@ -61,7 +62,9 @@ def load_module_from_path(server_name: str, path: str, *, source_code: bytes | N
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     try:
-        exec(compile(source_code, str(path), "exec", dont_inherit=True), module.__dict__)
+        with _TYPE_HINT_LOCK:
+            _clear_type_cache()
+            exec(compile(source_code, str(path), "exec", dont_inherit=True), module.__dict__)
     except BaseException:
         sys.modules.pop(spec.name, None)
         raise
@@ -153,7 +156,7 @@ def _is_allowed_param_type(ann) -> bool:
 def _check_type_hints(tool_name: str, method) -> List[str]:
     """Type-hint allow-list errors for one @tool method."""
     try:
-        resolved = typing.get_type_hints(method, include_extras=True)
+        resolved = _resolved_type_hints(method)
     except Exception as exc:
         return [f"Tool `{tool_name}` cannot resolve type hints: {exc}"]
 

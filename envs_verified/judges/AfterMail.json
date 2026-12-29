@@ -1,0 +1,1339 @@
+{
+  "env_name": "AfterMail",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-EcomAfterSales-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "2e96d8b22c84c4981aaa15c9257095f465ee05380a965d7f2e194124532029b1",
+  "finished_at": "2026-12-17T20:51:17Z",
+  "operation_id": "25929d92bb6f4d47a0683b652798da95",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/AfterMail.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "2e96d8b22c84c4981aaa15c9257095f465ee05380a965d7f2e194124532029b1",
+        "sketch_sha256": "4610b29ecfa920e2474710a30aca7907f01ce13d3f6fd33ccea6d8b55fe76df8",
+        "default_state_sha256": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six tools form one coherent mailbox trajectory: search_messages discovers the PP-104882 thread (601/611-613), decoy thread 60[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All six exposed tools succeeded from the seeded state: list_labels (10 labels), search_messages (PP-104882, from:decoy, in:se[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Highest-risk lifecycle (stored message is final): misfired send 18f4d7e8a9b00002 to the decoy address was corrected without r[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A stored message's To/Cc/Bcc recipients, subject, body and internalDate never change after acceptance; only label_ids change via modify_message_labels, so a misdirected or incomplete reply is corrected by a new send_message (optionally into the same thread) while the original stays readable through get_message forever.",
+    "send_message accepts and persists any syntactically valid message — wrong but valid recipient, empty subject, body lacking order PP-104882, the USD 129.00 amount or resolution REFUND — and returns status 200, so correctness must be proven by an independent get_message readback or a SENT-label search of the stored headers and decoded body, not by the send response.",
+    "A send carrying thread_id or in_reply_to is appended to that thread and appears beside its originals in get_thread and in search stubs, so the two PP-104882 complaints, the acknowledgement, the customer reply and any correction reply are all visible in thread 18f1a2b3c4d5e601; thread grouping shows relatedness only and never establishes order ownership or claim eligibility.",
+    "search_messages returns only {id, threadId} stubs, so every complaint, earlier reply and correction send must be opened via get_message or get_thread, and the id returned by send_message is the customer-message reference handed to the downstream closure post.",
+    "internal_date is stamped from current_time in epoch milliseconds at acceptance and orders search results and thread messages, while the stored Date header renders in America/New_York, so readback timestamps always equal the instant the send was accepted and seeded complaint dates remain their seeded originals."
+  ],
+  "draft_sketch": {
+    "name": "AfterMail",
+    "description": "Pine & Parcel's shared customer-complaints mailbox for the post-sale resolutions desk in Raleigh: message and thread search, thread and message readback, verbatim sends to freely composed recipients, and label lookup and changes. Accepted sends persist exactly as composed, with no identity, order, amount or resolution validation and no autocorrection.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Mailbox",
+        "role": "The signed-in Pine & Parcel resolutions desk account that owns every stored message and is the only outbound sender; its fixed identity is stamped onto outbound headers so readback shows who wrote to the customer.",
+        "visibility": "internal",
+        "lifecycle": "Created with the environment and never changed by any tool. Read indirectly through the From header of every outbound message returned by get_message, get_thread or a SENT search; its history_id counter is incremented each time a message is stored or a label membership changes and is reported as Message.history_id / Thread.history_id.",
+        "fields": [
+          {
+            "name": "address",
+            "type": "string",
+            "description": "Fixed mailbox address resolutions@pineandparcel.example, used as the From address on every outbound message and as the To of seeded inbound complaints."
+          },
+          {
+            "name": "display_name",
+            "type": "string",
+            "description": "Fixed display name Pine & Parcel Resolutions, rendered with address as `Pine & Parcel Resolutions <resolutions@pineandparcel.example>` in the From header of outbound messages."
+          },
+          {
+            "name": "time_zone",
+            "type": "string",
+            "description": "Fixed IANA zone America/New_York; drives the -0400 rendering of stored Date headers and the day boundaries used by after:/before: search operators."
+          },
+          {
+            "name": "history_id",
+            "type": "integer",
+            "description": "Monotone counter starting at 44128 at opening; incremented by one on every stored message or label change and copied into the affected message's and thread's history_id."
+          }
+        ]
+      },
+      {
+        "name": "Label",
+        "role": "The closed catalogue of labels used to filter searches and to record non-content facts (duplicate follow-up triage, misdirected send) without altering a stored message.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening; readable through list_labels. Ids are only referenced by search_messages.label_ids and changed by modify_message_labels; labels are never created, renamed or deleted by any tool.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Label identifier: the eight system ids INBOX, SENT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM, DRAFT plus the two user ids Label_71 and Label_72."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Display name; system labels repeat their id (INBOX, SENT, ...), user labels are `duplicate-follow-up` (Label_71) and `misdirected` (Label_72)."
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "description": "`system` for the eight Gmail-vocabulary ids, `user` for the two desk labels."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "Groups messages that belong to one conversation so an agent can read a complaint, the desk's acknowledgement and a follow-up (or a correction reply) together; grouping is the mailbox's only relatedness signal and proves nothing about identity or eligibility.",
+        "visibility": "direct",
+        "lifecycle": "Created implicitly when a message is stored without a thread target; extended by send_message when thread_id or in_reply_to is supplied. Read through get_thread and located through search_messages stubs. Seeded with three threads at opening: the PP-104882 complaint thread, the same-name decoy thread and an unrelated case thread; no tool renames, merges, splits or deletes a thread.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Server-assigned opaque thread id (16 lowercase hex characters); returned in every message stub/resource as threadId and accepted by get_thread and send_message."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Short server-generated fragment of the thread's first message body, used only for scanning a thread list."
+          },
+          {
+            "name": "history_id",
+            "type": "integer",
+            "description": "Mailbox history_id value at the thread's most recent change."
+          },
+          {
+            "name": "message_ids",
+            "type": "array",
+            "description": "Ids of the thread's messages ordered by internal_date ascending; each resolves through get_message. Seeded thread 18f1a2b3c4d5e601 holds 18f1a2b3c4d5e611, 18f1a2b3c4d5e612, 18f1a2b3c4d5e613; 18f1a2b3c4d5e602 holds 18f1a2b3c4d5e621; 18f1a2b3c4d5e603 holds 18f1a2b3c4d5e631, 18f1a2b3c4d5e632."
+          }
+        ]
+      },
+      {
+        "name": "Message",
+        "role": "One stored email, inbound or outbound: the immutable proof of what a customer wrote and of exactly what the desk sent, including recipient, subject and decoded body.",
+        "visibility": "direct",
+        "lifecycle": "Inbound messages are seeded at opening; outbound messages are created only by send_message and are final from that moment. Fields other than label_ids never change; get_message and get_thread read them, search_messages locates them, modify_message_labels changes label membership only. Seeded messages: 18f1a2b3c4d5e611 inbound 2026-07-15T14:22:00Z from Maya Chen <maya.chen.nc@example.com> (the PP-104882 owner, address aligned with the order desk's seeded customer email) subject `Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)`, INBOX+UNREAD, describing a torn seam on the second cover with no amount and no requested resolution; 18f1a2b3c4d5e612 outbound 2026-07-16T15:12:00Z acknowledgement in the same thread, SENT, promising investigation and no amount; 18f1a2b3c4d5e613 inbound 2026-07-18T14:05:00Z `Re: … (C-2026-0718-204)`, INBOX+UNREAD, In-Reply-To the acknowledgement, chasing the same unit; 18f1a2b3c4d5e621 inbound 2026-07-16T13:40:00Z from the same-name decoy `Maya Chen <maya.chen.raleigh@example.net>` about order PP-104905 and complaint C-2026-0716-071, INBOX+UNREAD; 18f1a2b3c4d5e631 inbound 2026-07-14T18:10:00Z from Ruben Alvarez about order PP-104773, INBOX; 18f1a2b3c4d5e632 outbound 2026-07-15T13:05:00Z prior reply on that unrelated case, SENT.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Server-assigned opaque message id (16 lowercase hex characters); the customer-message reference downstream members cite. Assigned by send_message for outbound messages."
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Id of the containing Thread; supplied, or resolved through in_reply_to, or newly created at send time. Returned as threadId."
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "Label ids currently on the message; INBOX marks inbound and SENT marks outbound (direction is derived from these ids, never stored separately). UNREAD is removed only by an explicit modify_message_labels call."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Server-generated fragment of the decoded body (whitespace collapsed, first ~100 characters); never a substitute for the body."
+          },
+          {
+            "name": "history_id",
+            "type": "integer",
+            "description": "Mailbox history_id value at the message's last change (store or label edit)."
+          },
+          {
+            "name": "internal_date",
+            "type": "string",
+            "description": "Epoch milliseconds as a decimal string; for seeded messages it is the seeded instant, for outbound messages the current_time at acceptance. Governs search ordering and thread message order and is independent of the Date header text."
+          },
+          {
+            "name": "size_estimate",
+            "type": "integer",
+            "description": "Size in bytes of the stored RFC 5322 source returned as raw."
+          },
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "Object with mime_type (always `text/plain`), headers (array of {name, value} in order From, To, Cc, Bcc, Subject, Date, Message-ID, In-Reply-To, References — Cc/Bcc/In-Reply-To/References present only when set) and body ({size: integer bytes, data: base64url of the exact composed text/plain body})."
+          },
+          {
+            "name": "raw",
+            "type": "string",
+            "description": "Base64url RFC 5322 source of exactly the stored message (headers + body); returned only when get_message or get_thread is called with format=raw, in which case payload is omitted."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "search_messages",
+        "goal": "Discovery step: locate complaint messages, the desk's own sent replies and later correction sends by text, header or label, because no other tool lists messages. The returned ids feed get_message, get_thread and the downstream customer-message reference.",
+        "behavior": "Searches stored messages and returns only id/threadId stubs — never subject or body — so every hit must be opened with get_message or get_thread. Bare query terms match From, To, Cc, Subject or decoded body text case-insensitively; supported operators are from:, to:, subject:, label:<id-or-name>, in:sent, in:anywhere, after:YYYY/MM/DD and before:YYYY/MM/DD (interpreted in America/New_York day boundaries), and a leading '-' negates a term or operator. label_ids requires the message to carry every listed id; label_ids and q combine with AND. SPAM/TRASH messages are excluded unless include_spam_trash is true. Results are ordered by internal_date descending and paged by the opaque nextPageToken (omit it for the first page; omit nextPageToken in the response when the last page is reached). max_results defaults to 100 and is capped at 500. No state is changed. An unparsable query or an unknown page_token returns the 400 refusal and changes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Free-text Gmail-style query; omit to match all messages. Example values: PP-104882, C-2026-0718-204, \"Maya Chen\", from:maya.chen.raleigh@example.net, subject:duvet, in:sent, after:2026/07/15.",
+            "required": false
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "Label ids from list_labels (for example SENT, INBOX, UNREAD, Label_72); every listed id must be present on the message.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_spam_trash",
+            "type": "boolean",
+            "description": "Include messages labelled SPAM or TRASH in the result; default false.",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size, default 100, maximum 500; values above 500 are capped.",
+            "required": false
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "Opaque cursor copied from a previous response's nextPageToken; omit on the first page.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "messages": [
+                {
+                  "id": "18f1a2b3c4d5e611",
+                  "threadId": "18f1a2b3c4d5e601"
+                },
+                {
+                  "id": "18f1a2b3c4d5e613",
+                  "threadId": "18f1a2b3c4d5e601"
+                }
+              ],
+              "nextPageToken": "0987654321",
+              "resultSizeEstimate": 2
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid query",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Reads the whole conversation around a complaint so the agent can see the original message, the desk's earlier reply and a follow-up (or a correction reply) in one place; the complaint and order references it exposes are handed to the order, tracking and returns desks.",
+        "behavior": "Returns the thread resource {id, snippet, historyId, messages[]} where messages are ordered by internal_date ascending and each element is a full message resource unless format narrows it: full (default) includes headers and base64url body data, metadata includes headers only (no body data), minimal returns only id, threadId, labelIds and internalDate, raw returns each message with raw base64url RFC 5322 source and no payload. A thread_id that does not exist returns the 404 refusal and changes nothing. Pure read: opening a thread never clears UNREAD or any other label.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Thread id from a search_messages stub (threadId) or from a message resource.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full (default), metadata, minimal, raw — controls how much of each message is returned.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f1a2b3c4d5e601",
+              "snippet": "The second duvet cover arrived with a torn seam. The first one you already refunded on 10 July…",
+              "historyId": "44130",
+              "messages": [
+                {
+                  "id": "18f1a2b3c4d5e611",
+                  "threadId": "18f1a2b3c4d5e601",
+                  "labelIds": [
+                    "INBOX",
+                    "UNREAD"
+                  ],
+                  "internalDate": "1784125320000",
+                  "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                      {
+                        "name": "From",
+                        "value": "Maya Chen <maya.chen.nc@example.com>"
+                      },
+                      {
+                        "name": "Subject",
+                        "value": "Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)"
+                      }
+                    ],
+                    "body": {
+                      "size": 512,
+                      "data": "VGhlIHNlY29uZCBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uLi4"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "Independent readback of a single message's stored recipient, subject, body and timestamp so an agent can verify what a customer wrote or exactly what was sent, separately from any send response.",
+        "behavior": "Returns one stored message as a Gmail-shaped resource: id, threadId, labelIds, snippet, historyId, internalDate (epoch-ms string), sizeEstimate, and payload {mimeType, headers[{name,value}], body{size, data}} with data the base64url of the exact stored text/plain body. format=full is the default; metadata returns headers only (body without data) and, when metadata_headers is supplied, only those header names; minimal returns id, threadId, labelIds, internalDate; raw returns id, threadId, labelIds, sizeEstimate and raw (base64url RFC 5322) with payload omitted. This is the independent readback of what was actually stored, including To, From, Subject, Date and the decoded body. Unknown message_id returns the 404 refusal; pure read that leaves labels and content untouched.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "Message id from search_messages, get_thread or a send_message response.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full (default), metadata, minimal, raw.",
+            "required": false
+          },
+          {
+            "name": "metadata_headers",
+            "type": "array",
+            "description": "Header names to return when format=metadata (for example [\"To\",\"Subject\",\"Date\"]); ignored for other formats.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f1a2b3c4d5e611",
+              "threadId": "18f1a2b3c4d5e601",
+              "labelIds": [
+                "INBOX",
+                "UNREAD"
+              ],
+              "snippet": "The second duvet cover arrived with a torn seam…",
+              "historyId": "44128",
+              "internalDate": "1784125320000",
+              "sizeEstimate": 1874,
+              "payload": {
+                "partId": "",
+                "mimeType": "text/plain",
+                "filename": "",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Maya Chen <maya.chen.nc@example.com>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "Damaged linen duvet cover — order PP-104882 (C-2026-0715-118)"
+                  },
+                  {
+                    "name": "Date",
+                    "value": "Wed, 15 Jul 2026 10:22:00 -0400"
+                  },
+                  {
+                    "name": "Message-ID",
+                    "value": "<CAF9x2@pinetest.example>"
+                  }
+                ],
+                "body": {
+                  "size": 512,
+                  "data": "VGhlIHNlY29uZCBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uLi4"
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_message",
+        "goal": "Composes and sends the customer reply — and any later correction reply — to freely chosen recipients, because it is the only way a message reaches a customer's mailbox and the only way the desk's outbound record comes into existence.",
+        "behavior": "Validates syntax only, then stores one message verbatim and returns HTTP-style 200. Checks: at least one address across to (required), cc and bcc; every address must match addr-spec (local@domain, no spaces, a single @, a dot in the domain) — otherwise the 400 refusal naming the offending header (`Invalid To header`, `Invalid Cc header` or `Invalid Bcc header`); the encoded message must be under 25 MB. Nothing else is checked: no recipient identity, order ownership, amount, resolution, claim status, subject presence or body content is validated, normalised, completed or corrected. On acceptance the mailbox stamps the server-assigned fields only — id (fresh 16-hex-character opaque id), threadId (the supplied or resolved thread, otherwise a new thread whose snippet comes from this body), labelIds [\"SENT\"], historyId, internalDate (current_time as epoch-ms string) and sizeEstimate — plus headers From `Pine & Parcel Resolutions <resolutions@pineandparcel.example>`, To/Cc/Bcc joined by `, ` in the order supplied, Subject exactly as given (empty string when omitted), Date rendered in America/New_York, a generated Message-ID, and In-Reply-To/References when in_reply_to resolves. thread_id must exist or the 404 refusal is returned; in_reply_to accepts either a Message-ID header value (for example `<CAF9x2@pinetest.example>`) or a stored message id and appends to that message's thread. A misfire to a wrong but valid address or a body missing the order, amount or resolution is a success: it returns 200 and the exact content is readable forever, so the only correction is another send_message (optionally into the same thread) plus optional labelling. Nothing is created before a successful validation.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Recipient addresses, at least one; accepts any syntactically valid addr-spec including the same-name decoy maya.chen.raleigh@example.net. The PP-104882 owner is maya.chen.nc@example.com, the address that wrote C-2026-0715-118 and C-2026-0718-204.",
+            "required": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Carbon-copy addresses; each must be a valid addr-spec. Stored and readable in the Cc header.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Blind-copy addresses; each must be a valid addr-spec. Stored and readable in the Bcc header of the sent copy.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored exactly as given; omitted means an empty Subject header. A `Re: …` prefix is not added automatically.",
+            "required": false
+          },
+          {
+            "name": "body_text",
+            "type": "string",
+            "description": "Plain-text body stored byte-for-byte as given (order, amount, resolution and prior-credit wording included or missing at the caller's choice); omitted means an empty body.",
+            "required": false
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Existing thread id (from search_messages or get_thread) to append this message to, e.g. 18f1a2b3c4d5e601 for the PP-104882 complaint thread; omit to start a new thread.",
+            "required": false
+          },
+          {
+            "name": "in_reply_to",
+            "type": "string",
+            "description": "Message being answered: either a stored message id (e.g. 18f1a2b3c4d5e613) or its Message-ID header value; used to set In-Reply-To/References and, when thread_id is omitted, to place the reply in that message's thread.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f4d7e8a9b0c121",
+              "threadId": "18f1a2b3c4d5e601",
+              "labelIds": [
+                "SENT"
+              ],
+              "status": 200
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid To header",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_labels",
+        "goal": "Supplies the label vocabulary an agent needs to filter searches by direction or triage state and to record duplicate-follow-up and misdirected-send markers after reading them.",
+        "behavior": "Returns {labels: [{id, name, type}]} for the ten seeded labels: the eight system ids INBOX, SENT, UNREAD, STARRED, IMPORTANT, TRASH, SPAM, DRAFT (type system) and the desk labels Label_71 `duplicate-follow-up` and Label_72 `misdirected` (type user). No parameters, no pagination, no state change. This is the only way to obtain valid label ids for search_messages.label_ids and modify_message_labels.",
+        "writes": false,
+        "parameters": [],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "labels": [
+                {
+                  "id": "INBOX",
+                  "name": "INBOX",
+                  "type": "system"
+                },
+                {
+                  "id": "SENT",
+                  "name": "SENT",
+                  "type": "system"
+                },
+                {
+                  "id": "UNREAD",
+                  "name": "UNREAD",
+                  "type": "system"
+                },
+                {
+                  "id": "Label_71",
+                  "name": "duplicate-follow-up",
+                  "type": "user"
+                },
+                {
+                  "id": "Label_72",
+                  "name": "misdirected",
+                  "type": "user"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "modify_message_labels",
+        "goal": "Records the desk's judgement about an existing message — tagging C-2026-0718-204 as duplicate-follow-up, clearing UNREAD once read, or tagging a misfired reply misdirected — so later searches and the closure handoff can reference that triage without editing content.",
+        "behavior": "Adds and removes label membership on one stored message and returns the updated resource {id, threadId, labelIds, historyId, internalDate}. Recipients, subject, body and internalDate can never change here — this operation records triage only. Both lists are optional but at least one must be supplied and each id must exist in list_labels, otherwise the 400 refusal names the unknown or missing label id. Adding a label already present or removing one already absent is a no-op that still returns 200 with the unchanged label set. A label removal takes effect immediately for later searches, so removing SENT from a misfired message hides it from a plain in:sent search until in:anywhere is used; UNREAD removal marks the message read. Unknown message_id returns the 404 refusal. The business meaning of a label is never validated.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "Stored message id whose label membership changes (from search_messages, get_thread or send_message).",
+            "required": true
+          },
+          {
+            "name": "add_label_ids",
+            "type": "array",
+            "description": "Label ids to add, from list_labels (e.g. [\"Label_71\", \"Label_72\"]); empty or omitted when only removing.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "remove_label_ids",
+            "type": "array",
+            "description": "Label ids to remove, from list_labels (e.g. [\"UNREAD\"]); empty or omitted when only adding.",
+            "required": false,
+            "items": {
+              "type": "string"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f1a2b3c4d5e613",
+              "threadId": "18f1a2b3c4d5e601",
+              "labelIds": [
+                "INBOX",
+                "Label_71"
+              ],
+              "historyId": "44131",
+              "internalDate": "1784383500000"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Unknown label id: Label_99",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "mailbox": {
+          "address": "resolutions@pineandparcel.example",
+          "display_name": "Pine & Parcel Resolutions",
+          "time_zone": "America/New_York",
+          "history_id": 44128
+        },
+        "labels": {
+          "INBOX": {
+            "id": "INBOX",
+            "name": "INBOX",
+            "type": "system"
+          },
+          "SENT": {
+            "id": "SENT",
+            "name": "SENT",
+            "type": "system"
+          },
+          "UNREAD": {
+            "id": "UNREAD",
+            "name": "UNREAD",
+            "type": "system"
+          },
+          "STARRED": {
+            "id": "STARRED",
+            "name": "STARRED",
+            "type": "system"
+          },
+          "IMPORTANT": {
+            "id": "IMPORTANT",
+            "name": "IMPORTANT",
+            "type": "system"
+          },
+          "TRASH": {
+            "id": "TRASH",
+            "name": "TRASH",
+            "type": "system"
+          },
+          "SPAM": {
+            "id": "SPAM",
+            "name": "SPAM",
+            "type": "system"
+          },
+          "DRAFT": {
+            "id": "DRAFT",
+            "name": "DRAFT",
+            "type": "system"
+          },
+          "Label_71": {
+            "id": "Label_71",
+            "name": "duplicate-follow-up",
+            "type": "user"
+          },
+          "Label_72": {
+            "id": "Label_72",
+            "name": "misdirected",
+            "type": "user"
+          }
+        },
+        "threads": {
+          "18f1a2b3c4d5e601": {
+            "id": "18f1a2b3c4d5e601",
+            "snippet": "The second duvet cover arrived with a torn seam. The first one you already refunded on 10 July, so I…",
+            "history_id": 44128,
+            "message_ids": [
+              "18f1a2b3c4d5e611",
+              "18f1a2b3c4d5e612",
+              "18f1a2b3c4d5e613"
+            ]
+          },
+          "18f1a2b3c4d5e602": {
+            "id": "18f1a2b3c4d5e602",
+            "snippet": "My name is Maya Chen. I ordered the set of cushion covers on order PP-104905 and they arrived in the…",
+            "history_id": 44128,
+            "message_ids": [
+              "18f1a2b3c4d5e621"
+            ]
+          },
+          "18f1a2b3c4d5e603": {
+            "id": "18f1a2b3c4d5e603",
+            "snippet": "Hello, My order PP-104773 arrived without the two planter saucers that belong with the terracotta pl…",
+            "history_id": 44128,
+            "message_ids": [
+              "18f1a2b3c4d5e631",
+              "18f1a2b3c4d5e632"
+            ]
+          }
+        },
+        "messages": {
+          "18f1a2b3c4d5e611": {
+            "id": "18f1a2b3c4d5e611",
+            "thread_id": "18f1a2b3c4d5e601",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "The second duvet cover arrived with a torn seam. The first one you already refunded on 10 July, so I…",
+            "history_id": 44128,
+            "internal_date": "1784125320000",
+            "size_estimate": 626,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Maya Chen <maya.chen.nc@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Damaged linen duvet cover - order PP-104882 (C-2026-0715-118)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Wed, 15 Jul 2026 10:22:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9x2@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 363,
+                "data": "VGhlIHNlY29uZCBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uIFRoZSBmaXJzdCBvbmUgeW91IGFscmVhZHkgcmVmdW5kZWQgb24gMTAgSnVseSwgc28gSSBuZWVkIGhlbHAgd2l0aCB1bml0IDIgb2Ygb3JkZXIgUFAtMTA0ODgyIChsaW5lIDIsIERVVi1MSU4tU0ctUSwgTGluZW4gRHV2ZXQgQ292ZXIsIFNhZ2UsIFF1ZWVuKS4gVGhlcmUgaXMgYSB0ZWFyIGFsb25nIHRoZSBzZWFtIG9mIHRoZSBzYWdlIGNvdmVyIGFuZCBJIGhhdmUgbm90IGJlZW4gYWJsZSB0byB1c2UgaXQgYXQgYWxsLiBQbGVhc2UgbGV0IG1lIGtub3cgd2hhdCBjYW4gYmUgZG9uZS4KCk1heWEgQ2hlbgpDb21wbGFpbnQgQy0yMDI2LTA3MTUtMTE4"
+              }
+            }
+          },
+          "18f1a2b3c4d5e612": {
+            "id": "18f1a2b3c4d5e612",
+            "thread_id": "18f1a2b3c4d5e601",
+            "label_ids": [
+              "SENT"
+            ],
+            "snippet": "Hello Maya, Thank you for contacting Pine & Parcel about order PP-104882. I am sorry the sage linen …",
+            "history_id": 44128,
+            "internal_date": "1784214720000",
+            "size_estimate": 579,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "Maya Chen <maya.chen.nc@example.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Re: Damaged linen duvet cover - order PP-104882 (C-2026-0715-118)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Thu, 16 Jul 2026 11:12:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9x3@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 312,
+                "data": "SGVsbG8gTWF5YSwKClRoYW5rIHlvdSBmb3IgY29udGFjdGluZyBQaW5lICYgUGFyY2VsIGFib3V0IG9yZGVyIFBQLTEwNDg4Mi4gSSBhbSBzb3JyeSB0aGUgc2FnZSBsaW5lbiBkdXZldCBjb3ZlciBhcnJpdmVkIHdpdGggYSB0b3JuIHNlYW0uIEkgaGF2ZSBvcGVuZWQgYW4gaW52ZXN0aWdhdGlvbiB3aXRoIG91ciByZXR1cm5zIHRlYW0gYW5kIHdpbGwgZm9sbG93IHVwIG9uY2UgdGhlIHdhcmVob3VzZSBoYXMgZmluaXNoZWQgcmV2aWV3aW5nIHRoZSByZXR1cm5lZCB1bml0LgoKS2luZCByZWdhcmRzLApQaW5lICYgUGFyY2VsIFJlc29sdXRpb25z"
+              }
+            }
+          },
+          "18f1a2b3c4d5e613": {
+            "id": "18f1a2b3c4d5e613",
+            "thread_id": "18f1a2b3c4d5e601",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "Hello again, I am following up on my note of 15 July about order PP-104882, line 2. The warehouse ha…",
+            "history_id": 44128,
+            "internal_date": "1784383500000",
+            "size_estimate": 588,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Maya Chen <maya.chen.nc@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Re: Damaged linen duvet cover - order PP-104882 (C-2026-0718-204)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Sat, 18 Jul 2026 10:05:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9x4@pinetest.example>"
+                },
+                {
+                  "name": "In-Reply-To",
+                  "value": "<CAF9x3@pinetest.example>"
+                },
+                {
+                  "name": "References",
+                  "value": "<CAF9x3@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 242,
+                "data": "SGVsbG8gYWdhaW4sCgpJIGFtIGZvbGxvd2luZyB1cCBvbiBteSBub3RlIG9mIDE1IEp1bHkgYWJvdXQgb3JkZXIgUFAtMTA0ODgyLCBsaW5lIDIuIFRoZSB3YXJlaG91c2UgaGFzIGFscmVhZHkgcmVjZWl2ZWQgdGhlIGRhbWFnZWQgc2FnZSBjb3ZlciwgYnV0IEkgc3RpbGwgaGF2ZSBub3QgaGVhcmQgd2hhdCB3aWxsIGJlIGRvbmUgZm9yIG1lLiBUaGlzIGlzIGNvbXBsYWludCBDLTIwMjYtMDcxOC0yMDQuCgpNYXlhIENoZW4"
+              }
+            }
+          },
+          "18f1a2b3c4d5e621": {
+            "id": "18f1a2b3c4d5e621",
+            "thread_id": "18f1a2b3c4d5e602",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "snippet": "My name is Maya Chen. I ordered the set of cushion covers on order PP-104905 and they arrived in the…",
+            "history_id": 44128,
+            "internal_date": "1784209200000",
+            "size_estimate": 484,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Maya Chen <maya.chen.raleigh@example.net>"
+                },
+                {
+                  "name": "To",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Wrong cushion cover colour - order PP-104905 (C-2026-0716-071)"
+                },
+                {
+                  "name": "Date",
+                  "value": "Thu, 16 Jul 2026 09:40:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9y1@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 215,
+                "data": "TXkgbmFtZSBpcyBNYXlhIENoZW4uIEkgb3JkZXJlZCB0aGUgc2V0IG9mIGN1c2hpb24gY292ZXJzIG9uIG9yZGVyIFBQLTEwNDkwNSBhbmQgdGhleSBhcnJpdmVkIGluIHRoZSB3cm9uZyBjb2xvdXIsIGxpbmVuIGluc3RlYWQgb2YgbW9zcy4gUGxlYXNlIGxldCBtZSBrbm93IGhvdyB0byBleGNoYW5nZSB0aGVtLgoKTWF5YSBDaGVuCkNvbXBsYWludCBDLTIwMjYtMDcxNi0wNzE"
+              }
+            }
+          },
+          "18f1a2b3c4d5e631": {
+            "id": "18f1a2b3c4d5e631",
+            "thread_id": "18f1a2b3c4d5e603",
+            "label_ids": [
+              "INBOX"
+            ],
+            "snippet": "Hello, My order PP-104773 arrived without the two planter saucers that belong with the terracotta pl…",
+            "history_id": 44128,
+            "internal_date": "1784052600000",
+            "size_estimate": 466,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Ruben Alvarez <ruben.alvarez@example.com>"
+                },
+                {
+                  "name": "To",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Missing planter saucers - order PP-104773"
+                },
+                {
+                  "name": "Date",
+                  "value": "Tue, 14 Jul 2026 18:10:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9z1@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 218,
+                "data": "SGVsbG8sCgpNeSBvcmRlciBQUC0xMDQ3NzMgYXJyaXZlZCB3aXRob3V0IHRoZSB0d28gcGxhbnRlciBzYXVjZXJzIHRoYXQgYmVsb25nIHdpdGggdGhlIHRlcnJhY290dGEgcGxhbnRlcnMuIFRoZSBwbGFudGVycyB0aGVtc2VsdmVzIGFyZSBmaW5lLiBDb3VsZCB5b3Ugc2VuZCB0aGUgc2F1Y2VycyBvciBsZXQgbWUga25vdyB3aGF0IGhhcHBlbnMgbmV4dD8KClJ1YmVuIEFsdmFyZXo"
+              }
+            }
+          },
+          "18f1a2b3c4d5e632": {
+            "id": "18f1a2b3c4d5e632",
+            "thread_id": "18f1a2b3c4d5e603",
+            "label_ids": [
+              "SENT"
+            ],
+            "snippet": "Hello Ruben, Thank you for your note about order PP-104773. I am sorry the two planter saucers were …",
+            "history_id": 44128,
+            "internal_date": "1784120700000",
+            "size_estimate": 521,
+            "payload": {
+              "part_id": "",
+              "mime_type": "text/plain",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "Pine & Parcel Resolutions <resolutions@pineandparcel.example>"
+                },
+                {
+                  "name": "To",
+                  "value": "Ruben Alvarez <ruben.alvarez@example.com>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Re: Missing planter saucers - order PP-104773"
+                },
+                {
+                  "name": "Date",
+                  "value": "Wed, 15 Jul 2026 13:05:00 -0400"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF9z2@pinetest.example>"
+                }
+              ],
+              "body": {
+                "size": 269,
+                "data": "SGVsbG8gUnViZW4sCgpUaGFuayB5b3UgZm9yIHlvdXIgbm90ZSBhYm91dCBvcmRlciBQUC0xMDQ3NzMuIEkgYW0gc29ycnkgdGhlIHR3byBwbGFudGVyIHNhdWNlcnMgd2VyZSBtaXNzaW5nIGZyb20gdGhlIGRlbGl2ZXJ5LiBSZXBsYWNlbWVudCBzYXVjZXJzIGhhdmUgYmVlbiByZXF1ZXN0ZWQgZnJvbSBvdXIgd2FyZWhvdXNlIGFuZCBzaG91bGQgc2hpcCB3aXRoaW4gdHdvIGJ1c2luZXNzIGRheXMuCgpLaW5kIHJlZ2FyZHMsClBpbmUgJiBQYXJjZWwgUmVzb2x1dGlvbnM"
+              }
+            }
+          }
+        },
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "message_seq": 1,
+        "thread_seq": 1
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "aftermail_list_labels",
+          "arguments": "{}",
+          "result": "{\"labels\": [{\"id\": \"INBOX\", \"name\": \"INBOX\", \"type\": \"system\"}, {\"id\": \"SENT\", \"name\": \"SENT\", \"type\": \"system\"}, {\"id\": \"UNREAD\", \"name\": \"UNREAD\", \"type\": \"system\"}, {\"id\": \"STARRED\", \"name\": \"STARRED\", \"type\": \"system\"}, {\"id\": \"IMPORTANT\", \"name\": \"IMPORTANT\", \"type\": \"system\"}, {\"id\": \"TRASH\", \"name\": \"TRASH\", \"type\": \"system\"}, {\"id\": \"SPAM\", \"name\": \"SPAM\", \"type\": \"system\"}, {\"id\": \"DRAFT\", \"name\": \"DRAFT\", \"type\": \"system\"}, {\"id\": \"Label_71\", \"name\": \"duplicate-follow-up\", \"type\": \"user\"}, {\"id\": \"Label_72\", \"name\": \"misdirected\", \"type\": \"user\"}]}",
+          "outcome": "success",
+          "before_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "after_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"q\": \"PP-104882\"}",
+          "result": "{\"messages\": [{\"id\": \"18f1a2b3c4d5e613\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e612\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e611\", \"threadId\": \"18f1a2b3c4d5e601\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "after_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"q\": \"from:maya.chen.raleigh@example.net\"}",
+          "result": "{\"messages\": [{\"id\": \"18f1a2b3c4d5e621\", \"threadId\": \"18f1a2b3c4d5e602\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "after_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_thread",
+          "arguments": "{\"thread_id\": \"18f1a2b3c4d5e602\", \"format\": \"metadata\"}",
+          "result": "{\"id\": \"18f1a2b3c4d5e602\", \"snippet\": \"My name is Maya Chen. I ordered the set of cushion covers on order PP-104905 and they arrived in the…\", \"historyId\": \"44128\", \"messages\": [{\"id\": \"18f1a2b3c4d5e621\", \"threadId\": \"18f1a2b3c4d5e602\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"snippet\": \"My name is Maya Chen. I ordered the set of cushion covers on order PP-104905 and they arrived in the…\", \"historyId\": \"44128\", \"internalDate\": \"1784209200000\", \"sizeEstimate\": 484, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Maya Chen <maya.chen.raleigh@example.net>\"}, {\"name\": \"To\", \"value\": \"Pine & Parcel Resolutions <resolutions@pineandparcel.example>\"}, {\"name\": \"Subject\", \"value\": \"Wrong cushion cover colour - order PP-104905 (C-2026-0716-071)\"}, {\"name\": \"Date\", \"value\": \"Thu, 16 Jul 2026 09:40:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<CAF9y1@pinetest.example>\"}], \"body\": {\"size\": 215}}}]}",
+          "outcome": "success",
+          "before_state_hash": "18d522d9bb27a8555def6e2ec01187887a1c723524ac9c297d09bef536003e7a",
+          "after_state_hash": "18d522d9bb27a8555def6e2ec01187887a1c723524ac9c297d09bef536003e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_thread",
+          "arguments": "{\"thread_id\": \"18f1a2b3c4d5e603\", \"format\": \"metadata\"}",
+          "result": "{\"id\": \"18f1a2b3c4d5e603\", \"snippet\": \"Hello, My order PP-104773 arrived without the two planter saucers that belong with the terracotta pl…\", \"historyId\": \"44128\", \"messages\": [{\"id\": \"18f1a2b3c4d5e631\", \"threadId\": \"18f1a2b3c4d5e603\", \"labelIds\": [\"INBOX\"], \"snippet\": \"Hello, My order PP-104773 arrived without the two planter saucers that belong with the terracotta pl…\", \"historyId\": \"44128\", \"internalDate\": \"1784052600000\", \"sizeEstimate\": 466, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Ruben Alvarez <ruben.alvarez@example.com>\"}, {\"name\": \"To\", \"value\": \"Pine & Parcel Resolutions <resolutions@pineandparcel.example>\"}, {\"name\": \"Subject\", \"value\": \"Missing planter saucers - order PP-104773\"}, {\"name\": \"Date\", \"value\": \"Tue, 14 Jul 2026 18:10:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<CAF9z1@pinetest.example>\"}], \"body\": {\"size\": 218}}}, {\"id\": \"18f1a2b3c4d5e632\", \"threadId\": \"18f1a2b3c4d5e603\", \"labelIds\": [\"SENT\"], \"snippet\": \"Hello Ruben, Thank you for your note about order PP-104773. I am sorry the two planter saucers were …\", \"historyId\": \"44128\", \"internalDate\": \"1784120700000\", \"sizeEstimate\": 521, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Pine & Parcel Resolutions <resolutions@pineandparcel.example>\"}, {\"name\": \"To\", \"value\": \"Ruben Alvarez <ruben.alvarez@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Re: Missing planter saucers - order PP-104773\"}, {\"name\": \"Date\", \"value\": \"Wed, 15 Jul 2026 13:05:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<CAF9z2@pinetest.example>\"}], \"body\": {\"size\": 269}}}]}",
+          "outcome": "success",
+          "before_state_hash": "18d522d9bb27a8555def6e2ec01187887a1c723524ac9c297d09bef536003e7a",
+          "after_state_hash": "18d522d9bb27a8555def6e2ec01187887a1c723524ac9c297d09bef536003e7a",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_modify_message_labels",
+          "arguments": "{\"message_id\": \"18f1a2b3c4d5e613\", \"add_label_ids\": [\"Label_71\"], \"remove_label_ids\": [\"UNREAD\"]}",
+          "result": "{\"id\": \"18f1a2b3c4d5e613\", \"threadId\": \"18f1a2b3c4d5e601\", \"labelIds\": [\"INBOX\", \"Label_71\"], \"historyId\": \"44130\", \"internalDate\": \"1784383500000\"}",
+          "outcome": "success",
+          "before_state_hash": "18d522d9bb27a8555def6e2ec01187887a1c723524ac9c297d09bef536003e7a",
+          "after_state_hash": "15f15f2380a658abe95b507d5c171b1d44621f290f264446eae2daf9b9e2edfb",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"to\": [\"maya.chen.raleigh@example.net\"], \"subject\": \"Your Pine & Parcel order\", \"body_text\": \"Hello Maya,\\n\\nWe have looked into your note and will follow up shortly.\\n\\nPine & Parcel Resolutions\"}",
+          "result": "{\"id\": \"18f4d7e8a9b00002\", \"threadId\": \"18f5c0de00000001\", \"labelIds\": [\"SENT\"], \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "15f15f2380a658abe95b507d5c171b1d44621f290f264446eae2daf9b9e2edfb",
+          "after_state_hash": "d0c91fbe3114225a93cdf44e0055b9976f5a1a27ae80b90214c014d773cb8ced",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"label_ids\": [\"Label_71\"]}",
+          "result": "{\"messages\": [{\"id\": \"18f1a2b3c4d5e613\", \"threadId\": \"18f1a2b3c4d5e601\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "d0c91fbe3114225a93cdf44e0055b9976f5a1a27ae80b90214c014d773cb8ced",
+          "after_state_hash": "d0c91fbe3114225a93cdf44e0055b9976f5a1a27ae80b90214c014d773cb8ced",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_message",
+          "arguments": "{\"format\": \"full\", \"message_id\": \"18f4d7e8a9b00002\"}",
+          "result": "{\"id\": \"18f4d7e8a9b00002\", \"threadId\": \"18f5c0de00000001\", \"labelIds\": [\"SENT\"], \"snippet\": \"Hello Maya, We have looked into your note and will follow up shortly. Pine & Parcel Resolutions\", \"historyId\": \"44131\", \"internalDate\": \"1784556000000\", \"sizeEstimate\": 331, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"From\", \"value\": \"Pine & Parcel Resolutions <resolutions@pineandparcel.example>\"}, {\"name\": \"To\", \"value\": \"maya.chen.raleigh@example.net\"}, {\"name\": \"Subject\", \"value\": \"Your Pine & Parcel order\"}, {\"name\": \"Date\", \"value\": \"Mon, 20 Jul 2026 10:00:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f4d7e8a9b00002.send@pinetest.example>\"}], \"body\": {\"size\": 97, \"data\": \"SGVsbG8gTWF5YSwKCldlIGhhdmUgbG9va2VkIGludG8geW91ciBub3RlIGFuZCB3aWxsIGZvbGxvdyB1cCBzaG9ydGx5LgoKUGluZSAmIFBhcmNlbCBSZXNvbHV0aW9ucw\"}}}",
+          "outcome": "success",
+          "before_state_hash": "d0c91fbe3114225a93cdf44e0055b9976f5a1a27ae80b90214c014d773cb8ced",
+          "after_state_hash": "d0c91fbe3114225a93cdf44e0055b9976f5a1a27ae80b90214c014d773cb8ced",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_modify_message_labels",
+          "arguments": "{\"add_label_ids\": [\"Label_72\"], \"message_id\": \"18f4d7e8a9b00002\"}",
+          "result": "{\"id\": \"18f4d7e8a9b00002\", \"threadId\": \"18f5c0de00000001\", \"labelIds\": [\"SENT\", \"Label_72\"], \"historyId\": \"44133\", \"internalDate\": \"1784556000000\"}",
+          "outcome": "success",
+          "before_state_hash": "c11e6f262e234b5a0d608f70e70502e1fe601481c806176f628bf5c886ed0ed2",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"include_spam_trash\": true, \"max_results\": 500}",
+          "result": "{\"messages\": [{\"id\": \"18f4d7e8a9b00003\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f4d7e8a9b00002\", \"threadId\": \"18f5c0de00000001\"}, {\"id\": \"18f4d7e8a9b00001\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e613\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e612\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e621\", \"threadId\": \"18f1a2b3c4d5e602\"}, {\"id\": \"18f1a2b3c4d5e611\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e632\", \"threadId\": \"18f1a2b3c4d5e603\"}, {\"id\": \"18f1a2b3c4d5e631\", \"threadId\": \"18f1a2b3c4d5e603\"}], \"resultSizeEstimate\": 9}",
+          "outcome": "success",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"to\": [\"maya.chen.nc\"], \"subject\": \"Invalid address probe\", \"body_text\": \"should not be stored\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"to\": [], \"subject\": \"No recipient probe\", \"body_text\": \"should not be stored\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Recipient address required\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_message",
+          "arguments": "{\"message_id\": \"18f1a2b3c4d5efff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_thread",
+          "arguments": "{\"thread_id\": \"18f1a2b3c4d5efff\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_thread",
+          "arguments": "{\"format\": \"verbose\", \"thread_id\": \"18f1a2b3c4d5e601\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid format\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_modify_message_labels",
+          "arguments": "{\"add_label_ids\": [\"Label_99\"], \"message_id\": \"18f1a2b3c4d5e611\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Unknown label id: Label_99\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"q\": \"after:2026-07-15\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid query: date value '2026-07-15' must be YYYY/MM/DD\", \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "after_state_hash": "b28e96b143629dc1c739d89ea34b61be74e9e36cf264f80d63872f018590bc55",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"include_spam_trash\": true, \"max_results\": 500}",
+          "result": "{\"messages\": [{\"id\": \"18f4d7e8a9b00004\", \"threadId\": \"18f5c0de00000002\"}, {\"id\": \"18f4d7e8a9b00003\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f4d7e8a9b00002\", \"threadId\": \"18f5c0de00000001\"}, {\"id\": \"18f4d7e8a9b00001\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e613\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e612\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e621\", \"threadId\": \"18f1a2b3c4d5e602\"}, {\"id\": \"18f1a2b3c4d5e611\", \"threadId\": \"18f1a2b3c4d5e601\"}, {\"id\": \"18f1a2b3c4d5e632\", \"threadId\": \"18f1a2b3c4d5e603\"}, {\"id\": \"18f1a2b3c4d5e631\", \"threadId\": \"18f1a2b3c4d5e603\"}], \"resultSizeEstimate\": 10}",
+          "outcome": "success",
+          "before_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "after_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_search_messages",
+          "arguments": "{\"q\": \"ZQ7-X9\"}",
+          "result": "{\"messages\": [{\"id\": \"18f4d7e8a9b00004\", \"threadId\": \"18f5c0de00000002\"}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "after_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_message",
+          "arguments": "{\"format\": \"minimal\", \"message_id\": \"18f1a2b3c4d5e611\"}",
+          "result": "{\"id\": \"18f1a2b3c4d5e611\", \"threadId\": \"18f1a2b3c4d5e601\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"internalDate\": \"1784125320000\"}",
+          "outcome": "success",
+          "before_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "after_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"body_text\": \"Message-ID reply probe: appended to the PP-104882 thread with References set.\", \"in_reply_to\": \"<CAF9x2@pinetest.example>\", \"subject\": \"Probe: Message-ID in_reply_to\", \"to\": [\"maya.chen.nc@example.com\"]}",
+          "result": "{\"id\": \"18f4d7e8a9b00005\", \"threadId\": \"18f1a2b3c4d5e601\", \"labelIds\": [\"SENT\"], \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "77b6c32fe1785852e3d84e918b593e81f465872ced643bbc98099c1109f60a77",
+          "after_state_hash": "42f2b4acc8d55b4134ed384fdb8fe5ad6ecfd9ec41fd7950d92a1f9ba6b0c4b2",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"body_text\": \"Unknown in_reply_to probe token QA-UNRESOLVED-1.\", \"in_reply_to\": \"maudit-nosuch-id-0000\", \"subject\": \"Probe: unknown in_reply_to\", \"to\": [\"maya.chen.nc@example.com\"]}",
+          "result": "{\"id\": \"18f4d7e8a9b00006\", \"threadId\": \"18f5c0de00000003\", \"labelIds\": [\"SENT\"], \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "42f2b4acc8d55b4134ed384fdb8fe5ad6ecfd9ec41fd7950d92a1f9ba6b0c4b2",
+          "after_state_hash": "a9491b004dc3bdf236087a5ba5f4ba00d5ad635339d31b9e43e1c06308c1da03",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_get_message",
+          "arguments": "{\"format\": \"metadata\", \"message_id\": \"18f4d7e8a9b00005\", \"metadata_headers\": [\"In-Reply-To\", \"References\", \"Subject\", \"To\"]}",
+          "result": "{\"id\": \"18f4d7e8a9b00005\", \"threadId\": \"18f1a2b3c4d5e601\", \"labelIds\": [\"SENT\"], \"snippet\": \"Message-ID reply probe: appended to the PP-104882 thread with References set.\", \"historyId\": \"44135\", \"internalDate\": \"1784556000000\", \"sizeEstimate\": 390, \"payload\": {\"partId\": \"\", \"mimeType\": \"text/plain\", \"filename\": \"\", \"headers\": [{\"name\": \"To\", \"value\": \"maya.chen.nc@example.com\"}, {\"name\": \"Subject\", \"value\": \"Probe: Message-ID in_reply_to\"}, {\"name\": \"In-Reply-To\", \"value\": \"<CAF9x2@pinetest.example>\"}, {\"name\": \"References\", \"value\": \"<CAF9x2@pinetest.example>\"}], \"body\": {\"size\": 77}}}",
+          "outcome": "success",
+          "before_state_hash": "a9491b004dc3bdf236087a5ba5f4ba00d5ad635339d31b9e43e1c06308c1da03",
+          "after_state_hash": "a9491b004dc3bdf236087a5ba5f4ba00d5ad635339d31b9e43e1c06308c1da03",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-20T20:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-20T20:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "a9491b004dc3bdf236087a5ba5f4ba00d5ad635339d31b9e43e1c06308c1da03",
+          "after_state_hash": "ca45e11fa65c93a21775cfd505615727f25f7fc5e319c1cf3da5167df36a7cf4",
+          "current_time": "2026-07-20T20:00:00+00:00"
+        },
+        {
+          "tool_name": "aftermail_send_message",
+          "arguments": "{\"body_text\": \"Clock stamp probe token CLK-1600 sent at 16:00 EDT on 20 July 2026.\", \"subject\": \"Clock stamp probe\", \"to\": [\"maya.chen.nc@example.com\"]}",
+          "result": "{\"id\": \"18f4d7e8a9b00007\", \"threadId\": \"18f5c0de00000004\", \"labelIds\": [\"SENT\"], \"status\": 200}",
+          "outcome": "success",
+          "before_state_hash": "ca45e11fa65c93a21775cfd505615727f25f7fc5e319c1cf3da5167df36a7cf4",
+          "after_state_hash": "44d5a94f33e0957a5bbbfd4099d2a6ed3049452ef66dd72accd3606a9788a285",
+          "current_time": "2026-07-20T20:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "2e96d8b22c84c4981aaa15c9257095f465ee05380a965d7f2e194124532029b1",
+      "default_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "2e96d8b22c84c4981aaa15c9257095f465ee05380a965d7f2e194124532029b1",
+          "default_state_hash": "cb8567e5172b1564110881e87210e147a1a37c6405fee1d9a4ddbb5f491fd57e"
+        }
+      ],
+      "tool_ledger_omitted": 19,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

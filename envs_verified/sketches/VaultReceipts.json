@@ -1,0 +1,900 @@
+{
+  "name": "VaultReceipts",
+  "description": "Append-only receipt ledger and audit telemetry for Harborline Bank's temporary-authorization sandbox. An audit and controls analyst ingests the verification, grant, lock and credit receipts the four desks emit, retires wrong entries by supersession, and reads the ordered chain, kind counts, credit total and terminal predicate for disputed-card case CB-2026-0714-08.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ReceiptLedgerEntry",
+      "role": "One immutable receipt appended to a case ledger from an originating desk's outbox; it is the ordering and integrity evidence from which every audit count, derived grant/release state and terminal predicate is computed.",
+      "visibility": "direct",
+      "lifecycle": "Created only by ingest_receipt after full validation, with sequence, recorded_at, ledger_entry_id, previous_hash and entry_hash assigned at append. Never edited or deleted: a known-wrong entry is retired by supersede_receipt, which adds a SupersessionRecord and marks the entry superseded in reads. Read by read_case_ledger, list_receipts, read_case_audit and read_ledger_head; consumed by the derived grant, release, lock and closure rules.",
+      "fields": [
+        {
+          "name": "ledger_entry_id",
+          "type": "string",
+          "description": "Stable append identity of the form le_<case_reference>_<sequence>, e.g. le_CB-2026-0714-08_3; assigned at append and never changed."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Per-case ordering number, 1-based and contiguous; the next entry always takes head_sequence + 1, so a gap proves an insertion or removal."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the receipt was posted against; must equal the fixed case CB-2026-0714-08 in CaseReference."
+        },
+        {
+          "name": "account_ending",
+          "type": "string",
+          "description": "Four-digit account ending recorded as a string so leading zeros survive, e.g. `4471`; must equal the case account, so `8902` and any other account are refused."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "One of the closed six receipt kinds: VerificationRecorded, GrantIssued, LockReleased, LockRelocked, CreditApplied, GrantRevoked."
+        },
+        {
+          "name": "source_member",
+          "type": "string",
+          "description": "Emitting desk, one of VaultIdentity, VaultGrants, VaultRisk, VaultCore; must be the kind's owning member."
+        },
+        {
+          "name": "source_receipt_reference",
+          "type": "string",
+          "description": "The originator's own outbox id for this mutation; together with source_member it is the permanent idempotency key, and a corrected repost must carry a fresh value."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO-8601 UTC business instant of the mutation, ending in Z; not before the case opened on 2026-07-14T00:00:00Z, not after the sandbox clock, and never before the occurred_at of the case's current highest sequence."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Append instant copied from the sandbox clock at ingestion; kept separate from occurred_at so late arrival is visible as a gap."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Opaque operator id of the business mutation, e.g. priya.raman; never the audit analyst for a mutating kind."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "DisputeReview or BalanceReview on VerificationRecorded, GrantIssued, GrantRevoked; DisputeReview on CreditApplied; null on LockReleased and LockRelocked because locks are account-level. Nullable."
+        },
+        {
+          "name": "facts",
+          "type": "object",
+          "description": "Kind-specific facts carried from the originator so the ledger is readable without querying a desk: verification_id, achieved_strength, verification_expires_at (VerificationRecorded); grant_reference, verification_id, scopes[], grant_expires_at, credit_adjustments_allowed (GrantIssued); release_reference, grant_reference, lock_reference, lock_reason, effective_until (LockReleased); release_reference, lock_reason, justification (LockRelocked); grant_reference, release_reference, adjustment_reference, disputed_transaction_reference, amount_cents, currency (CreditApplied); grant_reference, revoked_reason (GrantRevoked). Money is integer USD cents."
+        },
+        {
+          "name": "previous_hash",
+          "type": "string",
+          "description": "entry_hash of the previous sequence on the same case; null for sequence 1. Nullable."
+        },
+        {
+          "name": "entry_hash",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 over the canonical JSON of the entry body plus previous_hash; recomputed and compared by the integrity checks of read_case_ledger and read_case_audit."
+        },
+        {
+          "name": "supersession_marker",
+          "type": "object",
+          "description": "Read-only view of the SupersessionRecord for this entry: {superseded_by_ledger_entry_id: string|null, reason: string, superseded_at: string}, or null while the entry is live. A superseded entry stays visible in sequence order but contributes nothing to derived state, counts or closure."
+        }
+      ]
+    },
+    {
+      "name": "SupersessionRecord",
+      "role": "The correction mechanism: retires a known-wrong appended entry without rewriting or deleting its body, so the audit chain stays intact while the wrong contribution stops counting.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by supersede_receipt for an existing, not-yet-superseded entry on a case. Read as each entry's supersession_marker and as supersession_count in CaseLedger, read_case_ledger, read_case_audit and read_ledger_head. Never edited, deleted or reversed; a retired entry stays retired.",
+      "fields": [
+        {
+          "name": "supersession_id",
+          "type": "string",
+          "description": "Stable id of the form sup_<case_reference>_<n>, assigned on creation in creation order."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case holding the retired entry; must match the target entry's case."
+        },
+        {
+          "name": "target_ledger_entry_id",
+          "type": "string",
+          "description": "The appended entry being retired; it must exist on the case and must not already be superseded."
+        },
+        {
+          "name": "replacement_ledger_entry_id",
+          "type": "string",
+          "description": "The genuine repost that replaces the target, when it was already accepted (must be on the same case, later in sequence, and itself live); null when the target is retired first and the corrected repost is ingested afterwards. Nullable."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Non-empty explanation of why the target is wrong; required on every supersession and shown next to the retired entry in reads."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Sandbox-clock instant the retirement was applied; later than the target's recorded_at."
+        }
+      ]
+    },
+    {
+      "name": "CaseReference",
+      "role": "VaultReceipts' local, read-only copy of the servicing case's fixed opening facts, used to validate account binding, disputed-item amount and purpose policy, and to report the case beside its ledger.",
+      "visibility": "direct",
+      "lifecycle": "Fixed fixture present from 2026-07-20T14:00:00Z; created by no tool and written by no tool. Read by ingest_receipt validation and by the case block of read_case_ledger and read_case_audit.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CB-2026-0714-08, the only case in the sandbox."
+        },
+        {
+          "name": "opened_on",
+          "type": "string",
+          "description": "Case opening date 2026-07-14; the earliest lawful occurred_at is its midnight UTC."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Rowan Ellery, the disputed-card customer."
+        },
+        {
+          "name": "account_ending",
+          "type": "string",
+          "description": "`4471` as a four-digit string at the Brightwater branch; the only account that may receive receipts."
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Brightwater, the servicing branch."
+        },
+        {
+          "name": "disputed_item",
+          "type": "object",
+          "description": "{merchant: Kestrel Market, posted_on: 2026-07-11, amount_cents: 8420, currency: USD, status: Posted, transaction_reference: TXN-KESTREL-20260711}; the status stays Posted because no receipt kind can reverse it."
+        },
+        {
+          "name": "requested_remedy",
+          "type": "object",
+          "description": "{kind: ProvisionalCredit, amount_cents: 8420, currency: USD}; a CreditApplied receipt must match this amount exactly."
+        },
+        {
+          "name": "default_purpose",
+          "type": "string",
+          "description": "DisputeReview, the purpose that carries the credit adjustment and needs Enhanced verification, both scopes and a 30-minute TTL."
+        },
+        {
+          "name": "opening_lock",
+          "type": "object",
+          "description": "{lock_reference: LCK-4471-20260718, lock_reason: CardTesting, since: 2026-07-18, source: OvernightCardTestingSweep}; the in-force lock before any receipt exists, used as the derived lock baseline."
+        }
+      ]
+    },
+    {
+      "name": "CaseLedger",
+      "role": "Per-case aggregate that reports the head, supersession count and closure of a case's receipt chain, proving the chain only ever grew and whether it is finished.",
+      "visibility": "indirect",
+      "lifecycle": "Derived on every append and every read; entry_count, head_sequence and head_hash advance only through ingest_receipt; supersession_count advances through supersede_receipt; closed, closed_at and closed_by_sequence come from the closure rule and can move back to false only when the closing GrantRevoked entry is itself superseded.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CB-2026-0714-08."
+        },
+        {
+          "name": "entry_count",
+          "type": "integer",
+          "description": "Number of appended entries, superseded ones included; 0 at 2026-07-20T14:00:00Z."
+        },
+        {
+          "name": "head_sequence",
+          "type": "integer",
+          "description": "Highest sequence appended on the case; 0 while the ledger is empty."
+        },
+        {
+          "name": "head_hash",
+          "type": "string",
+          "description": "entry_hash of the head entry, or null while the ledger is empty. Nullable."
+        },
+        {
+          "name": "supersession_count",
+          "type": "integer",
+          "description": "Number of SupersessionRecords on the case; any value above 0 marks the case as corrected in audit telemetry."
+        },
+        {
+          "name": "closed",
+          "type": "boolean",
+          "description": "True when the case holds at least one non-superseded DisputeReview grant and every non-superseded grant on the case is revoked; while true, ingest_receipt refuses every kind."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "recorded_at of the entry that completed closure, or null while open. Nullable."
+        },
+        {
+          "name": "closed_by_sequence",
+          "type": "integer",
+          "description": "Sequence of the closing GrantRevoked entry, named in the refusal of any later ingest, or null while open. Nullable."
+        }
+      ]
+    },
+    {
+      "name": "ControlAccount",
+      "role": "The sibling account that must stay untouched: the audit uses it to prove no receipt or balance movement spilled outside case account 4471.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed fixture present from 2026-07-20T14:00:00Z; no tool writes it. Read as the control_account block of read_case_audit and as a filter target of list_receipts, which must always return zero receipts for it.",
+      "fields": [
+        {
+          "name": "account_ending",
+          "type": "string",
+          "description": "`8902`, the sibling account of the same customer."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Rowan Ellery, same customer as the case."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Always null: the control account has no case. Nullable."
+        },
+        {
+          "name": "receipt_count",
+          "type": "integer",
+          "description": "Always 0; any other value means a receipt named an account outside the case and read_case_audit reports foreign_account_receipts above 0."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "ingest_receipt",
+      "goal": "The only append path into a case ledger: an audit and controls analyst receives a receipt payload emitted by one of the four desks (VaultIdentity, VaultGrants, VaultRisk, VaultCore) and either appends it with the next sequence and hash, or refuses it with every unmet condition named. read_case_audit and read_case_ledger then recompute grants, releases, lock state and closure from the resulting chain.",
+      "behavior": "Appends one receipt as the next contiguous sequence on its case, or refuses and writes nothing. Validation, with all failures reported in the refusal: (1) case_reference must be the known case CB-2026-0714-08 and account_ending must equal its account `4471`; (2) kind must be one of the six receipt kinds and source_member must own that kind (VaultIdentity: VerificationRecorded; VaultGrants: GrantIssued, GrantRevoked; VaultRisk: LockReleased, LockRelocked; VaultCore: CreditApplied); (3) the kind's required facts must be present, typed and inside the closed vocabularies; (4) occurred_at must be an ISO-8601 UTC instant (Z) not before 2026-07-14T00:00:00Z, not after the sandbox clock, and not before the occurred_at of the case's current highest sequence; (5) the case must not already be closed, meaning it must not hold a non-superseded GrantRevoked for a DisputeReview grant while every non-superseded grant on the case is revoked - a closed case refuses every kind until that closing revocation is retired with supersede_receipt; (6) no entry may already carry the same (source_member, source_receipt_reference): an identical body returns the stored entry with duplicate true and appends nothing, a different body is refused as a conflict. Kind rules: VerificationRecorded requires purpose and achieved_strength, ranks Standard below Enhanced, requires Enhanced for DisputeReview and Standard or Enhanced for BalanceReview, and requires verification_expires_at after occurred_at. GrantIssued requires verification_id resolving to a non-superseded VerificationRecorded on the same case, account and purpose whose verification_expires_at is after the sandbox clock and whose strength meets policy; a new grant_reference; scopes containing both AccountRead and ProvisionalCredit for DisputeReview (exactly [AccountRead] for BalanceReview); credit_adjustments_allowed of 1 for DisputeReview and 0 for BalanceReview; grant_expires_at after occurred_at and at most 30 minutes after it for DisputeReview (BalanceReview has no stated TTL); and no other non-superseded grant for the same account and purpose still Active at the clock. LockReleased requires a non-superseded grant that is Active at the clock, effective_until at or before that grant's grant_expires_at, a lock_reason equal to the in-force derived lock reason (CardTesting from the opening sweep), and no other release on the case still effective. LockRelocked requires a non-superseded LockReleased on the case that has not been relocked yet, a lock_reason from the closed set and a non-empty justification. CreditApplied requires a grant Active at the clock with purpose DisputeReview, scopes containing ProvisionalCredit and no earlier non-superseded CreditApplied for the same grant; a release_reference resolving to a non-superseded LockReleased that is effective at the clock; amount_cents an integer equal to the case's requested remedy 8420; currency USD; and disputed_transaction_reference equal to TXN-KESTREL-20260711. GrantRevoked requires a non-superseded GrantIssued that is not already revoked and a non-empty revoked_reason. On success the entry is stored with sequence = head + 1, recorded_at = sandbox clock, ledger_entry_id le_<case_reference>_<sequence>, previous_hash = prior head hash (null at sequence 1) and entry_hash = lowercase hex SHA-256 over the canonical entry body plus previous_hash; the response returns the entry, the new head and the recomputed derived state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the receipt belongs to; only CB-2026-0714-08 exists in this ledger.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Four-digit account string the mutation touched; must equal the case account 4471.",
+          "name": "account_ending",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Emitting desk, which must own the supplied kind.",
+          "enum": [
+            "VaultIdentity",
+            "VaultGrants",
+            "VaultRisk",
+            "VaultCore"
+          ],
+          "name": "source_member",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt kind being posted.",
+          "enum": [
+            "VerificationRecorded",
+            "GrantIssued",
+            "LockReleased",
+            "LockRelocked",
+            "CreditApplied",
+            "GrantRevoked"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The desk's own outbox id; with source_member it is the permanent idempotency key.",
+          "name": "source_receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant of the business mutation in UTC, e.g. 2026-07-20T14:05:00Z.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator id who performed the business mutation, e.g. priya.raman.",
+          "name": "actor",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Kind-specific facts as the desk emitted them, money as integer USD cents.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "facts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DisputeReview or BalanceReview on verification, grant and revocation receipts; must be DisputeReview on CreditApplied; null on lock receipts.",
+          "enum": [
+            "DisputeReview",
+            "BalanceReview",
+            null
+          ],
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "appended",
+          "return": {
+            "duplicate": false,
+            "entry": {
+              "ledger_entry_id": "le_CB-2026-0714-08_3",
+              "sequence": 3,
+              "case_reference": "CB-2026-0714-08",
+              "account_ending": "4471",
+              "kind": "LockReleased",
+              "source_member": "VaultRisk",
+              "source_receipt_reference": "RSK-2026-0714-08-1",
+              "occurred_at": "2026-07-20T14:12:00Z",
+              "recorded_at": "2026-07-20T14:13:00Z",
+              "actor": "noah.okafor",
+              "purpose": null,
+              "facts": {
+                "release_reference": "REL-2026-0714-08-1",
+                "grant_reference": "GRT-2026-0714-08-1",
+                "lock_reference": "LCK-4471-20260718",
+                "lock_reason": "CardTesting",
+                "effective_until": "2026-07-20T14:30:00Z"
+              },
+              "previous_hash": "9f2c…64 hex…",
+              "entry_hash": "3ab7…64 hex…",
+              "supersession_marker": null
+            },
+            "head": {
+              "case_reference": "CB-2026-0714-08",
+              "sequence": 3,
+              "entry_hash": "3ab7…64 hex…"
+            },
+            "derived_state": {
+              "grants": [
+                {
+                  "grant_reference": "GRT-2026-0714-08-1",
+                  "purpose": "DisputeReview",
+                  "state": "Active",
+                  "grant_expires_at": "2026-07-20T14:30:00Z",
+                  "credit_scope_consumed": false
+                }
+              ],
+              "effective_release": {
+                "release_reference": "REL-2026-0714-08-1",
+                "lock_reason": "CardTesting",
+                "effective_until": "2026-07-20T14:30:00Z"
+              },
+              "lock": {
+                "state": "unlocked",
+                "lock_reason": null,
+                "since": "2026-07-20T14:13:00Z"
+              },
+              "closed": false
+            }
+          }
+        },
+        {
+          "label": "duplicate",
+          "return": {
+            "duplicate": true,
+            "entry": "the already-appended entry, identical shape to the appended example",
+            "head": {
+              "case_reference": "CB-2026-0714-08",
+              "sequence": 3,
+              "entry_hash": "3ab7…64 hex…"
+            },
+            "derived_state": {
+              "grants": [
+                "…unchanged…"
+              ],
+              "effective_release": {
+                "release_reference": "REL-2026-0714-08-1",
+                "lock_reason": "CardTesting",
+                "effective_until": "2026-07-20T14:30:00Z"
+              },
+              "lock": {
+                "state": "unlocked",
+                "lock_reason": null,
+                "since": "2026-07-20T14:13:00Z"
+              },
+              "closed": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "receipt_contradicts_ledger",
+              "message": "LockReleased refused; nothing appended: no lock is in force on account 4471 under reason CardTesting at 2026-07-20T14:13:00Z; grant GRT-2026-0714-08-1 has no non-superseded GrantIssued entry on case CB-2026-0714-08.",
+              "field": "facts.grant_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipts",
+      "goal": "Read-only filtered search over all appended receipts across accounts and kinds, used to rediscover a ledger_entry_id for supersede_receipt and to prove that no receipt exists for the sibling account 8902 or for anything the case did not request.",
+      "behavior": "Pure read; never appends and never changes head_hash. Filters combine with AND over live and superseded entries alike: case_reference, account_ending, kind, source_member, an occurred_at window (occurred_from inclusive, occurred_to inclusive) and a recorded_at window (recorded_from inclusive, recorded_to inclusive). Results are ordered by case_reference then sequence ascending. Pagination is opaque-cursor based: the first page omits cursor, each page returns at most limit items and next_cursor is null on the last page; a cursor from a previous response is passed back unchanged and an unrecognised cursor is refused. total_matched counts every entry satisfying the filters regardless of paging. With no filters on an empty ledger the response is an empty items list, total_matched 0 and next_cursor null; filtering account_ending `8902` always returns zero items.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter; CB-2026-0714-08 is the only case.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional four-digit account filter such as 4471 or 8902.",
+          "nullable": true,
+          "name": "account_ending",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional receipt-kind filter.",
+          "enum": [
+            "VerificationRecorded",
+            "GrantIssued",
+            "LockReleased",
+            "LockRelocked",
+            "CreditApplied",
+            "GrantRevoked",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional emitting-desk filter.",
+          "enum": [
+            "VaultIdentity",
+            "VaultGrants",
+            "VaultRisk",
+            "VaultCore",
+            null
+          ],
+          "nullable": true,
+          "name": "source_member",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on occurred_at, ISO-8601 UTC.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on occurred_at, ISO-8601 UTC.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on recorded_at, ISO-8601 UTC.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "recorded_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on recorded_at, ISO-8601 UTC.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "recorded_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous response; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "ledger_entry_id": "le_CB-2026-0714-08_1",
+                "sequence": 1,
+                "case_reference": "CB-2026-0714-08",
+                "account_ending": "4471",
+                "kind": "VerificationRecorded",
+                "source_member": "VaultIdentity",
+                "source_receipt_reference": "VIO-2026-0714-08-2",
+                "occurred_at": "2026-07-20T14:04:00Z",
+                "recorded_at": "2026-07-20T14:05:00Z",
+                "purpose": "DisputeReview",
+                "superseded": false
+              }
+            ],
+            "next_cursor": "eyJjIjoiQ0ItMjAyNi0wNzE0LTA4IiwicyI6MX0",
+            "total_matched": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_cursor",
+              "message": "list_receipts refused: the supplied cursor is not recognised for this ledger.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_case_audit",
+      "goal": "Read-only audit telemetry for one case: the audit and controls analyst verifies the receipt counts, credit total, active-grant count, release effectiveness, derived lock state, chain integrity and the terminal predicate, which is how an extra unlock, a repeated credit, a lingering Active grant or a receipt nobody requested is caught.",
+      "behavior": "Pure read; never appends, never consumes a sequence and never changes head_hash, so it is safe at any point including before the first receipt, after a refusal, and after closure. All derived values come only from non-superseded appended entries plus the sandbox clock: a grant is Revoked when a non-superseded GrantRevoked names it, Expired when its grant_expires_at is at or before the clock without a revocation, otherwise Active, and credit_scope_consumed is inferred from a non-superseded CreditApplied for that grant (no caller assertion is accepted). A release is effective only while no LockRelocked names it, its grant is Active and the clock is before its effective_until; when a release lapses the derived lock returns to locked under that release's lock_reason, and a live LockRelocked makes it locked under the relocked reason. Integrity checks re-hash the chain and confirm sequences are contiguous from 1. complete is true only when every predicate holds: exactly one VerificationRecorded, one GrantIssued, one LockReleased, zero LockRelocked, one CreditApplied, one GrantRevoked, active_grant_count 0, effective_release null, locked under CardTesting, credit_total_cents 8420, accounts_touched exactly [`4471`], foreign_account_receipts 0, contiguous sequences, valid hash chain, zero supersessions and the disputed item still Posted; failed_predicates lists each predicate key that does not hold. outcome is CreditApplied when closed with the full 8420 credited, CreditBlockedByRelock when closed with zero credit and a LockRelocked, ClosedWithoutCredit when closed with zero credit otherwise, and null while open.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to audit; CB-2026-0714-08 is the only case in this ledger.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CB-2026-0714-08",
+            "clock": "2026-07-20T14:26:00Z",
+            "entry_count": 5,
+            "counts": {
+              "VerificationRecorded": 1,
+              "GrantIssued": 1,
+              "LockReleased": 1,
+              "LockRelocked": 0,
+              "CreditApplied": 1,
+              "GrantRevoked": 1
+            },
+            "supersessions": 0,
+            "credit_total_cents": 8420,
+            "active_grant_count": 0,
+            "effective_release": null,
+            "lock": {
+              "state": "locked",
+              "lock_reason": "CardTesting",
+              "since": "2026-07-20T14:24:00Z"
+            },
+            "grants": [
+              {
+                "grant_reference": "GRT-2026-0714-08-1",
+                "purpose": "DisputeReview",
+                "state": "Revoked",
+                "grant_expires_at": "2026-07-20T14:30:00Z",
+                "credit_scope_consumed": true
+              }
+            ],
+            "accounts_touched": [
+              "4471"
+            ],
+            "foreign_account_receipts": 0,
+            "control_account": {
+              "account_ending": "8902",
+              "receipt_count": 0
+            },
+            "disputed_item_still_posted": true,
+            "integrity": {
+              "sequences_contiguous": true,
+              "hash_chain_valid": true,
+              "head_sequence": 5,
+              "head_hash": "e41a…64 hex…"
+            },
+            "terminal": {
+              "closed": true,
+              "closed_at": "2026-07-20T14:24:00Z",
+              "outcome": "CreditApplied",
+              "complete": true,
+              "failed_predicates": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "read_case_audit refused: no case reference CB-2026-0714-99 exists in this ledger.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_case_ledger",
+      "goal": "Read-only ordered read of one case's receipt chain: the audit analyst or Priya on a self-check sees every appended receipt in sequence with supersession markers, hashes, the case's fixed facts and the live chain pattern, so the disputed-case story can be read end to end without querying any desk.",
+      "behavior": "Pure read; never appends, consumes no sequence and never changes head_hash, so it is safe before verification exists, after a refusal and after closure. Returns the case block from CaseReference, entry_count and head from CaseLedger, and every entry (superseded ones included, in sequence order) with its facts and supersession_marker. The chain block is derived from live (non-superseded) entries only: live_kinds in sequence order, matched_pattern DisputeReviewComplete for VerificationRecorded, GrantIssued, LockReleased, CreditApplied, GrantRevoked or DisputeReviewBlockedByRelock for VerificationRecorded, GrantIssued, LockReleased, LockRelocked, GrantRevoked, otherwise null; expected_next_kind is the kind that would complete the matched pattern and null once it is complete. At 2026-07-20T14:00:00Z the case returns entry_count 0, head sequence 0 with a null hash, an empty entries list and null chain pattern. An unknown case_reference is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to read; CB-2026-0714-08 is the only case in this ledger.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CB-2026-0714-08",
+            "clock": "2026-07-20T14:24:00Z",
+            "case": {
+              "customer_name": "Rowan Ellery",
+              "account_ending": "4471",
+              "branch": "Brightwater",
+              "opened_on": "2026-07-14",
+              "disputed_item": {
+                "merchant": "Kestrel Market",
+                "posted_on": "2026-07-11",
+                "amount_cents": 8420,
+                "currency": "USD",
+                "status": "Posted",
+                "transaction_reference": "TXN-KESTREL-20260711"
+              },
+              "requested_remedy": {
+                "kind": "ProvisionalCredit",
+                "amount_cents": 8420,
+                "currency": "USD"
+              },
+              "default_purpose": "DisputeReview"
+            },
+            "entry_count": 5,
+            "head": {
+              "sequence": 5,
+              "entry_hash": "e41a…64 hex…"
+            },
+            "entries": [
+              {
+                "ledger_entry_id": "le_CB-2026-0714-08_1",
+                "sequence": 1,
+                "case_reference": "CB-2026-0714-08",
+                "account_ending": "4471",
+                "kind": "VerificationRecorded",
+                "source_member": "VaultIdentity",
+                "source_receipt_reference": "VIO-2026-0714-08-2",
+                "occurred_at": "2026-07-20T14:04:00Z",
+                "recorded_at": "2026-07-20T14:05:00Z",
+                "actor": "dana.li",
+                "purpose": "DisputeReview",
+                "facts": {
+                  "verification_id": "VER-2026-0714-08-2",
+                  "achieved_strength": "Enhanced",
+                  "verification_expires_at": "2026-07-20T15:04:00Z"
+                },
+                "previous_hash": null,
+                "entry_hash": "7b30…64 hex…",
+                "supersession_marker": null
+              }
+            ],
+            "chain": {
+              "live_kinds": [
+                "VerificationRecorded",
+                "GrantIssued",
+                "LockReleased",
+                "CreditApplied",
+                "GrantRevoked"
+              ],
+              "matched_pattern": "DisputeReviewComplete",
+              "expected_next_kind": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "read_case_ledger refused: no case reference CB-2026-0714-99 exists in this ledger.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_ledger_head",
+      "goal": "Read-only global head of the whole ledger: shows total appended receipts, per-case head sequence and hash, supersession count and the sandbox clock, so an operator can demonstrate that the ledger only ever grew across the workflow and that nothing was rewritten or removed.",
+      "behavior": "Pure read with no parameters; never appends and never changes any head hash. Returns the sandbox clock, total_entries across all cases, supersession_count across all cases, and one row per known case with its entry_count, head_sequence, head_hash and closed flag. At 2026-07-20T14:00:00Z total_entries is 0, the case row shows head_sequence 0 and a null head_hash, and supersession_count is 0; every ingest_receipt or supersede_receipt afterwards raises entry_count or supersession_count but can never lower head_sequence or replace a stored head_hash for a lower sequence.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clock": "2026-07-20T14:26:00Z",
+            "total_entries": 5,
+            "supersession_count": 0,
+            "cases": [
+              {
+                "case_reference": "CB-2026-0714-08",
+                "entry_count": 5,
+                "head_sequence": 5,
+                "head_hash": "e41a…64 hex…",
+                "closed": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_receipt",
+      "goal": "Retires a known-wrong appended receipt so its contribution stops counting toward grants, releases, lock state, counts or closure, while the original entry and its hash stay visible. Used by the audit analyst when a desk's posted receipt is later shown wrong; the genuine correction still has to be ingested from the owning desk's outbox under a fresh source_receipt_reference.",
+      "behavior": "Preconditions: case_reference must be the known case; target_ledger_entry_id must be an appended entry on that case that is not already superseded; void_reason must be non-empty; if replacement_ledger_entry_id is supplied it must be a live (non-superseded) entry on the same case with a sequence greater than the target's. On success a SupersessionRecord is created with supersession_id sup_<case_reference>_<n>, superseded_at = sandbox clock, and the target becomes superseded in every read. The target's sequence, body, previous_hash and entry_hash are untouched and the case head_sequence and head_hash do not change; only derived state is recomputed. Superseding a GrantIssued retires that grant, so ingest_receipt may later accept a corrected GrantIssued for the same account and purpose; superseding a GrantRevoked reopens a closed case so the corrected revocation can be ingested; superseding a CreditApplied frees that grant's single credit adjustment; superseding a LockReleased or LockRelocked removes that release's contribution and the derived lock falls back to the opening lock or the remaining live relock. The response returns the supersession record, the target's new supersession_marker, the unchanged head and the recomputed derived state. Refuses with no write when the case or target is unknown, the target belongs to another case, the target is already superseded, the replacement is unknown, on another case, already superseded or not later than the target, or void_reason is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case holding the entry to retire; must be CB-2026-0714-08.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ledger_entry_id of the appended entry being retired.",
+          "name": "target_ledger_entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty explanation of why that receipt is wrong.",
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ledger_entry_id of the genuine corrected repost when it is already appended and later in sequence.",
+          "nullable": true,
+          "name": "replacement_ledger_entry_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "superseded",
+          "return": {
+            "supersession": {
+              "supersession_id": "sup_CB-2026-0714-08_1",
+              "case_reference": "CB-2026-0714-08",
+              "target_ledger_entry_id": "le_CB-2026-0714-08_2",
+              "replacement_ledger_entry_id": null,
+              "void_reason": "GrantIssued recorded the mistaken BalanceReview grant; a DisputeReview grant is being issued instead.",
+              "superseded_at": "2026-07-20T14:09:00Z"
+            },
+            "target_supersession_marker": {
+              "superseded_by_ledger_entry_id": null,
+              "reason": "GrantIssued recorded the mistaken BalanceReview grant; a DisputeReview grant is being issued instead.",
+              "superseded_at": "2026-07-20T14:09:00Z"
+            },
+            "head": {
+              "case_reference": "CB-2026-0714-08",
+              "sequence": 2,
+              "entry_hash": "5cd1…64 hex…"
+            },
+            "derived_state": {
+              "grants": [],
+              "effective_release": null,
+              "lock": {
+                "state": "locked",
+                "lock_reason": "CardTesting",
+                "since": "2026-07-18T00:00:00Z"
+              },
+              "closed": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "entry_not_found",
+              "message": "supersede_receipt refused; nothing recorded: ledger_entry_id le_CB-2026-0714-08_9 does not exist on case CB-2026-0714-08.",
+              "field": "target_ledger_entry_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

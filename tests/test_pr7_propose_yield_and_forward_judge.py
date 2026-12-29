@@ -132,7 +132,7 @@ def test_tiered_routing(tier, configured, effort, tokens):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier,needed,cap", [("hard", 5, 6), ("hard", 6, 6), ("hard", 7, 6), ("standard", 6, 6), ("standard", 7, 6)])
+@pytest.mark.parametrize("tier,needed,cap", [("hard", 2, 3), ("hard", 3, 3), ("hard", 4, 3), ("standard", 3, 3), ("standard", 4, 3)])
 async def test_tool_free_binding_repairs(monkeypatch, tier, needed, cap):
     module = import_module("src.gen.query_gen.propose")
     context = QueryGenContext(config=None, id="repair", scenarios=[Scenario(
@@ -156,7 +156,7 @@ async def test_tool_free_binding_repairs(monkeypatch, tier, needed, cap):
 
     monkeypatch.setattr(module, "run_public_tool_loop", loop)
     monkeypatch.setattr(module, "_require_disposed_choices", lambda *_: None)
-    attempt = module.propose.__wrapped__(gen, context, task, sub_id="repair")
+    attempt = module.propose(gen, context, task, sub_id="repair")
     if needed > cap:
         with pytest.raises(ModelOutputValidationError, match="key must be one of its fields typed id"):
             await attempt

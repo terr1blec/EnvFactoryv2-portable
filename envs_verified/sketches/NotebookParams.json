@@ -1,0 +1,664 @@
+{
+  "name": "NotebookParams",
+  "description": "Keyed formulation register for Halcyon Coatings Lab's Amberline project. The formulation chemist reads effective-dated parameter values per formulation, records multi-key dated amendments to the active baseline, and supersedes, withdraws or reinstates formulation lines, keeping current truth apart from immutable dated history.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Formulation",
+      "role": "One record per formulation code in project PRJ-AMBER; carries the closed state vocabulary and the state effective date that lets every downstream reader tell current baseline truth from frozen history.",
+      "visibility": "direct",
+      "lifecycle": "Never created by a tool. Opening seeds: FORM-AMBER-A (swatch Amberline 04 #C9822E) SUPERSEDED effective 2026-04-19 with successor FORM-AMBER-B, activation_date null, set_version 1, amendment_count 1; FORM-AMBER-B (swatch Amberline 05 #C77F2A) ACTIVE effective 2026-04-22, supersedes FORM-AMBER-A, activation_date 2026-04-22, set_version 2, amendment_count 1. Mutated only by change_formulation_state, which appends a FormulationStateChange and rewrites state, state_effective_date, state_reason, successor_code and supersedes/superseded_by linkage. Read by list_formulations and get_current_parameters. Never deleted; SUPERSEDED and WITHDRAWN formulations stay readable indefinitely.",
+      "fields": [
+        {
+          "name": "formulation_code",
+          "type": "string",
+          "description": "Shared identity of the line, exactly FORM-AMBER-A or FORM-AMBER-B; matched verbatim by every peer member, by the coordinator's journal text and by the review chair's pinned snapshot."
+        },
+        {
+          "name": "project_code",
+          "type": "string",
+          "description": "Owning project, always PRJ-AMBER; the identity half of the case the chemist and the other desks look up."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human display name of the line, e.g. \"Amberline baseline B\"; presentation only, never used for matching."
+        },
+        {
+          "name": "swatch_code",
+          "type": "string",
+          "description": "Target color swatch: Amberline 04 for FORM-AMBER-A, Amberline 05 for FORM-AMBER-B; carried on every readback so a non-active line's numbers cannot be mistaken for the active baseline's."
+        },
+        {
+          "name": "swatch_hex",
+          "type": "string",
+          "description": "sRGB hex of the target swatch, #C9822E for Amberline 04 and #C77F2A for Amberline 05; fictional fixture color, read-only."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed vocabulary ACTIVE | SUPERSEDED | WITHDRAWN; only this register sets it. At most one ACTIVE formulation per project at any instant, and zero ACTIVE is legal (the 2026-04-19 to 2026-04-22 baseline-less window). Only an ACTIVE formulation accepts a new parameter amendment."
+        },
+        {
+          "name": "state_effective_date",
+          "type": "string",
+          "description": "Calendar date (America/Indiana/Indianapolis) the current state took effect: FORM-AMBER-A 2026-04-19, FORM-AMBER-B 2026-04-22; moved by change_formulation_state. A non-ACTIVE line freezes its parameter versions effective on or before this date."
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "Free-text reason recorded with the most recent state transition; read back so a reader sees why the line left (or re-entered) the active baseline."
+        },
+        {
+          "name": "successor_code",
+          "type": "string",
+          "description": "Formulation code nominated to replace this one on a SUPERSEDED transition, or null when none was named (superseding the active baseline does not require one)."
+        },
+        {
+          "name": "supersedes_code",
+          "type": "string",
+          "description": "Formulation code this line replaced, e.g. FORM-AMBER-B supersedes FORM-AMBER-A; null when the line replaced nothing."
+        },
+        {
+          "name": "activation_date",
+          "type": "string",
+          "description": "Calendar date the line became usable: 2026-04-22 for FORM-AMBER-B; null for FORM-AMBER-A because the brief fixes no activation date. Effective dates earlier than a known activation date are refused."
+        },
+        {
+          "name": "set_version",
+          "type": "integer",
+          "description": "Current parameter set version: 1 for the values in force at activation, incremented by each accepted amendment. FORM-AMBER-A 1; FORM-AMBER-B 2 (the 2026-06-11 amendment). Pinned downstream together with latest_effective_date and the fingerprint."
+        },
+        {
+          "name": "amendment_count",
+          "type": "integer",
+          "description": "Number of accepted amendments for this formulation: 1 for each line at opening. Shown on the formulation list so a reader sees how much dated history sits behind the current set."
+        }
+      ]
+    },
+    {
+      "name": "ParameterKeyDefinition",
+      "role": "Closed catalogue of the five shared parameter keys with their verbatim unit strings and display order; the authoritative source of valid amendment inputs and of the canonical ordering used in the snapshot fingerprint.",
+      "visibility": "direct",
+      "lifecycle": "Static reference data seeded at opening and never written by any tool. Read by get_parameter_keys, and implicitly by record_parameter_amendment (key validation, unit attachment, value type) and by every readback (fixed key order). No ad-hoc key creation or deletion.",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of pigment_load_pct, dispersant_dosage_phr, cure_temp_c, cure_min, gloss_60, in that declaration order."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Verbatim unit carried into every value version and readback: percent by mass, parts per hundred resin, degrees Celsius, minutes, gloss units respectively."
+        },
+        {
+          "name": "value_type",
+          "type": "string",
+          "description": "decimal for pigment_load_pct and dispersant_dosage_phr, integer for the other three; governs whether a submitted value is accepted."
+        },
+        {
+          "name": "display_order",
+          "type": "integer",
+          "description": "1 through 5; fixes the order of values in every readback and in the canonical fingerprint string."
+        }
+      ]
+    },
+    {
+      "name": "ParameterValueVersion",
+      "role": "The immutable per-(formulation, key) version of a parameter value with its unit, effective date and amendment reference; this is what makes the current readback effective-dated rather than a mutable bag of numbers.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by record_parameter_amendment; never edited or deleted. One version of each key is in force (superseded=false) at a time for a formulation; earlier versions stay superseded=true. Opening seed sets (simulator-authored, labelled as such): FORM-AMBER-B version 1 effective 2026-04-22 with no amendment_ref, and version 2 effective 2026-06-11 from amendment AMD-FORM-AMBER-B-001 (the brief's in-force values); FORM-AMBER-A version 1 effective 2026-03-02 from amendment AMD-FORM-AMBER-A-001, frozen at the 2026-04-19 supersession. Read through get_current_parameters (version in force at the evaluation date) and get_amendment_history (previous values).",
+      "fields": [
+        {
+          "name": "formulation_code",
+          "type": "string",
+          "description": "Owning formulation code; with key it identifies the versioned parameter."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "One of the five catalogue keys."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Canonical decimal string with no trailing zeros, no thousands separators, '.' as decimal point and no unit suffix: 18.5, 1.2, 145, 25, 62. Stored as a string so it travels verbatim to the journal and the review snapshot."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Verbatim unit copied from the key definition at write time, so later catalogue edits cannot rewrite history."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date this value takes effect. The version in force is the greatest effective_date not later than the evaluation date, tie-broken by recorded_at."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the version was accepted, from the environment clock; the tie-breaker for same-date versions and the fact that separates entry time from effective time."
+        },
+        {
+          "name": "amendment_ref",
+          "type": "string",
+          "description": "Amendment that produced this version, e.g. AMD-FORM-AMBER-B-001; null only for an activation baseline set carried in at opening. Returned on readback so a reader can trace a number to its dated amendment."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "false for the single version in force for that formulation and key, true for every earlier version."
+        }
+      ]
+    },
+    {
+      "name": "Amendment",
+      "role": "Immutable dated record of one all-or-nothing accepted change set for a formulation, grouping per-key previous and new values with a required reason and optional trial evidence references.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_parameter_amendment after every precondition passes; never edited or deleted. Opening seeds: AMD-FORM-AMBER-A-001 effective 2026-03-02 (simulator-authored Amberline 04 set) and AMD-FORM-AMBER-B-001 effective 2026-06-11 (the brief's in-force B values). Read by get_amendment_history with an optional effective-date window. A wrong value or date is corrected by a new amendment dated the current local date whose reason names the erroneous amendment; the erroneous version stays readable as superseded.",
+      "fields": [
+        {
+          "name": "amendment_ref",
+          "type": "string",
+          "description": "Local reference unique in this register, AMD-<formulation_code>-<three-digit sequence> starting at 001; not shared with any sibling member."
+        },
+        {
+          "name": "formulation_code",
+          "type": "string",
+          "description": "Formulation the amendment modified; it had to be ACTIVE when accepted."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date the new values take effect, as supplied by the chemist and preserved unchanged through acceptance and publication."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant of acceptance from the environment clock; never in the future and never before its predecessors."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required non-empty free-text explanation of why the values changed; the only channel for correction narrative in this register."
+        },
+        {
+          "name": "changes",
+          "type": "array",
+          "description": "One entry per submitted key in catalogue order: {key, previous_value (null on first set), new_value, unit}."
+        },
+        {
+          "name": "resulting_set_version",
+          "type": "integer",
+          "description": "The formulation set_version after this amendment, i.e. the version number a peer pins."
+        },
+        {
+          "name": "evidence_refs",
+          "type": "array",
+          "description": "Optional trial codes such as TRL-2606-C echoed as provenance only; this register assigns no trial or failure-category meaning and does not confirm the trial exists."
+        }
+      ]
+    },
+    {
+      "name": "FormulationStateChange",
+      "role": "Dated record of each formulation state transition, keeping supersession, withdrawal and reinstatement as effective-dated history rather than a mutable flag, and freezing the line's values at that date.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by change_formulation_state after its preconditions pass; never edited or deleted. Read back through get_amendment_history (state_changes list) and through the current state fields on list_formulations and get_current_parameters. The seeded FORM-AMBER-A supersession of 2026-04-19 and FORM-AMBER-B activation of 2026-04-22 exist as opening records.",
+      "fields": [
+        {
+          "name": "formulation_code",
+          "type": "string",
+          "description": "Formulation whose state changed."
+        },
+        {
+          "name": "from_state",
+          "type": "string",
+          "description": "State before the transition: ACTIVE, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "to_state",
+          "type": "string",
+          "description": "State after the transition; one of the closed three-value vocabulary."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date the new state takes effect; a non-ACTIVE line's values are frozen as of this date and readback is labelled with it."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant of acceptance from the environment clock."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required non-empty explanation of the transition, retained for later readback."
+        },
+        {
+          "name": "successor_code",
+          "type": "string",
+          "description": "Formulation nominated as replacement when transitioning to SUPERSEDED, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "change_formulation_state",
+      "goal": "Exercise the chemist's authority to supersede an abandoned line, withdraw a line, or reinstate a withdrawn one as a dated transition, so peers learn from this register rather than inferring abandonment from journal prose and so a non-ACTIVE line's values become labelled frozen history.",
+      "behavior": "Write. Preconditions, all enforced atomically — a refusal appends no FormulationStateChange and leaves state, state_effective_date and every readback untouched: the formulation must exist (else FormulationNotFound); new_state must be one of ACTIVE, SUPERSEDED, WITHDRAWN and must differ from the current state (else StateUnchanged); the transition must be one of ACTIVE→SUPERSEDED, ACTIVE→WITHDRAWN, SUPERSEDED→WITHDRAWN, WITHDRAWN→ACTIVE (else InvalidStateTransition; a superseded line returns to service only through WITHDRAWN); effective_date must be a calendar date not later than the current local date, not earlier than the formulation's activation_date when known and not earlier than its current state_effective_date (else InvalidEffectiveDate on effective_date); reason must be non-empty after trimming (else EmptyReason); WITHDRAWN→ACTIVE is refused with ActiveFormulationExists while another formulation in the same project is ACTIVE — supersede or withdraw that one first, and the resulting zero-ACTIVE interval is legal; successor_code may be supplied only when new_state is SUPERSEDED, must name a different existing formulation of the same project, and is never required (superseding the active baseline without a successor is legal, as the 2026-04-19 to 2026-04-22 baseline-less window shows), otherwise InvalidSuccessor on field successor_code. On success appends a FormulationStateChange with from_state, to_state, effective_date, recorded_at, reason and successor_code, and updates the formulation's state, state_effective_date, state_reason, successor_code and supersedes/superseded_by linkage; no parameter version is edited or deleted. Returns the state-change record plus the formulation's resulting state, state_effective_date, successor_code, set_version and amendment_count; get_current_parameters then labels the line with its non-ACTIVE state and freezes its values at that date, and list_formulations shows the new state to peers.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line whose state changes, e.g. FORM-AMBER-B or FORM-AMBER-A.",
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target state.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "WITHDRAWN"
+          ],
+          "name": "new_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the transition takes effect, YYYY-MM-DD, in America/Indiana/Indianapolis; today is accepted, later dates are not.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the transition, retained for later readback.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement line, accepted only when new_state is SUPERSEDED; never required, and omit it otherwise.",
+          "nullable": true,
+          "name": "successor_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "state_change": {
+              "formulation_code": "FORM-AMBER-A",
+              "from_state": "ACTIVE",
+              "to_state": "SUPERSEDED",
+              "effective_date": "2026-04-19",
+              "recorded_at": "2026-04-19T16:40:00Z",
+              "reason": "Amberline 04 line abandoned after orange-peel trials",
+              "successor_code": "FORM-AMBER-B"
+            },
+            "formulation": {
+              "formulation_code": "FORM-AMBER-A",
+              "state": "SUPERSEDED",
+              "state_effective_date": "2026-04-19",
+              "successor_code": "FORM-AMBER-B",
+              "set_version": 1,
+              "amendment_count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ActiveFormulationExists",
+              "message": "FORM-AMBER-B is ACTIVE in PRJ-AMBER; supersede or withdraw it before reinstating another formulation.",
+              "field": "formulation_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_amendment_history",
+      "goal": "Read a formulation's dated amendment history and state-transition history separately from its current readback, so a reader in a later session can reconstruct how the current set came to be, find the amendment behind any value, and see why a line was superseded or reinstated.",
+      "behavior": "Pure read; never writes. Amendments are returned in chronological order (effective_date, then recorded_at) with amendment_ref, effective_date, recorded_at, reason, changes[] of {key, previous_value, new_value, unit} in catalogue order, resulting_set_version and evidence_refs; state transitions are returned in the same chronological form with from_state, to_state, effective_date, recorded_at, reason and successor_code. An optional since_date / until_date window filters both lists inclusively on effective_date; an inverted window is refused with InvalidDateRange. Nothing purges history: superseded values and superseded/withdrawn formulations stay readable indefinitely. An unknown formulation_code is refused with FormulationNotFound.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line whose history to read, e.g. FORM-AMBER-B.",
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on effective_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "since_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on effective_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "until_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "formulation_code": "FORM-AMBER-B",
+            "amendments": [
+              {
+                "amendment_ref": "AMD-FORM-AMBER-B-001",
+                "effective_date": "2026-06-11",
+                "recorded_at": "2026-06-11T15:20:00Z",
+                "reason": "raise cure temperature after CRACKING trial TRL-2606-C",
+                "changes": [
+                  {
+                    "key": "cure_temp_c",
+                    "previous_value": "140",
+                    "new_value": "145",
+                    "unit": "degrees Celsius"
+                  }
+                ],
+                "resulting_set_version": 2,
+                "evidence_refs": [
+                  "TRL-2606-C"
+                ]
+              }
+            ],
+            "state_changes": [
+              {
+                "from_state": "ACTIVE",
+                "to_state": "ACTIVE",
+                "effective_date": "2026-04-22",
+                "recorded_at": "2026-04-22T14:05:00Z",
+                "reason": "activation of the Amberline 05 baseline",
+                "successor_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "InvalidDateRange",
+              "message": "since_date 2026-07-17 is later than until_date 2026-03-02.",
+              "field": "since_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_current_parameters",
+      "goal": "Read the exact current parameter set of one formulation in a stable, effective-dated, byte-stable form so the coordinator can transcribe the values and unit strings verbatim into the compressed journal and the review chair can pin the same snapshot and later compare a live re-read against it.",
+      "behavior": "Pure read; never writes and never ages a record. Evaluates each key to the version with the greatest effective_date not later than the evaluation date, tie-broken by recorded_at. For an ACTIVE formulation the evaluation date is the current local date (America/Indiana/Indianapolis) and is_current_baseline_truth is true; for a SUPERSEDED or WITHDRAWN formulation values are frozen at that formulation's state_effective_date, is_current_baseline_truth is false and the non-ACTIVE state and state_effective_date travel with the numbers so they cannot be read as project truth. Returns formulation_code, project_code, state, state_effective_date, set_version, latest_effective_date, as_of (UTC instant), evaluation_date (local date), the swatch reference, values[] in catalogue order with {key, value, unit, effective_date, amendment_ref}, and fingerprint — the literal pipe-joined canonical string of the five key=value pairs in catalogue order, e.g. \"pigment_load_pct=18.5|dispersant_dosage_phr=1.2|cure_temp_c=145|cure_min=25|gloss_60=62\", identical across sessions for identical values. An unknown formulation_code is refused with FormulationNotFound.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line to read, e.g. FORM-AMBER-B or FORM-AMBER-A; discover it with list_formulations.",
+          "name": "formulation_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "formulation_code": "FORM-AMBER-B",
+            "project_code": "PRJ-AMBER",
+            "swatch_code": "Amberline 05",
+            "swatch_hex": "#C77F2A",
+            "state": "ACTIVE",
+            "state_effective_date": "2026-04-22",
+            "is_current_baseline_truth": true,
+            "as_of": "2026-07-20T14:00:00Z",
+            "evaluation_date": "2026-07-20",
+            "set_version": 2,
+            "latest_effective_date": "2026-06-11",
+            "values": [
+              {
+                "key": "pigment_load_pct",
+                "value": "18.5",
+                "unit": "percent by mass",
+                "effective_date": "2026-06-11",
+                "amendment_ref": "AMD-FORM-AMBER-B-001"
+              }
+            ],
+            "fingerprint": "pigment_load_pct=18.5|dispersant_dosage_phr=1.2|cure_temp_c=145|cure_min=25|gloss_60=62"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FormulationNotFound",
+              "message": "No formulation FORM-AMBER-Z exists in project PRJ-AMBER.",
+              "field": "formulation_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_parameter_keys",
+      "goal": "Read the closed catalogue of the five shared parameter keys with their verbatim unit strings, value types and display order, so the chemist knows which keys exist and what units every submitted value carries before drafting an amendment or transcribing values into a journal.",
+      "behavior": "Pure read of static reference data; never writes. Returns the five keys in declaration order: pigment_load_pct (decimal, percent by mass), dispersant_dosage_phr (decimal, parts per hundred resin), cure_temp_c (integer, degrees Celsius), cure_min (integer, minutes), gloss_60 (integer, gloss units). The same order fixes the order of values in get_current_parameters and in the fingerprint string. No parameters; ad-hoc key creation is not supported anywhere in this register.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "keys": [
+              {
+                "key": "pigment_load_pct",
+                "unit": "percent by mass",
+                "value_type": "decimal",
+                "display_order": 1
+              },
+              {
+                "key": "gloss_60",
+                "unit": "gloss units",
+                "value_type": "integer",
+                "display_order": 5
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "InternalError",
+              "message": "Reference catalogue unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_formulations",
+      "goal": "Discover the formulation lines of a project with their current states, effective dates and set versions, which is how a reader learns that FORM-AMBER-A is SUPERSEDED as of 2026-04-19 and that FORM-AMBER-B is the ACTIVE baseline, and how the coordinator finds the code before calling get_current_parameters.",
+      "behavior": "Pure read; never writes. Returns every formulation of the project (both lines, never deleted, including non-active ones) with state, state effective date, state reason, successor and supersedes linkage, swatch reference, activation date, set_version and amendment_count, ordered by formulation_code. An optional state filter narrows to one of the closed values ACTIVE, SUPERSEDED, WITHDRAWN; an empty result is a success with an empty array. An unknown project_code is refused with ProjectNotFound and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Project whose lines to list; the shared opening value is PRJ-AMBER.",
+          "name": "project_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter; omit to return every state, including frozen history lines.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_code": "PRJ-AMBER",
+            "formulations": [
+              {
+                "formulation_code": "FORM-AMBER-B",
+                "label": "Amberline baseline B",
+                "swatch_code": "Amberline 05",
+                "swatch_hex": "#C77F2A",
+                "state": "ACTIVE",
+                "state_effective_date": "2026-04-22",
+                "state_reason": "replaces the superseded Amberline 04 line",
+                "successor_code": null,
+                "supersedes_code": "FORM-AMBER-A",
+                "activation_date": "2026-04-22",
+                "set_version": 2,
+                "amendment_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ProjectNotFound",
+              "message": "No formulation register exists for project PRJ-UNKNOWN.",
+              "field": "project_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_parameter_amendment",
+      "goal": "Record one dated, immutable, all-or-nothing amendment to the ACTIVE baseline's parameter set so the current readback changes in an effective-dated, traceable way that the coordinator can transcribe and the review chair can pin and later re-compare.",
+      "behavior": "Write. Preconditions, all enforced atomically — a refusal creates no Amendment and no ParameterValueVersion and leaves set_version and every readback untouched: the formulation must exist (else FormulationNotFound) and be ACTIVE (else FormulationNotActive; a SUPERSEDED or WITHDRAWN line's values are frozen history and must be reinstated via change_formulation_state first); effective_date must be a calendar date not later than the current local date (America/Indiana/Indianapolis), not earlier than the formulation's activation_date when one is known, and not earlier than the latest effective_date already recorded for that formulation (no retroactive insertion; an equal date is accepted and wins the recorded_at tie-break, which is how same-day corrections work) — any breach gives InvalidEffectiveDate on field effective_date; every changes[].key must be one of the five catalogue keys and appear at most once (else InvalidChangeSet); every changes[].value must parse as the key's value_type and be finite and non-negative (else InvalidParameterValue), and is stored canonically with no trailing zeros, no thousands separators, '.' decimal point and no unit suffix, so \"18.50\" is stored as 18.5 and \"150\" as 150; reason must be non-empty after trimming (else EmptyReason); and at least one submitted value must differ from the value in force at that date (else NoValueChange). On success appends an Amendment with amendment_ref AMD-<formulation_code>-<next three-digit sequence>, creates one ParameterValueVersion per submitted key with the catalogue unit, effective_date and recorded_at, marks the previously in-force version of each such key superseded, increments set_version and amendment_count, and never edits or deletes earlier versions. Returns the amendment record plus the formulation's new state, set_version, amendment_count and latest_effective_date; get_current_parameters then shows the new values, effective dates and fingerprint, and get_amendment_history shows the previous to new transition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE line to amend, e.g. FORM-AMBER-B.",
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the values take effect, YYYY-MM-DD, in America/Indiana/Indianapolis; today is accepted, later dates are not.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more {\"key\": catalogue key, \"value\": canonical text such as \"18.5\" or \"145\" with no unit suffix} entries; keys unique.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "changes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation; for a correction, name the amendment corrected.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional trial codes recorded as provenance only.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "amendment": {
+              "amendment_ref": "AMD-FORM-AMBER-B-002",
+              "formulation_code": "FORM-AMBER-B",
+              "effective_date": "2026-07-20",
+              "recorded_at": "2026-07-20T14:12:31Z",
+              "reason": "raise cure temperature after bake-room drift",
+              "changes": [
+                {
+                  "key": "cure_temp_c",
+                  "previous_value": "145",
+                  "new_value": "150",
+                  "unit": "degrees Celsius"
+                }
+              ],
+              "resulting_set_version": 3,
+              "evidence_refs": []
+            },
+            "formulation": {
+              "formulation_code": "FORM-AMBER-B",
+              "state": "ACTIVE",
+              "set_version": 3,
+              "amendment_count": 2,
+              "latest_effective_date": "2026-07-20"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FormulationNotActive",
+              "message": "FORM-AMBER-A is SUPERSEDED effective 2026-04-19; its values are frozen history. Reinstate it with change_formulation_state before amending.",
+              "field": "formulation_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

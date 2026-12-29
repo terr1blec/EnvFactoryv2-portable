@@ -1,0 +1,1941 @@
+{
+  "env_name": "FormulaSlice",
+  "registered": true,
+  "run_id": "eco500v2-r2-20261218T115229-FormulaSheetEngine-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "0bf377d75f7f236f41d40d8e59e22ecfd16cf81545584bdd14b47a1b1726f944",
+  "finished_at": "2026-12-18T04:51:50Z",
+  "operation_id": "7563cc6b0061437181123544e2e56c40",
+  "artifact": "tmp/eco500_v2_20261217/regen_round2/library/judges/FormulaSlice.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "0bf377d75f7f236f41d40d8e59e22ecfd16cf81545584bdd14b47a1b1726f944",
+        "sketch_sha256": "38cc54743a682a6d4b79e47a2ab2e3405c78e87d27eba8203d04cb1251df9d21",
+        "default_state_sha256": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "One coherent member: 9 public tools (list_filters, update_filter_span, import_triage_receipt, import_fingerprint_page, read_e[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "All nine tools produced legitimate successes from the opening state or prerequisites built through the workflow: list_filters[TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles are ascend-only and never dead-end: filter widening appends FLT-CYCLE-01@2 while @1 stays citable (FS-CV-1043 reco[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Every FormulaSlice join is workbook_id + revision + revision_digest: import_triage_receipt and import_fingerprint_page bind a revision to a single digest and refuse a later differing digest without storing anything, while run_filter and evaluate_coverage refuse a revision whose digest is unbound or different, so a refused attempt mints no receipt and leaves the caller's receipt_id reusable.",
+    "Coverage is target-set completeness, not error-freeness: evaluate_coverage measures the union of the cited filter_id@version selections against the imported triage exception cells or every cell of target_range, giving COMPLETE only when missing_cells is empty and covered_count is above zero, SHORT when 0 < covered_count < target_count, EMPTY when covered_count is 0, and exception_count as the covered target cells whose evidence error_code is not OK — so R1043 reads SHORT at 3 of 4 with 3 exceptions while the widened rerun reads COMPLETE at 4 of 4 with 4 exceptions.",
+    "A filter query is never coverage: run_filter stays silent about short or empty matches and records nothing, only evaluate_coverage creates a receipt under the caller-supplied id, and each receipt is immutable, so FS-CV-1043 remains readable as SHORT after both the widened R1043 rerun and FS-CV-1044 exist.",
+    "Receipts freeze their filter_id@version citations, so update_filter_span changes only later runs — earlier versions stay resolvable and get_coverage recomputes the same target set and same cited versions from currently live evidence, reporting matches_recorded false once a page used by the receipt has been superseded.",
+    "Only the newest non-superseded page for a (workbook_id, revision, revision_digest, range, page_offset, page_limit) key enters filter runs and coverage, and triage materiality plus the declared exception list are carried unchanged — no FormulaSlice call may drop a target cell for materiality, edit a cell, apply a repair formula or recalculate."
+  ],
+  "draft_sketch": {
+    "name": "FormulaSlice",
+    "description": "Harborline Mutual's coverage-review workbench for the Q2R26 reserve close: the model coverage reviewer keeps versioned saved filters, imports FormulaCalc triage copies and FormulaBook revision-bound cell fingerprint pages, runs filter queries, records coverage receipts against a target set at one workbook revision and digest, and reads them back with an independent recomputation.",
+    "domain": "finance",
+    "entities": [
+      {
+        "name": "SavedFilter",
+        "role": "The coverage reviewer's reusable selection rule: one single-sheet inclusive A1 rectangle plus an error-code filter. Its definition, not evidence — it holds no cells and no values, and the deliberately narrow CycleWatch v1 span is what produces the silent short result.",
+        "visibility": "direct",
+        "lifecycle": "Seeded at opening with four filters, all version 1: FLT-CYCLE-01 CycleWatch on Reserve span D812:D812 with an empty selected_error_codes list; FLT-REF-01 RefWatch on Summary span F15:F20 selecting [#REF!]; FLT-STALE-01 StaleWatch on Summary span F15:F20 selecting [STALE_CACHE]; FLT-TARG-01 TargetScan on Summary span F15:F20 selecting any. Read by list_filters, changed only by update_filter_span (which appends a FilterVersion and bumps version), and resolved by run_filter (current version) and evaluate_coverage (cited filter_id@version). Never created, deleted or edited by any other call.",
+        "fields": [
+          {
+            "name": "filter_id",
+            "type": "string",
+            "description": "Stable identity across versions, e.g. FLT-CYCLE-01; never reused or changed."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Human label used for discovery and search: CycleWatch, RefWatch, StaleWatch, TargetScan."
+          },
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "The one sheet the span lives on: Inputs, Rates, Reserve or Summary. Fixed at seed time; update_filter_span refuses a different sheet."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Current definition version, starting at 1 and incremented by each update_filter_span."
+          },
+          {
+            "name": "span_start",
+            "type": "string",
+            "description": "Bare A1 top-left cell of the inclusive rectangle on sheet (e.g. D812); no $ markers and no sheet prefix."
+          },
+          {
+            "name": "span_end",
+            "type": "string",
+            "description": "Bare A1 bottom-right cell of the inclusive rectangle on sheet (e.g. D812 at version 1, E812 at version 2)."
+          },
+          {
+            "name": "selected_error_codes",
+            "type": "array",
+            "description": "Subset of error_code values #REF!, CYCLE, STALE_CACHE, OK that a match must carry; the empty list means match any error_code, including OK."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "Date-time of the latest version, stamped from current_time when update_filter_span runs (seeded versions are stamped 2026-07-20T13:20:00Z)."
+          },
+          {
+            "name": "updated_by",
+            "type": "string",
+            "description": "Actor who wrote the current version; always the signed-in coverage reviewer j.okafor, never a caller parameter."
+          },
+          {
+            "name": "supersedes_version",
+            "type": "integer",
+            "description": "Version this definition replaced, or null for a seeded version 1."
+          }
+        ]
+      },
+      {
+        "name": "FilterVersion",
+        "role": "Immutable snapshot of every definition generation, so a coverage receipt can cite filter_id@version and be recomputed later even though the filter's current version has moved on.",
+        "visibility": "indirect",
+        "lifecycle": "Appended by update_filter_span with version = previous version + 1 and supersedes_version = previous version; resolved by run_filter (current version only) and by evaluate_coverage (any cited version from 1 to the current version). Never updated or removed, so a citation can never dangle.",
+        "fields": [
+          {
+            "name": "filter_id",
+            "type": "string",
+            "description": "Owning saved filter identity."
+          },
+          {
+            "name": "version",
+            "type": "integer",
+            "description": "Generation number, 1..current; cited as filter_id@version in coverage receipts."
+          },
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Sheet of the frozen span."
+          },
+          {
+            "name": "span_start",
+            "type": "string",
+            "description": "Bare A1 top-left cell of the frozen inclusive rectangle."
+          },
+          {
+            "name": "span_end",
+            "type": "string",
+            "description": "Bare A1 bottom-right cell of the frozen inclusive rectangle."
+          },
+          {
+            "name": "selected_error_codes",
+            "type": "array",
+            "description": "Frozen error_code filter; empty list means any error_code."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Date-time the version was written (current_time at the update call)."
+          },
+          {
+            "name": "supersedes_version",
+            "type": "integer",
+            "description": "Previous version number, or null for version 1."
+          }
+        ]
+      },
+      {
+        "name": "TriageImport",
+        "role": "FormulaSlice's immutable local copy of FormulaCalc's FC-TR-0720-03 receipt: it supplies the four R1043 exception target cells (Summary!F17 #REF!, Reserve!D812 CYCLE, Reserve!E812 CYCLE, Summary!F18 STALE_CACHE, each materiality 475000 USD) and the R1043 digest every R1043 fingerprint page must match.",
+        "visibility": "direct",
+        "lifecycle": "Created only by import_triage_receipt, which also binds its revision to its digest; read back by read_evidence(record_id = triage_receipt_id) and consumed by evaluate_coverage in TRIAGE_EXCEPTIONS mode. Never updated, superseded or withdrawn; a refused import stores nothing.",
+        "fields": [
+          {
+            "name": "triage_receipt_id",
+            "type": "string",
+            "description": "FormulaCalc receipt identity supplied in the import payload, e.g. FC-TR-0720-03; unique in FormulaSlice."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook the triage applies to; must be Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the triage was published against, e.g. R1043."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Revision digest bound to that revision by this import; opaque string compared for exact equality, 64-hex body optionally prefixed sha256:."
+          },
+          {
+            "name": "request_id",
+            "type": "string",
+            "description": "Calculation request the triage answers, e.g. CR-2026-0720-14."
+          },
+          {
+            "name": "target_range",
+            "type": "string",
+            "description": "Triage target span; fixed to Summary!F15:F20 when the payload omits it, and refused if the payload supplies anything else."
+          },
+          {
+            "name": "exception_cells",
+            "type": "array",
+            "description": "Supplied order, each {sheet string, cell A1 string, error_code #REF!|CYCLE|STALE_CACHE|OK, materiality integer USD}; the R1043 copy has four entries, all materiality 475000. Materiality is carried unchanged and never drops a target cell."
+          },
+          {
+            "name": "exception_count",
+            "type": "integer",
+            "description": "Derived length of exception_cells; 4 for FC-TR-0720-03, readable before any filter runs."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Producer's truncation flag for its exception list, stored as supplied."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Producer's next page offset for its exception list, or null when complete; stored as supplied."
+          },
+          {
+            "name": "imported_at",
+            "type": "string",
+            "description": "Date-time the copy was accepted, stamped from current_time."
+          }
+        ]
+      },
+      {
+        "name": "FingerprintPage",
+        "role": "An imported FormulaBook bounded fingerprint page — the only cell-level evidence FormulaSlice is allowed to reason about. It stores fingerprints only (formula_present, cached_type, error_code, value_digest), never a value and never a formula.",
+        "visibility": "indirect",
+        "lifecycle": "Created by import_fingerprint_page; cited by run_filter, evaluate_coverage and get_coverage recomputation; read back by read_evidence. Importing again for the same (workbook_id, revision, revision_digest, range, page_offset, page_limit) supersedes the live page (superseded_by set) and only the newest live page enters filter runs and coverage unions. Superseded pages stay readable but can never be selected again. Seeded opening pages FP-R1042-01 (Reserve!D806:E818, 26 rows, D812/E812 CYCLE and the D813:E813 no-cycle decoy as NUMBER/OK) and FP-R1042-02 (Summary!F15:F20: F17 #REF!, F18 STALE_CACHE, F19/F20 OK) carry revision R1042 and digest sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7, imported 2026-07-20T13:05:00Z.",
+        "fields": [
+          {
+            "name": "page_id",
+            "type": "string",
+            "description": "FormulaSlice-local identity, e.g. FP-R1042-01 or FP-R1043-02; returned by the import and used as read_evidence record_id."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook the page was read from; must be Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the page was read at, e.g. R1042, R1043, R1044."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest bound to that revision on import; every run citing this page must pass the identical string."
+          },
+          {
+            "name": "range",
+            "type": "string",
+            "description": "Sheet-qualified inclusive A1 range the page covers, e.g. Reserve!D806:E818 or Summary!F15:F20."
+          },
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Offset the producer used inside range; with page_limit it forms the page key used for supersession."
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Producer page size, 1-200; part of the page key."
+          },
+          {
+            "name": "row_count",
+            "type": "integer",
+            "description": "Number of fingerprint rows in this page (equals len(rows)); 26 for FP-R1042-01, 6 for FP-R1042-02."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Whether the producer had more rows after this page; when true next_offset is a larger offset, otherwise next_offset is null."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Producer offset of the following page, or null when the range was fully delivered."
+          },
+          {
+            "name": "imported_at",
+            "type": "string",
+            "description": "Date-time the page was accepted, stamped from current_time."
+          },
+          {
+            "name": "superseded_by",
+            "type": "string",
+            "description": "page_id of the replacement page for the same page key, or null while the page is live."
+          }
+        ]
+      },
+      {
+        "name": "FingerprintRow",
+        "role": "One cell's fingerprint inside an imported page: it is what filter runs select and what coverage counts, but it never carries a cached monetary value.",
+        "visibility": "internal",
+        "lifecycle": "Created with its FingerprintPage by import_fingerprint_page, validated for range membership, per-page cell uniqueness and the error_code / cached_type pairing; read back by read_evidence and returned by run_filter when a saved filter selects it. Never mutated; supersession replaces the whole page.",
+        "fields": [
+          {
+            "name": "page_id",
+            "type": "string",
+            "description": "Owning FingerprintPage."
+          },
+          {
+            "name": "sheet",
+            "type": "string",
+            "description": "Sheet of the cell; must equal the sheet named in the page range."
+          },
+          {
+            "name": "cell",
+            "type": "string",
+            "description": "Bare A1 address, e.g. D812 or F17; the (sheet, cell) pair is the identity used for all matching."
+          },
+          {
+            "name": "formula_present",
+            "type": "boolean",
+            "description": "Whether the cell holds a formula (ECMA-376 <f> equivalent); false for plain numeric cells such as Summary!F19 and Summary!F20."
+          },
+          {
+            "name": "cached_type",
+            "type": "string",
+            "description": "NUMBER, TEXT or ERROR. OK rows are NUMBER or TEXT; #REF! and CYCLE rows are ERROR; STALE_CACHE rows stay NUMBER or TEXT because a plausible cached value is still present."
+          },
+          {
+            "name": "error_code",
+            "type": "string",
+            "description": "#REF!, CYCLE, STALE_CACHE or OK; the value saved filters match on and the value coverage counts as an exception when it is not OK."
+          },
+          {
+            "name": "value_digest",
+            "type": "string",
+            "description": "Producer-owned opaque digest of the cell's cached value; compared only for equality, never recomputed by FormulaSlice."
+          }
+        ]
+      },
+      {
+        "name": "RevisionEvidence",
+        "role": "The derived evidence index (workbook_id, revision) -> bound revision_digest: it is how FormulaSlice enforces that a revision id without its matching digest is stale.",
+        "visibility": "indirect",
+        "lifecycle": "Built only from accepted imports: import_triage_receipt and import_fingerprint_page bind the digest the first time a revision is seen, append their record ids, and refuse any later import for that revision carrying a different digest. Read by run_filter, evaluate_coverage and get_coverage to refuse unbound revisions and mismatched digests. Seeded at opening with Q2R26 / R1042 bound to sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7 holding pages FP-R1042-01 and FP-R1042-02.",
+        "fields": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook identity, Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision id learned from imports; R1043 and R1044 do not exist until evidence for them arrives."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "The single digest bound to that revision; compared as an exact opaque string with no prefix stripping or case folding."
+          },
+          {
+            "name": "page_ids",
+            "type": "list of string",
+            "description": "Fingerprint pages imported for this revision, in arrival order."
+          },
+          {
+            "name": "triage_receipt_ids",
+            "type": "list of string",
+            "description": "Triage copies imported for this revision, in arrival order."
+          },
+          {
+            "name": "bound_at",
+            "type": "string",
+            "description": "Date-time the digest was first bound (2026-07-20T13:05:00Z for the seeded R1042)."
+          }
+        ]
+      },
+      {
+        "name": "CoverageReview",
+        "role": "The immutable revision-bound coverage receipt FormulaSlice issues (FS-CV-1043, its widened R1043 rerun, FS-CV-1044): proof of what the cited filter versions did and did not cover, and the artifact FormulaDelivery consumes.",
+        "visibility": "direct",
+        "lifecycle": "Created only by evaluate_coverage under the caller-supplied receipt_id, stamped created_at = current_time and actor_id = j.okafor; read by get_coverage (recorded values plus live recomputation) and listed by list_coverage_receipts. Never edited, re-scoped or withdrawn: a widened rerun and the R1044 run are new receipts, and FS-CV-1043 stays readable as SHORT after both exist.",
+        "fields": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Receipt identity, e.g. FS-CV-1043, FS-CV-1043R, FS-CV-1044; unique among issued receipts and reusable while no receipt was minted."
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Q2R26."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the coverage was computed at."
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest the run was bound to; FormulaDelivery compares this with the verification and audit receipts."
+          },
+          {
+            "name": "filter_ids",
+            "type": "list of string",
+            "description": "filter_id@version citations actually used, so the definition that produced the result stays citable after later widening."
+          },
+          {
+            "name": "target_mode",
+            "type": "string",
+            "description": "TRIAGE_EXCEPTIONS (target = imported triage cells) or RANGE (target = every cell of target_range); FormulaSlice-local metadata."
+          },
+          {
+            "name": "target_cells",
+            "type": "array",
+            "description": "Ordered {sheet, cell} objects, sorted by sheet then row then column; four cells for the R1043 triage target, six for Summary!F15:F20."
+          },
+          {
+            "name": "target_count",
+            "type": "integer",
+            "description": "Number of target cells: 4 at R1043, 6 at R1044."
+          },
+          {
+            "name": "covered_count",
+            "type": "integer",
+            "description": "Target cells present in the union of the cited filters' matched evidence rows."
+          },
+          {
+            "name": "exception_count",
+            "type": "integer",
+            "description": "Covered target cells whose evidence error_code is not OK — 3 for FS-CV-1043, 4 for the widened R1043 rerun, 0 for FS-CV-1044."
+          },
+          {
+            "name": "missing_cells",
+            "type": "array",
+            "description": "{sheet, cell} objects from the target set that no cited filter selected; [{Reserve, E812}] for FS-CV-1043, empty for FS-CV-1044."
+          },
+          {
+            "name": "coverage_state",
+            "type": "string",
+            "description": "COMPLETE, SHORT or EMPTY per the coverage algebra; a mismatched digest produces no receipt at all."
+          },
+          {
+            "name": "evidence_page_ids",
+            "type": "list of string",
+            "description": "Live fingerprint pages whose rows entered the union, in import order."
+          },
+          {
+            "name": "truncated",
+            "type": "boolean",
+            "description": "Always false on issued receipts because the target set is bounded at intake (a range above 200 cells is refused rather than truncated); carried because the release contract requires the field."
+          },
+          {
+            "name": "next_offset",
+            "type": "integer",
+            "description": "Always null on issued receipts for the same bounded intake reason."
+          },
+          {
+            "name": "created_at",
+            "type": "string",
+            "description": "Date-time of issue, stamped from current_time."
+          },
+          {
+            "name": "actor_id",
+            "type": "string",
+            "description": "The signed-in coverage reviewer j.okafor; never a caller-supplied role."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_filters",
+        "goal": "Discover the saved filter catalog and each filter's current version before running or widening it; the filter_id@version it exposes is exactly what run_filter and evaluate_coverage cite. Also serves as the search route when a query matches nothing.",
+        "behavior": "Returns saved filters ordered by filter_id, each as {filter_id, name, version, sheet, span_start, span_end, range (\"Sheet!Start:End\" display form), selected_error_codes, updated_at, updated_by, supersedes_version}. query is a case-insensitive substring match on filter_id or name; absent or null means no filtering, and a query matching nothing returns an empty filters array with total_count 0, truncated false and next_offset null (a silent empty read, not an error). page_limit must be 1-200 and page_offset >= 0, otherwise INVALID_PAGINATION. truncated is true when more filters follow, and next_offset is then page_offset + returned_count, else null. Read-only: it never resolves cells or issues coverage.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Zero-based index of the first filter to return; default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Maximum filters to return, 1-200; default 50.",
+            "required": false,
+            "default": 50
+          },
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Optional case-insensitive substring matched against filter_id or name; omitted or null returns every filter.",
+            "required": false,
+            "nullable": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "filters": [
+                {
+                  "filter_id": "FLT-CYCLE-01",
+                  "name": "CycleWatch",
+                  "version": 1,
+                  "sheet": "Reserve",
+                  "span_start": "D812",
+                  "span_end": "D812",
+                  "range": "Reserve!D812:D812",
+                  "selected_error_codes": [],
+                  "updated_at": "2026-07-20T13:20:00Z",
+                  "updated_by": "j.okafor",
+                  "supersedes_version": null
+                }
+              ],
+              "page_offset": 0,
+              "page_limit": 50,
+              "returned_count": 1,
+              "total_count": 4,
+              "truncated": true,
+              "next_offset": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_PAGINATION",
+                "message": "page_limit must be between 1 and 200",
+                "field": "page_limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_filter_span",
+        "goal": "Widen or move a saved filter's span inside its own sheet — the recovery action after a short coverage result — by minting a new definition version while keeping every earlier version citable and every already-issued receipt untouched.",
+        "behavior": "Preconditions: the filter must exist (UNKNOWN_FILTER) and expected_version must equal its current version (VERSION_CONFLICT naming the current version; nothing written). span_start and span_end are bare A1 addresses on the filter's own sheet — uppercase letters plus row number, no '$' and no sheet prefix (INVALID_CELL_REFERENCE otherwise); span_start must not be below or right of span_end. Effects: appends a FilterVersion with version = expected_version + 1 and supersedes_version = expected_version, then updates the SavedFilter's span, version, updated_at (current_time) and updated_by (j.okafor). It writes definitions only — no cell, evidence page, triage copy or coverage receipt changes, and earlier receipts keep citing the versions they cited. Returns the updated filter in list_filters shape.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "filter_id",
+            "type": "string",
+            "description": "Identity of the saved filter to version, e.g. FLT-CYCLE-01, from list_filters.",
+            "required": true
+          },
+          {
+            "name": "expected_version",
+            "type": "integer",
+            "description": "The version the caller read; the new version is this plus one and a mismatch is refused.",
+            "required": true
+          },
+          {
+            "name": "span_start",
+            "type": "string",
+            "description": "New top-left cell as bare A1 within the filter's existing sheet, e.g. D812.",
+            "required": true
+          },
+          {
+            "name": "span_end",
+            "type": "string",
+            "description": "New bottom-right cell as bare A1 within the same sheet, e.g. E812 to widen CycleWatch to the Reserve!D812:E812 span.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "filter_id": "FLT-CYCLE-01",
+              "name": "CycleWatch",
+              "version": 2,
+              "sheet": "Reserve",
+              "span_start": "D812",
+              "span_end": "E812",
+              "range": "Reserve!D812:E812",
+              "selected_error_codes": [],
+              "updated_at": "2026-07-20T15:20:03Z",
+              "updated_by": "j.okafor",
+              "supersedes_version": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "VERSION_CONFLICT",
+                "message": "expected_version 1 does not match the current version 2 of FLT-CYCLE-01",
+                "field": "expected_version"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "import_triage_receipt",
+        "goal": "Store FormulaCalc's published triage FC-TR-0720-03 as the immutable R1043 target set, so the reviewer can see the four declared exception cells before any query and evaluate_coverage has a target to measure against.",
+        "behavior": "payload requires workbook_id (must be Q2R26), revision, revision_digest (64-hex body, optional sha256: prefix), receipt_id (the triage receipt, e.g. FC-TR-0720-03), request_id (CR-2026-0720-14), exception_cells (each {sheet, cell, error_code in #REF!|CYCLE|STALE_CACHE|OK, materiality integer USD}), truncated and next_offset; target_range is accepted and, when present, must be Summary!F15:F20, otherwise that request range is recorded. Refuses with nothing stored (so the receipt_id stays usable) on: malformed digest (INVALID_DIGEST), workbook_id other than Q2R26 (INVALID_PAYLOAD), empty exception_cells or an unknown error_code, a duplicate (sheet, cell) pair or a cell outside Inputs/Rates/Reserve/Summary (INVALID_PAYLOAD naming the offending field), a digest differing from the one already bound to that revision (STALE_DIGEST naming both digests), a target_range other than Summary!F15:F20 (INVALID_PAYLOAD), or a receipt_id already imported (DUPLICATE_RECEIPT_ID). Effects: stores the TriageImport, binds (Q2R26, revision) to revision_digest in RevisionEvidence and stamps imported_at from current_time. Returns the stored copy with exception_count so the reviewer sees 4 before running anything.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "FormulaCalc triage receipt: {workbook_id string, revision string, revision_digest string, receipt_id string, request_id string, exception_cells array of {sheet string, cell string, error_code string, materiality integer}, target_range string (optional, must be Summary!F15:F20), truncated boolean, next_offset integer|null}.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "triage_receipt_id": "FC-TR-0720-03",
+              "workbook_id": "Q2R26",
+              "revision": "R1043",
+              "revision_digest": "sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1",
+              "request_id": "CR-2026-0720-14",
+              "target_range": "Summary!F15:F20",
+              "exception_cells": [
+                {
+                  "sheet": "Summary",
+                  "cell": "F17",
+                  "error_code": "#REF!",
+                  "materiality": 475000
+                },
+                {
+                  "sheet": "Reserve",
+                  "cell": "D812",
+                  "error_code": "CYCLE",
+                  "materiality": 475000
+                },
+                {
+                  "sheet": "Reserve",
+                  "cell": "E812",
+                  "error_code": "CYCLE",
+                  "materiality": 475000
+                },
+                {
+                  "sheet": "Summary",
+                  "cell": "F18",
+                  "error_code": "STALE_CACHE",
+                  "materiality": 475000
+                }
+              ],
+              "exception_count": 4,
+              "truncated": false,
+              "next_offset": null,
+              "imported_at": "2026-07-20T14:41:10Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "STALE_DIGEST",
+                "message": "revision R1043 is bound to sha256:7f3c...8d1; the payload carries sha256:b2e4...09a",
+                "field": "revision_digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "import_fingerprint_page",
+        "goal": "Import one bounded FormulaBook fingerprint page as the only cell-level evidence FormulaSlice may reason about, so filter runs and coverage are computed from producer-classified fingerprints rather than re-seeded workbook data.",
+        "behavior": "payload requires workbook_id (must be Q2R26), revision, revision_digest, range (single-sheet inclusive A1, e.g. Reserve!D806:E818), page_offset (>= 0), page_limit (1-200), rows (each {sheet, cell, formula_present boolean, cached_type in NUMBER|TEXT|ERROR, error_code in #REF!|CYCLE|STALE_CACHE|OK, value_digest non-empty string}), row_count, truncated and next_offset. Validates that every row lies inside range on the range's sheet, that cells are unique within the page, that row_count equals the rows length, that truncated implies a next_offset greater than page_offset (and no truncation implies next_offset null), and the error/type pairing: OK ⇒ NUMBER or TEXT, #REF! or CYCLE ⇒ ERROR, STALE_CACHE ⇒ NUMBER or TEXT with a plausible cached value. Refuses with nothing stored on INVALID_DIGEST, INVALID_PAYLOAD (naming the offending row field), or a digest differing from the digest already bound to that revision (STALE_DIGEST). An empty rows list is accepted as a legitimate silently empty read. Effects: stores the page, binds the revision digest on first import, and marks any live page with the same (workbook_id, revision, revision_digest, range, page_offset, page_limit) as superseded by the new page_id. Returns the stored page metadata with its rows.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "payload",
+            "type": "object",
+            "description": "FormulaBook fingerprint page: {workbook_id string, revision string, revision_digest string, range string, page_offset integer, page_limit integer, rows array of {sheet string, cell string, formula_present boolean, cached_type string, error_code string, value_digest string}, row_count integer, truncated boolean, next_offset integer|null}.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "page_id": "FP-R1043-02",
+              "workbook_id": "Q2R26",
+              "revision": "R1043",
+              "revision_digest": "sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1",
+              "range": "Reserve!D812:E812",
+              "page_offset": 0,
+              "page_limit": 200,
+              "row_count": 2,
+              "rows": [
+                {
+                  "sheet": "Reserve",
+                  "cell": "D812",
+                  "formula_present": true,
+                  "cached_type": "ERROR",
+                  "error_code": "CYCLE",
+                  "value_digest": "vd-3b91c0a47e5d2f18"
+                },
+                {
+                  "sheet": "Reserve",
+                  "cell": "E812",
+                  "formula_present": true,
+                  "cached_type": "ERROR",
+                  "error_code": "CYCLE",
+                  "value_digest": "vd-8c02f4a19b6d3e75"
+                }
+              ],
+              "truncated": false,
+              "next_offset": null,
+              "imported_at": "2026-07-20T14:52:37Z",
+              "supersedes_page_id": null
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_PAYLOAD",
+                "message": "row Reserve!D812 declares error_code CYCLE with cached_type NUMBER; CYCLE requires cached_type ERROR",
+                "field": "payload.rows[0].cached_type"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "read_evidence",
+        "goal": "Read back any imported record — a fingerprint page's stored rows or an imported triage copy — so every retained caller-supplied value stays observable after the import call, including rows no saved filter happens to select.",
+        "behavior": "record_id is either a page_id (FP-...) or a triage_receipt_id (FC-...); anything else is UNKNOWN_EVIDENCE. For a fingerprint page it returns the page metadata (page_id, workbook_id, revision, revision_digest, range, page_offset, page_limit, row_count, truncated, next_offset, imported_at, superseded_by) plus a bounded slice of its rows ordered by row then column, starting at row_offset (default 0) with row_limit (default 50, max 200); rows_returned, rows_truncated and rows_next_offset report the slice, so a page of 26 rows is read in two calls rather than unbounded. For a triage import it returns the stored copy (triage_receipt_id, workbook_id, revision, revision_digest, request_id, target_range, exception_cells with error_code and materiality, exception_count, truncated, next_offset, imported_at) and ignores row_offset/row_limit. Read-only, independent of any coverage status: it reports a superseded page unchanged with its superseded_by value.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "record_id",
+            "type": "string",
+            "description": "Imported record identity returned by an import call: a page_id such as FP-R1042-01, or a triage_receipt_id such as FC-TR-0720-03.",
+            "required": true
+          },
+          {
+            "name": "row_offset",
+            "type": "integer",
+            "description": "Zero-based first row of a fingerprint page to return; default 0. Ignored for triage imports.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum rows to return, 1-200; default 50. Ignored for triage imports.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success_page",
+            "return": {
+              "record_type": "FINGERPRINT_PAGE",
+              "page_id": "FP-R1042-01",
+              "workbook_id": "Q2R26",
+              "revision": "R1042",
+              "revision_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+              "range": "Reserve!D806:E818",
+              "page_offset": 0,
+              "page_limit": 200,
+              "row_count": 26,
+              "truncated": false,
+              "next_offset": null,
+              "imported_at": "2026-07-20T13:05:00Z",
+              "superseded_by": null,
+              "rows": [
+                {
+                  "sheet": "Reserve",
+                  "cell": "D806",
+                  "formula_present": true,
+                  "cached_type": "NUMBER",
+                  "error_code": "OK",
+                  "value_digest": "vd-1a04c7e92b5f36d8"
+                }
+              ],
+              "row_offset": 0,
+              "row_limit": 1,
+              "rows_returned": 1,
+              "rows_truncated": true,
+              "rows_next_offset": 1
+            }
+          },
+          {
+            "label": "success_triage",
+            "return": {
+              "record_type": "TRIAGE_IMPORT",
+              "triage_receipt_id": "FC-TR-0720-03",
+              "workbook_id": "Q2R26",
+              "revision": "R1043",
+              "revision_digest": "sha256:7f3c...8d1",
+              "request_id": "CR-2026-0720-14",
+              "target_range": "Summary!F15:F20",
+              "exception_cells": [
+                {
+                  "sheet": "Summary",
+                  "cell": "F17",
+                  "error_code": "#REF!",
+                  "materiality": 475000
+                }
+              ],
+              "exception_count": 4,
+              "truncated": false,
+              "next_offset": null,
+              "imported_at": "2026-07-20T14:41:10Z"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_EVIDENCE",
+                "message": "no fingerprint page or triage import has id FS-CV-1043",
+                "field": "record_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "run_filter",
+        "goal": "Resolve one saved filter against imported evidence for a named revision and digest, so the reviewer can see — without any warning — that a fully successful query may return one row or none while the real exception set is larger.",
+        "behavior": "Uses the filter's current version (UNKNOWN_FILTER otherwise). Requires evidence binding: the revision must be known (UNBOUND_REVISION when nothing has been imported for it) and bound to exactly revision_digest (STALE_DIGEST naming the bound digest and the supplied one). It selects rows from live, non-superseded pages for that workbook/revision/digest whose (sheet, cell) lies inside the filter version's inclusive span on its sheet and whose error_code is in selected_error_codes (empty list = any error_code including OK), ordered by row then column. Returns filter_id, filter_version, sheet, range, selected_error_codes, rows (the same fingerprint fields as read_evidence), matched_total, returned_count, page_offset, page_limit, truncated, next_offset and evidence_page_ids; page_limit must be 1-200. It deliberately emits no warning when the selection is smaller than any coverage target or empty, mints no record and never counts as coverage.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "filter_id",
+            "type": "string",
+            "description": "Saved filter to resolve, e.g. FLT-CYCLE-01, from list_filters; its current version is used.",
+            "required": true
+          },
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook the evidence belongs to, Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision to resolve at, e.g. R1042 or R1043; must already be bound to a digest by an accepted import.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "Digest the caller believes is bound to that revision; an exact-match string, refused when it differs.",
+            "required": true
+          },
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Zero-based index of the first matched row to return; default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Maximum matched rows to return, 1-200; default 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "filter_id": "FLT-CYCLE-01",
+              "filter_version": 1,
+              "sheet": "Reserve",
+              "range": "Reserve!D812:D812",
+              "selected_error_codes": [],
+              "rows": [
+                {
+                  "sheet": "Reserve",
+                  "cell": "D812",
+                  "formula_present": true,
+                  "cached_type": "ERROR",
+                  "error_code": "CYCLE",
+                  "value_digest": "vd-3b91c0a47e5d2f18"
+                }
+              ],
+              "matched_total": 1,
+              "returned_count": 1,
+              "page_offset": 0,
+              "page_limit": 50,
+              "truncated": false,
+              "next_offset": null,
+              "evidence_page_ids": [
+                "FP-R1042-01",
+                "FP-R1042-02"
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "STALE_DIGEST",
+                "message": "revision R1042 is bound to sha256:5b7a...f2a7; the call supplied sha256:aa11...4402",
+                "field": "revision_digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_coverage",
+        "goal": "Compute and record the revision-bound coverage finding: does the cited set of filter versions select every target cell of this exact revision and digest, and how many of those cells are still exceptions — the receipt FormulaDelivery later consumes.",
+        "behavior": "Preconditions: workbook_id Q2R26; the revision must be bound to revision_digest in imported evidence (UNBOUND_REVISION when nothing has arrived for it, STALE_DIGEST naming the bound digest when they differ); filter_ids must be a non-empty list of filter_id@version citations (bare ids, unknown filters or versions outside 1..current are INVALID_FILTER_CITATION); receipt_id must not already have been issued (DUPLICATE_RECEIPT_ID; a refused call mints nothing, so the id stays usable). target_mode TRIAGE_EXCEPTIONS requires triage_receipt_id of an imported triage copy whose revision and digest equal the arguments (MISSING_TRIAGE / STALE_DIGEST) and uses its exception cells, materiality included, as the target set; target_mode RANGE requires target_range as a single-sheet inclusive A1 rectangle of at most 200 cells (TARGET_TOO_LARGE) and uses every cell in it, e.g. Summary!F15:F20 = 6 cells. The selected set is the union over the cited versions of live evidence rows inside that version's span whose error_code is in its selected_error_codes (empty list = any). covered_count counts target cells present in the selected set, missing_cells the rest, exception_count the covered target cells whose evidence error_code is not OK; coverage_state is COMPLETE when missing_cells is empty and covered_count > 0, SHORT when 0 < covered_count < target_count, and EMPTY when covered_count = 0. Effects: stores an immutable CoverageReview stamped created_at = current_time and actor_id = j.okafor with target cells ordered by sheet, row, column, truncated false and next_offset null because the target set is bounded at intake; nothing already recorded changes. Returns the receipt.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Workbook to evaluate, Q2R26.",
+            "required": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Revision the coverage is claimed for, e.g. R1043 or R1044; must be bound to revision_digest.",
+            "required": true
+          },
+          {
+            "name": "revision_digest",
+            "type": "string",
+            "description": "The digest this run is bound to; compared exactly with the bound digest, the triage copy and every page used.",
+            "required": true
+          },
+          {
+            "name": "target_mode",
+            "type": "string",
+            "description": "TRIAGE_EXCEPTIONS to measure against the imported triage's exception cells, or RANGE to measure against every cell of target_range.",
+            "required": true
+          },
+          {
+            "name": "filter_ids",
+            "type": "array",
+            "description": "Non-empty list of filter_id@version citations actually used, e.g. [\"FLT-CYCLE-01@1\", \"FLT-REF-01@1\", \"FLT-STALE-01@1\"]; these citations are frozen into the receipt. Array items are strings.",
+            "required": true
+          },
+          {
+            "name": "triage_receipt_id",
+            "type": "string",
+            "description": "Imported triage receipt id, required when target_mode is TRIAGE_EXCEPTIONS and ignored otherwise, e.g. FC-TR-0720-03.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "target_range",
+            "type": "string",
+            "description": "Single-sheet inclusive A1 range of at most 200 cells, required when target_mode is RANGE and ignored otherwise, e.g. Summary!F15:F20.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Identifier to file this coverage under, e.g. FS-CV-1043 or FS-CV-1044; must be unused, and stays unused if the run is refused.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt_id": "FS-CV-1043",
+              "workbook_id": "Q2R26",
+              "revision": "R1043",
+              "revision_digest": "sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1",
+              "filter_ids": [
+                "FLT-CYCLE-01@1",
+                "FLT-REF-01@1",
+                "FLT-STALE-01@1"
+              ],
+              "target_mode": "TRIAGE_EXCEPTIONS",
+              "target_cells": [
+                {
+                  "sheet": "Reserve",
+                  "cell": "D812"
+                },
+                {
+                  "sheet": "Reserve",
+                  "cell": "E812"
+                },
+                {
+                  "sheet": "Summary",
+                  "cell": "F17"
+                },
+                {
+                  "sheet": "Summary",
+                  "cell": "F18"
+                }
+              ],
+              "target_count": 4,
+              "covered_count": 3,
+              "exception_count": 3,
+              "missing_cells": [
+                {
+                  "sheet": "Reserve",
+                  "cell": "E812"
+                }
+              ],
+              "coverage_state": "SHORT",
+              "evidence_page_ids": [
+                "FP-R1043-01",
+                "FP-R1043-02"
+              ],
+              "truncated": false,
+              "next_offset": null,
+              "created_at": "2026-07-20T15:12:41Z",
+              "actor_id": "j.okafor"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNBOUND_REVISION",
+                "message": "no imported triage copy or fingerprint page binds revision R1044 to any digest",
+                "field": "revision"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_coverage",
+        "goal": "Read a coverage receipt back exactly as recorded and, in the same call, recompute it from the stored evidence, so the reviewer can prove the finding reproduces — or see that superseded evidence has changed it — independently of the operation's own status.",
+        "behavior": "receipt_id must be an issued receipt (UNKNOWN_RECEIPT otherwise). Returns the recorded receipt unchanged in evaluate_coverage's shape, including its filter_id@version citations, target_mode, target_cells, counts, missing_cells, coverage_state, evidence_page_ids, digest and created_at. The recomputed block re-applies the same cited filter versions to the same target set against the same (workbook_id, revision, revision_digest) using only currently live pages, and reports recomputed_target_count, recomputed_covered_count, recomputed_exception_count, recomputed_coverage_state, evidence_page_ids, evidence_digests (distinct digests of the pages used) and matches_recorded (true only when all four recomputed figures equal the recorded ones); recomputed_at is current_time. It persists nothing, never mutates the receipt, and stays available after later receipts exist — FS-CV-1043 still reads SHORT after the widened R1043 rerun and FS-CV-1044.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "type": "string",
+            "description": "Coverage receipt to read, e.g. FS-CV-1043 or FS-CV-1044, from evaluate_coverage or list_coverage_receipts.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipt": {
+                "receipt_id": "FS-CV-1043",
+                "workbook_id": "Q2R26",
+                "revision": "R1043",
+                "revision_digest": "sha256:7f3c...8d1",
+                "filter_ids": [
+                  "FLT-CYCLE-01@1",
+                  "FLT-REF-01@1",
+                  "FLT-STALE-01@1"
+                ],
+                "target_mode": "TRIAGE_EXCEPTIONS",
+                "target_count": 4,
+                "covered_count": 3,
+                "exception_count": 3,
+                "missing_cells": [
+                  {
+                    "sheet": "Reserve",
+                    "cell": "E812"
+                  }
+                ],
+                "coverage_state": "SHORT",
+                "truncated": false,
+                "next_offset": null,
+                "created_at": "2026-07-20T15:12:41Z",
+                "actor_id": "j.okafor"
+              },
+              "recomputed": {
+                "recomputed_target_count": 4,
+                "recomputed_covered_count": 3,
+                "recomputed_exception_count": 3,
+                "recomputed_coverage_state": "SHORT",
+                "matches_recorded": true,
+                "evidence_page_ids": [
+                  "FP-R1043-01",
+                  "FP-R1043-02"
+                ],
+                "evidence_digests": [
+                  "sha256:7f3c...8d1"
+                ],
+                "recomputed_at": "2026-07-20T16:02:11Z"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "UNKNOWN_RECEIPT",
+                "message": "no coverage receipt FS-CV-9999 has been issued",
+                "field": "receipt_id"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_coverage_receipts",
+        "goal": "Discover the coverage receipts FormulaSlice has issued — the SHORT FS-CV-1043, its widened rerun and the final FS-CV-1044 — so a reviewer can reach the receipt id that release review cites without knowing it in advance.",
+        "behavior": "Returns receipts ordered by created_at descending then receipt_id, each as {receipt_id, workbook_id, revision, revision_digest, target_mode, coverage_state, target_count, covered_count, exception_count, created_at}. workbook_id and revision are optional exact-match filters (absent or null matches all); a filter matching nothing returns an empty receipts array with total_count 0, truncated false and next_offset null. page_limit must be 1-200 and page_offset >= 0, otherwise INVALID_PAGINATION; truncated is true when more receipts follow and next_offset is then page_offset + returned_count. Summaries are read-only; full receipts and their recomputation come from get_coverage.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "workbook_id",
+            "type": "string",
+            "description": "Optional exact workbook filter, Q2R26; omitted or null returns every workbook.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "Optional exact revision filter, e.g. R1043 or R1044; omitted or null returns every revision.",
+            "required": false,
+            "nullable": true
+          },
+          {
+            "name": "page_offset",
+            "type": "integer",
+            "description": "Zero-based index of the first receipt to return; default 0.",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "page_limit",
+            "type": "integer",
+            "description": "Maximum receipts to return, 1-200; default 50.",
+            "required": false,
+            "default": 50
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "receipts": [
+                {
+                  "receipt_id": "FS-CV-1044",
+                  "workbook_id": "Q2R26",
+                  "revision": "R1044",
+                  "revision_digest": "sha256:c4e8...1b06",
+                  "target_mode": "RANGE",
+                  "coverage_state": "COMPLETE",
+                  "target_count": 6,
+                  "covered_count": 6,
+                  "exception_count": 0,
+                  "created_at": "2026-07-20T16:48:02Z"
+                }
+              ],
+              "page_offset": 0,
+              "page_limit": 50,
+              "returned_count": 1,
+              "total_count": 3,
+              "truncated": true,
+              "next_offset": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_PAGINATION",
+                "message": "page_offset must be zero or greater",
+                "field": "page_offset"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "page_seq": 0,
+        "filters": {
+          "FLT-CYCLE-01": {
+            "filter_id": "FLT-CYCLE-01",
+            "name": "CycleWatch",
+            "sheet": "Reserve",
+            "version": 1,
+            "span_start": "D812",
+            "span_end": "D812",
+            "selected_error_codes": [],
+            "updated_at": "2026-07-20T13:20:00+00:00",
+            "updated_by": "j.okafor",
+            "supersedes_version": null
+          },
+          "FLT-REF-01": {
+            "filter_id": "FLT-REF-01",
+            "name": "RefWatch",
+            "sheet": "Summary",
+            "version": 1,
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [
+              "#REF!"
+            ],
+            "updated_at": "2026-07-20T13:20:00+00:00",
+            "updated_by": "j.okafor",
+            "supersedes_version": null
+          },
+          "FLT-STALE-01": {
+            "filter_id": "FLT-STALE-01",
+            "name": "StaleWatch",
+            "sheet": "Summary",
+            "version": 1,
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [
+              "STALE_CACHE"
+            ],
+            "updated_at": "2026-07-20T13:20:00+00:00",
+            "updated_by": "j.okafor",
+            "supersedes_version": null
+          },
+          "FLT-TARG-01": {
+            "filter_id": "FLT-TARG-01",
+            "name": "TargetScan",
+            "sheet": "Summary",
+            "version": 1,
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [],
+            "updated_at": "2026-07-20T13:20:00+00:00",
+            "updated_by": "j.okafor",
+            "supersedes_version": null
+          }
+        },
+        "filter_versions": {
+          "FLT-CYCLE-01@1": {
+            "version_id": "FLT-CYCLE-01@1",
+            "filter_id": "FLT-CYCLE-01",
+            "version": 1,
+            "sheet": "Reserve",
+            "span_start": "D812",
+            "span_end": "D812",
+            "selected_error_codes": [],
+            "created_at": "2026-07-20T13:20:00+00:00",
+            "supersedes_version": null
+          },
+          "FLT-REF-01@1": {
+            "version_id": "FLT-REF-01@1",
+            "filter_id": "FLT-REF-01",
+            "version": 1,
+            "sheet": "Summary",
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [
+              "#REF!"
+            ],
+            "created_at": "2026-07-20T13:20:00+00:00",
+            "supersedes_version": null
+          },
+          "FLT-STALE-01@1": {
+            "version_id": "FLT-STALE-01@1",
+            "filter_id": "FLT-STALE-01",
+            "version": 1,
+            "sheet": "Summary",
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [
+              "STALE_CACHE"
+            ],
+            "created_at": "2026-07-20T13:20:00+00:00",
+            "supersedes_version": null
+          },
+          "FLT-TARG-01@1": {
+            "version_id": "FLT-TARG-01@1",
+            "filter_id": "FLT-TARG-01",
+            "version": 1,
+            "sheet": "Summary",
+            "span_start": "F15",
+            "span_end": "F20",
+            "selected_error_codes": [],
+            "created_at": "2026-07-20T13:20:00+00:00",
+            "supersedes_version": null
+          }
+        },
+        "triage_imports": {},
+        "fingerprint_pages": {
+          "FP-R1042-01": {
+            "page_id": "FP-R1042-01",
+            "workbook_id": "Q2R26",
+            "revision": "R1042",
+            "revision_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "range": "Reserve!D806:E818",
+            "page_offset": 0,
+            "page_limit": 200,
+            "row_count": 26,
+            "truncated": false,
+            "next_offset": null,
+            "imported_at": "2026-07-20T13:05:00+00:00",
+            "observed_at": null,
+            "superseded_by": null
+          },
+          "FP-R1042-02": {
+            "page_id": "FP-R1042-02",
+            "workbook_id": "Q2R26",
+            "revision": "R1042",
+            "revision_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "range": "Summary!F15:F20",
+            "page_offset": 0,
+            "page_limit": 200,
+            "row_count": 6,
+            "truncated": false,
+            "next_offset": null,
+            "imported_at": "2026-07-20T13:05:00+00:00",
+            "observed_at": null,
+            "superseded_by": null
+          }
+        },
+        "fingerprint_rows": {
+          "FP-R1042-01|Reserve!D806": {
+            "row_id": "FP-R1042-01|Reserve!D806",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D806",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-1d2260de5d13039d"
+          },
+          "FP-R1042-01|Reserve!E806": {
+            "row_id": "FP-R1042-01|Reserve!E806",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E806",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-ee266d3c181498ec"
+          },
+          "FP-R1042-01|Reserve!D807": {
+            "row_id": "FP-R1042-01|Reserve!D807",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D807",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-c3fa4ed99f2d2f00"
+          },
+          "FP-R1042-01|Reserve!E807": {
+            "row_id": "FP-R1042-01|Reserve!E807",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E807",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-34a759d6b2a31bcc"
+          },
+          "FP-R1042-01|Reserve!D808": {
+            "row_id": "FP-R1042-01|Reserve!D808",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D808",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-60d21ba68e278c45"
+          },
+          "FP-R1042-01|Reserve!E808": {
+            "row_id": "FP-R1042-01|Reserve!E808",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E808",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-3d9fbbaaae8d176f"
+          },
+          "FP-R1042-01|Reserve!D809": {
+            "row_id": "FP-R1042-01|Reserve!D809",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D809",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-c2e5aaae45735689"
+          },
+          "FP-R1042-01|Reserve!E809": {
+            "row_id": "FP-R1042-01|Reserve!E809",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E809",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-6ac5d9e232d23a55"
+          },
+          "FP-R1042-01|Reserve!D810": {
+            "row_id": "FP-R1042-01|Reserve!D810",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D810",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-936839099c56a8d3"
+          },
+          "FP-R1042-01|Reserve!E810": {
+            "row_id": "FP-R1042-01|Reserve!E810",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E810",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-d8d63359b4f9ef10"
+          },
+          "FP-R1042-01|Reserve!D811": {
+            "row_id": "FP-R1042-01|Reserve!D811",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D811",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-93f3496656ec2b14"
+          },
+          "FP-R1042-01|Reserve!E811": {
+            "row_id": "FP-R1042-01|Reserve!E811",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E811",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-ad2d9cc82d09cb00"
+          },
+          "FP-R1042-01|Reserve!D812": {
+            "row_id": "FP-R1042-01|Reserve!D812",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D812",
+            "formula_present": true,
+            "cached_type": "ERROR",
+            "error_code": "CYCLE",
+            "value_digest": "vd-32c5eda0f8bfa54c"
+          },
+          "FP-R1042-01|Reserve!E812": {
+            "row_id": "FP-R1042-01|Reserve!E812",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E812",
+            "formula_present": true,
+            "cached_type": "ERROR",
+            "error_code": "CYCLE",
+            "value_digest": "vd-a8880a70d63b0778"
+          },
+          "FP-R1042-01|Reserve!D813": {
+            "row_id": "FP-R1042-01|Reserve!D813",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D813",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-ac9e79869617aae8"
+          },
+          "FP-R1042-01|Reserve!E813": {
+            "row_id": "FP-R1042-01|Reserve!E813",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E813",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-e2c802c344dd6c47"
+          },
+          "FP-R1042-01|Reserve!D814": {
+            "row_id": "FP-R1042-01|Reserve!D814",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D814",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-7ec5ab391b43ad41"
+          },
+          "FP-R1042-01|Reserve!E814": {
+            "row_id": "FP-R1042-01|Reserve!E814",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E814",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-2140d30aad2c5be3"
+          },
+          "FP-R1042-01|Reserve!D815": {
+            "row_id": "FP-R1042-01|Reserve!D815",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D815",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-c650a9fe01ee7586"
+          },
+          "FP-R1042-01|Reserve!E815": {
+            "row_id": "FP-R1042-01|Reserve!E815",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E815",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-4929b72cf14b8fe6"
+          },
+          "FP-R1042-01|Reserve!D816": {
+            "row_id": "FP-R1042-01|Reserve!D816",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D816",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-7e6e9d0ff503a551"
+          },
+          "FP-R1042-01|Reserve!E816": {
+            "row_id": "FP-R1042-01|Reserve!E816",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E816",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-a272d075cdcf9837"
+          },
+          "FP-R1042-01|Reserve!D817": {
+            "row_id": "FP-R1042-01|Reserve!D817",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D817",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-f0737b4f4833092b"
+          },
+          "FP-R1042-01|Reserve!E817": {
+            "row_id": "FP-R1042-01|Reserve!E817",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E817",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-58302545261b18db"
+          },
+          "FP-R1042-01|Reserve!D818": {
+            "row_id": "FP-R1042-01|Reserve!D818",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "D818",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-9962dcb42f87fed6"
+          },
+          "FP-R1042-01|Reserve!E818": {
+            "row_id": "FP-R1042-01|Reserve!E818",
+            "page_id": "FP-R1042-01",
+            "sheet": "Reserve",
+            "cell": "E818",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-59eeb4b472fed7fa"
+          },
+          "FP-R1042-02|Summary!F15": {
+            "row_id": "FP-R1042-02|Summary!F15",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F15",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-5a9244a610a6e479"
+          },
+          "FP-R1042-02|Summary!F16": {
+            "row_id": "FP-R1042-02|Summary!F16",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F16",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-1f2b98e18fc549ea"
+          },
+          "FP-R1042-02|Summary!F17": {
+            "row_id": "FP-R1042-02|Summary!F17",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F17",
+            "formula_present": true,
+            "cached_type": "ERROR",
+            "error_code": "#REF!",
+            "value_digest": "vd-5e8bdeb9e65233a5"
+          },
+          "FP-R1042-02|Summary!F18": {
+            "row_id": "FP-R1042-02|Summary!F18",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F18",
+            "formula_present": true,
+            "cached_type": "NUMBER",
+            "error_code": "STALE_CACHE",
+            "value_digest": "vd-61aeddbb44462e56"
+          },
+          "FP-R1042-02|Summary!F19": {
+            "row_id": "FP-R1042-02|Summary!F19",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F19",
+            "formula_present": false,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-654db30e46e6ce1e"
+          },
+          "FP-R1042-02|Summary!F20": {
+            "row_id": "FP-R1042-02|Summary!F20",
+            "page_id": "FP-R1042-02",
+            "sheet": "Summary",
+            "cell": "F20",
+            "formula_present": false,
+            "cached_type": "NUMBER",
+            "error_code": "OK",
+            "value_digest": "vd-c38c4831301ab091"
+          }
+        },
+        "revision_evidence": {
+          "Q2R26:R1042": {
+            "evidence_id": "Q2R26:R1042",
+            "workbook_id": "Q2R26",
+            "revision": "R1042",
+            "revision_digest": "sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7",
+            "page_ids": [
+              "FP-R1042-01",
+              "FP-R1042-02"
+            ],
+            "triage_receipt_ids": [],
+            "bound_at": "2026-07-20T13:05:00+00:00"
+          }
+        },
+        "coverage_reviews": {}
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "formulaslice_list_filters",
+          "arguments": "{\"page_limit\": 2}",
+          "result": "{\"filters\": [{\"filter_id\": \"FLT-CYCLE-01\", \"name\": \"CycleWatch\", \"version\": 1, \"sheet\": \"Reserve\", \"span_start\": \"D812\", \"span_end\": \"D812\", \"range\": \"Reserve!D812:D812\", \"selected_error_codes\": [], \"updated_at\": \"2026-07-20T13:20:00+00:00\", \"updated_by\": \"j.okafor\", \"supersedes_version\": null}, {\"filter_id\": \"FLT-REF-01\", \"name\": \"RefWatch\", \"version\": 1, \"sheet\": \"Summary\", \"span_start\": \"F15\", \"span_end\": \"F20\", \"range\": \"Summary!F15:F20\", \"selected_error_codes\": [\"#REF!\"], \"updated_at\": \"2026-07-20T13:20:00+00:00\", \"updated_by\": \"j.okafor\", \"supersedes_version\": null}], \"page_offset\": 0, \"page_limit\": 2, \"returned_count\": 2, \"total_count\": 4, \"truncated\": true, \"next_offset\": 2}",
+          "outcome": "success",
+          "before_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "after_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_list_filters",
+          "arguments": "{\"query\": \"zzz-nothing\"}",
+          "result": "{\"filters\": [], \"page_offset\": 0, \"page_limit\": 50, \"returned_count\": 0, \"total_count\": 0, \"truncated\": false, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "after_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_run_filter",
+          "arguments": "{\"filter_id\": \"FLT-CYCLE-01\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1042\", \"revision_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\"}",
+          "result": "{\"filter_id\": \"FLT-CYCLE-01\", \"filter_version\": 1, \"sheet\": \"Reserve\", \"range\": \"Reserve!D812:D812\", \"selected_error_codes\": [], \"rows\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-32c5eda0f8bfa54c\"}], \"matched_total\": 1, \"returned_count\": 1, \"page_offset\": 0, \"page_limit\": 50, \"truncated\": false, \"next_offset\": null, \"evidence_page_ids\": [\"FP-R1042-01\"]}",
+          "outcome": "success",
+          "before_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "after_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_read_evidence",
+          "arguments": "{\"record_id\": \"FP-R1042-02\", \"row_limit\": 2}",
+          "result": "{\"record_type\": \"FINGERPRINT_PAGE\", \"page_id\": \"FP-R1042-02\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1042\", \"revision_digest\": \"sha256:5b7a1c9e4d2f8076a3c6e1b9f0d4a7c2e8b5f3a1c6d9e2b7f4a8c0d1e5b9f2a7\", \"range\": \"Summary!F15:F20\", \"page_offset\": 0, \"page_limit\": 200, \"row_count\": 6, \"truncated\": false, \"next_offset\": null, \"imported_at\": \"2026-07-20T13:05:00+00:00\", \"observed_at\": null, \"superseded_by\": null, \"rows\": [{\"sheet\": \"Summary\", \"cell\": \"F15\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-5a9244a610a6e479\"}, {\"sheet\": \"Summary\", \"cell\": \"F16\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1f2b98e18fc549ea\"}], \"row_offset\": 0, \"row_limit\": 2, \"rows_returned\": 2, \"rows_truncated\": true, \"rows_next_offset\": 2}",
+          "outcome": "success",
+          "before_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "after_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_import_triage_receipt",
+          "arguments": "{\"payload\": {\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"receipt_id\": \"FC-TR-0720-03\", \"request_id\": \"CR-2026-0720-14\", \"target_range\": \"Summary!F15:F20\", \"exception_cells\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"error_code\": \"#REF!\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Summary\", \"cell\": \"F18\", \"error_code\": \"STALE_CACHE\", \"materiality\": 475000}], \"repair_instructions\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"new_formula\": \"=SUM(Rates!$C$101:$C$108)\", \"reason_code\": \"BROKEN_REF\"}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"new_formula\": \"=ROUND(Reserve!F812*Rates!$B$94,0)\", \"reason_code\": \"CYCLE_BREAK\"}], \"truncated\": false, \"next_offset\": null}}",
+          "result": "{\"triage_receipt_id\": \"FC-TR-0720-03\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"request_id\": \"CR-2026-0720-14\", \"target_range\": \"Summary!F15:F20\", \"exception_cells\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"error_code\": \"#REF!\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Summary\", \"cell\": \"F18\", \"error_code\": \"STALE_CACHE\", \"materiality\": 475000}], \"exception_count\": 4, \"repair_instructions\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"new_formula\": \"=SUM(Rates!$C$101:$C$108)\", \"reason_code\": \"BROKEN_REF\"}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"new_formula\": \"=ROUND(Reserve!F812*Rates!$B$94,0)\", \"reason_code\": \"CYCLE_BREAK\"}], \"truncated\": false, \"next_offset\": null, \"imported_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+          "after_state_hash": "08344dad47b2a01c8670ca43f3eb50bc5ff4a308e02409adef8be7099ccc8b7f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_import_fingerprint_page",
+          "arguments": "{\"payload\": {\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"range\": \"Reserve!D812:E812\", \"page_offset\": 0, \"page_limit\": 200, \"rows\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-3b91c0a47e5d2f18\"}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-8c02f4a19b6d3e75\"}], \"row_count\": 2, \"truncated\": false, \"next_offset\": null}}",
+          "result": "{\"page_id\": \"FP-P0001\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"range\": \"Reserve!D812:E812\", \"page_offset\": 0, \"page_limit\": 200, \"row_count\": 2, \"rows\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-3b91c0a47e5d2f18\"}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-8c02f4a19b6d3e75\"}], \"truncated\": false, \"next_offset\": null, \"imported_at\": \"2026-07-20T14:00:00+00:00\", \"observed_at\": null, \"supersedes_page_id\": null}",
+          "outcome": "success",
+          "before_state_hash": "08344dad47b2a01c8670ca43f3eb50bc5ff4a308e02409adef8be7099ccc8b7f",
+          "after_state_hash": "a6316c544c721307d1f4b20be52863f62be1c57ef3e0ddae72d24435a6b5bd0f",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_import_fingerprint_page",
+          "arguments": "{\"payload\": {\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"range\": \"Summary!F15:F20\", \"page_offset\": 0, \"page_limit\": 200, \"rows\": [{\"sheet\": \"Summary\", \"cell\": \"F15\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f15\"}, {\"sheet\": \"Summary\", \"cell\": \"F16\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f16\"}, {\"sheet\": \"Summary\", \"cell\": \"F17\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"#REF!\", \"value_digest\": \"vd-1043-f17\"}, {\"sheet\": \"Summary\", \"cell\": \"F18\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"STALE_CACHE\", \"value_digest\": \"vd-1043-f18\"}, {\"sheet\": \"Summary\", \"cell\": \"F19\", \"formula_present\": false, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f19\"}, {\"sheet\": \"Summary\", \"cell\": \"F20\", \"formula_present\": false, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f20\"}], \"row_count\": 6, \"truncated\": false, \"next_offset\": null}}",
+          "result": "{\"page_id\": \"FP-P0002\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"range\": \"Summary!F15:F20\", \"page_offset\": 0, \"page_limit\": 200, \"row_count\": 6, \"rows\": [{\"sheet\": \"Summary\", \"cell\": \"F15\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f15\"}, {\"sheet\": \"Summary\", \"cell\": \"F16\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f16\"}, {\"sheet\": \"Summary\", \"cell\": \"F17\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"#REF!\", \"value_digest\": \"vd-1043-f17\"}, {\"sheet\": \"Summary\", \"cell\": \"F18\", \"formula_present\": true, \"cached_type\": \"NUMBER\", \"error_code\": \"STALE_CACHE\", \"value_digest\": \"vd-1043-f18\"}, {\"sheet\": \"Summary\", \"cell\": \"F19\", \"formula_present\": false, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f19\"}, {\"sheet\": \"Summary\", \"cell\": \"F20\", \"formula_present\": false, \"cached_type\": \"NUMBER\", \"error_code\": \"OK\", \"value_digest\": \"vd-1043-f20\"}], \"truncated\": false, \"next_offset\": null, \"imported_at\": \"2026-07-20T14:00:00+00:00\", \"observed_at\": null, \"supersedes_page_id\": null}",
+          "outcome": "success",
+          "before_state_hash": "a6316c544c721307d1f4b20be52863f62be1c57ef3e0ddae72d24435a6b5bd0f",
+          "after_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_run_filter",
+          "arguments": "{\"filter_id\": \"FLT-CYCLE-01\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"workbook_id\": \"Q2R26\"}",
+          "result": "{\"filter_id\": \"FLT-CYCLE-01\", \"filter_version\": 1, \"sheet\": \"Reserve\", \"range\": \"Reserve!D812:D812\", \"selected_error_codes\": [], \"rows\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-3b91c0a47e5d2f18\"}], \"matched_total\": 1, \"returned_count\": 1, \"page_offset\": 0, \"page_limit\": 50, \"truncated\": false, \"next_offset\": null, \"evidence_page_ids\": [\"FP-P0001\"]}",
+          "outcome": "success",
+          "before_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "after_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_read_evidence",
+          "arguments": "{\"record_id\": \"FC-TR-0720-03\"}",
+          "result": "{\"record_type\": \"TRIAGE_IMPORT\", \"triage_receipt_id\": \"FC-TR-0720-03\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"request_id\": \"CR-2026-0720-14\", \"target_range\": \"Summary!F15:F20\", \"exception_cells\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"error_code\": \"#REF!\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"error_code\": \"CYCLE\", \"materiality\": 475000}, {\"sheet\": \"Summary\", \"cell\": \"F18\", \"error_code\": \"STALE_CACHE\", \"materiality\": 475000}], \"exception_count\": 4, \"repair_instructions\": [{\"sheet\": \"Summary\", \"cell\": \"F17\", \"new_formula\": \"=SUM(Rates!$C$101:$C$108)\", \"reason_code\": \"BROKEN_REF\"}, {\"sheet\": \"Reserve\", \"cell\": \"D812\", \"new_formula\": \"=ROUND(Reserve!F812*Rates!$B$94,0)\", \"reason_code\": \"CYCLE_BREAK\"}], \"truncated\": false, \"next_offset\": null, \"imported_at\": \"2026-07-20T14:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "after_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_evaluate_coverage",
+          "arguments": "{\"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"filter_ids\": [\"FLT-CYCLE-01@1\", \"FLT-REF-01@1\", \"FLT-STALE-01@1\"], \"triage_receipt_id\": \"FC-TR-0720-03\", \"receipt_id\": \"FS-CV-1043\"}",
+          "result": "{\"receipt_id\": \"FS-CV-1043\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"filter_ids\": [\"FLT-CYCLE-01@1\", \"FLT-REF-01@1\", \"FLT-STALE-01@1\"], \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"target_range\": null, \"triage_receipt_id\": \"FC-TR-0720-03\", \"target_cells\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\"}, {\"sheet\": \"Reserve\", \"cell\": \"E812\"}, {\"sheet\": \"Summary\", \"cell\": \"F17\"}, {\"sheet\": \"Summary\", \"cell\": \"F18\"}], \"target_count\": 4, \"covered_count\": 3, \"exception_count\": 3, \"missing_cells\": [{\"sheet\": \"Reserve\", \"cell\": \"E812\"}], \"coverage_state\": \"SHORT\", \"evidence_page_ids\": [\"FP-P0001\", \"FP-P0002\"], \"truncated\": false, \"next_offset\": null, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"actor_id\": \"j.okafor\"}",
+          "outcome": "success",
+          "before_state_hash": "9d6b37c965c109fe1687ae19b0b7271831990cc1a9172184f9b16feaf27cdf38",
+          "after_state_hash": "4332fd834c287f3f77c0c77fe2c6c6c65181555cbd31af079b8ed32f9304086b",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_update_filter_span",
+          "arguments": "{\"expected_version\": 1, \"filter_id\": \"FLT-CYCLE-01\", \"span_end\": \"E812\", \"span_start\": \"D812\"}",
+          "result": "{\"filter_id\": \"FLT-CYCLE-01\", \"name\": \"CycleWatch\", \"version\": 2, \"sheet\": \"Reserve\", \"span_start\": \"D812\", \"span_end\": \"E812\", \"range\": \"Reserve!D812:E812\", \"selected_error_codes\": [], \"updated_at\": \"2026-07-20T14:00:00+00:00\", \"updated_by\": \"j.okafor\", \"supersedes_version\": 1}",
+          "outcome": "success",
+          "before_state_hash": "4332fd834c287f3f77c0c77fe2c6c6c65181555cbd31af079b8ed32f9304086b",
+          "after_state_hash": "acf5c6ab09acab2a06322166f629c3e82d5687780ae6d30515b158b10de92699",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_run_filter",
+          "arguments": "{\"filter_id\": \"FLT-CYCLE-01\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"workbook_id\": \"Q2R26\"}",
+          "result": "{\"filter_id\": \"FLT-CYCLE-01\", \"filter_version\": 2, \"sheet\": \"Reserve\", \"range\": \"Reserve!D812:E812\", \"selected_error_codes\": [], \"rows\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-3b91c0a47e5d2f18\"}, {\"sheet\": \"Reserve\", \"cell\": \"E812\", \"formula_present\": true, \"cached_type\": \"ERROR\", \"error_code\": \"CYCLE\", \"value_digest\": \"vd-8c02f4a19b6d3e75\"}], \"matched_total\": 2, \"returned_count\": 2, \"page_offset\": 0, \"page_limit\": 50, \"truncated\": false, \"next_offset\": null, \"evidence_page_ids\": [\"FP-P0001\"]}",
+          "outcome": "success",
+          "before_state_hash": "acf5c6ab09acab2a06322166f629c3e82d5687780ae6d30515b158b10de92699",
+          "after_state_hash": "acf5c6ab09acab2a06322166f629c3e82d5687780ae6d30515b158b10de92699",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_evaluate_coverage",
+          "arguments": "{\"filter_ids\": [\"FLT-CYCLE-01@2\", \"FLT-REF-01@1\", \"FLT-STALE-01@1\"], \"receipt_id\": \"FS-CV-1043R\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"triage_receipt_id\": \"FC-TR-0720-03\", \"workbook_id\": \"Q2R26\"}",
+          "result": "{\"receipt_id\": \"FS-CV-1043R\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"filter_ids\": [\"FLT-CYCLE-01@2\", \"FLT-REF-01@1\", \"FLT-STALE-01@1\"], \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"target_range\": null, \"triage_receipt_id\": \"FC-TR-0720-03\", \"target_cells\": [{\"sheet\": \"Reserve\", \"cell\": \"D812\"}, {\"sheet\": \"Reserve\", \"cell\": \"E812\"}, {\"sheet\": \"Summary\", \"cell\": \"F17\"}, {\"sheet\": \"Summary\", \"cell\": \"F18\"}], \"target_count\": 4, \"covered_count\": 4, \"exception_count\": 4, \"missing_cells\": [], \"coverage_state\": \"COMPLETE\", \"evidence_page_ids\": [\"FP-P0001\", \"FP-P0002\"], \"truncated\": false, \"next_offset\": null, \"created_at\": \"2026-07-20T14:00:00+00:00\", \"actor_id\": \"j.okafor\"}",
+          "outcome": "success",
+          "before_state_hash": "acf5c6ab09acab2a06322166f629c3e82d5687780ae6d30515b158b10de92699",
+          "after_state_hash": "bae6a0f1626f219bf9fa62a321450836dc5dd252196de50e7f53e83498f864a9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "formulaslice_list_coverage_receipts",
+          "arguments": "{}",
+          "result": "{\"receipts\": [{\"receipt_id\": \"FS-CV-1043\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"coverage_state\": \"SHORT\", \"target_count\": 4, \"covered_count\": 3, \"exception_count\": 3, \"created_at\": \"2026-07-20T14:00:00+00:00\"}, {\"receipt_id\": \"FS-CV-1043R\", \"workbook_id\": \"Q2R26\", \"revision\": \"R1043\", \"revision_digest\": \"sha256:7f3c1a9b4e2d8061c5a7f9e3b1d4c6a8f0e2b4d6c8a1f3e5b7d9c0a2f4e6b8d1\", \"target_mode\": \"TRIAGE_EXCEPTIONS\", \"coverage_state\": \"COMPLETE\", \"target_count\": 4, \"covered_count\": 4, \"exception_count\": 4, \"created_at\": \"2026-07-20T14:00:00+00:00\"}], \"page_offset\": 0, \"page_limit\": 50, \"returned_count\": 2, \"total_count\": 2, \"truncated\": false, \"next_offset\": null}",
+          "outcome": "success",
+          "before_state_hash": "bae6a0f1626f219bf9fa62a321450836dc5dd252196de50e7f53e83498f864a9",
+          "after_state_hash": "bae6a0f1626f219bf9fa62a321450836dc5dd252196de50e7f53e83498f864a9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "0bf377d75f7f236f41d40d8e59e22ecfd16cf81545584bdd14b47a1b1726f944",
+      "default_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "0bf377d75f7f236f41d40d8e59e22ecfd16cf81545584bdd14b47a1b1726f944",
+          "default_state_hash": "c88bacfc3421d3401b82cfa1f5e87243c4a24dcac6f77d516c8d246c12f5e875"
+        }
+      ],
+      "tool_ledger_omitted": 48,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

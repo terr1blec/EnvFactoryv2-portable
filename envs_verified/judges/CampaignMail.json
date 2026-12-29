@@ -1,0 +1,1366 @@
+{
+  "env_name": "CampaignMail",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-CampaignLedger-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "3577d56114a9ec70d80c756b0972b5b5c1d57001773fa245a851bf19944dfa60",
+  "finished_at": "2026-12-17T20:45:45Z",
+  "operation_id": "ec8d0b79eb8242db893eff9c127a8f77",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/CampaignMail.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "3577d56114a9ec70d80c756b0972b5b5c1d57001773fa245a851bf19944dfa60",
+        "sketch_sha256": "15d970049807d729ad5c286d34c1ff775277e52d0792da0745a2da9cf9b0c5ae",
+        "default_state_sha256": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Nine distinct tools (list/get message, thread, drafts, create/update/discard/send) form one coherent mailbox for a single fix[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every exposed tool returned a legitimate success: list_messages (unfiltered, SENT, INBOX+UNREAD, to:/subject:/after:/before: [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "Lifecycles are complete and non-trapping: DRAFT is enterable by create_draft and leaves via send_draft (→SENT, thread 18f3b0c[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "A sent message is immutable and append-only: send_draft never edits or removes prior mail, so a return sent to the wrong address or with wrong figures is corrected by create_draft (with the earlier thread_id when the correction should sit beside the original) plus send_draft, after which get_thread shows the original unchanged alongside the correction.",
+    "send_draft's 200 carries only id, threadId and labelIds, so recipient, subject and body must be verified with get_message and the authoritative send time is internalDate stamped from current_time at send, independent of how the draft was composed.",
+    "The mailbox enforces address syntax alone: a well-formed but unregistered To/Cc/Bcc, a subject missing the register tag and an empty or incomplete body all persist with 200 byte-for-byte, while a malformed address or an unknown message, thread or draft id refuses with 400 or 404 and leaves drafts and messages unchanged.",
+    "A draft's composition is invisible to list_messages and get_thread until send: update_draft keeps the draft id but replaces the underlying message id (the old id stops resolving), send_draft consumes the draft and exposes that same message id as SENT, and discard_draft removes draft and message with nothing ever entering SENT.",
+    "Seeded May returns and received correspondence keep their ids, thread ids, recipients, subjects and internalDate for the whole session, and every June send or correction adds only new messages and threads, so re-reading those May message ids before and after the close returns identical resources."
+  ],
+  "draft_sketch": {
+    "name": "CampaignMail",
+    "description": "CampaignMail is Fieldnote Media's returns mailbox for the June 2026 Wren & Loom close: the performance analyst stages, sends and reads back channel returns, hold notes and corrections to freely typed recipients through a Gmail-API-v1-shaped mailbox that stores exactly what was written, with no routing, eligibility or content check.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Message",
+        "role": "The mailbox's durable evidence: each sent channel return, hold note, correction or seeded received/past message, read back by id to prove what was actually stored.",
+        "visibility": "direct",
+        "lifecycle": "Created as a draft's underlying message by create_draft (labelIds [DRAFT], readable only through get_draft), replaced wholesale by update_draft, made immutable and visible as SENT by send_draft, or removed by discard_draft before it is ever sent. Seeded fixtures from before 2026-07-20T14:00:00Z (labels SENT or INBOX/UNREAD) never change: May META return id/thread 18f2c9a1b7d34e51, To priya.raman@fieldnotemedia.com, subject [WL-01][META][2026-05], internalDate 1780409520000; May GOOG 18f2c9a1b7d34e52, To dev.anand@fieldnotemedia.com, subject [WL-01][GOOG][2026-05], internalDate 1780410660000; May TIKT 18f2c9a1b7d34e53, To marco.silva@fieldnotemedia.com, subject [WL-01][TIKT][2026-05], internalDate 1780495080000; received pacing digest 18f3b0c2d4e5f601 ([INBOX,UNREAD], subject 'Summer Refresh pacing digest', internalDate 1784214300000); received close kickoff 18f3b0c2d4e5f602 ([INBOX,UNREAD], subject 'June close — returns due Jul 21', internalDate 1784294400000). No tool edits or deletes a SENT message.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Opaque provider-assigned message id (16 lowercase hex characters, e.g. 18f2c9a1b7d34e51); the readback key for get_message; stable from draft creation through send; never derived from subject or recipient."
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Id of the Thread this message belongs to; for the first message of a thread it equals the message id."
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "String labels: SENT for messages the operator sent, INBOX and UNREAD for seeded received mail, DRAFT for a draft's unsent message (visible only via get_draft)."
+          },
+          {
+            "name": "internal_date",
+            "type": "string",
+            "description": "Server-recorded send time as epoch milliseconds in a JSON string, stamped by send_draft from current_time; null/absent on unsent draft messages. This is the authoritative send time."
+          },
+          {
+            "name": "size_estimate",
+            "type": "integer",
+            "description": "Approximate stored size in bytes."
+          },
+          {
+            "name": "snippet",
+            "type": "string",
+            "description": "Short derived text from the start of the body."
+          },
+          {
+            "name": "headers",
+            "type": "array",
+            "description": "Ordered {name, value} pairs exactly as stored: From (always the fixed operator address Ivy Okafor <ivy.okafor@fieldnotemedia.com>), To, Cc, Bcc (retained as composed), Subject (byte-for-byte), Date (stamped at send in America/New_York), Message-ID, In-Reply-To and References (set only when the draft carried a thread_id)."
+          },
+          {
+            "name": "mime_type",
+            "type": "string",
+            "description": "Body media type, always text/plain for this mailbox."
+          },
+          {
+            "name": "body_data",
+            "type": "string",
+            "description": "base64url encoding of the UTF-8 plain-text body, stored exactly as composed with no trimming or normalisation."
+          },
+          {
+            "name": "body_size",
+            "type": "integer",
+            "description": "Byte length of the decoded body."
+          }
+        ]
+      },
+      {
+        "name": "Draft",
+        "role": "The staged, not-yet-sent composition that lets the analyst assemble and correct a channel return before it becomes immutable mail.",
+        "visibility": "direct",
+        "lifecycle": "Created by create_draft, whose response supplies the draft_id used by get_draft, update_draft, send_draft and discard_draft. update_draft keeps the draft id but swaps in a new message id; send_draft consumes the draft (it vanishes from list_drafts); discard_draft removes it without any trace in SENT. Drafts never appear in list_messages or get_thread.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Stable opaque draft id, e.g. r-10293847; survives update_draft and is the argument for every draft tool."
+          },
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "Id of the underlying Message currently holding the composition; changes on update_draft and becomes the sent message id after send_draft."
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Thread the draft will join when sent, supplied at create_draft/update_draft or newly allocated when omitted."
+          }
+        ]
+      },
+      {
+        "name": "Thread",
+        "role": "The conversation readback unit that makes a hold note and a later TIKT return, or a wrong return and its correction, readable as ordered history.",
+        "visibility": "direct",
+        "lifecycle": "Created with its first sent message (id equal to that message id) and extended only by sending a draft composed with its thread_id; read with get_thread, which returns its messages oldest-first. Seeded May threads and received-mail threads are never altered.",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Opaque thread id, supplied to create_draft to append a message and to get_thread to read the conversation."
+          },
+          {
+            "name": "history_id",
+            "type": "string",
+            "description": "Mailbox counter rendered as a string that advances as messages are added to threads; observable in get_thread."
+          },
+          {
+            "name": "message_ids",
+            "type": "array",
+            "description": "Ids of the thread's messages in chronological order, oldest first."
+          }
+        ]
+      },
+      {
+        "name": "Mailbox",
+        "role": "Internal singleton state for the single signed-in operator: the fixed sender identity and the id/history allocation that makes every message, thread and draft id opaque and unique.",
+        "visibility": "internal",
+        "lifecycle": "Never created or edited by a tool; read indirectly through From headers (operator address) and Thread.history_id. Supplies the fixed From for every composition and allocates message, thread, draft ids and Message-ID values. Seeded with the five opening messages listed under Message and no drafts.",
+        "fields": [
+          {
+            "name": "operator_address",
+            "type": "string",
+            "description": "Fixed From value Ivy Okafor <ivy.okafor@fieldnotemedia.com>; no send-as alias or From override exists."
+          },
+          {
+            "name": "history_id_counter",
+            "type": "integer",
+            "description": "Monotonic counter incremented whenever a message is added to a thread; rendered as Thread.history_id."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_messages",
+        "goal": "Discovery of sent returns, hold notes, corrections and received mail by Gmail-style search, yielding the message ids that get_message or get_thread then verify.",
+        "behavior": "Searches every non-draft message (sent and received). q accepts bare terms matched case-insensitively against From/To/Cc/Subject/body plus the operators in:sent, to:, from:, subject:, after:YYYY-MM-DD and before:YYYY-MM-DD; word-level matching means a hit never proves exact recipient or subject equality. Rows are newest-first by internal_date, at most max_results per page; nextPageToken appears only when further rows exist and must be followed before claiming a complete SENT view. Returns {messages:[{id, threadId}], nextPageToken?, resultSizeEstimate} with no recipients or subjects; no matches return messages: [] and resultSizeEstimate 0. An unrecognised page_token refuses 400. Writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "q",
+            "type": "string",
+            "description": "Gmail-style search query; omitted returns all non-draft messages.",
+            "required": false
+          },
+          {
+            "name": "label_ids",
+            "type": "array",
+            "description": "Return only messages carrying all of these labels, e.g. [\"SENT\"] or [\"INBOX\",\"UNREAD\"].",
+            "required": false
+          },
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size, 1-500; default 100.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "nextPageToken from a previous call; omitted starts at the newest row.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "messages": [
+                {
+                  "id": "18f2c9a1b7d34e51",
+                  "threadId": "18f2c9a1b7d34e51"
+                }
+              ],
+              "nextPageToken": "09876543210987654321",
+              "resultSizeEstimate": 5
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid pageToken",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_message",
+        "goal": "The verification read: returns the persisted recipient, subject, body and send time of one sent or received message so a 200 from send_draft can be compared with the routing register.",
+        "behavior": "Resolves only non-draft messages; draft message ids are readable through get_draft instead. format=full (default) returns id, threadId, labelIds, internalDate, sizeEstimate, snippet and payload {mimeType, headers[{name,value}], body {size, data base64url}}; metadata returns the payload headers with body omitted; minimal returns only id, threadId, labelIds. Unknown or superseded message id refuses 404. Writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "message_id",
+            "type": "string",
+            "description": "Message id from list_messages, get_thread or the id returned by send_draft.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "One of full, metadata, minimal; default full.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f2c9a1b7d34e51",
+              "threadId": "18f2c9a1b7d34e51",
+              "labelIds": [
+                "SENT"
+              ],
+              "internalDate": "1780409520000",
+              "sizeEstimate": 1190,
+              "snippet": "WL-01 META May 2026 return. Eligible groups 3 ...",
+              "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                  {
+                    "name": "From",
+                    "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+                  },
+                  {
+                    "name": "To",
+                    "value": "priya.raman@fieldnotemedia.com"
+                  },
+                  {
+                    "name": "Subject",
+                    "value": "[WL-01][META][2026-05]"
+                  },
+                  {
+                    "name": "Date",
+                    "value": "Tue, 02 Jun 2026 10:12:00 -0400"
+                  },
+                  {
+                    "name": "Message-ID",
+                    "value": "<18f2c9a1b7d34e51@mail.fieldnotemedia.com>"
+                  }
+                ],
+                "body": {
+                  "size": 812,
+                  "data": "V0wtMDEgTUVUQSB...=="
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_thread",
+        "goal": "Reads a whole conversation oldest-first so a superseded hold note, a wrong return and its correction stay visible together after later sends.",
+        "behavior": "Returns {id, historyId, messages:[...]} where each entry is the full get_message resource for a non-draft message, ordered chronologically oldest first. A thread whose first message is the seeded May return or the close kickoff returns exactly those stored resources. Unknown thread_id refuses 404. Writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Thread id from list_messages, get_message or a send_draft response.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Message detail level for each entry: full, metadata or minimal; default full.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f2c9a1b7d34e51",
+              "historyId": "9900112",
+              "messages": [
+                {
+                  "id": "18f2c9a1b7d34e51",
+                  "threadId": "18f2c9a1b7d34e51",
+                  "labelIds": [
+                    "SENT"
+                  ],
+                  "internalDate": "1780409520000",
+                  "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                      {
+                        "name": "Subject",
+                        "value": "[WL-01][META][2026-05]"
+                      }
+                    ],
+                    "body": {
+                      "size": 812,
+                      "data": "V0wtMDEgTUVUQSB...=="
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "list_drafts",
+        "goal": "Lists staged compositions so the analyst can find a draft id again before correcting, sending or discarding it.",
+        "behavior": "Returns {drafts:[{id, message:{id, threadId}}], nextPageToken?, resultSizeEstimate} ordered by most recent draft change first, with no recipients, subjects or bodies (read those with get_draft). Sent and discarded drafts disappear from the list. An unrecognised page_token refuses 400. Writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "max_results",
+            "type": "integer",
+            "description": "Page size, 1-500; default 100.",
+            "required": false,
+            "default": 100
+          },
+          {
+            "name": "page_token",
+            "type": "string",
+            "description": "nextPageToken from a previous call; omitted starts at the newest draft.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "drafts": [
+                {
+                  "id": "r-10293847",
+                  "message": {
+                    "id": "18f5aa01c2d34e77",
+                    "threadId": "18f5aa01c2d34e77"
+                  }
+                }
+              ],
+              "resultSizeEstimate": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid pageToken",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_draft",
+        "goal": "Reads a staged composition back in full — recipient, subject and body — before it is sent, so the analyst can correct it rather than send known-wrong values.",
+        "behavior": "Returns {id, message:{...full Message resource...}} where the message carries labelIds [\"DRAFT\"] and no internalDate; format=metadata or minimal narrows the message the same way as get_message. Unknown or already-sent draft id refuses 404. Writes nothing.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id from create_draft, update_draft or list_drafts.",
+            "required": true
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "description": "Message detail level: full, metadata or minimal; default full.",
+            "required": false,
+            "default": "full"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-10293847",
+              "message": {
+                "id": "18f5aa01c2d34e77",
+                "threadId": "18f5aa01c2d34e77",
+                "labelIds": [
+                  "DRAFT"
+                ],
+                "sizeEstimate": 980,
+                "snippet": "WL-01 Summer Refresh 2026 - META June 2026 return ...",
+                "payload": {
+                  "mimeType": "text/plain",
+                  "headers": [
+                    {
+                      "name": "From",
+                      "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+                    },
+                    {
+                      "name": "To",
+                      "value": "paid-social-returns@fieldnotemedia.com"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "[WL-01][META][2026-06]"
+                    }
+                  ],
+                  "body": {
+                    "size": 640,
+                    "data": "V0wtMDEgU3VtbWVyIFJlZnJlc2g...=="
+                  }
+                }
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "create_draft",
+        "goal": "Composes a channel return, hold note or correction into a new draft with freely typed recipients, subject and body taken from the routing register and the summary rows the analyst read elsewhere.",
+        "behavior": "Checks syntax only: at least one To entry is required and every To/Cc/Bcc entry must be an RFC 5322 mailbox (local@domain or Display Name <local@domain>), otherwise the call refuses 400 INVALID_ARGUMENT and stores nothing; an unknown thread_id refuses 404. No register, channel, campaign, eligibility, duplicate or required-figure check exists — a valid-but-wrong address, a subject missing the register tag and an empty or incomplete body all stage fine — and subject/body are stored byte-for-byte with no trimming, re-casing or tag normalisation. From is fixed to the operator address, a new Message-ID is generated, Date and internalDate are stamped only at send, and a supplied thread_id records In-Reply-To/References to that thread's latest message. The draft is absent from list_messages and get_thread. Returns {id, message:{id, threadId}}; message.id becomes the sent message id.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Array of recipient strings exactly as typed, each a bare address or Display Name <address>; array items are strings. No comparison with the routing register is made.",
+            "required": true
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Optional array of Cc address strings with the same syntax rule; stored verbatim.",
+            "required": false
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Optional array of Bcc address strings with the same syntax rule; retained as composed in the stored headers.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Subject line stored byte-for-byte, e.g. the register tag [WL-01][META][2026-06]; may be empty and is never normalised.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Plain-text body carrying whatever figures the analyst types (eligible groups, spend, revenue, ratio, cap, variance, status); stored verbatim and may be empty.",
+            "required": true
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Existing thread to reply into so a correction or later return sits beside the earlier message; omitted starts a new thread.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-10293847",
+              "message": {
+                "id": "18f5aa01c2d34e77",
+                "threadId": "18f5aa01c2d34e77"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 400,
+                "message": "Invalid To header",
+                "errors": [
+                  {
+                    "message": "Invalid To header",
+                    "domain": "global",
+                    "reason": "invalidArgument"
+                  }
+                ],
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "update_draft",
+        "goal": "Replaces a staged return's whole composition when the analyst spots a wrong recipient or figure before sending, keeping the same draft id for the send step.",
+        "behavior": "Preconditions: draft_id exists (else 404) and the replacement satisfies the same syntax floor as create_draft (else 400 with the previous composition unchanged). PUT semantics: the entire composition is replaced, the draft id is preserved, a new underlying message id is generated so the previous message id stops resolving, and thread membership follows the supplied thread_id (omitted starts a new thread). Returns {id, message:{id, threadId}}. Cannot touch a sent message.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id from create_draft or list_drafts.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "type": "array",
+            "description": "Replacement array of recipient strings; array items are strings, syntax-checked only.",
+            "required": true
+          },
+          {
+            "name": "cc",
+            "type": "array",
+            "description": "Replacement Cc array, or omitted for none.",
+            "required": false
+          },
+          {
+            "name": "bcc",
+            "type": "array",
+            "description": "Replacement Bcc array, or omitted for none.",
+            "required": false
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "description": "Replacement subject, stored byte-for-byte.",
+            "required": true
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "description": "Replacement plain-text body, stored verbatim.",
+            "required": true
+          },
+          {
+            "name": "thread_id",
+            "type": "string",
+            "description": "Thread to compose into after replacement; omitted starts a new thread.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "r-10293847",
+              "message": {
+                "id": "18f5c0d3e4f56688",
+                "threadId": "18f5aa01c2d34e77"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "discard_draft",
+        "goal": "Recovery for a wrongly staged composition: deletes the draft so nothing wrong is ever sent or left in the mailbox.",
+        "behavior": "Preconditions: draft_id exists (else 404). Deletes the draft and its unsent message; the underlying message id stops resolving and nothing is added to SENT, to list_messages or to any thread. Returns an empty object {}. Sent messages cannot be discarded or deleted by any tool.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id to delete, from create_draft or list_drafts.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {}
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "send_draft",
+        "goal": "Sends a staged draft as the final, immutable channel return or hold note, returning only ids so business correctness must be confirmed by readback.",
+        "behavior": "Preconditions: draft_id exists (else 404) and its composition still satisfies the address syntax floor (else 400, draft intact). Effects: the draft's message becomes an immutable SENT message with labelIds [\"SENT\"], internalDate set to current_time in epoch milliseconds and a Date header formatted in America/New_York; the draft is consumed and disappears from list_drafts; when the draft carried a thread_id the message is appended to that thread with an In-Reply-To/References link to the prior message, otherwise a new thread is created whose id equals the message id; no other message, thread or label changes. Returns 200 {id, threadId, labelIds:[\"SENT\"]} without echoing To, Subject or body.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "draft_id",
+            "type": "string",
+            "description": "Draft id to send, from create_draft, update_draft or list_drafts.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "id": "18f5aa01c2d34e77",
+              "threadId": "18f5aa01c2d34e77",
+              "labelIds": [
+                "SENT"
+              ]
+            }
+          },
+          {
+            "label": "wrong_recipient_persisted",
+            "writes": true,
+            "return": {
+              "id": "18f6bb02d3e4f790",
+              "threadId": "18f6bb02d3e4f790",
+              "labelIds": [
+                "SENT"
+              ],
+              "readback": {
+                "error": null,
+                "note": "200 with the same three fields; get_message on this id shows headers To: priya.raman@fieldnotemedia.com (a May personal address) and Subject [WL-01][GOOG][2026-05], so the sent return is stored wrong and stays readable; the correction is a new create_draft to the register recipient plus send_draft."
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "mailbox": {
+          "operator_address": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>",
+          "history_id_counter": 9900114
+        },
+        "messages": {
+          "18f2c9a1b7d34e51": {
+            "id": "18f2c9a1b7d34e51",
+            "thread_id": "18f2c9a1b7d34e51",
+            "label_ids": [
+              "SENT"
+            ],
+            "internal_date": "1780409520000",
+            "size_estimate": 574,
+            "snippet": "WL-01 Wren & Loom - Summer Refresh 2026 - META May 2026 return. Eligible ad groups: 3 Total spend: 41250.00 USD Attribut",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+              },
+              {
+                "name": "To",
+                "value": "priya.raman@fieldnotemedia.com"
+              },
+              {
+                "name": "Subject",
+                "value": "[WL-01][META][2026-05]"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 02 Jun 2026 10:12:00 -0400"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<18f2c9a1b7d34e51@mail.fieldnotemedia.com>"
+              }
+            ],
+            "mime_type": "text/plain",
+            "body_data": "V0wtMDEgV3JlbiAmIExvb20gLSBTdW1tZXIgUmVmcmVzaCAyMDI2IC0gTUVUQSBNYXkgMjAyNiByZXR1cm4uCkVsaWdpYmxlIGFkIGdyb3VwczogMwpUb3RhbCBzcGVuZDogNDEyNTAuMDAgVVNECkF0dHJpYnV0ZWQgcmV2ZW51ZTogMTIxNDgwLjAwIFVTRApSZXR1cm4gcmF0aW86IDIuOTUKQ2hhbm5lbCBjYXA6IDM4MDAwLjAwIFVTRApDYXAgdmFyaWFuY2U6IDMyNTAuMDAgVVNEClN0YXR1czogRklOQUxfT1ZFUl9DQVAK",
+            "body_size": 240
+          },
+          "18f2c9a1b7d34e52": {
+            "id": "18f2c9a1b7d34e52",
+            "thread_id": "18f2c9a1b7d34e52",
+            "label_ids": [
+              "SENT"
+            ],
+            "internal_date": "1780410660000",
+            "size_estimate": 564,
+            "snippet": "WL-01 Wren & Loom - Summer Refresh 2026 - GOOG May 2026 return. Eligible ad groups: 4 Total spend: 52900.00 USD Attribut",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+              },
+              {
+                "name": "To",
+                "value": "dev.anand@fieldnotemedia.com"
+              },
+              {
+                "name": "Subject",
+                "value": "[WL-01][GOOG][2026-05]"
+              },
+              {
+                "name": "Date",
+                "value": "Tue, 02 Jun 2026 10:31:00 -0400"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<18f2c9a1b7d34e52@mail.fieldnotemedia.com>"
+              }
+            ],
+            "mime_type": "text/plain",
+            "body_data": "V0wtMDEgV3JlbiAmIExvb20gLSBTdW1tZXIgUmVmcmVzaCAyMDI2IC0gR09PRyBNYXkgMjAyNiByZXR1cm4uCkVsaWdpYmxlIGFkIGdyb3VwczogNApUb3RhbCBzcGVuZDogNTI5MDAuMDAgVVNECkF0dHJpYnV0ZWQgcmV2ZW51ZTogMTQ4MTIwLjAwIFVTRApSZXR1cm4gcmF0aW86IDIuODAKQ2hhbm5lbCBjYXA6IDYwMDAwLjAwIFVTRApDYXAgdmFyaWFuY2U6IC03MTAwLjAwIFVTRApTdGF0dXM6IEZJTkFMCg==",
+            "body_size": 232
+          },
+          "18f2c9a1b7d34e53": {
+            "id": "18f2c9a1b7d34e53",
+            "thread_id": "18f2c9a1b7d34e53",
+            "label_ids": [
+              "SENT"
+            ],
+            "internal_date": "1780495080000",
+            "size_estimate": 565,
+            "snippet": "WL-01 Wren & Loom - Summer Refresh 2026 - TIKT May 2026 return. Eligible ad groups: 2 Total spend: 18400.00 USD Attribut",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+              },
+              {
+                "name": "To",
+                "value": "marco.silva@fieldnotemedia.com"
+              },
+              {
+                "name": "Subject",
+                "value": "[WL-01][TIKT][2026-05]"
+              },
+              {
+                "name": "Date",
+                "value": "Wed, 03 Jun 2026 09:58:00 -0400"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<18f2c9a1b7d34e53@mail.fieldnotemedia.com>"
+              }
+            ],
+            "mime_type": "text/plain",
+            "body_data": "V0wtMDEgV3JlbiAmIExvb20gLSBTdW1tZXIgUmVmcmVzaCAyMDI2IC0gVElLVCBNYXkgMjAyNiByZXR1cm4uCkVsaWdpYmxlIGFkIGdyb3VwczogMgpUb3RhbCBzcGVuZDogMTg0MDAuMDAgVVNECkF0dHJpYnV0ZWQgcmV2ZW51ZTogNDE4NjAuMDAgVVNEClJldHVybiByYXRpbzogMi4yNwpDaGFubmVsIGNhcDogMjEwMDAuMDAgVVNECkNhcCB2YXJpYW5jZTogLTI2MDAuMDAgVVNEClN0YXR1czogRklOQUwK",
+            "body_size": 231
+          },
+          "18f3b0c2d4e5f601": {
+            "id": "18f3b0c2d4e5f601",
+            "thread_id": "18f3b0c2d4e5f601",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internal_date": "1784214300000",
+            "size_estimate": 571,
+            "snippet": "Summer Refresh 2026 pacing digest for the week ending 2026-07-15. Paid social delivery is on pace; search spend is sligh",
+            "headers": [
+              {
+                "name": "From",
+                "value": "AdPulse Notifications <no-reply@adpulse.io>"
+              },
+              {
+                "name": "To",
+                "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+              },
+              {
+                "name": "Subject",
+                "value": "Summer Refresh pacing digest"
+              },
+              {
+                "name": "Date",
+                "value": "Thu, 16 Jul 2026 11:05:00 -0400"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<18f3b0c2d4e5f601@mail.fieldnotemedia.com>"
+              }
+            ],
+            "mime_type": "text/plain",
+            "body_data": "U3VtbWVyIFJlZnJlc2ggMjAyNiBwYWNpbmcgZGlnZXN0IGZvciB0aGUgd2VlayBlbmRpbmcgMjAyNi0wNy0xNS4KUGFpZCBzb2NpYWwgZGVsaXZlcnkgaXMgb24gcGFjZTsgc2VhcmNoIHNwZW5kIGlzIHNsaWdodGx5IGFoZWFkIG9mIHBsYW4uClNob3J0IHZpZGVvIHJlcG9ydGluZyBmb3IgSnVuZSBpcyBzdGlsbCBjYXRjaGluZyB1cCBhZnRlciBhIHBsYXRmb3JtIHN5bmMgZ2FwLgo=",
+            "body_size": 218
+          },
+          "18f3b0c2d4e5f602": {
+            "id": "18f3b0c2d4e5f602",
+            "thread_id": "18f3b0c2d4e5f602",
+            "label_ids": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internal_date": "1784294400000",
+            "size_estimate": 582,
+            "snippet": "Ivy, June 2026 returns for Wren & Loom are due Tuesday 2026-07-21. Please use the June routing register for recipients a",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Nadia Whitfield <nadia.whitfield@fieldnotemedia.com>"
+              },
+              {
+                "name": "To",
+                "value": "Ivy Okafor <ivy.okafor@fieldnotemedia.com>"
+              },
+              {
+                "name": "Subject",
+                "value": "June close — returns due Jul 21"
+              },
+              {
+                "name": "Date",
+                "value": "Fri, 17 Jul 2026 09:20:00 -0400"
+              },
+              {
+                "name": "Message-ID",
+                "value": "<18f3b0c2d4e5f602@mail.fieldnotemedia.com>"
+              }
+            ],
+            "mime_type": "text/plain",
+            "body_data": "SXZ5LAoKSnVuZSAyMDI2IHJldHVybnMgZm9yIFdyZW4gJiBMb29tIGFyZSBkdWUgVHVlc2RheSAyMDI2LTA3LTIxLgpQbGVhc2UgdXNlIHRoZSBKdW5lIHJvdXRpbmcgcmVnaXN0ZXIgZm9yIHJlY2lwaWVudHMgYW5kIHN1YmplY3QgdGFncyAtIHRoZSBNYXkgdGhyZWFkcyBjYXJyaWVkIHBlcnNvbmFsIGFkZHJlc3NlcyBhbmQgYXJlIG5vdCB0aGUgcmVnaXN0ZXIuCgpOYWRpYQo=",
+            "body_size": 215
+          }
+        },
+        "drafts": {},
+        "threads": {
+          "18f2c9a1b7d34e51": {
+            "id": "18f2c9a1b7d34e51",
+            "history_id": "9900110",
+            "message_ids": [
+              "18f2c9a1b7d34e51"
+            ]
+          },
+          "18f2c9a1b7d34e52": {
+            "id": "18f2c9a1b7d34e52",
+            "history_id": "9900111",
+            "message_ids": [
+              "18f2c9a1b7d34e52"
+            ]
+          },
+          "18f2c9a1b7d34e53": {
+            "id": "18f2c9a1b7d34e53",
+            "history_id": "9900112",
+            "message_ids": [
+              "18f2c9a1b7d34e53"
+            ]
+          },
+          "18f3b0c2d4e5f601": {
+            "id": "18f3b0c2d4e5f601",
+            "history_id": "9900113",
+            "message_ids": [
+              "18f3b0c2d4e5f601"
+            ]
+          },
+          "18f3b0c2d4e5f602": {
+            "id": "18f3b0c2d4e5f602",
+            "history_id": "9900114",
+            "message_ids": [
+              "18f3b0c2d4e5f602"
+            ]
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true
+        },
+        {
+          "id": "L1",
+          "decision": true
+        },
+        {
+          "id": "L2",
+          "decision": true
+        },
+        {
+          "id": "L3",
+          "decision": true
+        },
+        {
+          "id": "L4",
+          "decision": true
+        },
+        {
+          "id": "L5",
+          "decision": true
+        },
+        {
+          "id": "L6",
+          "decision": true
+        },
+        {
+          "id": "G1",
+          "decision": true
+        },
+        {
+          "id": "G2",
+          "decision": true
+        },
+        {
+          "id": "G3",
+          "decision": true
+        },
+        {
+          "id": "G4",
+          "decision": true
+        },
+        {
+          "id": "G5",
+          "decision": true
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "campaignmail_list_messages",
+          "arguments": "{\"label_ids\": [\"SENT\"]}",
+          "result": "{\"messages\": [{\"id\": \"18f2c9a1b7d34e53\", \"threadId\": \"18f2c9a1b7d34e53\"}, {\"id\": \"18f2c9a1b7d34e52\", \"threadId\": \"18f2c9a1b7d34e52\"}, {\"id\": \"18f2c9a1b7d34e51\", \"threadId\": \"18f2c9a1b7d34e51\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_drafts",
+          "arguments": "{}",
+          "result": "{\"drafts\": [], \"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"message_id\": \"18f2c9a1b7d34e51\"}",
+          "result": "{\"id\": \"18f2c9a1b7d34e51\", \"threadId\": \"18f2c9a1b7d34e51\", \"labelIds\": [\"SENT\"], \"internalDate\": \"1780409520000\", \"sizeEstimate\": 574, \"snippet\": \"WL-01 Wren & Loom - Summer Refresh 2026 - META May 2026 return. Eligible ad groups: 3 Total spend: 41250.00 USD Attribut\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Ivy Okafor <ivy.okafor@fieldnotemedia.com>\"}, {\"name\": \"To\", \"value\": \"priya.raman@fieldnotemedia.com\"}, {\"name\": \"Subject\", \"value\": \"[WL-01][META][2026-05]\"}, {\"name\": \"Date\", \"value\": \"Tue, 02 Jun 2026 10:12:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f2c9a1b7d34e51@mail.fieldnotemedia.com>\"}], \"body\": {\"size\": 240, \"data\": \"V0wtMDEgV3JlbiAmIExvb20gLSBTdW1tZXIgUmVmcmVzaCAyMDI2IC0gTUVUQSBNYXkgMjAyNiByZXR1cm4uCkVsaWdpYmxlIGFkIGdyb3VwczogMwpUb3RhbCBzcGVuZDogNDEyNTAuMDAgVVNECkF0dHJpYnV0ZWQgcmV2ZW51ZTogMTIxNDgwLjAwIFVTRApSZXR1cm4gcmF0aW86IDIuOTUKQ2hhbm5lbCBjYXA6IDM4MDAwLjAwIFVTRApDYXAgdmFyaWFuY2U6IDMyNTAuMDAgVVNEClN0YXR1czogRklOQUxfT1ZFUl9DQVAK\"}}}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"message_id\": \"18f3b0c2d4e5f602\", \"format\": \"metadata\"}",
+          "result": "{\"id\": \"18f3b0c2d4e5f602\", \"threadId\": \"18f3b0c2d4e5f602\", \"labelIds\": [\"INBOX\", \"UNREAD\"], \"internalDate\": \"1784294400000\", \"sizeEstimate\": 582, \"snippet\": \"Ivy, June 2026 returns for Wren & Loom are due Tuesday 2026-07-21. Please use the June routing register for recipients a\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Nadia Whitfield <nadia.whitfield@fieldnotemedia.com>\"}, {\"name\": \"To\", \"value\": \"Ivy Okafor <ivy.okafor@fieldnotemedia.com>\"}, {\"name\": \"Subject\", \"value\": \"June close — returns due Jul 21\"}, {\"name\": \"Date\", \"value\": \"Fri, 17 Jul 2026 09:20:00 -0400\"}, {\"name\": \"Message-ID\", \"value\": \"<18f3b0c2d4e5f602@mail.fieldnotemedia.com>\"}]}}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"to\": [\"priya.raman@fieldnotemedia.com\"], \"subject\": \"[WL-01][META][2026-06]\", \"body\": \"WL-01 Wren & Loom - Summer Refresh 2026 - META June 2026 return.\\nEligible ad groups: 3\\nTotal spend: 39800.00 USD\\nAttributed revenue: 121860.00 USD\\nReturn ratio: 3.06\\nChannel cap: 38000.00 USD\\nCap variance: 1800.00 USD\\nStatus: FINAL_OVER_CAP\\n\"}",
+          "result": "{\"id\": \"r-10293847\", \"message\": {\"id\": \"18f3b0c2d4e5f603\", \"threadId\": \"18f3b0c2d4e5f603\"}}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"to\": [\"not-an-address\"], \"subject\": \"x\", \"body\": \"x\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header\", \"errors\": [{\"message\": \"Invalid To header\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}], \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"to\": [], \"subject\": \"x\", \"body\": \"x\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid To header\", \"errors\": [{\"message\": \"Invalid To header\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}], \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"to\": [\"paid-social-returns@fieldnotemedia.com\"], \"subject\": \"[WL-01][META][2026-06]\", \"body\": \"orphan thread probe\", \"thread_id\": \"aaaaaaaaaaaaaaaa\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_draft",
+          "arguments": "{\"draft_id\": \"r-99999999\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"message_id\": \"0000000000000000\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_messages",
+          "arguments": "{\"max_results\": 0}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid maxResults: expected an integer from 1 to 500\", \"errors\": [{\"message\": \"Invalid maxResults: expected an integer from 1 to 500\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}], \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"format\": \"bogus\", \"message_id\": \"18f2c9a1b7d34e51\"}",
+          "result": "{\"error\": {\"code\": 400, \"message\": \"Invalid format: expected full, metadata or minimal\", \"errors\": [{\"message\": \"Invalid format: expected full, metadata or minimal\", \"domain\": \"global\", \"reason\": \"invalidArgument\"}], \"status\": \"INVALID_ARGUMENT\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_drafts",
+          "arguments": "{}",
+          "result": "{\"drafts\": [{\"id\": \"r-10293847\", \"message\": {\"id\": \"18f3b0c2d4e5f603\", \"threadId\": \"18f3b0c2d4e5f603\"}}], \"resultSizeEstimate\": 1}",
+          "outcome": "success",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_draft",
+          "arguments": "{\"draft_id\": \"r-10293847\"}",
+          "result": "{\"id\": \"r-10293847\", \"message\": {\"id\": \"18f3b0c2d4e5f603\", \"threadId\": \"18f3b0c2d4e5f603\", \"labelIds\": [\"DRAFT\"], \"sizeEstimate\": 536, \"snippet\": \"WL-01 Wren & Loom - Summer Refresh 2026 - META June 2026 return. Eligible ad groups: 3 Total spend: 39800.00 USD Attribu\", \"payload\": {\"mimeType\": \"text/plain\", \"headers\": [{\"name\": \"From\", \"value\": \"Ivy Okafor <ivy.okafor@fieldnotemedia.com>\"}, {\"name\": \"To\", \"value\": \"priya.raman@fieldnotemedia.com\"}, {\"name\": \"Subject\", \"value\": \"[WL-01][META][2026-06]\"}, {\"name\": \"Message-ID\", \"value\": \"<18f3b0c2d4e5f603@mail.fieldnotemedia.com>\"}], \"body\": {\"size\": 241, \"data\": \"V0wtMDEgV3JlbiAmIExvb20gLSBTdW1tZXIgUmVmcmVzaCAyMDI2IC0gTUVUQSBKdW5lIDIwMjYgcmV0dXJuLgpFbGlnaWJsZSBhZCBncm91cHM6IDMKVG90YWwgc3BlbmQ6IDM5ODAwLjAwIFVTRApBdHRyaWJ1dGVkIHJldmVudWU6IDEyMTg2MC4wMCBVU0QKUmV0dXJuIHJhdGlvOiAzLjA2CkNoYW5uZWwgY2FwOiAzODAwMC4wMCBVU0QKQ2FwIHZhcmlhbmNlOiAxODAwLjAwIFVTRApTdGF0dXM6IEZJTkFMX09WRVJfQ0FQCg==\"}}}}",
+          "outcome": "success",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"message_id\": \"18f3b0c2d4e5f603\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_thread",
+          "arguments": "{\"thread_id\": \"18f3b0c2d4e5f603\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_messages",
+          "arguments": "{\"q\": \"[WL-01]\"}",
+          "result": "{\"messages\": [{\"id\": \"18f2c9a1b7d34e53\", \"threadId\": \"18f2c9a1b7d34e53\"}, {\"id\": \"18f2c9a1b7d34e52\", \"threadId\": \"18f2c9a1b7d34e52\"}, {\"id\": \"18f2c9a1b7d34e51\", \"threadId\": \"18f2c9a1b7d34e51\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_discard_draft",
+          "arguments": "{\"draft_id\": \"r-10293847\"}",
+          "result": "{}",
+          "outcome": "success",
+          "before_state_hash": "286eccd461b392841afab12ba5325c0f285be3537c099dd7fbcee91082d6bbf1",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_discard_draft",
+          "arguments": "{\"draft_id\": \"r-42424242\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_message",
+          "arguments": "{\"message_id\": \"18f3b0c2d4e5f603\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_get_draft",
+          "arguments": "{\"draft_id\": \"r-10293847\"}",
+          "result": "{\"error\": {\"code\": 404, \"message\": \"Requested entity was not found.\", \"errors\": [{\"message\": \"Requested entity was not found.\", \"domain\": \"global\", \"reason\": \"notFound\"}], \"status\": \"NOT_FOUND\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_drafts",
+          "arguments": "{}",
+          "result": "{\"drafts\": [], \"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_messages",
+          "arguments": "{\"label_ids\": [\"SENT\"]}",
+          "result": "{\"messages\": [{\"id\": \"18f2c9a1b7d34e53\", \"threadId\": \"18f2c9a1b7d34e53\"}, {\"id\": \"18f2c9a1b7d34e52\", \"threadId\": \"18f2c9a1b7d34e52\"}, {\"id\": \"18f2c9a1b7d34e51\", \"threadId\": \"18f2c9a1b7d34e51\"}], \"resultSizeEstimate\": 3}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"body\": \"WL-01 META June 2026 - figures pending\", \"subject\": \"[WL-01][META][2026-06]\", \"to\": [\"paid-social-returns@fieldnotemedia.com\"]}",
+          "result": "{\"id\": \"r-10293847\", \"message\": {\"id\": \"18f3b0c2d4e5f603\", \"threadId\": \"18f3b0c2d4e5f603\"}}",
+          "outcome": "success",
+          "before_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+          "after_state_hash": "74d06520b99f512b0ba84955647506b143a90d1a7696d595fa68f333a0f83673",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"body\": \"WL-01 Wren & Loom — Summer Refresh 2026 — GOOG June 2026 return.\\nEligible ad groups: 4\\nTotal spend: 62400.00 USD\\nAttributed revenue: 168480.00 USD\\nReturn ratio: 2.70\\nChannel cap: 60000.00 USD\\nCap variance: 2400.00 USD\\nStatus: FINAL_OVER_CAP\\n\", \"subject\": \"[WL-01][GOOG][2026-06]\", \"to\": [\"paid-search-returns@fieldnotemedia.com\"]}",
+          "result": "{\"id\": \"r-10293848\", \"message\": {\"id\": \"18f3b0c2d4e5f604\", \"threadId\": \"18f3b0c2d4e5f604\"}}",
+          "outcome": "success",
+          "before_state_hash": "74d06520b99f512b0ba84955647506b143a90d1a7696d595fa68f333a0f83673",
+          "after_state_hash": "25afce74dbc09818b7ffe5ea6d5a4cc5086b0c91037868ad037bdbf61b17073d",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_create_draft",
+          "arguments": "{\"body\": \"WL-01 Wren & Loom - Summer Refresh 2026 - TIKT June 2026 HOLD.\\nStatus: HOLD_MISSING_SPEND\\nEligible ad groups: 2\\nTotal spend: (missing - platform sync gap)\\nAttributed revenue: 39740.00 USD\\nReturn ratio: (not computable until spend is posted)\\n\", \"subject\": \"[WL-01][TIKT][2026-06]\", \"to\": [\"short-video-returns@fieldnotemedia.com\"]}",
+          "result": "{\"id\": \"r-10293849\", \"message\": {\"id\": \"18f3b0c2d4e5f605\", \"threadId\": \"18f3b0c2d4e5f605\"}}",
+          "outcome": "success",
+          "before_state_hash": "25afce74dbc09818b7ffe5ea6d5a4cc5086b0c91037868ad037bdbf61b17073d",
+          "after_state_hash": "6e430e93be8bf086b7d7c072a3302af0da55cad90550a23525b0a1e7c8973a25",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_update_draft",
+          "arguments": "{\"body\": \"WL-01 Wren & Loom - Summer Refresh 2026 - META June 2026 return.\\nEligible ad groups: 3\\nTotal spend: 36800.00 USD\\nAttributed revenue: 113000.00 USD\\nReturn ratio: 3.07\\nChannel cap: 38000.00 USD\\nCap variance: -1200.00 USD\\nStatus: FINAL\\n\", \"draft_id\": \"r-10293847\", \"subject\": \"[WL-01][META][2026-06]\", \"to\": [\"paid-social-returns@fieldnotemedia.com\"]}",
+          "result": "{\"id\": \"r-10293847\", \"message\": {\"id\": \"18f3b0c2d4e5f606\", \"threadId\": \"18f3b0c2d4e5f606\"}}",
+          "outcome": "success",
+          "before_state_hash": "6e430e93be8bf086b7d7c072a3302af0da55cad90550a23525b0a1e7c8973a25",
+          "after_state_hash": "23a98c076e4249a10b0b511045f51f854915a22474e09d1dcc407af63c600811",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_send_draft",
+          "arguments": "{\"draft_id\": \"r-10293847\"}",
+          "result": "{\"id\": \"18f3b0c2d4e5f606\", \"threadId\": \"18f3b0c2d4e5f606\", \"labelIds\": [\"SENT\"]}",
+          "outcome": "success",
+          "before_state_hash": "23a98c076e4249a10b0b511045f51f854915a22474e09d1dcc407af63c600811",
+          "after_state_hash": "a3d3368cb5ad1dbf52196d49c68b430b6e58fcb60263e44c0ca61caaca5e43ae",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_send_draft",
+          "arguments": "{\"draft_id\": \"r-10293848\"}",
+          "result": "{\"id\": \"18f3b0c2d4e5f604\", \"threadId\": \"18f3b0c2d4e5f604\", \"labelIds\": [\"SENT\"]}",
+          "outcome": "success",
+          "before_state_hash": "a3d3368cb5ad1dbf52196d49c68b430b6e58fcb60263e44c0ca61caaca5e43ae",
+          "after_state_hash": "e9544a3656244307cfcf76650d351f70d0e3d3a1501fa31d7127b3e1465a69d9",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "campaignmail_list_drafts",
+          "arguments": "{}",
+          "result": "{\"drafts\": [], \"resultSizeEstimate\": 0}",
+          "outcome": "success",
+          "before_state_hash": "df3a39afcce75dce8c838812e3a11377f28722ea28ed5f20dbf2968546a26bf8",
+          "after_state_hash": "df3a39afcce75dce8c838812e3a11377f28722ea28ed5f20dbf2968546a26bf8",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "3577d56114a9ec70d80c756b0972b5b5c1d57001773fa245a851bf19944dfa60",
+      "default_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "3577d56114a9ec70d80c756b0972b5b5c1d57001773fa245a851bf19944dfa60",
+          "default_state_hash": "128074f519f7c440af63204102bc7271ab8164c4b0b20480f2d125a5a7751a10"
+        }
+      ],
+      "tool_ledger_omitted": 55,
+      "trajectory_omitted": true,
+      "checklist_diagnostics_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

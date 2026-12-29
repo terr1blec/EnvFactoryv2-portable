@@ -111,7 +111,7 @@ def test_require_disposed_choices_records_pruned_fields():
     assert "unbound_fields" not in evidence["c"]["binding"]
 
 
-def test_require_disposed_choices_rejects_record_exposed_by_pruning():
+def test_require_disposed_choices_preserves_waiver_needed_by_sibling_record():
     initial = {"ClientBilling": {"invoices": {"A": {"status": "open"}, "B": {"status": "open"}}}}
     final = {"ClientBilling": {"invoices": {"A": {"status": "closed"}, "B": {"status": "closed"}}}}
     trace = [{"role": "assistant", "tools": [{"name": "close", "arguments": {"status": "closed"}}]},
@@ -119,10 +119,10 @@ def test_require_disposed_choices_rejects_record_exposed_by_pruning():
     assertion = row("invoices", "id", "status", expected=[{"id": "A", "status": "closed"}])
     evidence = {"c": entry([assertion], "invoices.status")}
     assert undisposed_choices(evidence, initial, final, trace) == []
-    with pytest.raises(ModelOutputValidationError, match=r"ClientBilling\.invoices\[B\]"):
-        propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state=initial)),
-                                         {"evidence": evidence}, "repair", reference=NS(final_state=final, trajectory=trace))
-    assert "unbound_fields" not in evidence["c"]["binding"]
+    reference = NS(final_state=final, trajectory=trace)
+    assert propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state=initial)),
+                                             {"evidence": evidence}, "repair", reference=reference) is reference
+    assert evidence["c"]["binding"]["unbound_fields"] == {"ClientBilling.invoices.status": "Not required"}
 
 
 def test_prompt_requires_assertion_local_sources():
@@ -154,7 +154,7 @@ async def test_propose_prunes_stale_key_in_one_turn(monkeypatch):
         return [*steps, {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
 
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
-    result = await propose.propose.__wrapped__(gen, context, task, sub_id="repair")
+    result = await propose.propose(gen, context, task, sub_id="repair")
     assert modes == [True]
     assert not result["evidence"]["finish"]["binding"].get("unbound_fields")
     assert task.reference is reference

@@ -33,6 +33,7 @@ from src.gen.env_gen.prompts import (
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
     AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
 )
+from src.gen.env_gen.profiles import profile_metadata, render_profile_prompt, simulated_auth
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
@@ -258,6 +259,7 @@ class EnvGenConfig(GenConfig):
     # Pipeline Configuration
     max_iterations: int = 20 # Code and Judge stages; research and draft have their own output retries
     mode: EnvGenMode = EnvGenMode.Real
+    generation_profile: str | None = None # Explicit opt-in: simulated_auth permits offline synthetic auth
 
     # Draft Configuration: ceilings on the designed surface, not targets
     max_tools: int = 30
@@ -299,6 +301,7 @@ class EnvGenConfig(GenConfig):
     evolve_review: bool = True # A reviewer judges each validated edit before it publishes
 
     def __post_init__(self):
+        simulated_auth(self) # Reject unknown profiles before creating directories or loading agents.
         if self.log_folder is None:
             self.log_folder = Path(self.tool_folder).parent / "logs" / "environments"
         self.report_folder = Path(self.report_folder) if self.report_folder is not None else Path(self.tool_folder).parent / "reports"
@@ -482,7 +485,8 @@ class EnvGen(EnvEvolution, Gen):
                 model=self.research_model,
                 model_settings=self.agent_model_settings("research"),
                 instructions=get_research_agent_instructions,
-                tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
+                tools=([read_sketch] if simulated_auth(self.config) else
+                       [*web_tools(search, batch_search, extract, get_sub_domains), read_sketch]),
             )
             self.draft_agent = Agent(
                 name="DraftAgent",
@@ -494,19 +498,21 @@ class EnvGen(EnvEvolution, Gen):
             name="CodeAgent",
             model=self.code_model,
             model_settings=self.agent_model_settings("code"),
-            instructions=CODE_AGENT_PROMPT,
+            instructions=render_profile_prompt(CODE_AGENT_PROMPT, self.config, "code"),
             tools=[write_code, edit_code, read_code] + (
                 [run_member_case] if not self.revision_only and self.config.member_case_limit else []),
         )
         if self.revision_only:
             self.critique_agent = Agent(
                 name="CritiqueAgent", model=self.critique_model,
-                model_settings=self.agent_model_settings("critique"), instructions=CRITIQUE_PROMPT,
+                model_settings=self.agent_model_settings("critique"),
+                instructions=render_profile_prompt(CRITIQUE_PROMPT, self.config, "maintenance"),
             )
             if self.config.evolve_review:
                 self.review_agent = Agent(
                     name="ReviewAgent", model=self.review_model,
-                    model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT,
+                    model_settings=self.agent_model_settings("review"),
+                    instructions=render_profile_prompt(EDIT_REVIEW_PROMPT, self.config, "maintenance"),
                 )
         if not self.revision_only:
             self.judge_agent = Agent(
@@ -833,9 +839,10 @@ class EnvGen(EnvEvolution, Gen):
                 contract=_judge_contract(context),
             )
             if context.verdict is None:
-                prompt = AGENT_JUDGE_USER_PROMPT.format(**fields)
+                prompt = render_profile_prompt(AGENT_JUDGE_USER_PROMPT, self.config, "judge_rubric").format(**fields)
             else:
-                prompt = AGENT_REJUDGE_USER_PROMPT.format(**fields, **self._rejudge_fields(context))
+                prompt = render_profile_prompt(AGENT_REJUDGE_USER_PROMPT, self.config, "judge_rubric").format(
+                    **fields, **self._rejudge_fields(context))
             prompt = self._with_guidance(prompt)
             if context.verdict is not None:
                 prompt += ("\n\n# L1 Mixed Reuse\nFor Fresh+Reused: L1, only these previously exercised tools "
@@ -1025,7 +1032,7 @@ class EnvGen(EnvEvolution, Gen):
     @retry("research_agent")
     async def research(self, context: EnvGenContext) -> EnvGenState:
         """Research a direction and hand source facts and mechanics to Draft."""
-        context.offline_research = context.offline_research or not web_enabled()
+        context.offline_research = context.offline_research or simulated_auth(context.config) or not web_enabled()
         # The gateway refused web content once: research from the model's own knowledge of the API
         agent = self.research_agent.clone(tools=[read_sketch]) if context.offline_research else self.research_agent
 
@@ -1641,7 +1648,8 @@ class EnvGen(EnvEvolution, Gen):
         # Build the judge system prompt
         env_name = context.env_name
         tools = self.tool_manager.filter_tools([env_name])
-        context.judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools + [ADVANCE_TIME_SCHEMA])
+        context.judge_prompt = self.template.build_system(
+            render_profile_prompt(AGENT_JUDGE_PROMPT, self.config, "judge"), tools + [ADVANCE_TIME_SCHEMA])
 
         # Build the seed with default state
         client_id = f"{env_name}-{context.id}-judge"
@@ -1908,6 +1916,7 @@ class EnvGen(EnvEvolution, Gen):
             files[tool_path] = context.code.encode("utf-8")
         if context.env_name:
             payload = {
+                **profile_metadata(self.config),
                 "env_name": env_name,
                 "registered": success,
                 "run_id": run,
@@ -1953,7 +1962,8 @@ class EnvGen(EnvEvolution, Gen):
             destination = report_folder / "research.md"
             files[destination] = context.research_report.encode("utf-8")
             artifacts["research"] = str(destination)
-        operation = {**(payload if context.env_name else {}), "operation_id": context.id, "run_id": run,
+        operation = {**(payload if context.env_name else {}), **profile_metadata(self.config),
+                     "operation_id": context.id, "run_id": run,
                      "env_name": context.env_name or None, "requested_name": self.config.expected_name,
                      "outcome": outcome, "registered": success, "reason": reason,
                      "artifacts": artifacts, "artifact": str(operation_path), "log_folder": str(self.config.log_folder)}

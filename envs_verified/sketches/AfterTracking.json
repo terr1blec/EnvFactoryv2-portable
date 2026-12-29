@@ -1,0 +1,378 @@
+{
+  "name": "AfterTracking",
+  "description": "Read-only Northline Parcel carrier-scan console for Pine & Parcel's post-sale resolutions desk. The logistics analyst searches shipments by order or tracking number, reads the chronological scan history, signed delivery proof and carrier exceptions, and proves delivery without carrier liability before the desk compensates an order line.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Shipment"
+    },
+    {
+      "name": "ScanEvent"
+    },
+    {
+      "name": "DeliveryProof"
+    },
+    {
+      "name": "ShipmentException"
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_delivery_proof",
+      "goal": "Signed-delivery proof for one shipment: the delivered instant, the carrier-captured signature name and the point-of-delivery state the desk quotes when it rules out a lost-parcel remedy and dates the delivered units.",
+      "behavior": "Precondition: tracking number confirmed via get_shipment or search_shipments. Derives the proof from the DELIVERED scan of that shipment: returns tracking_number, delivered (true only when a DELIVERED scan exists), delivered_at (UTC), delivered_at_local (America/New_York), signed_by_name, delivery_location_text, pod_state (AVAILABLE when a signature record exists, NOT_CAPTURED otherwise) and pod_reference. A shipment with no DELIVERED scan is a completed negative read, not a refusal: delivered=false with null delivered_at, delivered_at_local, signed_by_name, delivery_location_text and pod_reference and pod_state NOT_CAPTURED, so an absent proof can never be mistaken for delivery. Unknown tracking number is refused with NOT_FOUND. Reads only; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Northline tracking number, e.g. NP-4471-8802 (case-insensitive).",
+          "name": "tracking_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tracking_number": "NP-4471-8802",
+            "delivered": true,
+            "delivered_at": "2026-07-06T18:47:00Z",
+            "delivered_at_local": "2026-07-06T14:47:00-04:00",
+            "signed_by_name": "M. Chen",
+            "delivery_location_text": "Front door",
+            "pod_state": "AVAILABLE",
+            "pod_reference": "POD-NP44718802-01"
+          }
+        },
+        {
+          "label": "not_delivered",
+          "return": {
+            "tracking_number": "NP-4470-7731",
+            "delivered": false,
+            "delivered_at": null,
+            "delivered_at_local": null,
+            "signed_by_name": null,
+            "delivery_location_text": null,
+            "pod_state": "NOT_CAPTURED",
+            "pod_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No shipment found for tracking number NP-0000-0000.",
+              "field": "tracking_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Anchor read: confirm that a tracking number really belongs to the order under review, with carrier, service, ship-to, delivered instant and exception counters, before any return or compensation reasoning uses it.",
+      "behavior": "Precondition: a tracking number obtained from AfterOrders or from search_shipments. Returns the full shipment object: tracking_number, carrier_code, carrier_name, service_level, order_reference, ship_to{name, city, state, postal_code, country_code}, shipped_at, estimated_delivery_date, delivered_at, current_status (derived from the highest occurred_at then sequence scan), package_count, last_scan_at, exception_count, open_exception_count. A pure read that changes nothing; unknown tracking number is refused with NOT_FOUND and no record is created or altered.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Northline tracking number taken from AfterOrders' fulfillment record or from search_shipments, e.g. NP-4471-8802 (case-insensitive).",
+          "name": "tracking_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tracking_number": "NP-4471-8802",
+            "carrier_code": "NORTHLINE",
+            "carrier_name": "Northline Parcel",
+            "service_level": "Northline Ground",
+            "order_reference": "PP-104882",
+            "ship_to": {
+              "name": "Maya Chen",
+              "city": "Raleigh",
+              "state": "NC",
+              "postal_code": "27604",
+              "country_code": "US"
+            },
+            "shipped_at": "2026-07-02T19:12:00Z",
+            "estimated_delivery_date": "2026-07-06",
+            "delivered_at": "2026-07-06T18:47:00Z",
+            "current_status": "DELIVERED",
+            "package_count": 1,
+            "last_scan_at": "2026-07-06T18:47:00Z",
+            "exception_count": 0,
+            "open_exception_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No shipment found for tracking number NP-0000-0000.",
+              "field": "tracking_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scan_events",
+      "goal": "Full chronological scan history for one shipment: the independent evidence of the signed delivery, of any earlier exception or failed attempt, and — by comparison with the earlier read — that no scan changed before payout.",
+      "behavior": "Precondition: tracking number confirmed via get_shipment or search_shipments. Returns every scan of the shipment, ascending by occurred_at then sequence, including out-of-order-looking mid-history exception scans; since/until filter on occurred_at inclusively (UTC instants, occurrence time only). Reading only current_status is insufficient by design. Returns {\"tracking_number\", \"order_reference\", \"current_status\", \"event_count\", \"events\": [...]}, each event with event_id, tracking_number, sequence, occurred_at, occurred_local (America/New_York offset), status, carrier_event_code, description, location{city, state, postal_code, country_code}, source, signed_by, pod_reference. A window that excludes all scans returns event_count 0 with an empty events array; unknown tracking number is refused with NOT_FOUND. Nothing is written, and scans are append-only — a later contradicting scan appears as an additional event and must trigger re-derivation downstream.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Northline tracking number, e.g. NP-4471-8802 (case-insensitive).",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive UTC ISO-8601 lower bound on occurred_at, e.g. 2026-07-06T00:00:00Z; omit to start at the first scan.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive UTC ISO-8601 upper bound on occurred_at; omit to read through the latest scan.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "until",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tracking_number": "NP-4471-8802",
+            "order_reference": "PP-104882",
+            "current_status": "DELIVERED",
+            "event_count": 5,
+            "events": [
+              {
+                "event_id": "EVT-NP4471-8802-05",
+                "tracking_number": "NP-4471-8802",
+                "sequence": 5,
+                "occurred_at": "2026-07-06T18:47:00Z",
+                "occurred_local": "2026-07-06T14:47:00-04:00",
+                "status": "DELIVERED",
+                "carrier_event_code": "DL",
+                "description": "Delivered, front door",
+                "location": {
+                  "city": "Raleigh",
+                  "state": "NC",
+                  "postal_code": "27604",
+                  "country_code": "US"
+                },
+                "source": "CARRIER_SCAN",
+                "signed_by": "M. Chen",
+                "pod_reference": "POD-NP44718802-01"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No scan events found for tracking number NP-0000-0000.",
+              "field": "tracking_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipment_exceptions",
+      "goal": "Exception history per shipment, so the desk can prove the absence of a carrier-liability problem as a positive finding, or see that a lost/damaged-in-transit claim — not the warehouse-return refund — is the primary remedy.",
+      "behavior": "Precondition: tracking number obtained from search_shipments or get_shipment. Returns {\"tracking_number\", \"order_reference\", \"exception_count\", \"open_exception_count\", \"exceptions\": [...]} where exception_count and open_exception_count always describe the whole history regardless of the filter, and each exception carries exception_id, tracking_number, code, category (CARRIER_LIABILITY, TRANSIT_DELAY, ADDRESS, RECIPIENT), description, opened_at, resolved_at, resolution, responsible_party, related_event_id and derived status (OPEN when resolved_at is null, else RESOLVED). status filters the returned rows: OPEN, RESOLVED or ALL (default ALL). A shipment with no exceptions returns an empty array with exception_count 0 and open_exception_count 0 — the clean-carrier finding for NP-4471-8802. Unknown tracking number, or a status value outside OPEN/RESOLVED/ALL, is refused. Reads only; exceptions are append-only and never resolved or edited by a tool.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Northline tracking number, e.g. NP-4470-7731 (case-insensitive).",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Which rows to return: OPEN, RESOLVED or ALL (default ALL, covering the whole append-only history); the counts always describe the whole history.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tracking_number": "NP-4470-7731",
+            "order_reference": "PP-104902",
+            "exception_count": 1,
+            "open_exception_count": 1,
+            "exceptions": [
+              {
+                "exception_id": "EXC-NP44707731-01",
+                "tracking_number": "NP-4470-7731",
+                "code": "DAMAGED_IN_TRANSIT",
+                "category": "CARRIER_LIABILITY",
+                "description": "Carton crushed in transit; contents damaged",
+                "opened_at": "2026-07-12T08:30:00Z",
+                "resolved_at": null,
+                "resolution": null,
+                "responsible_party": "CARRIER",
+                "related_event_id": "EVT-NP4470-7731-03",
+                "status": "OPEN"
+              }
+            ]
+          }
+        },
+        {
+          "label": "no_exceptions",
+          "return": {
+            "tracking_number": "NP-4471-8802",
+            "order_reference": "PP-104882",
+            "exception_count": 0,
+            "open_exception_count": 0,
+            "exceptions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "status must be one of OPEN, RESOLVED, ALL.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_shipments",
+      "goal": "Discovery: turn the cross-system reference the desk already holds (order_reference and/or tracking_number from AfterOrders, or a recipient name from AfterMail) into the exact Northline shipment and its tracking number. Returns every match so a same-name misfire is visible before scans are read.",
+      "behavior": "All supplied filters are AND-combined: order_reference is an exact match, tracking_number is an exact case-insensitive match, recipient_name is a case-insensitive substring match on ship_to.name (returns all such shipments, e.g. both Maya Chen shipments), status is an exact match on the derived current_status, and delivered_from/delivered_to bound delivered_at by America/New_York calendar date inclusively (a shipment with no DELIVERED scan is excluded when either bound is supplied). With no parameters it returns all five seeded shipments. Results are ordered by delivered_at descending, nulls last, then tracking_number. Returns {\"shipments\": [summary objects], \"total\": integer} where each summary carries tracking_number, carrier_code, carrier_name, order_reference, ship_to{name, city, state, postal_code}, current_status, delivered_at, estimated_delivery_date, exception_count, open_exception_count, last_scan_at. An unknown tracking number or order reference yields an empty shipments array with total 0 (never an invented shipment, never a refusal). A status value outside the closed catalog, or delivered_from later than delivered_to, is refused and nothing is returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pine & Parcel order reference from AfterOrders, e.g. PP-104882; exact match. This is the authoritative key handed over by AfterOrders.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Northline tracking number, e.g. NP-4471-8802; case-insensitive exact match.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ship-to name substring, case-insensitive, e.g. Maya Chen; several distinct shipments may match, so compare order_reference and postal_code.",
+          "nullable": true,
+          "name": "recipient_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Derived shipment status, exactly one of PRE_TRANSIT, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, EXCEPTION or RETURN_TO_SENDER.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound (YYYY-MM-DD) on the America/New_York calendar date of delivered_at; shipments with no delivery scan are excluded.",
+          "nullable": true,
+          "name": "delivered_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound (YYYY-MM-DD) on that same local date.",
+          "nullable": true,
+          "name": "delivered_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              {
+                "tracking_number": "NP-4471-8802",
+                "carrier_code": "NORTHLINE",
+                "carrier_name": "Northline Parcel",
+                "order_reference": "PP-104882",
+                "ship_to": {
+                  "name": "Maya Chen",
+                  "city": "Raleigh",
+                  "state": "NC",
+                  "postal_code": "27604"
+                },
+                "current_status": "DELIVERED",
+                "delivered_at": "2026-07-06T18:47:00Z",
+                "estimated_delivery_date": "2026-07-06",
+                "exception_count": 0,
+                "open_exception_count": 0,
+                "last_scan_at": "2026-07-06T18:47:00Z"
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "status must be one of PRE_TRANSIT, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, EXCEPTION, RETURN_TO_SENDER.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

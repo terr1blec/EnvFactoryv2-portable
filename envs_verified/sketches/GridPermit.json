@@ -1,0 +1,1245 @@
+{
+  "name": "GridPermit",
+  "description": "Dispatch-permission console for Copper Basin Electric Cooperative's switching order SO-2026-0721-04 at Ocotillo Substation, Bay 4. The dispatch controller reads the order, grants and withdraws the OPEN_BREAKER, OPEN_ISOLATOR and APPLY_GROUND permissions against presented switch receipts and FDR-12 telemetry snapshots, records ground-application completion, and verifies the order target read-only.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "SwitchingOrder",
+      "role": "Anchor record owned only by GridPermit: switching order SO-2026-0721-04 for Ocotillo Substation Bay 4 feeder F-12, its validity window, its fixed action-to-device bindings and its ACTIVE/COMPLETE/SPOILED progress.",
+      "visibility": "direct",
+      "lifecycle": "Created in the opening fixture at status ACTIVE, current_step 1, accepted_step_count 0, completed_at null. Advanced by request_permission (freezes one step, increments current_step and accepted_step_count) and by record_ground_application (status COMPLETE, completed_at set, current_step null, accepted_step_count 3). Any write call presenting well-formed evidence of a switch movement outside the three canonical step movements sets status SPOILED with spoiled_at and spoilage_receipt_ref; SPOILED is terminal and one-way, and COMPLETE can also become SPOILED on such evidence. Read by get_switching_order and check_order_target.",
+      "fields": [
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "Fixed identifier \"SO-2026-0721-04\"; the only order this console serves."
+        },
+        {
+          "name": "substation",
+          "type": "string",
+          "description": "\"Ocotillo\"."
+        },
+        {
+          "name": "bay",
+          "type": "string",
+          "description": "\"Bay 4\"."
+        },
+        {
+          "name": "feeder",
+          "type": "string",
+          "description": "\"F-12\"."
+        },
+        {
+          "name": "telemetry_point",
+          "type": "string",
+          "description": "\"FDR-12\"; the telemetry point whose snapshot gates steps 2 and 3 and completion."
+        },
+        {
+          "name": "device_refs",
+          "type": "object",
+          "description": "Fixed action-to-device binding: {\"OPEN_BREAKER\":\"BKR-104\",\"OPEN_ISOLATOR\":\"DS-1042\",\"APPLY_GROUND\":\"GRD-1042\"}."
+        },
+        {
+          "name": "permitted_actions",
+          "type": "array",
+          "description": "Closed list [\"OPEN_BREAKER\",\"OPEN_ISOLATOR\",\"APPLY_GROUND\"]; every other action code, including CLOSE_BREAKER, CLOSE_ISOLATOR, REMOVE_GROUND, RESET and RELEASE, can never receive a permit."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "UTC instant 2026-07-21T15:00:00Z (08:00 MST); switching evidence dated before it is out of window."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "UTC instant 2026-07-21T18:00:00Z (11:00 MST); at or after it every write is refused WINDOW_CLOSED and unused permits read as EXPIRED."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "\"America/Phoenix\" (MST, UTC-7, no daylight saving)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while steps remain, COMPLETE after record_ground_application succeeds, SPOILED after an extra switch action; SPOILED is terminal."
+        },
+        {
+          "name": "current_step",
+          "type": "integer",
+          "description": "Step number 1-3 waiting for its permit; null once COMPLETE or SPOILED."
+        },
+        {
+          "name": "accepted_step_count",
+          "type": "integer",
+          "description": "0-3, the number of frozen SwitchStepEvidence rows."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "UTC instant of completion, else null."
+        },
+        {
+          "name": "spoiled_at",
+          "type": "string",
+          "description": "UTC instant the order was spoiled, else null."
+        },
+        {
+          "name": "spoilage_receipt_ref",
+          "type": "string",
+          "description": "receipt_ref of the unauthorized movement that spoiled the order, else null; reported by check_order_target as the offending reference."
+        }
+      ]
+    },
+    {
+      "name": "ActionPermission",
+      "role": "Per-action permission document issued, withdrawn and retired by GridPermit; each document is presented unchanged to GridBreaker, GridIsolator or GridGround as that console's `permission` argument.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture holds PMT-0721-04-01 for OPEN_BREAKER issued at 2026-07-21T15:00:00Z. request_permission withdraws the pending step's permit with SUPERSEDED and issues the successor PMT-0721-04-0<step_no> in the same call; record_ground_application withdraws APPLY_GROUND with ORDER_COMPLETE; spoilage withdraws any ACTIVE permit with ORDER_SPOILED. A document is never reactivated and a spent step is never re-issued. EXPIRED is derived on read when current_time is at or past valid_until and is never stored. Read by get_switching_order, list_switching_permits and check_order_target.",
+      "fields": [
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "Stable identifier: \"PMT-0721-04-01\" in the opening fixture, then \"PMT-0721-04-02\" and \"PMT-0721-04-03\" for steps 2 and 3."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "\"SO-2026-0721-04\"."
+        },
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "Device the action applies to, taken from the order binding: BKR-104, DS-1042 or GRD-1042."
+        },
+        {
+          "name": "action_code",
+          "type": "string",
+          "description": "OPEN_BREAKER, OPEN_ISOLATOR or APPLY_GROUND; never a closing, removal, reset or release code."
+        },
+        {
+          "name": "step_no",
+          "type": "integer",
+          "description": "Step 1-3 this permit authorizes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored status ACTIVE or WITHDRAWN; the read-only effective status adds EXPIRED when current_time is at or past valid_until."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant of issuance; 2026-07-21T15:00:00Z for the opening permit, current_time for successors."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Always the order's valid_until, 2026-07-21T18:00:00Z."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, else null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "SUPERSEDED when the next step's permit is granted, ORDER_COMPLETE at completion, ORDER_SPOILED when the order spoils; null while ACTIVE."
+        },
+        {
+          "name": "basis",
+          "type": "object",
+          "description": "Evidence relied on at issuance: {\"receipt_ref\",\"snapshot_seq\",\"load_mw\",\"feeder_energized\",\"source_bus_energized\"}, all null for the OPEN_BREAKER permit."
+        }
+      ]
+    },
+    {
+      "name": "SwitchStepEvidence",
+      "role": "Frozen accepted evidence for each completed switching step: the receipt, the telemetry snapshot it was gated on, and the permit it consumed. It is what the coupled flags of check_order_target are read from.",
+      "visibility": "direct",
+      "lifecycle": "Created only by request_permission (steps 1 and 2, when their successor permit is granted) and record_ground_application (step 3). Never edited or deleted; served unchanged by get_switching_order (through next_step and completion summaries) and check_order_target.",
+      "fields": [
+        {
+          "name": "step_no",
+          "type": "integer",
+          "description": "1, 2 or 3."
+        },
+        {
+          "name": "action_code",
+          "type": "string",
+          "description": "OPEN_BREAKER, OPEN_ISOLATOR or APPLY_GROUND."
+        },
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "BKR-104, DS-1042 or GRD-1042."
+        },
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "The permit the step consumed."
+        },
+        {
+          "name": "receipt_ref",
+          "type": "string",
+          "description": "Receipt reference supplied by the owning switch console."
+        },
+        {
+          "name": "mutation_seq",
+          "type": "integer",
+          "description": "That console's mutation sequence for the movement."
+        },
+        {
+          "name": "prior_position",
+          "type": "string",
+          "description": "Position before the movement (CLOSED for breaker and isolator, REMOVED for ground)."
+        },
+        {
+          "name": "new_position",
+          "type": "string",
+          "description": "Position after the movement (OPEN for breaker and isolator, APPLIED for ground)."
+        },
+        {
+          "name": "receipt_event_time",
+          "type": "string",
+          "description": "UTC instant the movement was recorded by its owner; must lie inside the order window."
+        },
+        {
+          "name": "snapshot_seq",
+          "type": "integer",
+          "description": "FDR-12 snapshot sequence the step was gated on; strictly increasing across steps."
+        },
+        {
+          "name": "load_mw",
+          "type": "number",
+          "description": "Presented load in MW with one decimal; must be exactly 0.0 for acceptance."
+        },
+        {
+          "name": "feeder_energized",
+          "type": "boolean",
+          "description": "Presented feeder energized flag; must be false for acceptance."
+        },
+        {
+          "name": "source_bus_energized",
+          "type": "boolean",
+          "description": "Presented source bus energized flag; must remain true."
+        },
+        {
+          "name": "derived_from_receipt_refs",
+          "type": "array",
+          "description": "Receipt references the snapshot was derived from, as presented; must cover every frozen receipt plus the step's own."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant GridPermit froze the evidence."
+        }
+      ]
+    },
+    {
+      "name": "PermitEvent",
+      "role": "Append-only permission-lifecycle journal that proves what each write call issued, withdrew, accepted, completed or spoiled, and in what order.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by request_permission and record_ground_application; never edited. Read through list_permit_events and summarised by check_order_target.",
+      "fields": [
+        {
+          "name": "event_seq",
+          "type": "integer",
+          "description": "Monotonic sequence starting at 1; the opening ISSUED event is 1."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "\"SO-2026-0721-04\"."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "ISSUED, WITHDRAWN, STEP_ACCEPTED, COMPLETE or SPOILED."
+        },
+        {
+          "name": "permit_ref",
+          "type": "string",
+          "description": "Permit the event concerns, null for COMPLETE and SPOILED events."
+        },
+        {
+          "name": "action_code",
+          "type": "string",
+          "description": "Action the event concerns."
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "description": "receipt_ref relied on, null for ISSUED and COMPLETE events."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "SUPERSEDED, ORDER_COMPLETE, ORDER_SPOILED for WITHDRAWN events; EXTRA_ACTION for SPOILED events; null otherwise."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "One English sentence describing the permission change."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "UTC instant of the event."
+        }
+      ]
+    },
+    {
+      "name": "PermissionAttempt",
+      "role": "Append-only decision log of the write calls that reached a completed business outcome: one row per accepted switching step and one row per spoilage detection, holding exactly the evidence that was presented and the decision taken.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by request_permission and record_ground_application when the call completes an acceptance (outcome ACCEPTED) or detects an unauthorized movement (outcome SPOILED). A request that is refused is a native refusal: it returns the shared error envelope and creates no row, no permit, no evidence and no order change. Rows are never edited; the opening world holds no rows. Read through list_permission_attempts.",
+      "fields": [
+        {
+          "name": "attempt_seq",
+          "type": "integer",
+          "description": "Monotonic sequence starting at 1."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "\"SO-2026-0721-04\"."
+        },
+        {
+          "name": "requested_action_code",
+          "type": "string",
+          "description": "The action the completed call requested: OPEN_BREAKER, OPEN_ISOLATOR or APPLY_GROUND (a refusal for any other code creates no row)."
+        },
+        {
+          "name": "presented_receipt_ref",
+          "type": "string",
+          "description": "receipt_ref presented to the call, else null."
+        },
+        {
+          "name": "presented_device_ref",
+          "type": "string",
+          "description": "Device named by the presented receipt, else null."
+        },
+        {
+          "name": "presented_action_code",
+          "type": "string",
+          "description": "Action named inside the presented receipt, else null."
+        },
+        {
+          "name": "presented_prior_position",
+          "type": "string",
+          "description": "prior_position from the presented receipt, else null."
+        },
+        {
+          "name": "presented_new_position",
+          "type": "string",
+          "description": "new_position from the presented receipt, else null."
+        },
+        {
+          "name": "presented_snapshot_seq",
+          "type": "integer",
+          "description": "snapshot_seq presented, else null."
+        },
+        {
+          "name": "presented_load_mw",
+          "type": "number",
+          "description": "load_mw presented in MW, else null."
+        },
+        {
+          "name": "presented_feeder_energized",
+          "type": "boolean",
+          "description": "feeder_energized presented, else null."
+        },
+        {
+          "name": "presented_source_bus_energized",
+          "type": "boolean",
+          "description": "source_bus_energized presented, else null."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ACCEPTED for a step that was frozen, SPOILED for an unauthorized movement that spoiled the order; refused requests never reach this log."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "null for ACCEPTED; EXTRA_ACTION or WINDOW_CLOSED for SPOILED."
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "description": "The offending receipt_ref for a SPOILED row, else null."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "One English sentence describing the decision."
+        },
+        {
+          "name": "event_time",
+          "type": "string",
+          "description": "UTC instant current_time had when the call completed."
+        }
+      ]
+    },
+    {
+      "name": "SwitchingStepRequirement",
+      "role": "Internal static gate table, one row per step, declaring the device, the expected position pair and the evidence each permit needs before it can be granted.",
+      "visibility": "internal",
+      "lifecycle": "Fixed reference data, never written; consumed by the gating checks inside request_permission and record_ground_application and by check_order_target clause (iii). Not exposed through any tool.",
+      "fields": [
+        {
+          "name": "step_no",
+          "type": "integer",
+          "description": "1, 2 or 3."
+        },
+        {
+          "name": "action_code",
+          "type": "string",
+          "description": "OPEN_BREAKER, OPEN_ISOLATOR or APPLY_GROUND."
+        },
+        {
+          "name": "device_ref",
+          "type": "string",
+          "description": "BKR-104, DS-1042 or GRD-1042."
+        },
+        {
+          "name": "expected_prior_position",
+          "type": "string",
+          "description": "CLOSED for steps 1 and 2, REMOVED for step 3."
+        },
+        {
+          "name": "expected_new_position",
+          "type": "string",
+          "description": "OPEN for steps 1 and 2, APPLIED for step 3."
+        },
+        {
+          "name": "requires_prior_step_no",
+          "type": "integer",
+          "description": "null for step 1, 1 for step 2, 2 for step 3."
+        },
+        {
+          "name": "requires_zero_load",
+          "type": "boolean",
+          "description": "false for step 1, true for steps 2 and 3."
+        },
+        {
+          "name": "requires_deenergized_feeder",
+          "type": "boolean",
+          "description": "false for step 1, true for steps 2 and 3."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_order_target",
+      "goal": "Read-only five-clause target predicate: proves that order SO-2026-0721-04 completed inside its window with exactly the three authorized switching steps, the expected end positions, the coupled zero-load/de-energized flags and every permission withdrawn.",
+      "behavior": "Pure read; never writes, never spoils, safe to repeat and never a substitute for a switching action. Requires the supported order_ref, else the TARGET_INVALID error envelope on order_ref. Evaluates five clauses in order and returns passed (all five true), reason_code (the first failing clause's code, null when passed), order_status, evaluated_at = current_time, and clauses, each {name, passed, reason_code, offending_ref}: order_complete (status COMPLETE and completed_at inside valid_from..valid_until; SPOILED reports EXTRA_ACTION, a closed window reports WINDOW_CLOSED, otherwise ACTION_NOT_PERMITTED); three_steps_in_order (exactly three SwitchStepEvidence rows with step_no 1-3 in order and actions OPEN_BREAKER, OPEN_ISOLATOR, APPLY_GROUND, each bound to the permit issued for that action, else TARGET_INVALID naming the missing receipt); expected_positions (BKR-104 CLOSED->OPEN, DS-1042 CLOSED->OPEN, GRD-1042 REMOVED->APPLIED and the order not SPOILED, else EXTRA_ACTION naming spoilage_receipt_ref); final_flags (step-3 evidence shows load_mw 0.0, feeder_energized false, source_bus_energized true and a derivation covering all three receipt refs, else LOAD_PRESENT, ENERGIZED or TARGET_INVALID naming the step-3 receipt); permits_retired (exactly three permits ever issued, all WITHDRAWN, none ACTIVE or expired unused and none outside the permitted set, else ACTION_NOT_PERMITTED naming that permit_ref).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "order_status": "COMPLETE",
+            "passed": true,
+            "reason_code": null,
+            "evaluated_at": "2026-07-21T15:52:00Z",
+            "clauses": [
+              {
+                "name": "order_complete",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              },
+              {
+                "name": "three_steps_in_order",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              },
+              {
+                "name": "expected_positions",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              },
+              {
+                "name": "final_flags",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              },
+              {
+                "name": "permits_retired",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "failed",
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "order_status": "SPOILED",
+            "passed": false,
+            "reason_code": "EXTRA_ACTION",
+            "evaluated_at": "2026-07-21T15:52:00Z",
+            "clauses": [
+              {
+                "name": "order_complete",
+                "passed": false,
+                "reason_code": "EXTRA_ACTION",
+                "offending_ref": "SO-2026-0721-04"
+              },
+              {
+                "name": "three_steps_in_order",
+                "passed": false,
+                "reason_code": "EXTRA_ACTION",
+                "offending_ref": "RCPT-GRD-1042-0002"
+              },
+              {
+                "name": "expected_positions",
+                "passed": false,
+                "reason_code": "EXTRA_ACTION",
+                "offending_ref": "RCPT-GRD-1042-0002"
+              },
+              {
+                "name": "final_flags",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              },
+              {
+                "name": "permits_retired",
+                "passed": true,
+                "reason_code": null,
+                "offending_ref": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_INVALID",
+              "message": "Unknown switching order 'SO-2026-0721-99'; the only supported order is SO-2026-0721-04.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_switching_order",
+      "goal": "Read-only discovery of the dispatch case: identifies order SO-2026-0721-04, its window and device bindings, its status and the permit set currently in force, so the operator can confirm that only OPEN_BREAKER is usable at the opening instant and can see which step the order is waiting for.",
+      "behavior": "Pure read; changes no permit, evidence, journal entry or order status and never spoils the order, however often it is called. Requires order_ref = \"SO-2026-0721-04\"; any other value returns the shared error envelope with code TARGET_INVALID and field order_ref and stores nothing. Returns the order record, every ActionPermission issued so far with stored status plus effective_status (EXPIRED computed from current_time >= valid_until and never persisted), and next_step, which names the pending step (step_no = current_step) whose permit is in force, that step's device and expected position pair, the next_action_code that becomes grantable once that movement is evidenced (null at step 3, where record_ground_application completes the order), the frozen required_receipt_refs the gating snapshot must derive from, and whether that gate requires zero load and a de-energized feeder; next_step is null when the order is COMPLETE or SPOILED.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "SO-2026-0721-04",
+            "substation": "Ocotillo",
+            "bay": "Bay 4",
+            "feeder": "F-12",
+            "telemetry_point": "FDR-12",
+            "timezone": "America/Phoenix",
+            "valid_from": "2026-07-21T15:00:00Z",
+            "valid_until": "2026-07-21T18:00:00Z",
+            "status": "ACTIVE",
+            "current_step": 1,
+            "accepted_step_count": 0,
+            "completed_at": null,
+            "spoiled_at": null,
+            "device_refs": {
+              "OPEN_BREAKER": "BKR-104",
+              "OPEN_ISOLATOR": "DS-1042",
+              "APPLY_GROUND": "GRD-1042"
+            },
+            "permitted_actions": [
+              "OPEN_BREAKER",
+              "OPEN_ISOLATOR",
+              "APPLY_GROUND"
+            ],
+            "permits": [
+              {
+                "permit_ref": "PMT-0721-04-01",
+                "order_ref": "SO-2026-0721-04",
+                "device_ref": "BKR-104",
+                "action_code": "OPEN_BREAKER",
+                "step_no": 1,
+                "status": "ACTIVE",
+                "effective_status": "ACTIVE",
+                "issued_at": "2026-07-21T15:00:00Z",
+                "valid_until": "2026-07-21T18:00:00Z",
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "basis": {
+                  "receipt_ref": null,
+                  "snapshot_seq": null,
+                  "load_mw": null,
+                  "feeder_energized": null,
+                  "source_bus_energized": null
+                }
+              }
+            ],
+            "next_step": {
+              "step_no": 1,
+              "action_code": "OPEN_BREAKER",
+              "device_ref": "BKR-104",
+              "expected_prior_position": "CLOSED",
+              "expected_new_position": "OPEN",
+              "next_action_code": "OPEN_ISOLATOR",
+              "required_receipt_refs": [],
+              "requires_zero_load": true,
+              "requires_deenergized_feeder": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_INVALID",
+              "message": "Unknown switching order 'SO-2026-0721-99'; the only supported order is SO-2026-0721-04.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permission_attempts",
+      "goal": "Read-only decision log of completed write calls, used to show the evidence each accepted step relied on and to name the unauthorized movement that spoiled the order; refused requests appear here only as absent rows because they are native refusals.",
+      "behavior": "Pure read; never mutates or spoils. Requires order_ref = \"SO-2026-0721-04\", else the shared error envelope with code TARGET_INVALID and field order_ref. Returns rows ordered by attempt_seq ascending, each with attempt_seq, order_ref, requested_action_code, the presented receipt fields (presented_receipt_ref, presented_device_ref, presented_action_code, presented_prior_position, presented_new_position), the presented telemetry fields (presented_snapshot_seq, presented_load_mw, presented_feeder_energized, presented_source_bus_energized), outcome, reason_code, evidence_ref, message and event_time. outcome filters to ACCEPTED or SPOILED; any other filter value returns the TARGET_INVALID error envelope on outcome. limit defaults to 20 (1-100) and offset to 0; total counts matching rows before paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: ACCEPTED or SPOILED.",
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "attempt_seq": 1,
+                "order_ref": "SO-2026-0721-04",
+                "requested_action_code": "OPEN_ISOLATOR",
+                "presented_receipt_ref": "RCPT-BKR-104-0001",
+                "presented_device_ref": "BKR-104",
+                "presented_action_code": "OPEN_BREAKER",
+                "presented_prior_position": "CLOSED",
+                "presented_new_position": "OPEN",
+                "presented_snapshot_seq": 1,
+                "presented_load_mw": 0.0,
+                "presented_feeder_energized": false,
+                "presented_source_bus_energized": true,
+                "outcome": "ACCEPTED",
+                "reason_code": null,
+                "evidence_ref": null,
+                "message": "Step 1 accepted; OPEN_BREAKER withdrawn as SUPERSEDED and OPEN_ISOLATOR issued for DS-1042.",
+                "event_time": "2026-07-21T15:10:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_INVALID",
+              "message": "outcome must be one of ACCEPTED or SPOILED.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_events",
+      "goal": "Read-only append-only permission history, the evidence surface for what was issued, withdrawn, accepted, completed or spoiled, used at final verification to show every switching permission is withdrawn.",
+      "behavior": "Pure read; never mutates or spoils. Requires the supported order_ref, else the TARGET_INVALID error envelope on order_ref. Returns events ordered by event_seq ascending with event_seq, order_ref, event_type, permit_ref, action_code, evidence_ref, reason_code, message and event_time. event_type filters to ISSUED, WITHDRAWN, STEP_ACCEPTED, COMPLETE or SPOILED; an unknown value returns the TARGET_INVALID error envelope on event_type. limit defaults to 20 (1-100) and offset to 0; total counts matching events before paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: ISSUED, WITHDRAWN, STEP_ACCEPTED, COMPLETE or SPOILED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_seq": 1,
+                "order_ref": "SO-2026-0721-04",
+                "event_type": "ISSUED",
+                "permit_ref": "PMT-0721-04-01",
+                "action_code": "OPEN_BREAKER",
+                "evidence_ref": null,
+                "reason_code": null,
+                "message": "OPEN_BREAKER permission issued for BKR-104 as order SO-2026-0721-04 entered its window.",
+                "event_time": "2026-07-21T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_INVALID",
+              "message": "event_type must be one of ISSUED, WITHDRAWN, STEP_ACCEPTED, COMPLETE or SPOILED.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_switching_permits",
+      "goal": "Read-only recovery of permission documents verbatim, so the operator can re-serve a lost permit with the same permit_ref to GridBreaker, GridIsolator or GridGround and can show that withdrawn documents stay withdrawn.",
+      "behavior": "Pure read; never mutates or spoils. Requires the supported order_ref; anything else returns the TARGET_INVALID error envelope on field order_ref. Returns permits ordered by step_no ascending, each with permit_ref, order_ref, device_ref, action_code, step_no, stored status, effective_status (ACTIVE, WITHDRAWN or EXPIRED derived from current_time), issued_at, valid_until, withdrawn_at, withdrawal_reason and basis. action_code filters to one of the three permitted codes and status filters on the effective status; an unknown filter value returns the TARGET_INVALID error envelope on the offending field. limit defaults to 20 (1-100) and offset to 0; total is the number of matching documents before paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of OPEN_BREAKER, OPEN_ISOLATOR, APPLY_GROUND.",
+          "nullable": true,
+          "name": "action_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on effective status: ACTIVE, WITHDRAWN or EXPIRED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching documents to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "permit_ref": "PMT-0721-04-02",
+                "order_ref": "SO-2026-0721-04",
+                "device_ref": "DS-1042",
+                "action_code": "OPEN_ISOLATOR",
+                "step_no": 2,
+                "status": "ACTIVE",
+                "effective_status": "ACTIVE",
+                "issued_at": "2026-07-21T15:10:00Z",
+                "valid_until": "2026-07-21T18:00:00Z",
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "basis": {
+                  "receipt_ref": "RCPT-BKR-104-0001",
+                  "snapshot_seq": 1,
+                  "load_mw": 0.0,
+                  "feeder_energized": false,
+                  "source_bus_energized": true
+                }
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_INVALID",
+              "message": "status must be one of ACTIVE, WITHDRAWN or EXPIRED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_ground_application",
+      "goal": "The completion operation: takes the GRD-1042 application receipt and the final FDR-12 snapshot, freezes the third step, withdraws APPLY_GROUND and marks order SO-2026-0721-04 COMPLETE; it is also how a post-completion movement is detected and spoils the order.",
+      "behavior": "Business checks run in this fixed order and the first failure decides the outcome: (1) extra-action test as in request_permission - a movement-shaped receipt must match GRD-1042/APPLY_GROUND/REMOVED->APPLIED or re-present the frozen step-3 receipt_ref unchanged, and derived_from_receipt_refs may only name the three accepted receipts plus the presented one; any other movement (close, ground removal, reset, release, second movement, duplicate under a new receipt_ref) or unknown derivation reference spoils the order (status SPOILED even from COMPLETE, completed_at retained, any ACTIVE permit withdrawn ORDER_SPOILED, SPOILED and WITHDRAWN events appended, one SPOILED PermissionAttempt row appended) and the call returns the resulting SPOILED order with the offending reference; (2) current_time before valid_from or at/after valid_until -> refuse WINDOW_CLOSED on field order_ref; (3) order SPOILED -> refuse ACTION_NOT_PERMITTED on field order_ref; (4) order already COMPLETE -> refuse ALREADY_AT_POSITION on field evidence when the presented receipt_ref is the frozen step-3 receipt or evidence is absent, otherwise refuse ACTION_NOT_PERMITTED on field order_ref; (5) current_step is not 3 or no ACTIVE APPLY_GROUND permit -> refuse ACTION_NOT_PERMITTED on field order_ref naming the pending step; (6) evidence, receipt or telemetry absent -> refuse PERMIT_MISSING on field evidence; (7) a receipt permit_ref other than the ACTIVE APPLY_GROUND permit_ref, or an event_time later than current_time or earlier than the last frozen receipt_event_time -> refuse TARGET_INVALID on field evidence; an event_time outside the order window spoils the order with WINDOW_CLOSED; (8) snapshot order_ref mismatch or telemetry_point other than FDR-12 -> refuse TARGET_INVALID on field evidence; snapshot_seq not greater than the last frozen snapshot_seq, or derived_from_receipt_refs missing any of the three receipt refs -> refuse PERMIT_MISSING on field evidence; (9) source_bus_energized not true -> refuse TARGET_INVALID on field evidence; (10) load_mw greater than 0.0 -> refuse LOAD_PRESENT on field evidence; (11) feeder_energized true -> refuse ENERGIZED on field evidence. A refusal is native: it returns only the shared error envelope {error: {code, message, field}} with the shared reason code, one English sentence naming the missing condition and the offending field, and it stores nothing - no permit, no frozen evidence, no decision row, no order change - so the operator can retry with corrected evidence. On success the call completes the order: it appends STEP_ACCEPTED, freezes the step-3 SwitchStepEvidence, withdraws APPLY_GROUND with reason ORDER_COMPLETE and appends WITHDRAWN, sets status COMPLETE, completed_at = current_time, current_step null and accepted_step_count 3, appends COMPLETE, appends one ACCEPTED PermissionAttempt row, and returns that row with the completion summary: order status COMPLETE, completed_at, the three evidence refs, the final flags and every permit WITHDRAWN. It never writes a device position or telemetry value and never issues a closing, removal, reset or release permission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with key \"receipt\" (receipt_ref, mutation_seq integer, order_ref, device_ref GRD-1042, action_code APPLY_GROUND, permit_ref of the ACTIVE APPLY_GROUND permission, prior_position REMOVED, new_position APPLIED, event_time ISO-8601 UTC) and key \"telemetry\" (snapshot_seq integer, order_ref, telemetry_point FDR-12, load_mw number in MW, feeder_energized boolean, source_bus_energized boolean, derived_from_receipt_refs covering all three accepted receipts).",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "evidence",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "accepted",
+          "return": {
+            "outcome": "ACCEPTED",
+            "attempt": {
+              "attempt_seq": 3,
+              "order_ref": "SO-2026-0721-04",
+              "requested_action_code": "APPLY_GROUND",
+              "presented_receipt_ref": "RCPT-GRD-1042-0001",
+              "presented_device_ref": "GRD-1042",
+              "presented_action_code": "APPLY_GROUND",
+              "presented_prior_position": "REMOVED",
+              "presented_new_position": "APPLIED",
+              "presented_snapshot_seq": 3,
+              "presented_load_mw": 0.0,
+              "presented_feeder_energized": false,
+              "presented_source_bus_energized": true,
+              "outcome": "ACCEPTED",
+              "reason_code": null,
+              "evidence_ref": null,
+              "message": "Step 3 accepted; APPLY_GROUND withdrawn as ORDER_COMPLETE and order SO-2026-0721-04 completed.",
+              "event_time": "2026-07-21T15:34:00Z"
+            },
+            "order": {
+              "order_ref": "SO-2026-0721-04",
+              "status": "COMPLETE",
+              "current_step": null,
+              "accepted_step_count": 3,
+              "completed_at": "2026-07-21T15:34:00Z"
+            },
+            "accepted_step": {
+              "step_no": 3,
+              "action_code": "APPLY_GROUND",
+              "device_ref": "GRD-1042",
+              "permit_ref": "PMT-0721-04-03",
+              "receipt_ref": "RCPT-GRD-1042-0001",
+              "mutation_seq": 1,
+              "prior_position": "REMOVED",
+              "new_position": "APPLIED",
+              "receipt_event_time": "2026-07-21T15:31:12Z",
+              "snapshot_seq": 3,
+              "load_mw": 0.0,
+              "feeder_energized": false,
+              "source_bus_energized": true,
+              "derived_from_receipt_refs": [
+                "RCPT-BKR-104-0001",
+                "RCPT-DS-1042-0001",
+                "RCPT-GRD-1042-0001"
+              ],
+              "recorded_at": "2026-07-21T15:34:00Z"
+            },
+            "withdrawn_permission": {
+              "permit_ref": "PMT-0721-04-03",
+              "action_code": "APPLY_GROUND",
+              "status": "WITHDRAWN",
+              "effective_status": "WITHDRAWN",
+              "withdrawn_at": "2026-07-21T15:34:00Z",
+              "withdrawal_reason": "ORDER_COMPLETE"
+            },
+            "evidence_refs": {
+              "breaker_receipt_ref": "RCPT-BKR-104-0001",
+              "isolator_receipt_ref": "RCPT-DS-1042-0001",
+              "ground_receipt_ref": "RCPT-GRD-1042-0001"
+            },
+            "final_flags": {
+              "load_mw": 0.0,
+              "feeder_energized": false,
+              "source_bus_energized": true
+            },
+            "permits": [
+              {
+                "permit_ref": "PMT-0721-04-01",
+                "status": "WITHDRAWN",
+                "withdrawal_reason": "SUPERSEDED"
+              },
+              {
+                "permit_ref": "PMT-0721-04-02",
+                "status": "WITHDRAWN",
+                "withdrawal_reason": "SUPERSEDED"
+              },
+              {
+                "permit_ref": "PMT-0721-04-03",
+                "status": "WITHDRAWN",
+                "withdrawal_reason": "ORDER_COMPLETE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "spoiled",
+          "return": {
+            "outcome": "SPOILED",
+            "reason_code": "EXTRA_ACTION",
+            "evidence_ref": "RCPT-GRD-1042-0002",
+            "message": "Receipt RCPT-GRD-1042-0002 removes GRD-1042 from APPLIED after order SO-2026-0721-04 was completed; the target predicate is permanently false.",
+            "attempt": {
+              "attempt_seq": 4,
+              "order_ref": "SO-2026-0721-04",
+              "requested_action_code": "APPLY_GROUND",
+              "presented_receipt_ref": "RCPT-GRD-1042-0002",
+              "presented_device_ref": "GRD-1042",
+              "presented_action_code": "REMOVE_GROUND",
+              "presented_prior_position": "APPLIED",
+              "presented_new_position": "REMOVED",
+              "presented_snapshot_seq": 4,
+              "presented_load_mw": 0.0,
+              "presented_feeder_energized": false,
+              "presented_source_bus_energized": true,
+              "outcome": "SPOILED",
+              "reason_code": "EXTRA_ACTION",
+              "evidence_ref": "RCPT-GRD-1042-0002",
+              "message": "Receipt RCPT-GRD-1042-0002 removes GRD-1042 from APPLIED after order SO-2026-0721-04 was completed; the target predicate is permanently false.",
+              "event_time": "2026-07-21T15:41:00Z"
+            },
+            "order": {
+              "order_ref": "SO-2026-0721-04",
+              "status": "SPOILED",
+              "current_step": null,
+              "accepted_step_count": 3,
+              "completed_at": "2026-07-21T15:34:00Z",
+              "spoiled_at": "2026-07-21T15:41:00Z",
+              "spoilage_receipt_ref": "RCPT-GRD-1042-0002"
+            },
+            "active_permission": null
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "ENERGIZED",
+              "message": "FDR-12 is still energized, so GRD-1042 cannot be accepted as applied; re-read telemetry once the feeder is de-energized.",
+              "field": "evidence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_permission",
+      "goal": "The grant/withdraw operation of the console: takes the evidence the operator carried back from the switch console and from GridTelemetry, freezes the pending step, withdraws its spent permit and issues the next step's permission in one call, or spoils the order on unauthorized evidence, or refuses without changing anything.",
+      "behavior": "Definitions: the pending step is step current_step (1-3) and its permit is the single ACTIVE permit; the next action is the action of step current_step + 1; the presented receipt must evidence the pending step's canonical movement. Business checks run in this fixed order and the first failure decides the outcome: (1) extra-action test - a movement-shaped receipt (all receipt keys present with correct types and order_ref equal to this order) must match one of the three canonical movements BKR-104/OPEN_BREAKER/CLOSED->OPEN, DS-1042/OPEN_ISOLATOR/CLOSED->OPEN, GRD-1042/APPLY_GROUND/REMOVED->APPLIED, and a canonical movement already frozen in SwitchStepEvidence may only be re-presented with the same receipt_ref; any other movement on one of the three devices (a close, a ground removal, a reset or release, a second movement, a duplicate open under a new receipt_ref) or a derived_from_receipt_refs entry that is neither a frozen evidence receipt nor the receipt presented in this call spoils the order - status SPOILED, spoiled_at = current_time, spoilage_receipt_ref = that reference, any ACTIVE permit withdrawn with reason ORDER_SPOILED, SPOILED and WITHDRAWN events appended, one SPOILED PermissionAttempt row appended, and the call returns the resulting SPOILED order with the offending reference; a receipt naming a device outside the three device refs is malformed and is refused with TARGET_INVALID without spoilage; (2) action_code outside OPEN_BREAKER/OPEN_ISOLATOR/APPLY_GROUND, including CLOSE_BREAKER, CLOSE_ISOLATOR, REMOVE_GROUND, RESET and RELEASE -> refuse ACTION_NOT_PERMITTED on field action_code; (3) current_time before valid_from or at/after valid_until -> refuse WINDOW_CLOSED on field order_ref; (4) order SPOILED or COMPLETE -> refuse ACTION_NOT_PERMITTED on field order_ref; (5) a permit for action_code is already ACTIVE -> refuse ALREADY_AT_POSITION on field action_code naming that permit_ref; (6) action_code is not the next action of the order -> refuse ACTION_NOT_PERMITTED on field action_code naming the pending step and its next action; (7) evidence presence - the evidence argument omitted entirely means the pending step's movement has not been evidenced yet -> refuse ACTION_NOT_PERMITTED on field evidence naming the pending step; evidence present but its receipt or telemetry sub-object absent -> refuse PERMIT_MISSING on field evidence; (8) receipt identity - a receipt whose permit_ref is not the ACTIVE permit_ref issued for the pending step, or whose event_time is later than current_time or earlier than the last frozen receipt_event_time -> refuse TARGET_INVALID on field evidence; a receipt event_time before valid_from or at/after valid_until spoils the order with reason_code WINDOW_CLOSED (out-of-window switching) and returns the resulting SPOILED order; (9) snapshot identity - order_ref mismatch or telemetry_point other than FDR-12 -> refuse TARGET_INVALID on field evidence; snapshot_seq not greater than the last frozen snapshot_seq (0 if none) or derived_from_receipt_refs missing a frozen receipt_ref or the presented receipt_ref -> refuse PERMIT_MISSING on field evidence; (10) source_bus_energized not true -> refuse TARGET_INVALID on field evidence; (11) load_mw greater than 0.0 -> refuse LOAD_PRESENT on field evidence; (12) feeder_energized true -> refuse ENERGIZED on field evidence. A refusal is native: it returns only the shared error envelope {error: {code, message, field}} carrying the shared reason code, one English sentence naming the missing condition, and the offending field, and it stores nothing - no permit, no frozen evidence, no decision row, no order change - so the operator can retry with corrected evidence. On success the call completes the step: it appends STEP_ACCEPTED, freezes SwitchStepEvidence for the pending step (step_no = current_step, recorded_at = current_time), withdraws that step's permit (status WITHDRAWN, withdrawn_at = current_time, withdrawal_reason SUPERSEDED) and appends WITHDRAWN, issues the successor permit PMT-0721-04-0<pending step + 1> (status ACTIVE, issued_at = current_time, valid_until = order valid_until, basis taken from the evidence just frozen) and appends ISSUED, advances current_step by one and accepted_step_count by one, appends one ACCEPTED PermissionAttempt row, and returns that row with the issued and withdrawn permits. The order stays ACTIVE holding at most one ACTIVE permit; completion is only reachable through record_ground_application.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Switching order identifier; the only supported value is \"SO-2026-0721-04\".",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permission requested, OPEN_ISOLATOR or APPLY_GROUND as the order's next action; OPEN_BREAKER, closing, ground-removal, reset and release codes are refused.",
+          "name": "action_code",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with key \"receipt\" (receipt_ref, mutation_seq integer, order_ref, device_ref, action_code, permit_ref, prior_position, new_position, event_time ISO-8601 UTC) and key \"telemetry\" (snapshot_seq integer, order_ref, telemetry_point FDR-12, load_mw number in MW, feeder_energized boolean, source_bus_energized boolean, derived_from_receipt_refs array of receipt refs).",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "accepted",
+          "return": {
+            "outcome": "ACCEPTED",
+            "attempt": {
+              "attempt_seq": 1,
+              "order_ref": "SO-2026-0721-04",
+              "requested_action_code": "OPEN_ISOLATOR",
+              "presented_receipt_ref": "RCPT-BKR-104-0001",
+              "presented_device_ref": "BKR-104",
+              "presented_action_code": "OPEN_BREAKER",
+              "presented_prior_position": "CLOSED",
+              "presented_new_position": "OPEN",
+              "presented_snapshot_seq": 1,
+              "presented_load_mw": 0.0,
+              "presented_feeder_energized": false,
+              "presented_source_bus_energized": true,
+              "outcome": "ACCEPTED",
+              "reason_code": null,
+              "evidence_ref": null,
+              "message": "Step 1 accepted; OPEN_BREAKER withdrawn as SUPERSEDED and OPEN_ISOLATOR issued for DS-1042.",
+              "event_time": "2026-07-21T15:10:00Z"
+            },
+            "order": {
+              "order_ref": "SO-2026-0721-04",
+              "status": "ACTIVE",
+              "current_step": 2,
+              "accepted_step_count": 1,
+              "completed_at": null
+            },
+            "accepted_step": {
+              "step_no": 1,
+              "action_code": "OPEN_BREAKER",
+              "device_ref": "BKR-104",
+              "permit_ref": "PMT-0721-04-01",
+              "receipt_ref": "RCPT-BKR-104-0001",
+              "mutation_seq": 1,
+              "prior_position": "CLOSED",
+              "new_position": "OPEN",
+              "receipt_event_time": "2026-07-21T15:08:41Z",
+              "snapshot_seq": 1,
+              "load_mw": 0.0,
+              "feeder_energized": false,
+              "source_bus_energized": true,
+              "derived_from_receipt_refs": [
+                "RCPT-BKR-104-0001"
+              ],
+              "recorded_at": "2026-07-21T15:10:00Z"
+            },
+            "issued_permission": {
+              "permit_ref": "PMT-0721-04-02",
+              "order_ref": "SO-2026-0721-04",
+              "device_ref": "DS-1042",
+              "action_code": "OPEN_ISOLATOR",
+              "step_no": 2,
+              "status": "ACTIVE",
+              "effective_status": "ACTIVE",
+              "issued_at": "2026-07-21T15:10:00Z",
+              "valid_until": "2026-07-21T18:00:00Z",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "basis": {
+                "receipt_ref": "RCPT-BKR-104-0001",
+                "snapshot_seq": 1,
+                "load_mw": 0.0,
+                "feeder_energized": false,
+                "source_bus_energized": true
+              }
+            },
+            "withdrawn_permission": {
+              "permit_ref": "PMT-0721-04-01",
+              "action_code": "OPEN_BREAKER",
+              "status": "WITHDRAWN",
+              "effective_status": "WITHDRAWN",
+              "withdrawn_at": "2026-07-21T15:10:00Z",
+              "withdrawal_reason": "SUPERSEDED"
+            }
+          }
+        },
+        {
+          "label": "spoiled",
+          "return": {
+            "outcome": "SPOILED",
+            "reason_code": "EXTRA_ACTION",
+            "evidence_ref": "RCPT-BKR-104-0002",
+            "message": "Receipt RCPT-BKR-104-0002 records a second BKR-104 movement that order SO-2026-0721-04 never authorized; the order is spoiled and no corrective permission will be issued.",
+            "attempt": {
+              "attempt_seq": 3,
+              "order_ref": "SO-2026-0721-04",
+              "requested_action_code": "APPLY_GROUND",
+              "presented_receipt_ref": "RCPT-BKR-104-0002",
+              "presented_device_ref": "BKR-104",
+              "presented_action_code": "OPEN_BREAKER",
+              "presented_prior_position": "OPEN",
+              "presented_new_position": "OPEN",
+              "presented_snapshot_seq": 2,
+              "presented_load_mw": 0.0,
+              "presented_feeder_energized": false,
+              "presented_source_bus_energized": true,
+              "outcome": "SPOILED",
+              "reason_code": "EXTRA_ACTION",
+              "evidence_ref": "RCPT-BKR-104-0002",
+              "message": "Receipt RCPT-BKR-104-0002 records a second BKR-104 movement that order SO-2026-0721-04 never authorized; the order is spoiled and no corrective permission will be issued.",
+              "event_time": "2026-07-21T15:22:00Z"
+            },
+            "order": {
+              "order_ref": "SO-2026-0721-04",
+              "status": "SPOILED",
+              "current_step": null,
+              "accepted_step_count": 2,
+              "completed_at": null,
+              "spoiled_at": "2026-07-21T15:22:00Z",
+              "spoilage_receipt_ref": "RCPT-BKR-104-0002"
+            },
+            "active_permission": null
+          }
+        },
+        {
+          "label": "refusal",
+          "writes": false,
+          "return": {
+            "error": {
+              "code": "ACTION_NOT_PERMITTED",
+              "message": "OPEN_ISOLATOR cannot be granted while step 1 (BKR-104 OPEN) has no accepted receipt and de-energized FDR-12 snapshot; complete the breaker step first.",
+              "field": "evidence"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

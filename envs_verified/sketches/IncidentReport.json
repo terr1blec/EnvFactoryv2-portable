@@ -1,0 +1,1979 @@
+{
+  "name": "IncidentReport",
+  "description": "IncidentReport is the incident scribe's register at Fernway Commerce's reliability desk: it drafts the INC-4417 postmortem, imports bounded log excerpts, coverage verdicts and independently recomputed metrics packets, validates the evidence and publishes immutable report revisions that alert tickets can cite.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Report",
+      "role": "The single incident report working record for INC-4417: holds the ticket-derived case identity, the scribe narrative, citation references and the current validation link; its status decides whether a publication revision may be minted.",
+      "visibility": "direct",
+      "lifecycle": "Created once by create_report_draft at the opening clock 2026-07-20T14:00:00Z (no draft or revision exists before that); narrative, affected_route and citations change only through edit_report_draft; every attach tool and every edit clears current_validation_id and returns status to draft; validate_report_evidence records current_validation_id; publish_report sets status published and freezes a PublicationRevision; read by get_report and verify_report.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report identity, equal to the incident id INC-4417; supplied as incident_id at creation."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Paging ticket provenance from IncidentAlerts, T-8841; recorded only, never treated as evidence."
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "description": "Affected service copied from the ticket, checkout-api; citations must carry this svc."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Affected region copied from the ticket, prod-eu-west-1."
+        },
+        {
+          "name": "affected_route",
+          "type": "string",
+          "description": "Request route under investigation, one of card-payment, wallet-payment, three-ds-callback, checkout-session; editable and used by citation and metrics scope checks."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Incident severity copied from the ticket, one of P1, P2, P3."
+        },
+        {
+          "name": "case_window_start_utc",
+          "type": "string",
+          "description": "Start of the investigated window, fixed at 2026-07-20T11:00:00Z in Z-form UTC."
+        },
+        {
+          "name": "case_window_end_utc",
+          "type": "string",
+          "description": "End of the investigated window, fixed at 2026-07-20T13:00:00Z in Z-form UTC; citations and metric windows must fall inside it."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Report title written by the scribe; must be non-empty to pass validation."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Short scribe summary; must be non-empty to pass validation."
+        },
+        {
+          "name": "cause_statement",
+          "type": "string",
+          "description": "Causal narrative citing the reload and pool exhaustion; null until written, and must be non-empty to pass validation."
+        },
+        {
+          "name": "cited_zero_match_literals",
+          "type": "array",
+          "description": "Literals the scribe relies on as negative absence evidence (at most 10 strings); any entry raises absence_unconfirmed because the coverage verdict records such runs only as empty_unconfirmed."
+        },
+        {
+          "name": "narrative_revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments by one on every applied edit; part of the evidence fingerprint, so an edit forces re-validation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft while evidence or narrative is unpublished, published after a publication revision is minted; a new attachment or edit after publication returns it to draft."
+        },
+        {
+          "name": "current_validation_id",
+          "type": "string",
+          "description": "The ValidationRecord produced by the latest validate_report_evidence call; cleared to null by any edit or attachment, and required fresh with a matching fingerprint before publish."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "Clock value at creation, 2026-07-20T14:00:00Z at opening."
+        },
+        {
+          "name": "updated_at_utc",
+          "type": "string",
+          "description": "Clock value of the last applied edit or evidence change."
+        }
+      ]
+    },
+    {
+      "name": "ReportCitation",
+      "role": "The scribe's causal claim, always pointing at a specific line of an attached log excerpt; the line's own fields are resolved from the stored excerpt so the scribe cannot transcribe a revision.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced only by edit_report_draft (replacement of the whole cited_events set); resolved_* fields are refreshed by validate_report_evidence from the current non-superseded excerpt lines; frozen into a PublicationRevision at publish; read by get_report and verify_report.",
+      "fields": [
+        {
+          "name": "citation_id",
+          "type": "string",
+          "description": "Local identity, CIT-n."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "attachment_id",
+          "type": "string",
+          "description": "The excerpt attachment the line is claimed from (EXC-n)."
+        },
+        {
+          "name": "line_no",
+          "type": "integer",
+          "description": "Log line number, e.g. 887 (config reload) or 903 (payment-db pool exhausted)."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "causal_change, decisive_error or follow_on; at least one decisive_error citation is required by validation."
+        },
+        {
+          "name": "resolved_file_revision",
+          "type": "string",
+          "description": "File revision of the stored line (r7 for the incident log), or null until the line page is attached."
+        },
+        {
+          "name": "resolved_ts_utc",
+          "type": "string",
+          "description": "Event timestamp read from the stored excerpt line, or null."
+        },
+        {
+          "name": "resolved_level",
+          "type": "string",
+          "description": "INFO, WARN or ERROR read from the stored excerpt line, or null."
+        },
+        {
+          "name": "resolved_svc",
+          "type": "string",
+          "description": "Service read from the stored excerpt line; must equal the report service to stay in scope."
+        },
+        {
+          "name": "resolved_route",
+          "type": "string",
+          "description": "Route read from the stored excerpt line or null (line 887 has none); when non-null it must equal affected_route."
+        },
+        {
+          "name": "resolved_pod",
+          "type": "string",
+          "description": "Pod read from the stored excerpt line, e.g. checkout-api-7b2d, or null."
+        },
+        {
+          "name": "resolved_message_excerpt",
+          "type": "string",
+          "description": "Message read from the stored excerpt line, truncated to 200 characters, e.g. payment-db pool exhausted waiters=317 max_conns=12."
+        }
+      ]
+    },
+    {
+      "name": "ExcerptAttachment",
+      "role": "Bounded event evidence imported from IncidentFiles: one continuous log line range with page provenance, accumulated page by page so a truncated excerpt can be completed before validation.",
+      "visibility": "direct",
+      "lifecycle": "Created and extended by attach_excerpt_packet; a new excerpt for the same dataset (checkout-api-log) supersedes the earlier one and its coverage verdicts; read by get_report (with a bounded lines page) and consumed by validate_report_evidence, verify_report and publish_report.",
+      "fields": [
+        {
+          "name": "attachment_id",
+          "type": "string",
+          "description": "Local identity, EXC-n."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "source_member",
+          "type": "string",
+          "description": "Always IncidentFiles, the sole owner of the bytes."
+        },
+        {
+          "name": "query_revision",
+          "type": "string",
+          "description": "IncidentGrep plan revision echoed from the packet, e.g. Q-2:3."
+        },
+        {
+          "name": "file_id",
+          "type": "string",
+          "description": "checkout-api-2026-07-20.log."
+        },
+        {
+          "name": "file_revision",
+          "type": "string",
+          "description": "r7 for the current log."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "First line of the declared continuous range, e.g. 887."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Last line of the declared continuous range, e.g. 910; must not exceed the catalogue line count 1,248."
+        },
+        {
+          "name": "expected_lines",
+          "type": "integer",
+          "description": "line_end - line_start + 1, at most 200."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Stored line objects {line_no int, ts_utc string, level INFO|WARN|ERROR, svc string, route string|null, pod string|null, msg string, fields object optional}, accumulated in pages of at most 50 per attach call."
+        },
+        {
+          "name": "lines_stored",
+          "type": "integer",
+          "description": "Number of consecutive lines stored so far; used as the next lines_offset."
+        },
+        {
+          "name": "complete",
+          "type": "boolean",
+          "description": "True only when lines_stored equals expected_lines and the final page had lines_truncated=false, truncated=false and next_offset null; an incomplete attachment raises excerpt_incomplete."
+        },
+        {
+          "name": "matches_returned",
+          "type": "integer",
+          "description": "Match count reported by IncidentFiles for the producing page."
+        },
+        {
+          "name": "lines_truncated",
+          "type": "boolean",
+          "description": "Producer flag that the declared line range was not fully delivered in the last call."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "Producer match-page truncation flag; must be false for a publishable excerpt."
+        },
+        {
+          "name": "next_offset",
+          "type": "integer",
+          "description": "Producer search next offset, or null; a non-null value blocks validation."
+        },
+        {
+          "name": "revision_current",
+          "type": "boolean",
+          "description": "Producer-declared currentness of the cited revision; false raises evidence_revision_stale."
+        },
+        {
+          "name": "revision_checked_at_utc",
+          "type": "string",
+          "description": "When the producer checked currentness; must not be after the member clock."
+        },
+        {
+          "name": "received_at_utc",
+          "type": "string",
+          "description": "Member clock value when the page was accepted."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True once a later excerpt attachment exists for the same dataset; superseded attachments stay readable but never support a validation or a current-revision check."
+        }
+      ]
+    },
+    {
+      "name": "CoverageVerdict",
+      "role": "IncidentGrep's verdict that the excerpt walked its window and that the aggregate grid was complete; it is the peer check IncidentReport requires before trusting an excerpt or a metrics packet.",
+      "visibility": "direct",
+      "lifecycle": "Created by attach_coverage_verdict, which requires the covered excerpt attachment to exist and to match on query_revision, file_revision and line range; superseded when a later excerpt for the same dataset arrives or a newer verdict for the same excerpt arrives; read by get_report and consumed by validate_report_evidence, verify_report and publish_report.",
+      "fields": [
+        {
+          "name": "attachment_id",
+          "type": "string",
+          "description": "Local identity, VER-n."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "excerpt_attachment_id",
+          "type": "string",
+          "description": "The excerpt attachment this verdict covers."
+        },
+        {
+          "name": "query_revision",
+          "type": "string",
+          "description": "Plan revision that must equal the covered excerpt's query_revision."
+        },
+        {
+          "name": "file_revision",
+          "type": "string",
+          "description": "Log revision that must equal the covered excerpt's file_revision, r7."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "First covered line, must equal the excerpt's line_start (887)."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Last covered line, must equal the excerpt's line_end (910)."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "complete or incomplete; only complete supports publication."
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Peer checks [{code in revision_current|continuous_range|window_covered|aggregate_grid_complete, passed boolean}]; revision_current, continuous_range and aggregate_grid_complete must be present and passed, and every supplied check must be passed."
+        },
+        {
+          "name": "empty_unconfirmed_runs",
+          "type": "array",
+          "description": "Zero-match runs [{literal, run_ref, status empty_unconfirmed}], e.g. literal connection pool exhausted; recorded so an empty result can never be cited as absence proof."
+        },
+        {
+          "name": "checked_at_utc",
+          "type": "string",
+          "description": "When IncidentGrep checked coverage; must not be after the member clock."
+        },
+        {
+          "name": "received_at_utc",
+          "type": "string",
+          "description": "Member clock value when the verdict was accepted."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True when its excerpt was superseded or a newer verdict arrived; readable but not usable."
+        }
+      ]
+    },
+    {
+      "name": "MetricsAttachment",
+      "role": "IncidentMetrics' imported bucket-row packet: definition identity, per-window numerator and denominator, row-completeness fields and reconciliation result, accepted even when stale so the blocking evidence exists.",
+      "visibility": "direct",
+      "lifecycle": "Created and extended by attach_metrics_packet (windows accumulated in pages of at most 10 per call); a newer attachment for dataset checkout-api-buckets supersedes the previous one, including an r2 packet replacing an r3 packet; read by get_report (bounded windows page) and consumed by validate_report_evidence, verify_report and publish_report.",
+      "fields": [
+        {
+          "name": "attachment_id",
+          "type": "string",
+          "description": "Local identity, MET-n."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "source_member",
+          "type": "string",
+          "description": "Always IncidentMetrics."
+        },
+        {
+          "name": "definition_id",
+          "type": "string",
+          "description": "checkout_5xx_ratio."
+        },
+        {
+          "name": "definition_revision",
+          "type": "string",
+          "description": "1; numerator sum(errors_5xx), denominator sum(requests), unit fraction 0-1, 4 decimal places, whole-minute windows."
+        },
+        {
+          "name": "file_id",
+          "type": "string",
+          "description": "checkout-api-buckets-2026-07-20.csv for r3 or checkout-api-buckets-2026-07-20.r2.csv for the stale r2."
+        },
+        {
+          "name": "file_revision",
+          "type": "string",
+          "description": "r3 (current, 1,440 rows) or r2 (stale, 1,321 rows, missing 12:20-12:29Z on all 12 series, duplicate 11:45Z checkout-session/checkout-api-6f9c)."
+        },
+        {
+          "name": "windows_expected",
+          "type": "integer",
+          "description": "Total windows the producer declared for the packet; windows_stored must reach it for completeness."
+        },
+        {
+          "name": "windows",
+          "type": "array",
+          "description": "Window objects {window_label baseline|incident|control, route in route enum, window_start_utc, window_end_utc, numerator int, denominator int, ratio number, series_count int, rows_expected int, rows_present int, missing_minutes int, duplicate_keys int} for the incident card-payment 12:20:00Z-12:39:59Z, baseline card-payment 11:00:00Z-11:19:59Z and control wallet-payment 12:20:00Z-12:39:59Z."
+        },
+        {
+          "name": "windows_stored",
+          "type": "integer",
+          "description": "Number of windows accumulated so far, used as the next windows_offset."
+        },
+        {
+          "name": "complete",
+          "type": "boolean",
+          "description": "True only when windows_stored equals windows_expected with no truncation, so validation can judge the full grid."
+        },
+        {
+          "name": "coverage",
+          "type": "object",
+          "description": "{rows_imported int, rows_expected int, truncated boolean} for the imported bucket rows; rows_expected must equal the catalogue row count of the declared file revision (1,440 for r3, 1,321 for r2)."
+        },
+        {
+          "name": "recomputed_from_imported_rows",
+          "type": "boolean",
+          "description": "Peer declaration that numerator and denominator were re-derived from imported rows, not copied from an aggregate; false raises metrics_not_recomputed."
+        },
+        {
+          "name": "reconciliation",
+          "type": "object",
+          "description": "{aggregate_packet_query_id string, result match|mismatch} against the IncidentFiles aggregate packet; mismatch raises metrics_not_recomputed."
+        },
+        {
+          "name": "revision_current",
+          "type": "boolean",
+          "description": "Producer-declared currentness; false raises evidence_revision_stale."
+        },
+        {
+          "name": "revision_checked_at_utc",
+          "type": "string",
+          "description": "When the producer checked the CSV revision; must not be after the member clock."
+        },
+        {
+          "name": "received_at_utc",
+          "type": "string",
+          "description": "Member clock value when the window page was accepted."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True once a later metrics attachment exists for the same dataset; readable but never usable for publication."
+        }
+      ]
+    },
+    {
+      "name": "ValidationRecord",
+      "role": "One immutable evaluation of the report's current evidence; its fingerprint is the only ticket a publish_report call may present, so a validation can never ride on evidence that has since changed.",
+      "visibility": "direct",
+      "lifecycle": "Created by validate_report_evidence, which marks the previous record no longer current, resolves citations, evaluates the closed blocker catalogue and fixes checked_at_utc to the member clock; read back as current_validation and in validation_history by get_report, and checked by publish_report for fingerprint equality and outcome ok; never modified afterwards.",
+      "fields": [
+        {
+          "name": "validation_id",
+          "type": "string",
+          "description": "Local identity, VAL-n."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "evidence_fingerprint",
+          "type": "string",
+          "description": "Deterministic digest over narrative_revision and the sorted ids of the current non-superseded attachments; publish succeeds only when this equals the latest revision's recorded fingerprint or the live fingerprint as applicable."
+        },
+        {
+          "name": "narrative_revision",
+          "type": "integer",
+          "description": "Narrative counter at evaluation time; any later edit changes the fingerprint."
+        },
+        {
+          "name": "attachment_ids",
+          "type": "array",
+          "description": "Current excerpt, verdict and metrics attachment ids covered by this evaluation."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ok when blockers is empty, blocked otherwise."
+        },
+        {
+          "name": "checks_passed",
+          "type": "array",
+          "description": "Codes that passed, drawn from excerpt_attached, excerpt_continuous, coverage_verdict_complete, citations_in_scope, absence_claims_clear, narrative_complete, metrics_attached, metrics_grid_complete, metrics_recomputed, reconciliation_match, revisions_current; an empty blocker page can thus be corroborated."
+        },
+        {
+          "name": "blocker_count",
+          "type": "integer",
+          "description": "Total blockers recorded for this validation; the response pages them at most 20 per call."
+        },
+        {
+          "name": "checked_at_utc",
+          "type": "string",
+          "description": "Member clock value at evaluation, 2026-07-20T14:00:00Z at opening."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the most recent validation of the report; a new validation or edit/attachment clears it."
+        }
+      ]
+    },
+    {
+      "name": "Blocker",
+      "role": "A derived, readable reason why the report cannot be published, always naming the offending attachment, citation or field and the observed-versus-expected detail.",
+      "visibility": "direct",
+      "lifecycle": "Created only by validate_report_evidence alongside its ValidationRecord and never mutated; listed by that call and by get_report and verify_report; an older validation's blockers remain readable in validation_history until a later validation of unchanged evidence clears them by passing.",
+      "fields": [
+        {
+          "name": "blocker_id",
+          "type": "string",
+          "description": "Local identity, BLK-n."
+        },
+        {
+          "name": "validation_id",
+          "type": "string",
+          "description": "The validation record that raised it."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Closed catalogue: excerpt_missing, excerpt_incomplete, coverage_verdict_missing, event_citation_out_of_scope, absence_unconfirmed, narrative_incomplete, metrics_missing, metrics_incomplete, metrics_not_recomputed, evidence_revision_stale."
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "description": "Attachment id, citation id or field name that caused the blocker."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Observed versus expected, e.g. window 12:20:00Z-12:39:59Z card-payment has 120 of 240 rows, 10 missing minutes and 1 duplicate key."
+        },
+        {
+          "name": "raised_at_utc",
+          "type": "string",
+          "description": "Member clock value at validation."
+        }
+      ]
+    },
+    {
+      "name": "PublicationRevision",
+      "role": "An immutable published snapshot of the narrative, cited events, excerpt citation and metrics citation; the citable artifact that IncidentAlerts references as report_revision INC-4417-r1 and later r2.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by publish_report from a clean current validation: sequence never reused, revision_id INC-4417-r1 then r2, published_at_utc fixed to the member clock at publish; when a later revision is published the earlier one becomes superseded with superseded_by set while its content stays readable; never edited, never withdrawn in place.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "INC-4417-r1, INC-4417-r2, ... allocated by sequence."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Owning report, INC-4417."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "1 for the first publication, incremented by one and never reused or renumbered."
+        },
+        {
+          "name": "published_at_utc",
+          "type": "string",
+          "description": "Member clock value at publish, 2026-07-20T14:00:00Z for the opening workflow; never backdated to the incident or alert fire time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published until a later revision exists, then superseded; both states stay readable."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "Previous revision_id this revision replaces, or null for r1."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Later revision_id that replaced this one, or null while published."
+        },
+        {
+          "name": "validation_id",
+          "type": "string",
+          "description": "The clean validation whose fingerprint authorised this snapshot."
+        },
+        {
+          "name": "evidence_fingerprint",
+          "type": "string",
+          "description": "Fingerprint of the evidence frozen into this revision; an unchanged re-publish is refused on this equality."
+        },
+        {
+          "name": "narrative",
+          "type": "object",
+          "description": "{title, summary, cause_statement} exactly as validated."
+        },
+        {
+          "name": "cited_events",
+          "type": "array",
+          "description": "Frozen citations [{citation_id, line_no, role, file_revision, ts_utc, level, svc, route, pod, message_excerpt}] including line 887 config reload old=60 new=12, line 903 payment-db pool exhausted waiters=317 max_conns=12 and optionally follow-on lines 904-910."
+        },
+        {
+          "name": "excerpt_citation",
+          "type": "object",
+          "description": "{attachment_id, query_revision, file_id, file_revision r7, line_start 887, line_end 910, truncated false, coverage_verdict complete}."
+        },
+        {
+          "name": "metrics_citation",
+          "type": "object",
+          "description": "{attachment_id, definition_id checkout_5xx_ratio, definition_revision 1, file_id, file_revision r3, unit fraction, rounding 4dp, windows[...], incident_ratio 0.1833, baseline_ratio 0.0042, control_ratio 0.0030, reconciliation_result match}."
+        },
+        {
+          "name": "open_questions",
+          "type": "array",
+          "description": "Up to 10 strings supplied at publish; frozen with the revision."
+        }
+      ]
+    },
+    {
+      "name": "SourceFileReference",
+      "role": "Internal reference catalogue of the immutable source files and their dataset pairings, used to reject impossible packets and to decide which attachment is current for a dataset.",
+      "visibility": "internal",
+      "lifecycle": "Fixed opening reference data, read by attach_excerpt_packet and attach_metrics_packet and by validate_report_evidence and verify_report for currentness; never written by any public tool.",
+      "fields": [
+        {
+          "name": "file_id",
+          "type": "string",
+          "description": "checkout-api-2026-07-20.log, checkout-api-buckets-2026-07-20.csv, or checkout-api-buckets-2026-07-20.r2.csv."
+        },
+        {
+          "name": "dataset",
+          "type": "string",
+          "description": "checkout-api-log for the log, checkout-api-buckets for both CSV files; supersession and currentness are judged per dataset, which is why an r2 metrics packet can supersede an r3 one."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "log or csv."
+        },
+        {
+          "name": "current_revision",
+          "type": "string",
+          "description": "r7 for the log, r3 for the CSV, r2 for the stale CSV."
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "1,248 lines for the log, 1,440 rows for the r3 CSV, 1,321 rows for the r2 CSV."
+        },
+        {
+          "name": "size_unit",
+          "type": "string",
+          "description": "lines or rows."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for log r7 and CSV r3; false for CSV r2, whose packet is storable but raises evidence_revision_stale."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attach_coverage_verdict",
+      "goal": "Records IncidentGrep's coverage verdict for a stored excerpt so validation can require an independent completeness check against the same query revision, file revision and line range, and so the zero-match sanity run is preserved as empty_unconfirmed rather than as absence proof.",
+      "behavior": "Preconditions: report and excerpt_attachment_id exist and the attachment is not superseded; query_revision, file_revision and line_start/line_end must equal that excerpt attachment exactly; verdict in complete|incomplete; checks is a list of {code in revision_current|continuous_range|window_covered|aggregate_grid_complete, passed boolean}; empty_unconfirmed_runs is a list of {literal string, run_ref string, status exactly empty_unconfirmed}; checked_at_utc in Z form and not after the member clock. Effect: stores the verdict, supersedes any earlier verdict for the same excerpt attachment, clears current_validation_id and sets report status draft. Validation later requires verdict=complete with revision_current, continuous_range and aggregate_grid_complete present and passed and every supplied check passed; a verdict naming another revision or range never matches and raises coverage_verdict_missing. A byte-identical repeat returns the stored verdict with received=false. Returns the stored verdict attachment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Excerpt attachment id such as EXC-1, from attach_excerpt_packet.",
+          "name": "excerpt_attachment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan revision the verdict covers; must equal the excerpt's query_revision.",
+          "name": "query_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Log revision the verdict covers; must equal the excerpt's file_revision, r7.",
+          "name": "file_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First covered line; must equal the excerpt's line_start, e.g. 887.",
+          "name": "line_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Last covered line; must equal the excerpt's line_end, e.g. 910.",
+          "name": "line_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "complete or incomplete; only complete supports publication.",
+          "enum": [
+            "complete",
+            "incomplete"
+          ],
+          "name": "verdict",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Peer check objects {code revision_current|continuous_range|window_covered| aggregate_grid_complete, passed boolean}; every supplied check must pass.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "name": "checks",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Zero-match runs {literal, run_ref, status empty_unconfirmed}, e.g. literal connection pool exhausted; recorded so an empty page is never cited as absence proof.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "empty_unconfirmed_runs",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When IncidentGrep checked coverage, Z form, not after the member clock.",
+          "name": "checked_at_utc",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_id": "VER-1",
+            "received": true,
+            "report_id": "INC-4417",
+            "excerpt_attachment_id": "EXC-1",
+            "query_revision": "Q-2:3",
+            "file_revision": "r7",
+            "line_start": 887,
+            "line_end": 910,
+            "verdict": "complete",
+            "checks": [
+              {
+                "code": "revision_current",
+                "passed": true
+              },
+              {
+                "code": "continuous_range",
+                "passed": true
+              },
+              {
+                "code": "window_covered",
+                "passed": true
+              },
+              {
+                "code": "aggregate_grid_complete",
+                "passed": true
+              }
+            ],
+            "empty_unconfirmed_runs": [
+              {
+                "literal": "connection pool exhausted",
+                "run_ref": "RUN-4",
+                "status": "empty_unconfirmed"
+              }
+            ],
+            "checked_at_utc": "2026-07-20T14:00:00Z",
+            "received_at_utc": "2026-07-20T14:00:00Z",
+            "superseded_attachment_ids": [],
+            "report_status": "draft",
+            "current_validation_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "verdict_mismatch",
+              "message": "line_end 986 does not match excerpt attachment EXC-1 range 887-910.",
+              "field": "line_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "attach_excerpt_packet",
+      "goal": "Imports IncidentFiles' bounded event excerpt page by page so the report can cite line 887 and line 903 with an exact file revision, continuous line range and truncation flags, and so the decoy line 214 stays on a page the report does not use.",
+      "behavior": "Preconditions: report exists (draft or published); file_id/file_revision must be the catalogue pair checkout-api-2026-07-20.log/r7 and line_end <= 1,248; 1 <= line_start <= line_end with expected_lines = line_end-line_start+1 <= 200; lines_offset is 0 for a new attachment or equals lines_stored of the matching attachment (same report_id, query_revision, file_id, file_revision, line_start, line_end); lines has 1-50 entries, each {line_no int, ts_utc string Z form, level INFO|WARN|ERROR, svc string, route string|null, pod string|null, msg string, fields object optional}, with line_no strictly consecutive from line_start+lines_offset, unique, timestamps non-decreasing and not after the member clock, and route/pod values from the documented enums or null. revision_checked_at_utc must not be after the member clock. Effect: appends the page, updates lines_stored, sets complete only when lines_truncated=false, truncated=false, next_offset is null and lines_stored=expected_lines, supersedes every earlier excerpt attachment for dataset checkout-api-log together with their coverage verdicts, clears current_validation_id and sets report status draft. A byte-identical re-send of a stored offset returns received=false with the stored summary; a conflicting re-send or a skipped offset is refused. Returns the attachment summary including attachment_id, complete, lines_stored, truncated and next_offset.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417, from create_report_draft or get_report.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IncidentGrep plan revision echoed by IncidentFiles, e.g. Q-2:3.",
+          "name": "query_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source file id; must be checkout-api-2026-07-20.log (1,248 lines).",
+          "name": "file_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared log revision, r7 for the current bytes.",
+          "name": "file_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First line of the declared continuous range, e.g. 887.",
+          "name": "line_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Last line of the declared range, e.g. 910; at most 1,248 and at most 200 lines total.",
+          "name": "line_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based offset of this page inside the declared range; 0 for a new attachment, otherwise the attachment's lines_stored.",
+          "name": "lines_offset",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1-50 line objects {line_no integer consecutive from line_start+lines_offset, ts_utc Z-form, level INFO|WARN|ERROR, svc, route string|null, pod string|null, msg, fields object optional}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "integer",
+                      "number",
+                      "string"
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Producer flag that this line-range page is not the last one.",
+          "name": "lines_truncated",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Producer match-page truncation flag; false is required for publishable evidence.",
+          "name": "truncated",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Producer search next offset, or null when the match page is exhausted.",
+          "nullable": true,
+          "name": "next_offset",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Match count reported for the producing page, e.g. 12.",
+          "name": "matches_returned",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Producer declaration that the declared revision is current.",
+          "name": "revision_current",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When IncidentFiles checked the revision, Z form, not after the clock.",
+          "name": "revision_checked_at_utc",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_id": "EXC-1",
+            "received": true,
+            "report_id": "INC-4417",
+            "query_revision": "Q-2:3",
+            "file_id": "checkout-api-2026-07-20.log",
+            "file_revision": "r7",
+            "line_start": 887,
+            "line_end": 910,
+            "expected_lines": 24,
+            "lines_stored": 24,
+            "lines_returned": 24,
+            "lines_truncated": false,
+            "truncated": false,
+            "next_offset": null,
+            "matches_returned": 12,
+            "complete": true,
+            "revision_current": true,
+            "superseded_attachment_ids": [],
+            "report_status": "draft",
+            "current_validation_id": null,
+            "received_at_utc": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "offset_mismatch",
+              "message": "lines_offset must be 24 to continue this excerpt attachment.",
+              "field": "lines_offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "attach_metrics_packet",
+      "goal": "Imports IncidentMetrics' recomputed bucket-row packet window by window so the report can carry independently recomputed numerator and denominator evidence and so a stale r2 packet is still stored as visible blocking evidence instead of being silently accepted or discarded.",
+      "behavior": "Preconditions: report exists; definition_id checkout_5xx_ratio with definition_revision 1; file_id/file_revision is checkout-api-buckets-2026-07-20.csv/r3 (1,440 rows) or checkout-api-buckets-2026-07-20.r2.csv/r2 (1,321 rows); windows_offset is 0 for a new attachment or equals windows_stored of the matching attachment; 1-10 windows per call and windows_expected at most 100; each window {window_label baseline|incident|control, route in the route enum, window_start_utc and window_end_utc whole-minute Z form inside 2026-07-20T11:00:00Z..2026-07-20T13:00:00Z with start<end, numerator >= 0, denominator > 0, numerator <= denominator, series_count 1..12, rows_expected equal to series_count times the window's whole minutes, rows_present 0..rows_expected, missing_minutes >= 0, duplicate_keys >= 0}; coverage.rows_expected must equal the catalogue row count of the declared file revision; revision_checked_at_utc not after the member clock. Effect: appends the accepted windows, updates windows_stored, sets complete only when the last page had windows_truncated=false, next_offset null and windows_stored=windows_expected, supersedes earlier metrics attachments for dataset checkout-api-buckets, clears current_validation_id and sets report status draft. Arithmetic (ratio versus numerator/denominator, reconciliation result, grid gaps) is judged at validation, so a short, stale or reconciled-mismatch packet is a partial success that is stored. Identical re-sends are idempotent; conflicting ones are refused. Returns accepted windows, windows_stored, windows_expected, complete, coverage, recomputed flag and reconciliation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417, from create_report_draft or get_report.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Metric definition id; must be checkout_5xx_ratio.",
+          "name": "definition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Definition revision; must be 1 (sum(errors_5xx) over sum(requests), fraction, 4 dp).",
+          "name": "definition_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "checkout-api-buckets-2026-07-20.csv (1,440 rows, r3) or checkout-api-buckets-2026-07-20.r2.csv (1,321 rows, r2, stale).",
+          "name": "file_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "r3 for the current CSV or r2 for the stale CSV.",
+          "name": "file_revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Total windows the producer declares for this packet, at most 100.",
+          "name": "windows_expected",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0 for a new attachment, otherwise the attachment's windows_stored; re-sending 0 with corrected content for a complete packet of the same shape supersedes the stored packet.",
+          "name": "windows_offset",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1-10 window objects {window_label baseline|incident|control, route, window_start_utc, window_end_utc whole-minute grid inside the case window, numerator, denominator, ratio, series_count 1-12, rows_expected = series_count x minutes, rows_present, missing_minutes, duplicate_keys}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "windows",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when more windows follow this page.",
+          "name": "windows_truncated",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Next windows offset, or null when the last window page has been sent.",
+          "nullable": true,
+          "name": "next_offset",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{rows_imported integer, rows_expected integer (1,440 for r3, 1,321 for r2), truncated boolean}.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer"
+            ]
+          },
+          "name": "coverage",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Producer declaration that the counts were re-derived from imported rows.",
+          "name": "recomputed_from_imported_rows",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{aggregate_packet_query_id string, result match|mismatch} against the IncidentFiles packet.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "reconciliation",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Producer declaration that the declared CSV revision is current.",
+          "name": "revision_current",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When IncidentMetrics checked the CSV revision, Z form, not after the clock.",
+          "name": "revision_checked_at_utc",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_id": "MET-1",
+            "received": true,
+            "report_id": "INC-4417",
+            "definition_id": "checkout_5xx_ratio",
+            "definition_revision": "1",
+            "file_id": "checkout-api-buckets-2026-07-20.csv",
+            "file_revision": "r3",
+            "windows_expected": 3,
+            "windows_stored": 3,
+            "windows_returned": 3,
+            "windows_truncated": false,
+            "next_offset": null,
+            "complete": true,
+            "coverage": {
+              "rows_imported": 1440,
+              "rows_expected": 1440,
+              "truncated": false
+            },
+            "recomputed_from_imported_rows": true,
+            "reconciliation": {
+              "aggregate_packet_query_id": "AGG-7",
+              "result": "match"
+            },
+            "revision_current": true,
+            "accepted_windows": [
+              {
+                "window_label": "incident",
+                "route": "card-payment",
+                "window_start_utc": "2026-07-20T12:20:00Z",
+                "window_end_utc": "2026-07-20T12:39:59Z",
+                "numerator": 8580,
+                "denominator": 46800,
+                "ratio": 0.1833,
+                "series_count": 12,
+                "rows_expected": 240,
+                "rows_present": 240,
+                "missing_minutes": 0,
+                "duplicate_keys": 0
+              }
+            ],
+            "superseded_attachment_ids": [],
+            "report_status": "draft",
+            "current_validation_id": null,
+            "received_at_utc": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_window",
+              "message": "window_start_utc must be a whole-minute UTC timestamp inside the case window 2026-07-20T11:00:00Z..2026-07-20T13:00:00Z.",
+              "field": "windows[0].window_start_utc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_report_draft",
+      "goal": "Opens the single INC-4417 report draft from the case identity the scribe read on ticket T-8841 in IncidentAlerts, so excerpts, verdicts and metrics packets can be attached to a known report_id.",
+      "behavior": "Preconditions: incident_id must be INC-4417, ticket_id T-8841, service checkout-api, region prod-eu-west-1; affected_route one of card-payment|wallet-payment|three-ds-callback|checkout-session; severity one of P1|P2|P3; case_window_start_utc and case_window_end_utc exactly 2026-07-20T11:00:00Z and 2026-07-20T13:00:00Z in Z form with start<end; title and summary non-empty. Effect: creates report_id INC-4417 with status draft, narrative_revision 1, cause_statement null, empty citations and cited_zero_match_literals, current_validation_id null, created_at_utc and updated_at_utc equal to the member clock (2026-07-20T14:00:00Z at opening). A byte-identical repeat returns created=false with the existing report and changes nothing; a repeat with different identity or narrative is refused with report_exists and the operator reads the draft with get_report. Ticket state is never accepted as evidence and no publication, validation or attachment is created here. Returns created and the complete report object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident id read from the paging ticket, e.g. INC-4417; it becomes report_id.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Paging ticket id from IncidentAlerts, e.g. T-8841; recorded as provenance, never evidence.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Affected service from the ticket, e.g. checkout-api; every citation must carry this svc.",
+          "name": "service",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Affected region from the ticket, e.g. prod-eu-west-1.",
+          "name": "region",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route under investigation: card-payment, wallet-payment, three-ds-callback or checkout-session; an underscore spelling is not corrected.",
+          "enum": [
+            "card-payment",
+            "wallet-payment",
+            "three-ds-callback",
+            "checkout-session"
+          ],
+          "name": "affected_route",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ticket severity, P1, P2 or P3.",
+          "enum": [
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case window start; must be exactly 2026-07-20T11:00:00Z.",
+          "name": "case_window_start_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case window end; must be exactly 2026-07-20T13:00:00Z.",
+          "name": "case_window_end_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Report title, non-empty.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Report summary, non-empty.",
+          "name": "summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "created": true,
+            "report": {
+              "report_id": "INC-4417",
+              "ticket_id": "T-8841",
+              "service": "checkout-api",
+              "region": "prod-eu-west-1",
+              "affected_route": "card-payment",
+              "severity": "P1",
+              "case_window_start_utc": "2026-07-20T11:00:00Z",
+              "case_window_end_utc": "2026-07-20T13:00:00Z",
+              "title": "Card payments failing after pool config reload",
+              "summary": "Checkout card-payment 5xx ratio rose from 0.0042 to 0.1833 during 12:20-12:39Z.",
+              "cause_statement": null,
+              "cited_zero_match_literals": [],
+              "narrative_revision": 1,
+              "status": "draft",
+              "current_validation_id": null,
+              "created_at_utc": "2026-07-20T14:00:00Z",
+              "updated_at_utc": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_field",
+              "message": "affected_route must be one of card-payment, wallet-payment, three-ds-callback, checkout-session.",
+              "field": "affected_route"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_report_draft",
+      "goal": "Lets the scribe correct the narrative, the affected route, the declared zero-match literals or the cited event set so a wrong line, wrong route or incomplete cause can be repaired without recreating the report.",
+      "behavior": "Preconditions: report_id exists. Applies only the supplied fields: title, summary and cause_statement must be non-empty when supplied; affected_route in the route enum; cited_zero_match_literals at most 10 strings; cited_events at most 20 entries, each {attachment_id, line_no, role} with role in causal_change|decisive_error|follow_on, an attachment_id belonging to this report, and line_no inside that excerpt attachment's declared line_start..line_end. Supplying cited_events replaces the whole citation set. Resolved fields are filled from lines already stored in the named attachment and stay null for lines not yet attached, so a citation may be entered before its page arrives and resolves on the next validation. When any value changes: writes it, bumps narrative_revision by one, clears current_validation_id, sets status draft and updated_at_utc to the member clock. When nothing changes: returns updated=false, no bump and no validation clearing. Refuses unknown attachment ids (attachment_not_found) and out-of-range lines (citation_line_out_of_range). Returns updated, the report object and the current citations with resolved fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417, from create_report_draft or get_report.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement title, non-empty.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement summary, non-empty.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Causal narrative, non-empty; validation refuses a draft without one.",
+          "nullable": true,
+          "name": "cause_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected route under investigation: card-payment, wallet-payment, three-ds-callback or checkout-session.",
+          "enum": [
+            "card-payment",
+            "wallet-payment",
+            "three-ds-callback",
+            "checkout-session",
+            null
+          ],
+          "nullable": true,
+          "name": "affected_route",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Literals the scribe treats as absence evidence, at most 10; any entry raises absence_unconfirmed at validation.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cited_zero_match_literals",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement citation set, at most 20 items, each {attachment_id string EXC-n, line_no integer inside that excerpt's range, role causal_change|decisive_error|follow_on}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "cited_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "updated": true,
+            "report": {
+              "report_id": "INC-4417",
+              "affected_route": "card-payment",
+              "title": "Card payments failing after pool config reload",
+              "summary": "Checkout card-payment 5xx ratio rose from 0.0042 to 0.1833 during 12:20-12:39Z.",
+              "cause_statement": "A 12:26:02Z config reload cut db.pool.max_conns from 60 to 12, exhausting the payment-db pool from 12:26:41Z.",
+              "cited_zero_match_literals": [],
+              "narrative_revision": 2,
+              "status": "draft",
+              "current_validation_id": null,
+              "created_at_utc": "2026-07-20T14:00:00Z",
+              "updated_at_utc": "2026-07-20T14:00:00Z"
+            },
+            "cited_events": [
+              {
+                "citation_id": "CIT-1",
+                "attachment_id": "EXC-1",
+                "line_no": 887,
+                "role": "causal_change",
+                "resolved_file_revision": "r7",
+                "resolved_ts_utc": "2026-07-20T12:26:02Z",
+                "resolved_level": "INFO",
+                "resolved_svc": "checkout-api",
+                "resolved_route": null,
+                "resolved_pod": "checkout-api-7b2d",
+                "resolved_message_excerpt": "config reload key=db.pool.max_conns old=60 new=12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attachment_not_found",
+              "message": "attachment_id ATT-9 is not an attachment of report INC-4417.",
+              "field": "cited_events[0].attachment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_report",
+      "goal": "Reads back the draft identity and narrative, its attachments, its current and past validations and its publication revisions so the scribe can verify exactly what the published revision cites and page through stored evidence lines or metric windows.",
+      "behavior": "Read-only. Refusal report_not_found when no draft exists, which is the opening state at 2026-07-20T14:00:00Z. Returns the report object, current_validation (validation_id, outcome, checked_at_utc, blocker_count, blocker_codes), validation_history newest first (validation_id, checked_at_utc, outcome, blocker_codes; at most 10 per page), an attachments page in receive order including superseded attachments (limit 20 with offset), the requested revision or the latest revision, and a revisions page newest first (limit at most 10 with offset). Each page returns offset, items_returned, total, truncated and next_offset. When attachment_id is supplied and belongs to the report, also returns attachment_detail: for an excerpt attachment a lines page {lines[], lines_offset, lines_returned, lines_total, truncated, next_offset} bounded to 50 lines per page, for a metrics attachment a windows page bounded to 10 windows, and for a verdict its checks and empty_unconfirmed_runs. Never mutates; repeated reads of the same revision, attachment or window return identical values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publication revision to return, e.g. INC-4417-r1; omit for the latest revision (null before the first publication).",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Offset into the newest-first revision list, default 0.",
+          "name": "revision_offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Revisions per page, default 10, maximum 10.",
+          "name": "revision_limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional attachment id such as EXC-1, VER-1 or MET-1 for that attachment's detail page.",
+          "nullable": true,
+          "name": "attachment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Offset into the attachment list, default 0.",
+          "name": "attachment_offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Offset inside an excerpt lines page or metrics windows page, default 0.",
+          "name": "page_offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Detail items per page, default 20, maximum 50 for excerpt lines; windows stay capped at 10.",
+          "name": "page_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report": {
+              "report_id": "INC-4417",
+              "ticket_id": "T-8841",
+              "service": "checkout-api",
+              "region": "prod-eu-west-1",
+              "affected_route": "card-payment",
+              "severity": "P1",
+              "case_window_start_utc": "2026-07-20T11:00:00Z",
+              "case_window_end_utc": "2026-07-20T13:00:00Z",
+              "title": "Card payments failing after pool config reload",
+              "summary": "Checkout card-payment 5xx ratio rose from 0.0042 to 0.1833 during 12:20-12:39Z.",
+              "cause_statement": "A 12:26:02Z config reload cut db.pool.max_conns from 60 to 12, exhausting the payment-db pool from 12:26:41Z.",
+              "cited_zero_match_literals": [],
+              "narrative_revision": 2,
+              "status": "published",
+              "current_validation_id": "VAL-1",
+              "created_at_utc": "2026-07-20T14:00:00Z",
+              "updated_at_utc": "2026-07-20T14:00:00Z"
+            },
+            "current_validation": {
+              "validation_id": "VAL-1",
+              "outcome": "ok",
+              "checked_at_utc": "2026-07-20T14:00:00Z",
+              "blocker_count": 0,
+              "blocker_codes": []
+            },
+            "validation_history": {
+              "items": [
+                {
+                  "validation_id": "VAL-1",
+                  "outcome": "ok",
+                  "checked_at_utc": "2026-07-20T14:00:00Z",
+                  "blocker_codes": []
+                }
+              ],
+              "offset": 0,
+              "items_returned": 1,
+              "total": 1,
+              "truncated": false,
+              "next_offset": null
+            },
+            "attachments": {
+              "items": [
+                {
+                  "attachment_id": "EXC-1",
+                  "type": "excerpt",
+                  "file_id": "checkout-api-2026-07-20.log",
+                  "file_revision": "r7",
+                  "query_revision": "Q-2:3",
+                  "line_start": 887,
+                  "line_end": 910,
+                  "expected_lines": 24,
+                  "lines_stored": 24,
+                  "complete": true,
+                  "truncated": false,
+                  "revision_current": true,
+                  "superseded": false
+                },
+                {
+                  "attachment_id": "VER-1",
+                  "type": "coverage_verdict",
+                  "excerpt_attachment_id": "EXC-1",
+                  "verdict": "complete",
+                  "superseded": false
+                },
+                {
+                  "attachment_id": "MET-1",
+                  "type": "metrics",
+                  "definition_id": "checkout_5xx_ratio",
+                  "file_revision": "r3",
+                  "windows_stored": 3,
+                  "windows_expected": 3,
+                  "complete": true,
+                  "recomputed_from_imported_rows": true,
+                  "reconciliation": {
+                    "aggregate_packet_query_id": "AGG-7",
+                    "result": "match"
+                  },
+                  "superseded": false
+                }
+              ],
+              "offset": 0,
+              "items_returned": 3,
+              "total": 3,
+              "truncated": false,
+              "next_offset": null
+            },
+            "revision": {
+              "revision_id": "INC-4417-r1",
+              "sequence": 1,
+              "published_at_utc": "2026-07-20T14:00:00Z",
+              "status": "published",
+              "supersedes": null,
+              "superseded_by": null,
+              "cited_events": [
+                {
+                  "line_no": 903,
+                  "role": "decisive_error",
+                  "message_excerpt": "payment-db pool exhausted waiters=317 max_conns=12"
+                }
+              ],
+              "metrics_citation": {
+                "incident_ratio": 0.1833,
+                "baseline_ratio": 0.0042,
+                "control_ratio": 0.003
+              }
+            },
+            "revisions": {
+              "items": [
+                {
+                  "revision_id": "INC-4417-r1",
+                  "sequence": 1,
+                  "status": "published",
+                  "published_at_utc": "2026-07-20T14:00:00Z",
+                  "supersedes": null,
+                  "superseded_by": null
+                }
+              ],
+              "offset": 0,
+              "items_returned": 1,
+              "total": 1,
+              "truncated": false,
+              "next_offset": null
+            },
+            "attachment_detail": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_not_found",
+              "message": "No report exists for INC-4417 at the opening clock.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_report",
+      "goal": "Mints the immutable, citable report revision INC-4417-r1 (then r2, r3 ...) from a clean validation whose fingerprint still matches the current evidence, so IncidentAlerts can attach report_revision to T-8841 and later readers can follow the reference.",
+      "behavior": "Preconditions: report exists; validation_id names the current validation of this report, its evidence_fingerprint equals the live fingerprint of narrative_revision plus the current attachment ids, and its outcome is ok; a current excerpt attachment (complete, truncated false, coverage verdict complete) and a current metrics attachment (recomputed_from_imported_rows true, full grid, reconciliation match) must still be stored. Refusals: validation_missing_or_stale when the id is not current or the fingerprint moved, blockers_present when the current validation is blocked (the message names the codes and get_report lists the details), evidence_missing when either evidence kind is absent, already_published_unchanged when the fingerprint equals the latest revision's fingerprint. Effect: sequence is the previous sequence plus one and revision_id is INC-4417-r{sequence}; the revision freezes narrative, resolved cited_events, excerpt_citation, metrics_citation with per-window counts and incident/baseline/control ratios, validation_id, evidence_fingerprint and open_questions; published_at_utc equals the member clock (never backdated); the previous published revision becomes superseded with superseded_by set; report status becomes published. Returns the revision, report_status and superseded_revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The validation id from validate_report_evidence; it must still be the report's current validation and its evidence fingerprint must match the live evidence.",
+          "name": "validation_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Up to 10 strings frozen into the revision, e.g. why the reload bypassed the pool guard.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "open_questions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision": {
+              "revision_id": "INC-4417-r1",
+              "report_id": "INC-4417",
+              "sequence": 1,
+              "published_at_utc": "2026-07-20T14:00:00Z",
+              "status": "published",
+              "supersedes": null,
+              "superseded_by": null,
+              "validation_id": "VAL-1",
+              "evidence_fingerprint": "fp-7c1a9e42b0d3",
+              "narrative": {
+                "title": "Card payments failing after pool config reload",
+                "summary": "Checkout card-payment 5xx ratio rose from 0.0042 to 0.1833 during 12:20-12:39Z.",
+                "cause_statement": "A 12:26:02Z config reload cut db.pool.max_conns from 60 to 12, exhausting the payment-db pool from 12:26:41Z."
+              },
+              "cited_events": [
+                {
+                  "citation_id": "CIT-1",
+                  "line_no": 887,
+                  "role": "causal_change",
+                  "file_revision": "r7",
+                  "ts_utc": "2026-07-20T12:26:02Z",
+                  "level": "INFO",
+                  "svc": "checkout-api",
+                  "route": null,
+                  "pod": "checkout-api-7b2d",
+                  "message_excerpt": "config reload key=db.pool.max_conns old=60 new=12"
+                },
+                {
+                  "citation_id": "CIT-2",
+                  "line_no": 903,
+                  "role": "decisive_error",
+                  "file_revision": "r7",
+                  "ts_utc": "2026-07-20T12:26:41Z",
+                  "level": "ERROR",
+                  "svc": "checkout-api",
+                  "route": "card-payment",
+                  "pod": "checkout-api-7b2d",
+                  "message_excerpt": "payment-db pool exhausted waiters=317 max_conns=12"
+                }
+              ],
+              "excerpt_citation": {
+                "attachment_id": "EXC-1",
+                "query_revision": "Q-2:3",
+                "file_id": "checkout-api-2026-07-20.log",
+                "file_revision": "r7",
+                "line_start": 887,
+                "line_end": 910,
+                "truncated": false,
+                "coverage_verdict": "complete"
+              },
+              "metrics_citation": {
+                "attachment_id": "MET-1",
+                "definition_id": "checkout_5xx_ratio",
+                "definition_revision": "1",
+                "file_id": "checkout-api-buckets-2026-07-20.csv",
+                "file_revision": "r3",
+                "unit": "fraction",
+                "rounding": "4dp",
+                "windows": [
+                  {
+                    "window_label": "incident",
+                    "route": "card-payment",
+                    "window_start_utc": "2026-07-20T12:20:00Z",
+                    "window_end_utc": "2026-07-20T12:39:59Z",
+                    "numerator": 8580,
+                    "denominator": 46800,
+                    "ratio": 0.1833,
+                    "series_count": 12,
+                    "rows_expected": 240,
+                    "rows_present": 240,
+                    "missing_minutes": 0,
+                    "duplicate_keys": 0
+                  },
+                  {
+                    "window_label": "baseline",
+                    "route": "card-payment",
+                    "window_start_utc": "2026-07-20T11:00:00Z",
+                    "window_end_utc": "2026-07-20T11:19:59Z",
+                    "numerator": 190,
+                    "denominator": 45200,
+                    "ratio": 0.0042,
+                    "series_count": 12,
+                    "rows_expected": 240,
+                    "rows_present": 240,
+                    "missing_minutes": 0,
+                    "duplicate_keys": 0
+                  },
+                  {
+                    "window_label": "control",
+                    "route": "wallet-payment",
+                    "window_start_utc": "2026-07-20T12:20:00Z",
+                    "window_end_utc": "2026-07-20T12:39:59Z",
+                    "numerator": 37,
+                    "denominator": 12400,
+                    "ratio": 0.003,
+                    "series_count": 12,
+                    "rows_expected": 240,
+                    "rows_present": 240,
+                    "missing_minutes": 0,
+                    "duplicate_keys": 0
+                  }
+                ],
+                "incident_ratio": 0.1833,
+                "baseline_ratio": 0.0042,
+                "control_ratio": 0.003,
+                "reconciliation_result": "match"
+              },
+              "open_questions": []
+            },
+            "report_status": "published",
+            "superseded_revision_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "blockers_present",
+              "message": "Publication blocked by metrics_incomplete, evidence_revision_stale; current validation VAL-2 lists the details.",
+              "field": "validation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_report_evidence",
+      "goal": "Evaluates the report's current evidence against the closed blocker catalogue, resolves every citation from the stored excerpt lines and persists a validation record whose fingerprint is the only authorisation publish_report will accept.",
+      "behavior": "Preconditions: report exists. Effect: resolves each citation against the current non-superseded excerpt attachments, computes evidence_fingerprint over narrative_revision and the sorted ids of current attachments, evaluates the rules below and persists a new ValidationRecord (the previous one is no longer current) with its Blocker rows; checked_at_utc equals the member clock. Rules: excerpt_missing or excerpt_incomplete when there is no current excerpt, or lines_truncated or truncated is true, next_offset is non-null, lines_stored differs from expected_lines, or line numbers are non-contiguous; coverage_verdict_missing when no current verdict names the same query_revision, file_revision and range, verdict is not complete, or a required check failed; event_citation_out_of_scope when a cited line is not stored, svc differs from the report service, ts_utc falls outside 11:00:00Z-13:00:00Z, or a non-null route differs from affected_route, so line 214 svc=search-api fails; absence_unconfirmed when cited_zero_match_literals names any literal such as connection pool exhausted, which the verdict records only as empty_unconfirmed; narrative_incomplete when title, summary or cause_statement is empty or no decisive_error citation exists; metrics_missing when no current metrics attachment exists; metrics_incomplete when windows are not fully received, coverage.truncated is true, rows_imported differs from rows_expected, any window has rows_present not equal to rows_expected, missing_minutes or duplicate_keys not zero, or there is not exactly one incident and one baseline window for affected_route; metrics_not_recomputed when recomputed_from_imported_rows is false, ratio is not the half-up round of numerator/denominator to 4 dp, or reconciliation.result is not match; evidence_revision_stale when revision_current is false, the excerpt is not the log r7 pair, the metrics file is not the current CSV r3 pair, or the attachment is superseded. Returns validation_id, evidence_fingerprint, outcome ok|blocked, checks_passed, blocker_count and a blockers page with offset/limit (limit at most 20), items_returned, truncated and next_offset; a clean run returns blockers [] with items_returned 0, truncated false and the passed check codes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Blocker page offset, default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Blockers per page, default 20, maximum 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "validation_id": "VAL-1",
+            "report_id": "INC-4417",
+            "evidence_fingerprint": "fp-7c1a9e42b0d3",
+            "narrative_revision": 2,
+            "attachment_ids": [
+              "EXC-1",
+              "VER-1",
+              "MET-1"
+            ],
+            "outcome": "ok",
+            "checks_passed": [
+              "excerpt_attached",
+              "excerpt_continuous",
+              "coverage_verdict_complete",
+              "citations_in_scope",
+              "absence_claims_clear",
+              "narrative_complete",
+              "metrics_attached",
+              "metrics_grid_complete",
+              "metrics_recomputed",
+              "reconciliation_match",
+              "revisions_current"
+            ],
+            "blocker_count": 0,
+            "blockers": [],
+            "offset": 0,
+            "items_returned": 0,
+            "truncated": false,
+            "next_offset": null,
+            "checked_at_utc": "2026-07-20T14:00:00Z",
+            "report_status": "draft",
+            "current_validation_id": "VAL-1"
+          }
+        },
+        {
+          "label": "blocked_outcome",
+          "writes": true,
+          "return": {
+            "validation_id": "VAL-2",
+            "report_id": "INC-4417",
+            "evidence_fingerprint": "fp-2d80aa5519c4",
+            "narrative_revision": 2,
+            "attachment_ids": [
+              "EXC-1",
+              "VER-1",
+              "MET-2"
+            ],
+            "outcome": "blocked",
+            "checks_passed": [
+              "excerpt_attached",
+              "excerpt_continuous",
+              "coverage_verdict_complete",
+              "citations_in_scope",
+              "absence_claims_clear",
+              "narrative_complete",
+              "metrics_attached"
+            ],
+            "blocker_count": 2,
+            "blockers": [
+              {
+                "blocker_id": "BLK-1",
+                "code": "metrics_incomplete",
+                "ref": "MET-2",
+                "detail": "window 12:20:00Z-12:39:59Z card-payment has 120 of 240 rows, 10 missing minutes and 1 duplicate key.",
+                "raised_at_utc": "2026-07-20T14:00:00Z"
+              },
+              {
+                "blocker_id": "BLK-2",
+                "code": "evidence_revision_stale",
+                "ref": "MET-2",
+                "detail": "file checkout-api-buckets-2026-07-20.r2.csv revision r2 is not the current CSV pair checkout-api-buckets-2026-07-20.csv r3.",
+                "raised_at_utc": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "offset": 0,
+            "items_returned": 2,
+            "truncated": false,
+            "next_offset": null,
+            "checked_at_utc": "2026-07-20T14:00:00Z",
+            "report_status": "draft",
+            "current_validation_id": "VAL-2"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_not_found",
+              "message": "No report exists for INC-4417; create the draft first.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_report",
+      "goal": "Runs a reproducible read-only check of the stored evidence and of a published revision's citations, independent of whether publication succeeded, so the desk can show that the r3 aggregate, the wallet-payment control and the r7 excerpt are still consistent and that nothing was mutated by reading.",
+      "behavior": "Read-only and mutating nothing. Refusal report_not_found when no draft exists. With no revision_id it evaluates the draft's current evidence and returns revision_id null; with a revision_id it evaluates that immutable snapshot's cited evidence against the currently stored attachments. Recomputes excerpt_revision_current, excerpt_continuous, coverage_verdict_complete, citations_in_scope, metrics_recomputed, grid_complete, reconciliation_match, ratio_arithmetic_consistent, all_checks_passed and evidence_stale from stored data using the same rules as validate_report_evidence, and returns a freshly derived blocker page (offset/limit at most 20, items_returned, truncated, next_offset). No ValidationRecord is written and current_validation_id is untouched. The same stored evidence returns the same answer before and after publish; after a later attachment for the same dataset, a published revision reports evidence_stale true with evidence_revision_stale while its snapshot content is unchanged and still readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report id such as INC-4417.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publication revision to check, e.g. INC-4417-r1; omit to check the draft's current evidence.",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Blocker page offset, default 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Blockers per page, default 20, maximum 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "INC-4417",
+            "revision_id": "INC-4417-r1",
+            "checked_at_utc": "2026-07-20T14:00:00Z",
+            "checks": {
+              "excerpt_revision_current": true,
+              "excerpt_continuous": true,
+              "coverage_verdict_complete": true,
+              "citations_in_scope": true,
+              "metrics_recomputed": true,
+              "grid_complete": true,
+              "reconciliation_match": true,
+              "ratio_arithmetic_consistent": true,
+              "all_checks_passed": true
+            },
+            "evidence_stale": false,
+            "blocker_count": 0,
+            "blockers": [],
+            "offset": 0,
+            "items_returned": 0,
+            "truncated": false,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_found",
+              "message": "Revision INC-4417-r9 does not exist for report INC-4417.",
+              "field": "revision_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

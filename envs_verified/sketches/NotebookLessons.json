@@ -1,0 +1,649 @@
+{
+  "name": "NotebookLessons",
+  "description": "Failure-retrieval desk for Halcyon Coatings Lab's fictional Amberline materials notebook, operated by process engineer Rafa Quintero. It registers failed trials and defect-coded lessons with dated evidence and captured formulation parameters, and searches retained or retired lessons by category, trial and date window.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "FailureCategory"
+    },
+    {
+      "name": "FailureTrial"
+    },
+    {
+      "name": "FailureLesson"
+    },
+    {
+      "name": "EvidenceReference"
+    },
+    {
+      "name": "CapturedParameterSnapshot"
+    },
+    {
+      "name": "LessonStateChange"
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_evidence",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact lesson to extend, e.g. LSN-2604-B-01; must exist and be RETAINED.",
+          "name": "lesson_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New local evidence identifier, unique within this lesson, e.g. EVD-2607-D-LAB-01.",
+          "name": "evidence_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LAB_REPORT, PANEL_PHOTOS, TEST_LOG or SUPPLIER_COA.",
+          "enum": [
+            "LAB_REPORT",
+            "PANEL_PHOTOS",
+            "TEST_LOG",
+            "SUPPLIER_COA"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil date the evidence itself carries, YYYY-MM-DD, not after the current local date.",
+          "name": "dated_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the evidence shows and which panel it covers.",
+          "name": "description",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "change_lesson_retention",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact lesson code, e.g. LSN-2606-C-01.",
+          "name": "lesson_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RETAINED to reinstate or RETIRED to withdraw citability; must differ from the current state.",
+          "enum": [
+            "RETAINED",
+            "RETIRED"
+          ],
+          "name": "target_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil date YYYY-MM-DD, not before the lesson's recorded local date or its latest state change, and not after the current local date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the state is changing; required and recorded in the history.",
+          "name": "reason",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "correct_trial",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing trial code to correct.",
+          "name": "trial_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement TRL-YYMM-X code; the old code is freed for reuse.",
+          "nullable": true,
+          "name": "new_trial_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected formulation line.",
+          "enum": [
+            "FORM-AMBER-A",
+            "FORM-AMBER-B",
+            null
+          ],
+          "nullable": true,
+          "name": "formulation_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected civil run date YYYY-MM-DD, not after the current local date.",
+          "nullable": true,
+          "name": "trial_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected method description.",
+          "nullable": true,
+          "name": "test_method",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected panel identifier.",
+          "nullable": true,
+          "name": "panel_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected operator initials.",
+          "nullable": true,
+          "name": "operator_initials",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected PASSED or FAILED.",
+          "enum": [
+            "PASSED",
+            "FAILED",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_failure_categories",
+      "writes": false,
+      "parameters": []
+    },
+    {
+      "name": "list_trials",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact trial code to narrow the list.",
+          "nullable": true,
+          "name": "trial_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional FORM-AMBER-A / FORM-AMBER-B filter.",
+          "enum": [
+            "FORM-AMBER-A",
+            "FORM-AMBER-B",
+            null
+          ],
+          "nullable": true,
+          "name": "formulation_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PASSED or FAILED filter.",
+          "enum": [
+            "PASSED",
+            "FAILED",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive earliest trial_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive latest trial_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "until_date",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_lesson",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registered FAILED trial, e.g. TRL-2606-C.",
+          "name": "trial_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORANGE_PEEL, CRACKING, BLUSH, SETTLING or HAZE.",
+          "enum": [
+            "ORANGE_PEEL",
+            "CRACKING",
+            "BLUSH",
+            "SETTLING",
+            "HAZE"
+          ],
+          "name": "failure_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil observation date YYYY-MM-DD, on or after the trial date and not in the future.",
+          "name": "failed_on_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was seen, where on the panel, and how severe.",
+          "name": "observation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil date YYYY-MM-DD of the parameter set carried at the bench; not after failed_on_date.",
+          "name": "parameter_effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the capture was obtained, e.g. \"printed run card\".",
+          "name": "capture_source",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of exactly five {key, value, unit} objects using pigment_load_pct, dispersant_dosage_phr, cure_temp_c, cure_min, gloss_60 with their fixed units.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "parameter_values",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional root-cause note.",
+          "nullable": true,
+          "name": "root_cause_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrective note.",
+          "nullable": true,
+          "name": "corrective_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of {evidence_ref, kind, dated_on, description}; kind is LAB_REPORT, PANEL_PHOTOS, TEST_LOG or SUPPLIER_COA and dated_on cannot be in the future.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional formulation line for the capture; when given it must match the trial's line.",
+          "nullable": true,
+          "name": "snapshot_formulation_code",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "register_trial",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notebook trial identifier TRL-YYMM-X, e.g. TRL-2607-E; must not already exist.",
+          "name": "trial_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Formulation line run, FORM-AMBER-A or FORM-AMBER-B.",
+          "enum": [
+            "FORM-AMBER-A",
+            "FORM-AMBER-B"
+          ],
+          "name": "formulation_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil run date YYYY-MM-DD, America/Indiana/Indianapolis, not after the current local date.",
+          "name": "trial_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Standard method and rating scheme used, e.g. \"ISO 4628-4 cracking designation\".",
+          "name": "test_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Substrate/panel identifier, e.g. PNL-2607-E-01.",
+          "name": "panel_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bench operator initials, e.g. RQ.",
+          "name": "operator_initials",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASSED or FAILED.",
+          "enum": [
+            "PASSED",
+            "FAILED"
+          ],
+          "name": "outcome",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "search_lessons",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of defect codes to match, e.g. [\"ORANGE_PEEL\", \"CRACKING\"].",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ORANGE_PEEL",
+              "CRACKING",
+              "BLUSH",
+              "SETTLING",
+              "HAZE"
+            ]
+          },
+          "nullable": true,
+          "name": "failure_category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact trial code, e.g. TRL-2604-B; unknown codes are refused.",
+          "nullable": true,
+          "name": "trial_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional FORM-AMBER-A / FORM-AMBER-B filter on the trial's line.",
+          "enum": [
+            "FORM-AMBER-A",
+            "FORM-AMBER-B",
+            null
+          ],
+          "nullable": true,
+          "name": "formulation_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive earliest failed_on_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive latest failed_on_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "until_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true also returns RETIRED and SUPERSEDED lessons; default false returns RETAINED only.",
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact lesson code such as LSN-2604-B-01; returns that single lesson in any retention state.",
+          "nullable": true,
+          "name": "lesson_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum lessons returned, 1-200, default 25; order is failed_on_date descending then lesson_code.",
+          "name": "limit",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "supersede_lesson",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lesson being corrected, e.g. LSN-2604-B-01; must exist and not already be superseded.",
+          "name": "lesson_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is needed; required and recorded in the dated state history.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trial the corrected lesson cites; must be registered, FAILED, and at or before failed_on_date.",
+          "name": "trial_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORANGE_PEEL, CRACKING, BLUSH, SETTLING or HAZE.",
+          "enum": [
+            "ORANGE_PEEL",
+            "CRACKING",
+            "BLUSH",
+            "SETTLING",
+            "HAZE"
+          ],
+          "name": "failure_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected civil observation date YYYY-MM-DD, not in the future.",
+          "name": "failed_on_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected observation text.",
+          "name": "observation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Civil date YYYY-MM-DD of the captured parameter set; not after failed_on_date.",
+          "name": "parameter_effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the corrected capture was obtained.",
+          "name": "capture_source",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly five {key, value, unit} objects with the shared keys and fixed units.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "parameter_values",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected root-cause note.",
+          "nullable": true,
+          "name": "root_cause_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected corrective note.",
+          "nullable": true,
+          "name": "corrective_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional corrected array of {evidence_ref, kind, dated_on, description}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "evidence_refs",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional formulation line for the capture; must match the corrected trial's line.",
+          "nullable": true,
+          "name": "snapshot_formulation_code",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,585 @@
+{
+  "name": "RebateDisputes",
+  "description": "Disputed-amount register for Halbrook Components' Q2 2026 Negley (NEG) rebate close: the dispute analyst lists the cases, reads the vendor determination held on DSP-2026-014, attests it upheld or rejected with an eligible-quantity figure and server-stamped author/time, corrects a wrong decision by supersession, and reads the reconciliation payload the rebate sheet consumes.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DisputeRecord",
+      "role": "One disputed rebate amount carried from vendor determination to attested eligibility for program NRB-2026-Q2 (USD, whole units); the rebate sheet joins to it by dispute_id and po_line.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening clock 2026-07-20T14:00:00Z with exactly two rows: DSP-2026-014 (NEG, status determination_received, determination on file, unattested) and DSP-2026-011 (HLX, status open, no determination). attest_determination moves determination_received to attested and sets current_attestation_id; supersede_attestation keeps status attested and re-points current_attestation_id. list_disputes, get_dispute and get_reconciliation_handoff read it; no tool creates a dispute, records a determination, or reopens a case, so open is terminal within this member (determination intake and HLX vendor correspondence sit outside this desk's Q2 close scope).",
+      "fields": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "Primary key, pattern DSP-YYYY-NNN. Seeded DSP-2026-014 (NEG, POL-4471-03) and DSP-2026-011 (HLX decoy, POL-HX-2201-02); every tool takes it as its subject."
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "NEG, NEG-F or HLX. DSP-2026-014 = NEG, DSP-2026-011 = HLX. Filters lists; it never substitutes for dispute_id and never joins invoices."
+        },
+        {
+          "name": "po_line",
+          "type": "string",
+          "description": "PO line join key to RebateOrders/RebateReceipts and to column A of sheet NRB-2026-Q2: DSP-2026-014 = POL-4471-03, DSP-2026-011 = POL-HX-2201-02."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Globally unique inspection receipt the dispute cites, nullable in general: DSP-2026-014 = RCV-90025, DSP-2026-011 = RCV-92007."
+        },
+        {
+          "name": "invoice_no",
+          "type": "string",
+          "description": "Vendor invoice, per-vendor numbering so it never joins alone: DSP-2026-014 = INV-88121, DSP-2026-011 = INV-88120 (the same literal NEG uses on other lines). Null when no invoice is cited."
+        },
+        {
+          "name": "program_code",
+          "type": "string",
+          "description": "NRB-2026-Q2 for DSP-2026-014; null for the out-of-program HLX case. Used only to scope lists."
+        },
+        {
+          "name": "disputed_qty",
+          "type": "integer",
+          "description": "Whole units withheld from program eligibility until the analyst attests them upheld: 60 on DSP-2026-014 (60 of 190 rejected on RCV-90025), 40 on DSP-2026-011."
+        },
+        {
+          "name": "disputed_value_usd",
+          "type": "number",
+          "description": "Disputed value in USD to two decimals, observed only: 750.00 on DSP-2026-014 (60 x 12.50), 216.00 on DSP-2026-011 (40 x 5.40)."
+        },
+        {
+          "name": "line_accepted_qty",
+          "type": "integer",
+          "description": "Accepted quantity on the cited receipt recorded at intake, 1010 (DSP-2026-014) and 960 (DSP-2026-011); used only to compute expected eligible quantities on readback and never mutated by a tool."
+        },
+        {
+          "name": "line_rejected_qty",
+          "type": "integer",
+          "description": "Total units rejected on the cited receipt, 190 on RCV-90025 (of which 60 disputed) and 40 on RCV-92007; read-only context that bounds the disputed quantity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, determination_received or attested. DSP-2026-011 stays open; DSP-2026-014 starts determination_received and becomes attested on the first successful attestation, remaining attested through any supersession."
+        },
+        {
+          "name": "current_attestation_id",
+          "type": "string",
+          "description": "attestation_id of the effective decision; null until attested, re-pointed by each supersede_attestation. Set only by attest_determination and supersede_attestation."
+        },
+        {
+          "name": "attested_outcome",
+          "type": "string",
+          "description": "upheld or rejected, mirrored from the current attestation for list rows; null while unattested so an unattested determination is unmistakable in readback."
+        }
+      ]
+    },
+    {
+      "name": "VendorDetermination",
+      "role": "Immutable vendor evidence held on a dispute; it is the sole authorization for an attestation and states which rejected units count as accepted volume.",
+      "visibility": "indirect",
+      "lifecycle": "Present on DSP-2026-014 (received 2026-07-16, before the opening clock) and absent on DSP-2026-011. Read through get_dispute and read by attest_determination as its precondition. No tool creates, edits, withdraws or re-versions a determination, so the recorded text, author and date never change.",
+      "fields": [
+        {
+          "name": "received_on",
+          "type": "string",
+          "description": "Date the vendor determination arrived, ISO date: 2026-07-16 for DSP-2026-014."
+        },
+        {
+          "name": "received_from_name",
+          "type": "string",
+          "description": "Determining party name as recorded: Mariam Okafor."
+        },
+        {
+          "name": "received_from_email",
+          "type": "string",
+          "description": "Determining party address: m.okafor@negley-industrial.example for the NEG case; the identically named m.okafor@negley-fasteners.example belongs to NEG-F and is never a determining party here."
+        },
+        {
+          "name": "statement",
+          "type": "string",
+          "description": "Verbatim determination text: the 60 units rejected as damaged on RCV-90025 count as accepted volume for NRB-2026-Q2 with no replacement shipment."
+        },
+        {
+          "name": "no_replacement_shipment",
+          "type": "boolean",
+          "description": "True when the determination says no replacement shipment will follow, so the disputed units can only be resolved through attestation; true for DSP-2026-014."
+        }
+      ]
+    },
+    {
+      "name": "Attestation",
+      "role": "Append-only record of the analyst's consequential decision that converts a determination into eligible units; the current one supplies the portable payload for the rebate sheet.",
+      "visibility": "direct",
+      "lifecycle": "Created only by attest_determination and supersede_attestation; each supersession appends a new attestation, marks the prior non-current and links both directions. Never edited, recalled or deleted, so every attestation including a wrong one stays readable in get_dispute. Read by get_dispute and get_reconciliation_handoff.",
+      "fields": [
+        {
+          "name": "attestation_id",
+          "type": "string",
+          "description": "Register-issued identifier from a monotonic sequence, ATT-0001, ATT-0002, ...; never reused and never caller supplied."
+        },
+        {
+          "name": "attestation_seq",
+          "type": "integer",
+          "description": "Register-wide increasing sequence (1, 2, 3 ...) that orders attestations even when two share the same attested_at because the clock has not advanced."
+        },
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "Owning dispute, e.g. DSP-2026-014; a prior_attestation_id only supersedes an attestation belonging to the same dispute."
+        },
+        {
+          "name": "attested_outcome",
+          "type": "string",
+          "description": "upheld or rejected, stored verbatim from the request; no other value is admissible."
+        },
+        {
+          "name": "attested_eligible_qty",
+          "type": "integer",
+          "description": "Whole eligible units on the disputed line as typed by the analyst, stored verbatim and never recomputed: 1070 for an upheld DSP-2026-014, 1010 for a rejected one, or any other non-negative integer the analyst keys."
+        },
+        {
+          "name": "attested_by",
+          "type": "string",
+          "description": "Author string from the request, echoed verbatim (for example \"dispute analyst\"); non-empty and at most 120 characters."
+        },
+        {
+          "name": "attested_at",
+          "type": "string",
+          "description": "UTC ISO-8601 timestamp with Z, stamped by the register from current_time at the call; never caller supplied, so backdating is impossible. A supersession made before the clock advances shares the prior timestamp and is ordered by attestation_seq and is_current."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free text supplied to attest_determination (at most 500 characters), retained and readable; null when omitted."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required justification when the attestation was created by supersede_attestation (at most 500 characters), readable afterwards; null for a first attestation."
+        },
+        {
+          "name": "supersedes_attestation_id",
+          "type": "string",
+          "description": "The prior attestation this one replaces, set only by supersede_attestation; null for a first attestation."
+        },
+        {
+          "name": "superseded_by_attestation_id",
+          "type": "string",
+          "description": "The attestation that replaced this one, written onto the prior record when superseded; null while this attestation is current."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived marker of the dispute's effective attestation; exactly one attestation per dispute is current, and a superseded one never revives even if its attested_at equals the replacement's."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attest_determination",
+      "goal": "Convert the determination on file into eligibility for the first time: the only operation that can open POL-4471-03's 60 disputed units to the NRB-2026-Q2 claim, feeding attested_eligible_qty 1070 (upheld) or 1010 (rejected) to the rebate sheet.",
+      "behavior": "Preconditions on the stored record: the dispute must exist and must hold a vendor determination, and it must have no current attestation. Effect: appends one attestation with a register-issued attestation_id and attestation_seq, attested_at stamped from the register clock as UTC ISO-8601 with Z, status set to attested and current_attestation_id pointed at it; the determination and all other rows are untouched. Validation: attested_outcome must be upheld or rejected (invalid_outcome), attested_eligible_qty an integer >= 0 stored verbatim and never corrected (invalid_eligible_qty), attested_by non-empty within 120 characters (invalid_attested_by), note at most 500 characters (note_too_long). Refusals leave the register unchanged: unknown dispute not_found; DSP-2026-011 without a determination refused with determination_required, so the HLX decoy can never yield eligibility; an already-attested dispute refused with already_attested, directing the caller to supersede_attestation. Returns the new attestation and the resulting dispute state, which proves an append occurred but not that the figure is right — get_dispute supplies qty_matches_expected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute being decided, e.g. DSP-2026-014.",
+          "name": "dispute_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "upheld when the disputed units count as accepted volume, otherwise rejected.",
+          "enum": [
+            "upheld",
+            "rejected"
+          ],
+          "name": "attested_outcome",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole eligible units on the disputed PO line as keyed by the analyst (1070 upheld / 1010 rejected on DSP-2026-014); zero or greater.",
+          "name": "attested_eligible_qty",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author string, echoed verbatim, non-empty and at most 120 characters.",
+          "name": "attested_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional rationale retained on the attestation, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "attestation",
+            "attestation": {
+              "attestation_id": "ATT-0001",
+              "attestation_seq": 1,
+              "dispute_id": "DSP-2026-014",
+              "attested_outcome": "upheld",
+              "attested_eligible_qty": 1070,
+              "attested_by": "dispute analyst",
+              "attested_at": "2026-07-20T14:35:00Z",
+              "note": "Determination of 2026-07-16 accepted; 60 damaged-rejected units count as accepted volume.",
+              "reason": null,
+              "supersedes_attestation_id": null,
+              "superseded_by_attestation_id": null,
+              "is_current": true
+            },
+            "dispute": {
+              "dispute_id": "DSP-2026-014",
+              "status": "attested",
+              "current_attestation_id": "ATT-0001",
+              "attested_outcome": "upheld",
+              "attested_eligible_qty": 1070,
+              "expected_eligible_qty": {
+                "upheld": 1070,
+                "rejected": 1010
+              },
+              "qty_matches_expected": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "determination_required",
+              "message": "DSP-2026-011 has no vendor determination on file, so nothing can be attested.",
+              "field": "dispute_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dispute",
+      "goal": "Independent readback of one case: the determination text and author, the full attestation history with the current marker, and the expected eligible quantities, so the analyst can tell an unattested or wrongly keyed decision from a correct one.",
+      "behavior": "Pure read requiring dispute_id. Returns the stored record with the nested determination (null for DSP-2026-011), the attestations array ordered by attestation_seq ascending, current_attestation_id and attested_outcome, plus read-time evidence: expected_eligible_qty computed as {upheld: line_accepted_qty + disputed_qty, rejected: line_accepted_qty} (DSP-2026-014: 1070 / 1010; DSP-2026-011: 1000 / 960) and qty_matches_expected, which is null while unattested and otherwise true only when the current attestation's attested_eligible_qty equals the expected figure for its outcome. Stores nothing. An unknown dispute_id is refused with not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Register id from list_disputes, e.g. DSP-2026-014 or DSP-2026-011.",
+          "name": "dispute_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "dispute",
+            "dispute_id": "DSP-2026-014",
+            "vendor_code": "NEG",
+            "po_line": "POL-4471-03",
+            "receipt_id": "RCV-90025",
+            "invoice_no": "INV-88121",
+            "program_code": "NRB-2026-Q2",
+            "disputed_qty": 60,
+            "disputed_value_usd": 750.0,
+            "line_accepted_qty": 1010,
+            "line_rejected_qty": 190,
+            "status": "determination_received",
+            "attested_outcome": null,
+            "current_attestation_id": null,
+            "determination": {
+              "received_on": "2026-07-16",
+              "received_from_name": "Mariam Okafor",
+              "received_from_email": "m.okafor@negley-industrial.example",
+              "statement": "The 60 units rejected as damaged on RCV-90025 count as accepted volume for NRB-2026-Q2 with no replacement shipment.",
+              "no_replacement_shipment": true
+            },
+            "attestations": [],
+            "expected_eligible_qty": {
+              "upheld": 1070,
+              "rejected": 1010
+            },
+            "qty_matches_expected": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No dispute with id DSP-2026-999 in the register.",
+              "field": "dispute_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reconciliation_handoff",
+      "goal": "Emit the portable payload the rebate sheet uses to set eligible quantity on the disputed PO line, so RebateGrid can source POL-4471-03's figure from a current attestation rather than an unattested determination.",
+      "behavior": "Pure read requiring dispute_id. Resolves to the dispute's current attestation and returns exactly the eight contract keys: dispute_id (string), po_line (string), receipt_id (string), disputed_qty (integer), attested_outcome (upheld or rejected), attested_eligible_qty (integer, as attested), attested_by (string), attested_at (UTC ISO-8601 with Z). Local audit metadata such as attestation_id and qty_matches_expected is deliberately excluded. An unattested dispute is refused with attestation_required, so DSP-2026-011 can never hand eligibility to the sheet; an unknown id is refused with not_found. Nothing is stored and no peer record is written: a payload already delivered before a supersession keeps the older attested_at and figure, so the caller must refetch and redo the dependent sheet write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute whose current attestation supplies the payload, e.g. DSP-2026-014.",
+          "name": "dispute_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispute_id": "DSP-2026-014",
+            "po_line": "POL-4471-03",
+            "receipt_id": "RCV-90025",
+            "disputed_qty": 60,
+            "attested_outcome": "upheld",
+            "attested_eligible_qty": 1070,
+            "attested_by": "dispute analyst",
+            "attested_at": "2026-07-20T14:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "attestation_required",
+              "message": "DSP-2026-014 has no current attestation; eligibility cannot be handed to the rebate sheet yet.",
+              "field": "dispute_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disputes",
+      "goal": "Discover the register cases so the analyst finds DSP-2026-014 (NEG) and the HLX decoy DSP-2026-011 before attesting or handing off; the returned dispute_id is the input to every other tool.",
+      "behavior": "Pure read. Filters vendor_code, status, po_line and program_code are ANDed and applied to the stored records; vendor_code=NEG returns only DSP-2026-014, and a program_code filter excludes the null-program HLX row. limit defaults to 20 (maximum 100) and offset defaults to 0; rows are ordered by dispute_id ascending, so DSP-2026-011 precedes DSP-2026-014. Each row carries attested_eligible_qty from the current attestation or null. An unknown vendor_code, status or a non-positive limit is refused with invalid_filter and nothing changes; an offset past the end returns an empty data array with the true total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional vendor filter, one of NEG, NEG-F, HLX.",
+          "enum": [
+            "NEG",
+            "NEG-F",
+            "HLX",
+            null
+          ],
+          "nullable": true,
+          "name": "vendor_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter, one of open, determination_received, attested.",
+          "enum": [
+            "open",
+            "determination_received",
+            "attested",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact PO line filter, e.g. POL-4471-03.",
+          "nullable": true,
+          "name": "po_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional program filter, e.g. NRB-2026-Q2; the out-of-program HLX row has no program code and is excluded by this filter.",
+          "nullable": true,
+          "name": "program_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "dispute_id": "DSP-2026-014",
+                "vendor_code": "NEG",
+                "po_line": "POL-4471-03",
+                "receipt_id": "RCV-90025",
+                "invoice_no": "INV-88121",
+                "program_code": "NRB-2026-Q2",
+                "disputed_qty": 60,
+                "disputed_value_usd": 750.0,
+                "status": "determination_received",
+                "attested_outcome": null,
+                "current_attestation_id": null,
+                "attested_eligible_qty": null
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_filter",
+              "message": "status must be one of open, determination_received, attested.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_attestation",
+      "goal": "Correction path for a wrong outcome or a wrong eligible-quantity figure: replaces the current attestation with a new one, keeping the original readable so the controller can see what the sheet was written against.",
+      "behavior": "Preconditions on the stored record: the dispute must exist and prior_attestation_id must be an attestation of that dispute that is still current. Effect: the prior attestation is marked non-current with superseded_by_attestation_id set and its outcome, quantity, author and attested_at preserved unchanged; a new attestation is appended with a fresh attestation_id and strictly greater attestation_seq, supersedes_attestation_id set to the prior, reason stored, attested_at stamped from the register clock (equal to the prior timestamp when the clock has not advanced — is_current and attestation_seq still make the new one effective), and current_attestation_id re-pointed; status stays attested. Validation as in attest_determination plus a required reason of at most 500 characters (reason_required). Refusals change nothing: unknown dispute or prior id not on this dispute are not_found (prior_attestation_not_found); a prior already superseded is refused with prior_attestation_already_superseded so two records can never claim the same predecessor. Returns the new attestation, the superseded stub and the resulting dispute state; get_dispute shows the full chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispute whose current attestation is being replaced, e.g. DSP-2026-014.",
+          "name": "dispute_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attestation_id of the current attestation being replaced, read from get_dispute (e.g. ATT-0001), not from a stale success message.",
+          "name": "prior_attestation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected decision, upheld or rejected.",
+          "enum": [
+            "upheld",
+            "rejected"
+          ],
+          "name": "attested_outcome",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected whole eligible units, stored verbatim, zero or greater.",
+          "name": "attested_eligible_qty",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author of the corrective attestation, non-empty, at most 120 characters.",
+          "name": "attested_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required justification for the replacement, at most 500 characters.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "attestation",
+            "attestation": {
+              "attestation_id": "ATT-0002",
+              "attestation_seq": 2,
+              "dispute_id": "DSP-2026-014",
+              "attested_outcome": "upheld",
+              "attested_eligible_qty": 1070,
+              "attested_by": "dispute analyst",
+              "attested_at": "2026-07-20T14:52:00Z",
+              "note": null,
+              "reason": "Determination of 2026-07-16 upholds the 60 units; prior rejected attestation misread it.",
+              "supersedes_attestation_id": "ATT-0001",
+              "superseded_by_attestation_id": null,
+              "is_current": true
+            },
+            "superseded_attestation": {
+              "attestation_id": "ATT-0001",
+              "attested_outcome": "rejected",
+              "attested_eligible_qty": 1010,
+              "attested_at": "2026-07-20T14:35:00Z",
+              "is_current": false,
+              "superseded_by_attestation_id": "ATT-0002"
+            },
+            "dispute": {
+              "dispute_id": "DSP-2026-014",
+              "status": "attested",
+              "current_attestation_id": "ATT-0002",
+              "attested_outcome": "upheld",
+              "attested_eligible_qty": 1070,
+              "expected_eligible_qty": {
+                "upheld": 1070,
+                "rejected": 1010
+              },
+              "qty_matches_expected": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "prior_attestation_already_superseded",
+              "message": "Attestation ATT-0001 was already replaced by ATT-0002; supersede the current attestation.",
+              "field": "prior_attestation_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

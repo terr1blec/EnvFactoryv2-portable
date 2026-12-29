@@ -75,6 +75,60 @@ def test_reply_only_non_report_negative_rejected_before_execution_or_judge(monke
     judge.assert_not_called()
 
 
+def test_reply_only_answer_fact_near_miss_is_allowed_and_distinct():
+    from src.gen.grade_gen.state import parse_edits, validate_contrast_unique
+
+    plan = [{"id": "read", "tool": "Env_read", "arguments": {}}]
+    parsed = parse_edits(
+        {"near_misses": {"report": {"tool_calls": ["read"], "reply": "I cannot tell you."}}},
+        plan=plan, check_ids=["report"], tools={"Env_read"}, reply_graded_checks={"report"},
+    )
+    assert set(parsed["rejected"]) == set()
+    assert parsed["near_misses"]["report"]["reply"] == "I cannot tell you."
+
+    calls = [{"call_id": 0, "name": "Env_read", "arguments": {}, "result": "R1: $12", "ok": True}]
+    reference = {
+        "id": "reference", "trajectory": [
+            *calls, {"call_id": 1, "name": "final_reply", "arguments": None, "result": "R1: $12"},
+        ], "final_state": {"Env": {"records": {"R1": {"amount": 12}}}},
+    }
+    wrong = {
+        **reference, "id": "near_miss_report", "reply_graded": True,
+        "trajectory": [
+            *calls, {"call_id": 1, "name": "final_reply", "arguments": None, "result": "R1: $99"},
+        ],
+    }
+    validate_contrast_unique(wrong, [reference])
+    echoed = {**wrong, "trajectory": [
+        *calls, {"call_id": 1, "name": "final_reply", "arguments": None, "result": "R1: $12"},
+    ]}
+    with pytest.raises(ValueError, match="duplicates a development case"):
+        validate_contrast_unique(echoed, [reference])
+
+
+def test_execute_contrast_allows_reply_only_answer_fact_near_miss(monkeypatch):
+    task = _task("state")
+    task.construction["evidence"]["finish"]["binding"] = {
+        "answer_facts": [{"assertion": "finish"}],
+    }
+    edited_calls = deepcopy(task.construction["tool_calls"])
+    attempt = Attempt(
+        trajectory=[{"role": "assistant", "content": "R1: $99"}],
+        final_state=deepcopy(_context().current_turn.init_state),
+        state_diff="", termination_reason="assistant_final",
+        judge=Judge(decision=False, request_satisfied=True, check_results={"finish": False}),
+    )
+    monkeypatch.setattr(contrast.execute, "execute_calls", Mock(return_value=(attempt, "")))
+    monkeypatch.setattr(contrast.execute, "replay_attempt", Mock(return_value=""))
+    monkeypatch.setattr(contrast.execute, "judge_backward", AsyncMock())
+    case = asyncio.run(contrast.execute_contrast_case(
+        _gen(), _context(), task, case_id="near_miss_finish", provenance="near_miss",
+        instruction="Report the wrong amount", target_check_ids=["finish"], expected=False,
+        edit={"tool_calls": edited_calls, "reply": "R1: $99"},
+    ))
+    assert case["reply_graded"] is True and case["judge_decision"] is False
+
+
 def test_unchanged_call_comparison_keeps_argument_types_and_reference_bindings():
     plan = [{"id": "first", "tool": "Env_read", "arguments": {"value": 0}}]
     changed = [{"id": "first", "tool": "Env_read", "arguments": {"value": False}}]

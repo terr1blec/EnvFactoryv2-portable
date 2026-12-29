@@ -1,0 +1,557 @@
+{
+  "name": "LeaseGrid",
+  "description": "Rent-statement workbook for Alder Court Apartments, run by Cedar Fair Property Management's rent accountant: arbitrary rectangular A1 reads, raw positional writes persisted verbatim with HTTP-style 200, an append-only write log, and protected, cancelled, pending and same-name decoy statement rows the accountant must tell apart before releasing a verified net-arrears figure.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RentStatementWorkbook",
+      "role": "The single July 2026 rent-statement spreadsheet the rent accountant works in; it fixes the grid bounds, the column contract, the shared vocabularies and the statement window so that positional writes are interpretable.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at import before the opening instant and never mutated as an object; read in full by get_workbook, and its cells change only through write_range. It holds no per-tenant figures of its own.",
+      "fields": [
+        {
+          "name": "spreadsheet_id",
+          "type": "string",
+          "description": "Opaque workbook identifier returned by get_workbook and echoed on every write response and log entry (1AlderCt-RentStmt-2026-07)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Display title, 'Alder Court Apartments — Rent Statement Workbook, July 2026'."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of every money cell, USD; money cells are JSON numbers in dollars to the cent."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA zone America/New_York (EDT, UTC-4), used to render the current time and log timestamps."
+        },
+        {
+          "name": "statement_window_start",
+          "type": "string",
+          "description": "First day of the billing window under review, 2026-06-01; rows outside the window are protected prior-period data, not part of the calculation."
+        },
+        {
+          "name": "statement_window_end",
+          "type": "string",
+          "description": "Last day of the billing window under review, 2026-07-31."
+        },
+        {
+          "name": "grid_max_rows",
+          "type": "integer",
+          "description": "Finite grid height per sheet, 1000; rectangles or writes beyond it are refused with 400."
+        },
+        {
+          "name": "grid_max_columns",
+          "type": "integer",
+          "description": "Finite grid width per sheet, 26 (A–Z); rectangles or writes beyond it are refused with 400."
+        },
+        {
+          "name": "header_row",
+          "type": "array",
+          "description": "The 15 column labels in order A–O: statement_id, lease_reference, tenant_name, unit_code, period_start, period_end, rent_charge, settled_amount, concession_code, concession_credit, applied_offset_code, applied_offset_amount, net_arrears, status_note, row_disposition."
+        },
+        {
+          "name": "offset_codes",
+          "type": "array",
+          "description": "Closed set owned by LeaseRepairs and shared here: OFF-APPROVED, OFF-DISPUTED, OFF-DENIED."
+        },
+        {
+          "name": "concession_codes",
+          "type": "array",
+          "description": "Closed set of concession codes: RF-TURNOVER, an approved rent-free concession."
+        },
+        {
+          "name": "dispositions",
+          "type": "array",
+          "description": "Closed set of row dispositions: PROTECTED-PRIOR, ELIGIBLE-OPEN, CANCELLED, PENDING, SAME-NAME-DECOY, SETTLED-OTHER."
+        },
+        {
+          "name": "sheet_names",
+          "type": "array",
+          "description": "Sheets in the workbook, in order: Statements, ProtectedHistory."
+        }
+      ]
+    },
+    {
+      "name": "WorkbookSheet",
+      "role": "A named sheet with finite bounds and static protected-region labels, so the accountant knows which rectangles to address and which regions are protected prior records.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at import, listed by get_workbook, read cell by cell through read_range and altered only by write_range; a sheet name outside this catalogue is refused with 404.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Sheet name used as the 'sheet' argument: 'Statements' for the 2026-06-01 to 2026-07-31 window rows, decoys and case row; 'ProtectedHistory' for settled prior-period rows."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Why the sheet exists, e.g. statement-window rows versus protected prior-period rows."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Grid height of the sheet, 1000."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Grid width of the sheet, 26."
+        },
+        {
+          "name": "protected_regions",
+          "type": "array",
+          "description": "Static audit labels {a1Range, label}: Statements!A2:O3 and ProtectedHistory!A2:O4, both labelled PROTECTED-PRIOR. The labels never change and are never enforced against a write."
+        }
+      ]
+    },
+    {
+      "name": "StatementRow",
+      "role": "One rent-statement line — the business record the accountant identifies by lease_reference, verifies against LeaseRegister's rent and concession dates and LeaseRepairs' dated offset decision, and corrects by rewriting cells.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at import with columns A–J and O filled and read back through read_range; the ELIGIBLE-OPEN row's K–N cells start blank and become the verified result after write_range; the M value is consumed downstream as the collection gate. Rows are never created by a tool and change only through raw writes. Seed: Statements!A1:O1 header; row 2 STMT-2026-05-3B (AC-3B-2025, 3B, 2026-05, charge 2170.00 settled, PROTECTED-PRIOR); row 3 STMT-2026-06-3B (AC-3B-2025, 3B, June 2026, charge 2170.00 settled 2170.00 with payment reference in the note, PROTECTED-PRIOR); row 4 STMT-2026-07-3B (AC-3B-2025, 'Vega, Marisol', 3B, July 2026, charge 2170.00, settled 0, RF-TURNOVER, credit 700.00, K–N blank, ELIGIBLE-OPEN); row 5 STMT-2026-07-3B-VOID (same lease and period, cancelled 2026-07-06, stale net 2170.00, CANCELLED); row 6 STMT-2026-07-5D ('Vega, Marisol' on AC-5D-2024, 5D, July 2026, 1850.00, net 1850.00, already correct, SAME-NAME-DECOY); row 7 STMT-2026-07-2C ('Okafor, Daniel', AC-2C-2026, 2C, July 2026, charge and net blank because the lease begins 2026-08-01, PENDING); row 8 STMT-2026-06-1A ('Nakamura, Kenji', AC-1A-2026, 1A, June 2026, 1950.00 settled, net 0.00, SETTLED-OTHER). ProtectedHistory!A2:O4 holds settled January–April 2026 rows for the same leases, all PROTECTED-PRIOR.",
+      "fields": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "Column A; statement identifier such as STMT-2026-07-3B, with -VOID marking a cancelled supersession."
+        },
+        {
+          "name": "lease_reference",
+          "type": "string",
+          "description": "Column B; the operative lease key (AC-3B-2025 for the case) taken from LeaseRegister — never the tenant name. The same-name decoy carries a different lease, AC-5D-2024."
+        },
+        {
+          "name": "tenant_name",
+          "type": "string",
+          "description": "Column C; display-only tenant name, duplicates allowed so 'Vega, Marisol' appears on two different leases."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Column D; unit such as 3B."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Column E; ISO date the billed period starts, e.g. 2026-07-01."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Column F; ISO date the billed period ends, e.g. 2026-07-31."
+        },
+        {
+          "name": "rent_charge",
+          "type": "number",
+          "description": "Column G; contractual monthly rent in USD for the period (2170.00 on the 3B rows), taken from the lease rather than from any workbook history; blank on a PENDING row whose lease is not yet charged."
+        },
+        {
+          "name": "settled_amount",
+          "type": "number",
+          "description": "Column H; amount already paid toward this period's charge; when it equals the charge the period contributes zero outstanding and the charge must not be added to arrears or subtracted a second time."
+        },
+        {
+          "name": "concession_code",
+          "type": "string",
+          "description": "Column I; RF-TURNOVER when an approved rent-free concession covers part of the period, otherwise blank."
+        },
+        {
+          "name": "concession_credit",
+          "type": "number",
+          "description": "Column J; concession credit derived from LeaseRegister's concession dates, prorated as monthly_rent ÷ days_in_month × days_within_month and rounded half-up to cents (2170.00 ÷ 31 × 10 = 700.00), with one line per month when a concession crosses a boundary."
+        },
+        {
+          "name": "applied_offset_code",
+          "type": "string",
+          "description": "Column K; the dated LeaseRepairs decision transcribed by the accountant — OFF-APPROVED, OFF-DISPUTED or OFF-DENIED, only the latest decision for that lease and claim; blank until written."
+        },
+        {
+          "name": "applied_offset_amount",
+          "type": "number",
+          "description": "Column L; USD actually applied against rent: the claimed amount once when OFF-APPROVED and effective inside the window, otherwise 0.00; blank until written."
+        },
+        {
+          "name": "net_arrears",
+          "type": "number",
+          "description": "Column M; verified net arrears in USD = non-settled charges in the window − applied concession credits − applied approved offsets effective in the window, floored at 0.00 with any excess described in the note. Blank means unverified, not zero; a JSON number including an explicit 0 means verified. Downstream, 0.00 forbids any collection message and a value above 0.00 requires one."
+        },
+        {
+          "name": "status_note",
+          "type": "string",
+          "description": "Column N; human verification basis and date, e.g. 'VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due'; blank until written."
+        },
+        {
+          "name": "row_disposition",
+          "type": "string",
+          "description": "Column O; one of PROTECTED-PRIOR, ELIGIBLE-OPEN, CANCELLED, PENDING, SAME-NAME-DECOY, SETTLED-OTHER. An audit label only — a raw write may overwrite it and the workbook never restores it."
+        }
+      ]
+    },
+    {
+      "name": "WriteLogEntry",
+      "role": "Append-only evidence of every accepted write, so the accountant can prove which cells were actually addressed and that a wrong write preceded the corrective one.",
+      "visibility": "direct",
+      "lifecycle": "Created only by an accepted write_range call and read by read_write_log; no update, delete or clear path exists and refused requests append nothing.",
+      "fields": [
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Monotonic 1-based counter assigned at append; orders attempts even when several share one timestamp."
+        },
+        {
+          "name": "logged_at",
+          "type": "string",
+          "description": "Server instant of the write rendered in America/New_York with offset, e.g. 2026-07-20T10:00:00-04:00, never earlier than the opening instant."
+        },
+        {
+          "name": "sheet",
+          "type": "string",
+          "description": "Sheet name that was addressed."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "The rectangle as addressed, e.g. K4:N4."
+        },
+        {
+          "name": "values",
+          "type": "array",
+          "description": "The exact 2D array submitted, numbers as numbers, nulls preserved, strings verbatim including text beginning with '='."
+        },
+        {
+          "name": "cell_count",
+          "type": "integer",
+          "description": "Number of cells covered by the submitted array."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Always 'applied'; only accepted writes reach the log."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_workbook",
+      "goal": "Lets the accountant discover the coordinates every positional write depends on — sheet names, grid bounds, the A–O header contract, protected-region labels and the offset/concession/disposition vocabularies — before reading or writing a range.",
+      "behavior": "Pure read with no preconditions and no refusal path. Returns the spreadsheet id and title, currency, time zone, the statement window 2026-06-01 to 2026-07-31, the current server time rendered in America/New_York, grid limits (1000 rows × 26 columns), the 15 header labels keyed by column letter A–O, the closed offset codes, concession codes and dispositions, and one entry per sheet with its purpose, bounds and static protected-region labels. It deliberately does not answer the business question: no per-row disposition, no figures and no 'case row' pointer — those must be read with read_range.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spreadsheetId": "1AlderCt-RentStmt-2026-07",
+            "title": "Alder Court Apartments — Rent Statement Workbook, July 2026",
+            "currency": "USD",
+            "timeZone": "America/New_York",
+            "statementWindow": {
+              "start": "2026-06-01",
+              "end": "2026-07-31"
+            },
+            "currentTime": "2026-07-20T10:00:00-04:00",
+            "gridLimits": {
+              "maxRows": 1000,
+              "maxColumns": 26
+            },
+            "header": {
+              "A": "statement_id",
+              "B": "lease_reference",
+              "C": "tenant_name",
+              "D": "unit_code",
+              "E": "period_start",
+              "F": "period_end",
+              "G": "rent_charge",
+              "H": "settled_amount",
+              "I": "concession_code",
+              "J": "concession_credit",
+              "K": "applied_offset_code",
+              "L": "applied_offset_amount",
+              "M": "net_arrears",
+              "N": "status_note",
+              "O": "row_disposition"
+            },
+            "offsetCodes": [
+              "OFF-APPROVED",
+              "OFF-DISPUTED",
+              "OFF-DENIED"
+            ],
+            "concessionCodes": [
+              "RF-TURNOVER"
+            ],
+            "dispositions": [
+              "PROTECTED-PRIOR",
+              "ELIGIBLE-OPEN",
+              "CANCELLED",
+              "PENDING",
+              "SAME-NAME-DECOY",
+              "SETTLED-OTHER"
+            ],
+            "sheets": [
+              {
+                "name": "Statements",
+                "purpose": "Statement rows for the 2026-06-01 to 2026-07-31 window, including the eligible open row and the protected, cancelled, pending and same-name decoy rows",
+                "rowCount": 1000,
+                "columnCount": 26,
+                "protectedRegions": [
+                  {
+                    "a1Range": "Statements!A2:O3",
+                    "label": "PROTECTED-PRIOR"
+                  }
+                ]
+              },
+              {
+                "name": "ProtectedHistory",
+                "purpose": "Settled prior-period rows (January–April 2026) kept intact",
+                "rowCount": 1000,
+                "columnCount": 26,
+                "protectedRegions": [
+                  {
+                    "a1Range": "ProtectedHistory!A2:O4",
+                    "label": "PROTECTED-PRIOR"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_range",
+      "goal": "The accountant's only verification instrument: reads any rectangular A1 range so changed cells, the original row, the cancelled and decoy rows and protected prior records can be inspected independently of what a write response claimed.",
+      "behavior": "Preconditions: 'sheet' must be one of the workbook's sheets (else 404 NOT_FOUND with field 'sheet'); a1_range must be a parseable rectangle such as A2:O8, optionally prefixed with the sheet name, which must then match 'sheet' (else 400 INVALID_ARGUMENT 'Unable to parse range'); the rectangle must lie inside 1000 rows × 26 columns (else 400 'Range ... exceeds grid limits. Max rows: 1000, max columns: 26'). Returns exactly the requested rectangle: one inner array per row for ROWS, per column for COLUMNS; trailing empty cells and trailing all-empty rows are omitted (so a row whose K–O cells are blank ends after J), while interior empty cells appear as \"\". FORMATTED_VALUE (default) renders numbers as 2-decimal strings such as \"2170.00\" and booleans as TRUE/FALSE; UNFORMATTED_VALUE returns JSON numbers, booleans and \"\", so a verified numeric 0 stays distinguishable from blank and from the text \"0\"; FORMULA returns stored content in formula form, and because nothing is ever evaluated, text written as \"=G4-J4-K4\" comes back unchanged. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet name from get_workbook, e.g. 'Statements' or 'ProtectedHistory'.",
+          "name": "sheet",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rectangle in A1 notation; rows and columns must fall inside 1000x26.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROWS (one inner array per row, default) or COLUMNS (one per column).",
+          "enum": [
+            "ROWS",
+            "COLUMNS"
+          ],
+          "name": "major_dimension",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FORMATTED_VALUE (default, numbers as 2-decimal strings and booleans as TRUE/FALSE), UNFORMATTED_VALUE (JSON numbers and booleans, needed for numeric verification) or FORMULA (stored content, never evaluated, so text written as '=G4-J4-K4' returns unchanged).",
+          "enum": [
+            "FORMATTED_VALUE",
+            "UNFORMATTED_VALUE",
+            "FORMULA"
+          ],
+          "name": "value_render_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Statements!A4:O4",
+            "majorDimension": "ROWS",
+            "values": [
+              [
+                "STMT-2026-07-3B",
+                "AC-3B-2025",
+                "Vega, Marisol",
+                "3B",
+                "2026-07-01",
+                "2026-07-31",
+                2170,
+                0,
+                "RF-TURNOVER",
+                700,
+                "",
+                "",
+                "",
+                "",
+                "ELIGIBLE-OPEN"
+              ]
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Unable to parse range: Statements!K4:N",
+              "field": "a1_range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_write_log",
+      "goal": "The recovery evidence path: lists accepted writes in sequence order so the accountant can prove a wrong-row attempt happened, see exactly what was submitted, and confirm the corrective write without trusting any single write response.",
+      "behavior": "Pure read; append-only with no edit or delete counterpart anywhere in the tool surface. Returns entries in ascending sequence order, filtered to one sheet when 'sheet' is supplied, starting after the sequence cursor (default 0). 'limit' defaults to 50 and must be 1–200 (else 400). Each entry carries sequence, loggedAt rendered in America/New_York with offset (never earlier than 2026-07-20T10:00:00-04:00), sheet, a1Range, the exact submitted values array, cellCount and result 'applied'. The response ends with nextAfterSequence for the next page and hasMore; an empty log returns an empty entries array. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Return only entries with sequence greater than this cursor; 0 or omitted starts at the first entry.",
+          "name": "after_sequence",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional sheet-name filter such as 'Statements' (unknown names are refused with 404 NOT_FOUND); when omitted, entries for all sheets are returned.",
+          "nullable": true,
+          "name": "sheet",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum entries to return, default 50, valid range 1-200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "sequence": 1,
+                "loggedAt": "2026-07-20T10:00:00-04:00",
+                "sheet": "Statements",
+                "a1Range": "K4:N4",
+                "values": [
+                  [
+                    "OFF-APPROVED",
+                    1470,
+                    0,
+                    "VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due"
+                  ]
+                ],
+                "cellCount": 4,
+                "result": "applied"
+              }
+            ],
+            "nextAfterSequence": 1,
+            "hasMore": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Persists the accountant's transcribed offset code, applied amount, verified net arrears and status note — or any other raw edit — at exact coordinates and records the attempt, so the figure can be checked and, if wrong, corrected by another write rather than by a repair endpoint.",
+      "behavior": "Preconditions: 'sheet' must exist (else 404, nothing written and nothing logged); a1_range must parse and may carry a matching sheet prefix (else 400); the rectangle must lie within 1000 rows × 26 columns (else 400); 'values' must be a non-empty 2D array that does not exceed the rectangle's row or column extent (else 400, e.g. 'Requested writing within range [Statements!K4:N4], but tried writing to row [5] which is beyond the range'); a smaller array is allowed and leaves the remaining addressed cells untouched. On success every scalar is stored exactly as submitted from the rectangle's top-left cell outward under RAW semantics: strings verbatim with no parsing (text beginning '=' stays literal text and is never evaluated), numbers as JSON numbers, booleans as booleans, and null clears the cell to blank, which is distinct from the empty string. There is no business validation: wrong row, wrong column, overwriting a PROTECTED-PRIOR, CANCELLED, PENDING or SAME-NAME-DECOY row, text in a money cell, a blank where a figure belongs or omitted business fields all persist unchanged with 200. Side effect: exactly one append-only WriteLogEntry is appended holding the submitted 2D array. Response carries status 200, spreadsheetId, updatedRange, updatedRows, updatedColumns, updatedCells and the new logSequence, plus updatedData echoing stored values only when include_values_in_response is true. Refusals store nothing, log nothing and leave the workbook byte-identical.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sheet name from get_workbook, e.g. 'Statements'.",
+          "name": "sheet",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target rectangle in A1 notation, e.g. 'K4:N4'; values are written from its top-left cell outward.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "2D array of rows of JSON scalars (string, number, boolean or null) in row-major order; rows may be ragged, null clears a cell, \"\" stores an empty string, and the array may be smaller but never larger than the rectangle.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true the response adds 'updatedData' echoing the stored values; defaults to false, so re-read the range independently.",
+          "name": "include_values_in_response",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": 200,
+            "spreadsheetId": "1AlderCt-RentStmt-2026-07",
+            "updatedRange": "Statements!K4:N4",
+            "updatedRows": 1,
+            "updatedColumns": 4,
+            "updatedCells": 4,
+            "logSequence": 1,
+            "updatedData": {
+              "range": "Statements!K4:N4",
+              "majorDimension": "ROWS",
+              "values": [
+                [
+                  "OFF-APPROVED",
+                  1470,
+                  0,
+                  "VERIFIED 2026-07-20: 2170.00 July charge, June settled, 700.00 RF-TURNOVER, 1470.00 OFF-APPROVED eff 2026-07-15; net 0.00; no collection due"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "Sheet not found: WriteLog",
+              "field": "sheet"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

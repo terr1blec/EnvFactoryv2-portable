@@ -1,0 +1,830 @@
+{
+  "env_name": "NotebookDigest",
+  "registered": true,
+  "run_id": "eco500v2-20261218T015634-LabNotebookHub-generation-1",
+  "outcome": "admitted",
+  "reason": "",
+  "iterations": 2,
+  "judge_rounds": 1,
+  "member_cases_used": 2,
+  "incomplete": false,
+  "code_sha256": "bd8a03b2edbb4fe72b089c1944cb111e1d95267811b1f319428fdaaf186b9dca",
+  "finished_at": "2026-12-17T21:41:43Z",
+  "operation_id": "ec3d3c233eb44db693a8fe3527bb3232",
+  "artifact": "tmp/eco500_v2_20261217/library/judges/NotebookDigest.json",
+  "static_grade": {
+    "status": "unassessed",
+    "reason": "not_run"
+  },
+  "history": {
+    "version": 1,
+    "events": [
+      {
+        "sequence": 1,
+        "kind": "judge",
+        "judge_round": 1,
+        "iteration": 1,
+        "code_sha256": "bd8a03b2edbb4fe72b089c1944cb111e1d95267811b1f319428fdaaf186b9dca",
+        "sketch_sha256": "aeb6cf02a411d2326777142c3ca435b52798cf46d5cdc5a5637261252bd45fc0",
+        "default_state_sha256": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+        "status": "complete",
+        "incomplete": false,
+        "reason": "",
+        "decision": true,
+        "checklist": [
+          {
+            "id": "S1",
+            "decision": true
+          },
+          {
+            "id": "L1",
+            "decision": true
+          },
+          {
+            "id": "L2",
+            "decision": true
+          },
+          {
+            "id": "L3",
+            "decision": true
+          },
+          {
+            "id": "L4",
+            "decision": true
+          },
+          {
+            "id": "L5",
+            "decision": true
+          },
+          {
+            "id": "L6",
+            "decision": true
+          },
+          {
+            "id": "G1",
+            "decision": true
+          },
+          {
+            "id": "G2",
+            "decision": true
+          },
+          {
+            "id": "G3",
+            "decision": true
+          },
+          {
+            "id": "G4",
+            "decision": true
+          },
+          {
+            "id": "G5",
+            "decision": true
+          }
+        ],
+        "resolutions": [],
+        "detail": {
+          "decision": true,
+          "feedback": "",
+          "checklist_items": [
+            {
+              "id": "S1",
+              "decision": true,
+              "evidence": "Six distinct tools cover one coherent lifecycle (measure → append/replace/remove → read active → read one revision); peer fac[TRUNCATED]"
+            },
+            {
+              "id": "L1",
+              "decision": true,
+              "evidence": "Every tool had a legitimate successful call: measure_candidate in APPEND/REPLACE/REMOVE_BLOCK, append_entry (rev 15, 17, 19, [TRUNCATED]"
+            },
+            {
+              "id": "L2",
+              "decision": true,
+              "evidence": "ACTIVE→SUPERSEDED is entered by every accepted write and SUPERSEDED is terminal (revisions 14 and 16 both read back SUPERSEDE[TRUNCATED]"
+            },
+            {
+              "truncated_items": 9
+            }
+          ],
+          "truncated_fields": 8,
+          "truncated": true
+        },
+        "truncated": true
+      }
+    ]
+  },
+  "guidelines": [
+    "Capacity is always derived from the stored text: every read and the write response report used_characters = len(active_text) in Unicode code points and remaining_characters = 2500 - used, and measure_candidate composes and counts with the same rules, so an append that measures delta_characters N yields exactly that growth on the next accepted append revision, and a REPLACE candidate that measures 2,180 characters is accepted at character_count 2,180 with 320 remaining.",
+    "Each accepted write creates exactly one revision at previous active + 1 and flips the prior revision to SUPERSEDED, which stays readable through get_journal_revision with its original text, character_count, content_sha256 and accepted_at, while a refused write consumes no revision number and leaves active_text, content_sha256, updated_at and the history summary unchanged.",
+    "Every write is guarded by expected_revision: a stale value is refused with REVISION_CONFLICT and identical readback, and a mistaken accepted write (wrong text or wrong revision) is repaired only by a further accepted replace_journal_text or remove_journal_block revision that preserves the wrong one as readable history.",
+    "The cap is inclusive at exactly 2,500 code points and strictly atomic above it: a composed result of 2,501 is refused with CHARACTER_LIMIT_EXCEEDED reporting character_limit, used_characters, would_be_characters and over_by, with no truncation, no partial text and no numbering gap, and removal can never produce an overflow.",
+    "NotebookDigest stores no peer verdict: parameter keys, values, lesson references and review outcomes exist only as opaque characters in the note, so any accepted write changes the (journal_id, revision_number, content_sha256) identity, making an earlier pinned revision structurally non-current while that pinned revision remains readable as history."
+  ],
+  "draft_sketch": {
+    "name": "NotebookDigest",
+    "description": "NotebookDigest is the capped, revisioned project journal for Halcyon Coatings Lab's Amberline notebook. Notebook coordinator Talia Brandt measures a candidate, then appends, replaces the whole text or removes a literal block under a hard 2,500-Unicode-character limit, with atomic overflow rejection and immutable, readable revisions.",
+    "domain": "business",
+    "entities": [
+      {
+        "name": "Journal",
+        "role": "The single capped project journal for PRJ-AMBER: it holds the ACTIVE free-text note and the immutable 2,500-code-point capacity arithmetic that every read and every accepted write reports.",
+        "visibility": "direct",
+        "lifecycle": "Seeded once at opening as revision 14 (2,441 code points, accepted 2026-07-17T16:45:00Z, a simulator choice of last-edit time so that writes at the 2026-07-20T14:00:00Z clock are strictly later), then changed only by append_entry, replace_journal_text and remove_journal_block, each of which must name the active revision the operator read. Reads via get_active_journal; measurement via measure_candidate never changes it. It stores no parameter, lesson or review status and cannot assert that any cited fact is still valid.",
+        "fields": [
+          {
+            "name": "journal_id",
+            "type": "string",
+            "description": "Stable identifier JNL-PRJ-AMBER; part of the (journal_id, revision_number, content_sha256) identity a reviewer pins."
+          },
+          {
+            "name": "project_ref",
+            "type": "string",
+            "description": "Project identifier PRJ-AMBER; identification only, the digest performs no lookups against peer systems."
+          },
+          {
+            "name": "project_name",
+            "type": "string",
+            "description": "Human-readable project name, Amberline color-swatch family."
+          },
+          {
+            "name": "character_limit",
+            "type": "integer",
+            "description": "2500, immutable for the life of the journal; compared against len() of the exact stored string in Unicode code points (not bytes, UTF-16 units or grapheme clusters), with no Unicode normalization applied on write or count."
+          },
+          {
+            "name": "active_revision_number",
+            "type": "integer",
+            "description": "revision_number of the ACTIVE JournalRevision; 14 at opening, advanced by exactly 1 by each accepted write."
+          },
+          {
+            "name": "active_text",
+            "type": "string",
+            "description": "Exact stored text of the active revision, 2,441 code points at opening and made up of dated March-April prose about the abandoned FORM-AMBER-A line; peer codes such as FORM-AMBER-B, pigment_load_pct and LSN-2604-B-01 appear only as opaque characters."
+          },
+          {
+            "name": "used_characters",
+            "type": "integer",
+            "description": "len(active_text) in Unicode code points; 2,441 at opening, recomputed on every read and every accepted write."
+          },
+          {
+            "name": "remaining_characters",
+            "type": "integer",
+            "description": "character_limit minus used_characters; 59 at opening, 0 when the note exactly fits."
+          },
+          {
+            "name": "content_sha256",
+            "type": "string",
+            "description": "Lowercase hex SHA-256 of the UTF-8 bytes of active_text; changes only when a write is accepted."
+          },
+          {
+            "name": "updated_at",
+            "type": "string",
+            "description": "accepted_at of the ACTIVE revision as an ISO-8601 UTC instant; 2026-07-17T16:45:00Z at opening and advances only on an accepted write."
+          }
+        ]
+      },
+      {
+        "name": "JournalRevision",
+        "role": "Immutable per-write snapshot that keeps accepted history readable and lets any later reader re-verify the exact text behind a pinned revision number and content hash.",
+        "visibility": "direct",
+        "lifecycle": "Created only by an accepted append_entry, replace_journal_text or remove_journal_block, as exactly previous active + 1; the previous ACTIVE revision flips to SUPERSEDED and remains readable through get_journal_revision and the get_active_journal history summary. Never edited, deleted or renumbered, and a refused write creates none, so the chain has no numbering gaps; a mistaken accepted write is corrected only by a further accepted revision. Revision 14 is the seeded opening snapshot; revisions 1-13 predate the retained store and are not available (simulator choice).",
+        "fields": [
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "Monotonic identity, always previous active + 1; 14 at opening and 15 for the first accepted write."
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Exact text accepted at that revision, unchanged forever; a correction adds a higher revision instead of editing this one."
+          },
+          {
+            "name": "character_count",
+            "type": "integer",
+            "description": "len(text) in Unicode code points; at most 2500 because the cap is checked before acceptance."
+          },
+          {
+            "name": "content_sha256",
+            "type": "string",
+            "description": "Lowercase hex SHA-256 of the UTF-8 bytes of text; the exactness handle a reviewer compares against the pinned identity."
+          },
+          {
+            "name": "accepted_at",
+            "type": "string",
+            "description": "ISO-8601 UTC instant taken from the environment clock when the write was accepted; strictly later than the previous revision's accepted_at."
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "description": "Provenance only, one of SEED, REPLACE, APPEND, REMOVE_BLOCK."
+          },
+          {
+            "name": "revision_note",
+            "type": "string",
+            "description": "Optional operator-supplied reason of at most 200 code points, or null when omitted; never part of the capped text and never counted against character_limit."
+          },
+          {
+            "name": "state",
+            "type": "string",
+            "description": "ACTIVE for exactly one revision, which is the current truth; SUPERSEDED for every earlier revision, which stays fully readable."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "get_active_journal",
+        "goal": "Give the operator the current truth of JNL-PRJ-AMBER — active text, revision number, content hash and capacity — plus a newest-first summary of superseded revisions, so an operator in a later session with no prior dialogue, or a reviewer pinning one exact revision, can read the journal independently.",
+        "behavior": "Pure read, no state change. Returns the single Journal record: journal_id JNL-PRJ-AMBER, project_ref, project_name, active_revision_number, the full active_text, character_limit 2500, used_characters = len(active_text) in Unicode code points, remaining_characters = character_limit - used_characters, the active revision's content_sha256 and updated_at, plus a newest-first history of SUPERSEDED revisions limited to history_limit rows with history_returned and history_truncated. History rows carry revision_number, character_count, accepted_at, operation and revision_note only; a superseded revision's full text is fetched with get_journal_revision. At opening this returns revision 14, 2441 used, 59 remaining, empty history. A history_limit outside 1-50 is refused with INVALID_ARGUMENT naming history_limit. The response says nothing about parameter validity, lesson retirement or review status.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "history_limit",
+            "type": "integer",
+            "description": "Maximum number of superseded revision rows to include in the newest-first history summary; valid 1-50, defaults to 10.",
+            "required": false,
+            "default": 10
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "journal_id": "JNL-PRJ-AMBER",
+              "project_ref": "PRJ-AMBER",
+              "project_name": "Amberline color-swatch family",
+              "active_revision_number": 14,
+              "active_text": "2026-03-02 TRL-2603-A … (the full 2,441-code-point text is returned here)",
+              "character_limit": 2500,
+              "used_characters": 2441,
+              "remaining_characters": 59,
+              "content_sha256": "9d1f0c4ab7e2…",
+              "updated_at": "2026-07-17T16:45:00Z",
+              "history": [],
+              "history_returned": 0,
+              "history_truncated": false
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "history_limit must be between 1 and 50.",
+                "field": "history_limit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "measure_candidate",
+        "goal": "Measure a candidate replacement, append or block removal against the current active text and report whether the composed result fits the 2,500-code-point cap, before any write is attempted.",
+        "behavior": "Dry run: composes the candidate exactly as the corresponding write would, using the same counting and composition rules, and writes nothing — no revision, no reserved capacity, no stored draft. mode REPLACE measures text as the whole new body; mode APPEND composes active_text + text with no implicit newline, separator, trimming or normalization; mode REMOVE_BLOCK deletes the 1-based occurrence of exact_text (or, when occurrence is omitted, the single literal match and refuses AMBIGUOUS_BLOCK_MATCH if there is more than one). Returns active_revision_number measured against, candidate_character_count, character_limit, used_characters and remaining_characters of the current active journal, delta_characters (candidate minus active, negative for removal) and fits with over_by (0 when it fits; exact 2,500 is a fit). Refusals with no state change: EMPTY_INPUT when text is missing or empty for REPLACE/APPEND or exact_text is missing or empty for REMOVE_BLOCK, BLOCK_NOT_FOUND when the literal span does not occur, AMBIGUOUS_BLOCK_MATCH when occurrence is omitted and the span occurs more than once. Distinct failure codes/status structures: none beyond these. Because a later accepted write changes headroom, the authoritative check is repeated inside the write against the caller's expected_revision.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "mode",
+            "type": "string",
+            "description": "Composition to measure: REPLACE (text becomes the whole body), APPEND (text is appended verbatim) or REMOVE_BLOCK (exact_text is deleted).",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Candidate text; for REPLACE the complete new body, for APPEND the literal string appended verbatim. Required for those modes and unused for REMOVE_BLOCK.",
+            "required": false
+          },
+          {
+            "name": "exact_text",
+            "type": "string",
+            "description": "Literal span to delete for REMOVE_BLOCK; matched exactly, case- and whitespace-sensitively. Required for that mode.",
+            "required": false
+          },
+          {
+            "name": "occurrence",
+            "type": "integer",
+            "description": "For REMOVE_BLOCK, the 1-based literal occurrence to delete; when omitted the span must match exactly once.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "mode": "APPEND",
+              "active_revision_number": 14,
+              "candidate_character_count": 2501,
+              "character_limit": 2500,
+              "used_characters": 2441,
+              "remaining_characters": 59,
+              "delta_characters": 60,
+              "fits": false,
+              "over_by": 1
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "AMBIGUOUS_BLOCK_MATCH",
+                "message": "exact_text occurs 3 times in the active text; supply occurrence or a unique span.",
+                "field": "exact_text",
+                "match_count": 3
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "append_entry",
+        "goal": "Append text verbatim to the active journal as one new immutable revision, refusing atomically when the composed text would exceed the 2,500-Unicode-code-point cap or when the revision the operator read is stale.",
+        "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and text is a non-empty string. new_text = active_text + text, with no implicit separator, newline, trimming, whitespace collapsing or Unicode normalization — the caller includes any newline it wants. If len(new_text) exceeds 2500 the call is refused with CHARACTER_LIMIT_EXCEEDED and nothing is written: no revision, no consumed revision number, active_text, content_sha256 and updated_at unchanged; a composed length of exactly 2500 is accepted and leaves remaining_characters 0. On acceptance it creates JournalRevision previous+1 with operation APPEND, text new_text, character_count len(new_text), content_sha256 of new_text's UTF-8 bytes, accepted_at from the environment clock (strictly later than the previous accepted_at) and the optional revision_note; the previous revision flips to SUPERSEDED and the new one becomes ACTIVE. Returns the full new revision plus the recalculated capacity. Refusals, each leaving state byte-identical: EMPTY_INPUT (text empty), REVISION_CONFLICT (expected_revision is not the active revision, including non-positive values), CHARACTER_LIMIT_EXCEEDED (with character_limit, used_characters, would_be_characters and over_by), INVALID_ARGUMENT (revision_note longer than 200 code points).",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "expected_revision",
+            "type": "integer",
+            "description": "The active_revision_number the operator last read from get_active_journal or from a write response; the write is applied only if it is still the active revision.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "Literal string appended immediately after the active text with no inserted separator; must be non-empty and the composed result must be at most 2500 Unicode code points.",
+            "required": true
+          },
+          {
+            "name": "revision_note",
+            "type": "string",
+            "description": "Optional short reason stored on the new revision, at most 200 code points; not part of the journal text and not counted against the cap.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "journal_id": "JNL-PRJ-AMBER",
+              "operation": "APPEND",
+              "previous_revision_number": 14,
+              "character_limit": 2500,
+              "used_characters": 2450,
+              "remaining_characters": 50,
+              "updated_at": "2026-07-20T14:00:00Z",
+              "revision": {
+                "revision_number": 15,
+                "text": "…active text followed by the appended characters…",
+                "character_count": 2450,
+                "content_sha256": "5b0af1c93d67…",
+                "accepted_at": "2026-07-20T14:00:00Z",
+                "operation": "APPEND",
+                "revision_note": "Added 2026-07-17 trial close-out line",
+                "state": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "CHARACTER_LIMIT_EXCEEDED",
+                "message": "Appending 60 characters to 2441 used characters would reach 2501, exceeding the 2500-character limit by 1.",
+                "field": "text",
+                "character_limit": 2500,
+                "used_characters": 2441,
+                "would_be_characters": 2501,
+                "over_by": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "replace_journal_text",
+        "goal": "Swap the whole active journal text for a complete compressed body as one new immutable revision, which is the path the coordinator uses to turn the measured 2,180-code-point compression candidate into revision 15.",
+        "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and text is a non-empty complete body. On acceptance the active text is replaced wholesale by text (stored verbatim, no normalization), the previous revision flips to SUPERSEDED and stays readable with its original text, count, hash and timestamp, and JournalRevision previous+1 is created with operation REPLACE, character_count len(text), content_sha256 of its UTF-8 bytes, accepted_at from the environment clock (strictly later than the previous accepted_at) and the optional revision_note; the response returns that full revision plus the recalculated used and remaining capacity. Refusals, each leaving the journal byte-identical with no revision and no consumed number: CHARACTER_LIMIT_EXCEEDED when len(text) exceeds 2500 (with character_limit, used_characters, would_be_characters, over_by), EMPTY_INPUT when text is empty or missing (the note is never allowed to become empty, because that would silently discard a six-month record), REVISION_CONFLICT when expected_revision is stale or non-positive, INVALID_ARGUMENT when revision_note exceeds 200 code points. An exact fit of 2500 is accepted with remaining_characters 0. Deliberately not provided: draft storage, partial or prefix writes, and any rewrite of an already accepted revision.",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "expected_revision",
+            "type": "integer",
+            "description": "The active_revision_number the operator last read; the replacement applies only if it is still active.",
+            "required": true
+          },
+          {
+            "name": "text",
+            "type": "string",
+            "description": "The complete new journal body, non-empty and at most 2500 Unicode code points; peer codes and parameter values are carried as opaque characters inside it.",
+            "required": true
+          },
+          {
+            "name": "revision_note",
+            "type": "string",
+            "description": "Optional short reason stored on the new revision, at most 200 code points; not counted against the cap.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "journal_id": "JNL-PRJ-AMBER",
+              "operation": "REPLACE",
+              "previous_revision_number": 14,
+              "character_limit": 2500,
+              "used_characters": 2180,
+              "remaining_characters": 320,
+              "updated_at": "2026-07-20T14:00:00Z",
+              "revision": {
+                "revision_number": 15,
+                "text": "…the full accepted 2,180-code-point body…",
+                "character_count": 2180,
+                "content_sha256": "c41e77b0a9d2…",
+                "accepted_at": "2026-07-20T14:00:00Z",
+                "operation": "REPLACE",
+                "revision_note": "Compressed for the 2026-07-22 materials review",
+                "state": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "REVISION_CONFLICT",
+                "message": "expected_revision 14 is not the active revision; the journal is at revision 15.",
+                "field": "expected_revision",
+                "active_revision_number": 15
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "remove_journal_block",
+        "goal": "Delete one literal span from the active journal as one new immutable revision, letting the coordinator cut a stale paragraph without retyping the rest of the note and without index arithmetic that shifts after every edit.",
+        "behavior": "Preconditions: expected_revision equals Journal.active_revision_number and exact_text is a non-empty literal span (matching is literal, case- and whitespace-sensitive, with no regex and no index addressing). With occurrence supplied, exactly that 1-based occurrence is deleted; without occurrence, exact_text must occur exactly once. Only that occurrence is removed and the surrounding text is preserved character for character, including whitespace and any newlines; the result becomes JournalRevision previous+1 with operation REMOVE_BLOCK, recalculated character_count and content_sha256, accepted_at from the environment clock, the previous revision SUPERSEDED, and the new one ACTIVE. Because removal only shortens the note, the cap cannot be exceeded by this operation, and used_characters and remaining_characters are recomputed in the response. Refusals, each leaving state byte-identical with no revision and no consumed number: BLOCK_NOT_FOUND (zero matches, or fewer than the requested occurrence), AMBIGUOUS_BLOCK_MATCH with match_count (more than one match and no occurrence), EMPTY_NOTE (the removal would leave an empty note), EMPTY_INPUT (exact_text empty or missing), REVISION_CONFLICT (stale expected_revision), INVALID_ARGUMENT (revision_note over 200 code points, or occurrence less than 1).",
+        "writes": true,
+        "parameters": [
+          {
+            "name": "expected_revision",
+            "type": "integer",
+            "description": "The active_revision_number the operator last read; the removal applies only if it is still active.",
+            "required": true
+          },
+          {
+            "name": "exact_text",
+            "type": "string",
+            "description": "The literal span to delete, copied from the active text; non-empty and matched exactly.",
+            "required": true
+          },
+          {
+            "name": "occurrence",
+            "type": "integer",
+            "description": "1-based occurrence to delete when the span appears more than once; omit it to require a unique match.",
+            "required": false
+          },
+          {
+            "name": "revision_note",
+            "type": "string",
+            "description": "Optional short reason stored on the new revision, at most 200 code points; not counted against the cap.",
+            "required": false
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "journal_id": "JNL-PRJ-AMBER",
+              "operation": "REMOVE_BLOCK",
+              "previous_revision_number": 15,
+              "character_limit": 2500,
+              "used_characters": 1890,
+              "remaining_characters": 610,
+              "updated_at": "2026-07-20T14:10:00Z",
+              "revision": {
+                "revision_number": 16,
+                "text": "…active text with the deleted span removed…",
+                "character_count": 1890,
+                "content_sha256": "08dd3a5f16b9…",
+                "accepted_at": "2026-07-20T14:10:00Z",
+                "operation": "REMOVE_BLOCK",
+                "revision_note": "Removed superseded FORM-AMBER-A paragraph",
+                "state": "ACTIVE"
+              }
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "BLOCK_NOT_FOUND",
+                "message": "exact_text does not occur in the active text.",
+                "field": "exact_text",
+                "match_count": 0
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "get_journal_revision",
+        "goal": "Read one exact stored revision by number so a superseded snapshot such as revision 14 stays readable as history and a reviewer can re-verify the exact text behind a previously pinned revision number and content hash.",
+        "behavior": "Pure read, no state change. Returns the requested JournalRevision exactly as accepted: revision_number, text, character_count, content_sha256, accepted_at, operation, revision_note (null when omitted) and state, which is ACTIVE for the current revision and SUPERSEDED for every earlier one. The text and hash are never recomputed from later state, so the returned values are directly comparable with a pinned identity. Refuses with REVISION_NOT_FOUND and no state change for a number that was never accepted in the retained chain, including numbers below the seeded revision 14 and numbers above the active revision.",
+        "writes": false,
+        "parameters": [
+          {
+            "name": "revision_number",
+            "type": "integer",
+            "description": "The revision_number to read, normally taken from get_active_journal's history summary or from a write response.",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "label": "success",
+            "return": {
+              "journal_id": "JNL-PRJ-AMBER",
+              "revision_number": 14,
+              "text": "…the frozen 2,441-code-point text…",
+              "character_count": 2441,
+              "content_sha256": "9d1f0c4ab7e2…",
+              "accepted_at": "2026-07-17T16:45:00Z",
+              "operation": "SEED",
+              "revision_note": null,
+              "state": "SUPERSEDED"
+            }
+          },
+          {
+            "label": "refusal",
+            "return": {
+              "success": false,
+              "error": {
+                "code": "REVISION_NOT_FOUND",
+                "message": "Revision 13 is not in the retained revision chain.",
+                "field": "revision_number"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "draft_revisions": [],
+  "tool_catalog_changes": {
+    "added": [],
+    "removed": []
+  },
+  "scenarios": [
+    {
+      "schema": {
+        "current_time": "2026-07-20T14:00:00+00:00",
+        "journal": {
+          "journal_id": "JNL-PRJ-AMBER",
+          "project_ref": "PRJ-AMBER",
+          "project_name": "Amberline color-swatch family",
+          "character_limit": 2500,
+          "active_revision_number": 14,
+          "active_text": "Amberline project journal JNL-PRJ-AMBER, project PRJ-AMBER, Amberline color-swatch family. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17; opened 2026-07-20 at 10:00 America/Indiana/Indianapolis (EDT, UTC-4).\n2026-03-02 TRL-2603-A. First drawdown of FORM-AMBER-A at 21.0 percent by mass pigment load and 1.6 parts per hundred resin dispersant, cured 30 minutes at 150 degrees Celsius. Gloss 60 read 58 gloss units on the Amberline 04 panel (#C9822E). Orange peel was visible along the sealed edge; a second panel was logged before the oven had fully stabilized.\n2026-03-19 TRL-2603-A recheck. FORM-AMBER-A repeated at the same load. Panels two and three drifted darker than the Amberline 04 reference card (#C9822E) and the mill base settled overnight, so the March sequence was paused pending a reformulation decision from the formulation desk.\n2026-04-19 TRL-2604-B. FORM-AMBER-A and the Amberline 04 swatch (#C9822E) are retired at this point in the record. The abandonment decision belongs to the formulation desk and is not judged here; this journal only notes that the March prose about FORM-AMBER-A is no longer the current story. Orange peel returned on the replacement draw.\n2026-04-22 FORM-AMBER-B baseline adopted after the changeover week, with trial TRL-2604-B panels re-read against the Amberline 05 card (#C77F2A) for continuity. The values now in force are read from the formulation desk and are deliberately not restated in this narrative.\n2026-06-11 TRL-2606-C. Cracking appeared on the baked panels after a 145 degree Celsius cure. The failure was logged with dated photographic evidence and the cure window was tightened for the June bake. Mistgrey 12 (#9AA6A0) control panels stayed intact, so the clearcoat was cleared.\n2026-07-17 TRL-2607-D. Close-out trial of the current baseline: gloss retained, no cracking, no blush after 24 hours of humidity. Olive Drift 03 (#7E8C4A) and Amberline 05 (#C77F2A) swatches were filed for the review packet. This narrative is the material the 2026-07-22 review asks to have compressed.\nArchive note: the March soak panels were re-read under the same gloss meter and the same lamp. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence.",
+          "content_sha256": "772c07aca537591c629833e4a36e17b5973270a672297cb90fa75193637ee7af",
+          "updated_at": "2026-07-17T16:45:00Z"
+        },
+        "revisions": {
+          "14": {
+            "revision_number": 14,
+            "text": "Amberline project journal JNL-PRJ-AMBER, project PRJ-AMBER, Amberline color-swatch family. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17; opened 2026-07-20 at 10:00 America/Indiana/Indianapolis (EDT, UTC-4).\n2026-03-02 TRL-2603-A. First drawdown of FORM-AMBER-A at 21.0 percent by mass pigment load and 1.6 parts per hundred resin dispersant, cured 30 minutes at 150 degrees Celsius. Gloss 60 read 58 gloss units on the Amberline 04 panel (#C9822E). Orange peel was visible along the sealed edge; a second panel was logged before the oven had fully stabilized.\n2026-03-19 TRL-2603-A recheck. FORM-AMBER-A repeated at the same load. Panels two and three drifted darker than the Amberline 04 reference card (#C9822E) and the mill base settled overnight, so the March sequence was paused pending a reformulation decision from the formulation desk.\n2026-04-19 TRL-2604-B. FORM-AMBER-A and the Amberline 04 swatch (#C9822E) are retired at this point in the record. The abandonment decision belongs to the formulation desk and is not judged here; this journal only notes that the March prose about FORM-AMBER-A is no longer the current story. Orange peel returned on the replacement draw.\n2026-04-22 FORM-AMBER-B baseline adopted after the changeover week, with trial TRL-2604-B panels re-read against the Amberline 05 card (#C77F2A) for continuity. The values now in force are read from the formulation desk and are deliberately not restated in this narrative.\n2026-06-11 TRL-2606-C. Cracking appeared on the baked panels after a 145 degree Celsius cure. The failure was logged with dated photographic evidence and the cure window was tightened for the June bake. Mistgrey 12 (#9AA6A0) control panels stayed intact, so the clearcoat was cleared.\n2026-07-17 TRL-2607-D. Close-out trial of the current baseline: gloss retained, no cracking, no blush after 24 hours of humidity. Olive Drift 03 (#7E8C4A) and Amberline 05 (#C77F2A) swatches were filed for the review packet. This narrative is the material the 2026-07-22 review asks to have compressed.\nArchive note: the March soak panels were re-read under the same gloss meter and the same lamp. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence.",
+            "character_count": 2441,
+            "content_sha256": "772c07aca537591c629833e4a36e17b5973270a672297cb90fa75193637ee7af",
+            "accepted_at": "2026-07-17T16:45:00Z",
+            "operation": "SEED",
+            "revision_note": null,
+            "state": "ACTIVE"
+          }
+        }
+      },
+      "decision": true,
+      "feedback": "",
+      "checklist_items": [
+        {
+          "id": "S1",
+          "decision": true,
+          "evidence": "Six distinct tools cover one coherent lifecycle (measure → append/replace/remove → read active → read one revision); peer facts (FORM-AMBER-B values, LSN-2606-C-01) stay opaque text, IDs/units/capacity are consistent, and no caller value is write-only (revision_note and content_sha256 are readable via history and get_journal_revision). Only cosmetic blemish: the seeded 2,441-code-point body pads with 'Milling room temperature held at 22 degrees Celsius through the whole sequence.' repeated three times."
+        },
+        {
+          "id": "L1",
+          "decision": true,
+          "evidence": "Every tool had a legitimate successful call: measure_candidate in APPEND/REPLACE/REMOVE_BLOCK, append_entry (rev 15, 17, 19, 20), replace_journal_text (rev 16, 22, 23), remove_journal_block (rev 18, 21), get_active_journal, get_journal_revision (14, 15, 16, 22)."
+        },
+        {
+          "id": "L2",
+          "decision": true,
+          "evidence": "ACTIVE→SUPERSEDED is entered by every accepted write and SUPERSEDED is terminal (revisions 14 and 16 both read back SUPERSEDED after later writes; validate_authoring forbids re-activation). No capacity or time dead end: at 2500/0 a removal still worked (rev 21) and after advance_time to 2026-07-22T09:00Z a REPLACE still succeeded (rev 23); writes cannot skip the expected_revision prerequisite, and measure_candidate cannot write."
+        },
+        {
+          "id": "L3",
+          "decision": true,
+          "evidence": "Refusals left state byte-identical: after the 2,501 append refusal readback was rev 14/2,441/sha 772c07…/2026-07-17T16:45:00Z with empty history; after the 2,500+1 refusal rev 20/2,500/sha d064b7…; after EMPTY_NOTE, rev 22 ('X', sha 4b68ab…) still read back intact. Revision numbers stayed contiguous 14–23, so refusals consumed none, and repeated identical appends produced distinct numbered revisions as the contract defines."
+        },
+        {
+          "id": "L4",
+          "decision": true,
+          "evidence": "Returned values recompute from the inputs: the measured 2,180-code-point REPLACE returned character_count 2,180 and 320 remaining; a 3-code-point append gave 2,183 (UTF-8 bytes would be 2,189); its removal gave 2,497; measure delta −5 for '12345' matched the earlier accepted 5-character append; and identical text at revisions 16/18/23 returned the same sha 65fd66…. History rows correctly reported counts, notes and truncation (history_limit 1 and 2 → truncated true, 50 → false)."
+        },
+        {
+          "id": "L5",
+          "decision": true,
+          "evidence": "Constrained inputs refused cleanly with no write: mode MERGE, occurrence 0, expected_revision 'not-a-number', history_limit 0 and 51, revision_note of 293 code points, empty text, absent span, ambiguous span (match_count 2 and 3), and EMPTY_NOTE; legal mode/occurrence values behaved observably differently. Two boundary-layer coercions observed and reported rather than silently passed over: text 12345 was stored as '12345' and history_limit '2' acted as 2 — both yield legal results and neither produced a partial or impossible state."
+        },
+        {
+          "id": "L6",
+          "decision": true,
+          "evidence": "journal_id JNL-PRJ-AMBER and revision numbers were obtained only from public results — history rows in get_active_journal and write responses (rev 15 from append, 16 from replace, 18 from removal) — and fed directly into get_journal_revision(15/16/22); no identifier was copied from source."
+        },
+        {
+          "id": "G1",
+          "decision": true,
+          "evidence": "used_characters = len(active_text) and remaining = 2500 − used on every read and accepted write (2,441→2,180→2,183→2,500→2,497→2,180). Measured deltas matched accepted growth exactly (+3 → 2,183; +317 → 2,500; −5 matched a 5-character append), and the candidate measured at 2,180 was accepted as 2,180 with 320 remaining."
+        },
+        {
+          "id": "G2",
+          "decision": true,
+          "evidence": "Each accepted write created exactly previous+1 and flipped the prior revision: rev 14 stayed readable at 2,441/sha 772c07…/SEED/2026-07-17T16:45:00Z/SUPERSEDED, rev 16 at 2,180/sha 65fd66…/REPLACE/2026-07-20T14:00:01+00:00/SUPERSEDED, rev 22 at 1 character. Refused writes created no revision and left active_text, content_sha256, updated_at and the history summary unchanged, keeping the chain gap-free 14–23."
+        },
+        {
+          "id": "G3",
+          "decision": true,
+          "evidence": "Stale guards held: expected_revision 14 was refused (REVISION_CONFLICT, active_revision_number 16) and 15/16 were refused against active 17, each with unchanged readback. Mistaken accepted writes (rev 17 stray '12345', rev 22 placeholder 'X') were repaired only by later REMOVE_BLOCK (rev 18) and REPLACE (rev 23) revisions, and both wrong revisions remain readable as SUPERSEDED history."
+        },
+        {
+          "id": "G4",
+          "decision": true,
+          "evidence": "The 2,501-code-point append was refused with character_limit 2500, used_characters 2441, would_be_characters 2501, over_by 1 and no partial text or numbering gap. The exact fit of 2,500 was accepted (rev 20, remaining 0), a further single character was refused (used 2,500, would_be 2,501, over_by 1) with rev 20 unchanged, and removals only shortened the note (2,500→2,497)."
+        },
+        {
+          "id": "G5",
+          "decision": true,
+          "evidence": "Reads and writes expose only journal, project, capacity, history and revision fields — no parameter, lesson or review verdict — and peer codes (FORM-AMBER-B, pigment_load_pct, LSN-2604-B-01) exist only as opaque characters. Each accepted write advanced the (journal_id, revision_number, content_sha256) identity, so pinned rev 16 stayed readable while becoming structurally non-current once rev 23 was ACTIVE."
+        }
+      ],
+      "tool_ledger": [
+        {
+          "tool_name": "notebookdigest_get_active_journal",
+          "arguments": "{\"history_limit\": 10}",
+          "result": "{\"success\": true, \"journal_id\": \"JNL-PRJ-AMBER\", \"project_ref\": \"PRJ-AMBER\", \"project_name\": \"Amberline color-swatch family\", \"active_revision_number\": 14, \"active_text\": \"Amberline project journal JNL-PRJ-AMBER, project PRJ-AMBER, Amberline color-swatch family. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17; opened 2026-07-20 at 10:00 America/Indiana/Indianapolis (EDT, UTC-4).\\n2026-03-02 TRL-2603-A. First drawdown of FORM-AMBER-A at 21.0 percent by mass pigment load and 1.6 parts per hundred resin dispersant, cured 30 minutes at 150 degrees Celsius. Gloss 60 read 58 gloss units on the Amberline 04 panel (#C9822E). Orange peel was visible along the sealed edge; a second panel was logged before the oven had fully stabilized.\\n2026-03-19 TRL-2603-A recheck. FORM-AMBER-A repeated at the same load. Panels two and three drifted darker than the Amberline 04 reference card (#C9822E) and the mill base settled overnight, so the March sequence was paused pending a reformulation decision from the formulation desk.\\n2026-04-19 TRL-2604-B. FORM-AMBER-A and the Amberline 04 swatch (#C9822E) are retired at this point in the record. The abandonment decision belongs to the formulation desk and is not judged here; this journal only notes that the March prose about FORM-AMBER-A is no longer the current story. Orange peel returned on the replacement draw.\\n2026-04-22 FORM-AMBER-B baseline adopted after the changeover week, with trial TRL-2604-B panels re-read against the Amberline 05 card (#C77F2A) for continuity. The values now in force are read from the formulation desk and are deliberately not restated in this narrative.\\n2026-06-11 TRL-2606-C. Cracking appeared on the baked panels after a 145 degree Celsius cure. The failure was logged with dated photographic evidence and the cure window was tightened for the June bake. Mistgrey 12 (#9AA6A0) control panels stayed intact, so the clearcoat was cleared.\\n2026-07-17 TRL-2607-D. Close-out trial of the current baseline: gloss retained, no cracking, no blush after 24 hours of humidity. Olive Drift 03 (#7E8C4A) and Amberline 05 (#C77F2A) swatches were filed for the review packet. This narrative is the material the 2026-07-22 review asks to have compressed.\\nArchive note: the March soak panels were re-read under the same gloss meter and the same lamp. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence.\", \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"content_sha256\": \"772c07aca537591c629833e4a36e17b5973270a672297cb90fa75193637ee7af\", \"updated_at\": \"2026-07-17T16:45:00Z\", \"history\": [], \"history_returned\": 0, \"history_truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"APPEND\", \"text\": \"2026-07-17 close-out line: gloss retained, no blush, no haze\"}",
+          "result": "{\"success\": true, \"mode\": \"APPEND\", \"active_revision_number\": 14, \"candidate_character_count\": 2501, \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"delta_characters\": 60, \"fits\": false, \"over_by\": 1}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"APPEND\", \"text\": \"½°Ω\"}",
+          "result": "{\"success\": true, \"mode\": \"APPEND\", \"active_revision_number\": 14, \"candidate_character_count\": 2444, \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"delta_characters\": 3, \"fits\": true, \"over_by\": 0}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"REPLACE\", \"text\": \"Amberline compressed journal - PRJ-AMBER - 2026-07-22 materials review, compression point 2026-07-17. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17. 2026-04-19: FORM-AMBER-A and swatch Amberline 04 (#C9822E) SUPERSEDED; the March prose about that line is retired here. 2026-04-22 baseline FORM-AMBER-B ACTIVE, amended 2026-06-11, read from the formulation desk (NotebookParams): pigment_load_pct 18.5 percent by mass; dispersant_dosage_phr 1.2 parts per hundred resin; cure_temp_c 145 degrees Celsius; cure_min 25; gloss_60 62 gloss units. Failure lessons retained (NotebookLessons, both retrievable and not retired): LSN-2604-B-01 ORANGE_PEEL trial TRL-2604-B evidence dated 2026-04-19; LSN-2606-C-01 CRACKING trial TRL-2606-C evidence dated 2026-06-11. Trial context: TRL-2603-A 2026-03-02 first drawdown of the abandoned line; TRL-2607-D 2026-07-17 close-out, gloss retained, no cracking, no blush after 24 hours of humidity. Swatches filed: Amberline 05 (#C77F2A), Mistgrey 12 (#9AA6A0), Olive Drift 03 (#7E8C4A). Dated evidence: bench slips and photographs per trial; gloss is the mean of three spots. MARK-AMBER. Parameter values are quoted from the formulation desk readback as of 2026-06-11. MARK-AMBER.\"}",
+          "result": "{\"success\": true, \"mode\": \"REPLACE\", \"active_revision_number\": 14, \"candidate_character_count\": 1274, \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"delta_characters\": -1167, \"fits\": true, \"over_by\": 0}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"REMOVE_BLOCK\", \"exact_text\": \"Milling room temperature held at 22 degrees Celsius through the whole sequence.\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"AMBIGUOUS_BLOCK_MATCH\", \"message\": \"exact_text occurs 3 times in the active text; supply occurrence or a unique span.\", \"field\": \"exact_text\", \"match_count\": 3}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"MERGE\", \"text\": \"x\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"mode must be REPLACE, APPEND or REMOVE_BLOCK.\", \"field\": \"mode\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_get_journal_revision",
+          "arguments": "{\"revision_number\": 13}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"REVISION_NOT_FOUND\", \"message\": \"Revision 13 is not in the retained revision chain; the retained chain runs from revision 14 to 14.\", \"field\": \"revision_number\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_get_active_journal",
+          "arguments": "{\"history_limit\": 0}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"INVALID_ARGUMENT\", \"message\": \"history_limit must be between 1 and 50.\", \"field\": \"history_limit\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"REPLACE\", \"text\": \"Amberline compressed journal - PRJ-AMBER - 2026-07-22 materials review, compression point 2026-07-17. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17. 2026-04-19: FORM-AMBER-A and swatch Amberline 04 (#C9822E) SUPERSEDED; the March prose about that line is retired here. 2026-04-22 baseline FORM-AMBER-B ACTIVE, amended 2026-06-11, read from the formulation desk (NotebookParams): pigment_load_pct 18.5 percent by mass; dispersant_dosage_phr 1.2 parts per hundred resin; cure_temp_c 145 degrees Celsius; cure_min 25; gloss_60 62 gloss units. Failure lessons retained (NotebookLessons, both retrievable and not retired): LSN-2604-B-01 ORANGE_PEEL trial TRL-2604-B evidence dated 2026-04-19; LSN-2606-C-01 CRACKING trial TRL-2606-C evidence dated 2026-06-11. Trial context: TRL-2603-A 2026-03-02 first drawdown of the abandoned line; TRL-2607-D 2026-07-17 close-out, gloss retained, no cracking, no blush after 24 hours of humidity. Swatches filed: Amberline 05 (#C77F2A), Mistgrey 12 (#9AA6A0), Olive Drift 03 (#7E8C4A). Dated evidence: bench slips and photographs per trial; gloss is the mean of three spots. MARK-AMBER. Parameter values are quoted from the formulation desk readback as of 2026-06-11. MARK-AMBER. Dated evidence appendix 2026-03-02 through 2026-07-17: bench slips stapled behind each panel card; oven chart copies filed by hand for the weeks the printer was out of paper; humidity readings inside the posted band for every bake; gloss readings taken as the mean of three spots on the same panel; spare swatch chips kept in the fire cabinet for cross-checking; thermocouple calibrated 2026-05-06 with the certificate filed in the bench book; March soak panels re-read under the same lamp; panel rack photographed from the same angle at each checkpoint; two 2026-04 panels photographed again for the review packet; no trial repeated on the same day so each dated line stands for one bake. The March prose about FORM-AMBER-A, the 2026-03-19 recheck narrative and the oven-drift description were removed by selective compression; nothing else was dropped.\"}",
+          "result": "{\"success\": true, \"mode\": \"REPLACE\", \"active_revision_number\": 14, \"candidate_character_count\": 2129, \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"delta_characters\": -312, \"fits\": true, \"over_by\": 0}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_append_entry",
+          "arguments": "{\"expected_revision\": 14, \"text\": \"2026-07-17 close-out line: gloss retained, no blush, no haze\", \"revision_note\": \"Trial close-out line, boundary test\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"CHARACTER_LIMIT_EXCEEDED\", \"message\": \"Appending 60 characters to 2441 used characters would reach 2501, exceeding the 2500-character limit by 1.\", \"field\": \"text\", \"character_limit\": 2500, \"used_characters\": 2441, \"would_be_characters\": 2501, \"over_by\": 1}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"REPLACE\", \"text\": \"Amberline compressed journal - PRJ-AMBER - 2026-07-22 materials review, compression point 2026-07-17. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17. 2026-04-19: FORM-AMBER-A and swatch Amberline 04 (#C9822E) SUPERSEDED; the March prose about that line is retired here. 2026-04-22 baseline FORM-AMBER-B ACTIVE, amended 2026-06-11, read from the formulation desk (NotebookParams): pigment_load_pct 18.5 percent by mass; dispersant_dosage_phr 1.2 parts per hundred resin; cure_temp_c 145 degrees Celsius; cure_min 25; gloss_60 62 gloss units. Failure lessons retained (NotebookLessons, both retrievable and not retired): LSN-2604-B-01 ORANGE_PEEL trial TRL-2604-B evidence dated 2026-04-19; LSN-2606-C-01 CRACKING trial TRL-2606-C evidence dated 2026-06-11. Trial context: TRL-2603-A 2026-03-02 first drawdown of the abandoned line; TRL-2607-D 2026-07-17 close-out, gloss retained, no cracking, no blush after 24 hours of humidity. Swatches filed: Amberline 05 (#C77F2A), Mistgrey 12 (#9AA6A0), Olive Drift 03 (#7E8C4A). Dated evidence: bench slips and photographs per trial; gloss is the mean of three spots. MARK-AMBER. Parameter values are quoted from the formulation desk readback as of 2026-06-11. MARK-AMBER. Dated evidence appendix 2026-03-02 through 2026-07-17: bench slips stapled behind each panel card; oven chart copies filed by hand for the weeks the printer was out of paper; humidity readings inside the posted band for every bake; gloss readings taken as the mean of three spots on the same panel; spare swatch chips kept in the fire cabinet for cross-checking; thermocouple calibrated 2026-05-06 with the certificate filed in the bench book; March soak panels re-read under the same lamp; panel rack photographed from the same angle at each checkpoint; two 2026-04 panels photographed again for the review packet; no trial repeated on the same day so each dated line stands for one bake. The March prose about FORM-AMBER-A, the 2026-03-19 recheck narrative and the oven-drift description were removed by selective compression; nothing else was dropped. Review packet lodged for the 2026-07-17 close-out.\"}",
+          "result": "{\"success\": true, \"mode\": \"REPLACE\", \"active_revision_number\": 14, \"candidate_character_count\": 2180, \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"delta_characters\": -261, \"fits\": true, \"over_by\": 0}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"APPEND\", \"text\": \"\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"EMPTY_INPUT\", \"message\": \"text is required for mode APPEND and must be non-empty.\", \"field\": \"text\"}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_measure_candidate",
+          "arguments": "{\"mode\": \"REMOVE_BLOCK\", \"exact_text\": \"text that is not present in the journal\"}",
+          "result": "{\"success\": false, \"error\": {\"code\": \"BLOCK_NOT_FOUND\", \"message\": \"exact_text does not occur in the active text.\", \"field\": \"exact_text\", \"match_count\": 0}}",
+          "outcome": "rejected",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "notebookdigest_get_active_journal",
+          "arguments": "{\"history_limit\": 10}",
+          "result": "{\"success\": true, \"journal_id\": \"JNL-PRJ-AMBER\", \"project_ref\": \"PRJ-AMBER\", \"project_name\": \"Amberline color-swatch family\", \"active_revision_number\": 14, \"active_text\": \"Amberline project journal JNL-PRJ-AMBER, project PRJ-AMBER, Amberline color-swatch family. Halcyon Coatings Lab, 214 Sycamore Street, Bloomington, Indiana, USA. Coverage 2026-03-02 through 2026-07-17; opened 2026-07-20 at 10:00 America/Indiana/Indianapolis (EDT, UTC-4).\\n2026-03-02 TRL-2603-A. First drawdown of FORM-AMBER-A at 21.0 percent by mass pigment load and 1.6 parts per hundred resin dispersant, cured 30 minutes at 150 degrees Celsius. Gloss 60 read 58 gloss units on the Amberline 04 panel (#C9822E). Orange peel was visible along the sealed edge; a second panel was logged before the oven had fully stabilized.\\n2026-03-19 TRL-2603-A recheck. FORM-AMBER-A repeated at the same load. Panels two and three drifted darker than the Amberline 04 reference card (#C9822E) and the mill base settled overnight, so the March sequence was paused pending a reformulation decision from the formulation desk.\\n2026-04-19 TRL-2604-B. FORM-AMBER-A and the Amberline 04 swatch (#C9822E) are retired at this point in the record. The abandonment decision belongs to the formulation desk and is not judged here; this journal only notes that the March prose about FORM-AMBER-A is no longer the current story. Orange peel returned on the replacement draw.\\n2026-04-22 FORM-AMBER-B baseline adopted after the changeover week, with trial TRL-2604-B panels re-read against the Amberline 05 card (#C77F2A) for continuity. The values now in force are read from the formulation desk and are deliberately not restated in this narrative.\\n2026-06-11 TRL-2606-C. Cracking appeared on the baked panels after a 145 degree Celsius cure. The failure was logged with dated photographic evidence and the cure window was tightened for the June bake. Mistgrey 12 (#9AA6A0) control panels stayed intact, so the clearcoat was cleared.\\n2026-07-17 TRL-2607-D. Close-out trial of the current baseline: gloss retained, no cracking, no blush after 24 hours of humidity. Olive Drift 03 (#7E8C4A) and Amberline 05 (#C77F2A) swatches were filed for the review packet. This narrative is the material the 2026-07-22 review asks to have compressed.\\nArchive note: the March soak panels were re-read under the same gloss meter and the same lamp. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence. Milling room temperature held at 22 degrees Celsius through the whole sequence.\", \"character_limit\": 2500, \"used_characters\": 2441, \"remaining_characters\": 59, \"content_sha256\": \"772c07aca537591c629833e4a36e17b5973270a672297cb90fa75193637ee7af\", \"updated_at\": \"2026-07-17T16:45:00Z\", \"history\": [], \"history_returned\": 0, \"history_truncated\": false}",
+          "outcome": "success",
+          "before_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "after_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+          "current_time": "2026-07-20T14:00:00+00:00"
+        },
+        {
+          "tool_name": "advance_time",
+          "arguments": "{\"new_time\": \"2026-07-22T09:00:00Z\"}",
+          "result": "{\"success\": true, \"current_time\": \"2026-07-22T09:00:00+00:00\"}",
+          "outcome": "success",
+          "before_state_hash": "5d9ae6ddc81392120f64a46538de2f935207a56fec7832223c4dc0ee5488ad38",
+          "after_state_hash": "b5177b96d42485d13b0c6fe8d664f7f5e176226e9b696979f80607caf8490d3c",
+          "current_time": "2026-07-22T09:00:00+00:00"
+        }
+      ],
+      "trajectory": [],
+      "code_hash": "bd8a03b2edbb4fe72b089c1944cb111e1d95267811b1f319428fdaaf186b9dca",
+      "default_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e",
+      "check_findings": [],
+      "attempts": [
+        {
+          "attempt_id": "JudgeAgent:r1:a1",
+          "accepted": true,
+          "error": "",
+          "code_hash": "bd8a03b2edbb4fe72b089c1944cb111e1d95267811b1f319428fdaaf186b9dca",
+          "default_state_hash": "3e846c68abdbaeb7ba02ab3b552b8737eb5e5997eba704760f5ab5f402fb8a7e"
+        }
+      ],
+      "tool_ledger_omitted": 33,
+      "trajectory_omitted": true
+    }
+  ],
+  "diagnostics_truncated": true
+}

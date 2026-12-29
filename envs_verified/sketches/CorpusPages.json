@@ -1,0 +1,231 @@
+{
+  "name": "CorpusPages",
+  "description": "Offline municipal records archive run by one records archivist: two materialized editions of the Harborline Tenant Relocation Handbook with 1-based line and page bounds, a rebuildable term index, bounded page and search paging with continuation offsets, and exact-slice receipts with runtime SHA-256 digests plus read-only verification.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "Document"
+    },
+    {
+      "name": "Edition"
+    },
+    {
+      "name": "Line"
+    },
+    {
+      "name": "Passage"
+    },
+    {
+      "name": "IndexBuild"
+    },
+    {
+      "name": "IndexPosting"
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_editions",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corpus filter; only the archived corpus TRH is accepted.",
+          "nullable": true,
+          "name": "corpus_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional document filter, for example TRH-HANDBOOK.",
+          "nullable": true,
+          "name": "document_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single-edition filter, for example TRH-2026.1 or TRH-2024.2.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "read_page",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to read, for example TRH-2026.1 or the superseded TRH-2024.2.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; page p covers lines (p-1)*120+1 .. min(p*120, line_count). It may not be combined with line_start or line_end; such a mixed request is refused.",
+          "nullable": true,
+          "name": "page_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Alternative 1-based first line of a span; pass the previous next_offset here to continue.",
+          "nullable": true,
+          "name": "line_start",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based inclusive last line of the span; it must be <= the edition line_count, and a span longer than 120 lines is cut at 120 lines with truncated true. It is only valid together with line_start, never with page_number.",
+          "nullable": true,
+          "name": "line_end",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "read_slice",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archived edition holding the slice, for example TRH-2026.1 or the superseded TRH-2024.2.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document the caller expects, normally TRH-HANDBOOK; it must be the edition document.",
+          "name": "document_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive first line; it must be >= 1 and <= line_end.",
+          "name": "line_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive last line; it must be <= the edition line_count.",
+          "name": "line_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional guard such as r7; the read is refused when the edition is on another revision, so a caller cannot silently cite a rebuilt revision.",
+          "nullable": true,
+          "name": "expected_revision_id",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "rebuild_index",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to reindex, for example TRH-2026.1; it must already be archived and its canonical lines must still hash to the archived revision digest.",
+          "name": "edition_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "search_archive",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case-insensitive whole-word search terms; a line matches only when it contains all of them, for example \"emergency closure relocation payment\". A hit inside an annotated section is reported at that section bounds, so a match may span two pages.",
+          "name": "query_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional edition_id such as TRH-2026.1, or \"all\" (the default when omitted) to search every archived edition including superseded ones.",
+          "nullable": true,
+          "name": "edition_scope",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "0-based count of already delivered matches, normally the previous next_offset.",
+          "name": "offset",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "verify_slice",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archived edition to check, for example TRH-2026.1 or the superseded TRH-2024.2.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision the caller's receipt names, for example r7; it is only compared, a mismatch is reported as revision_matches false rather than refused.",
+          "name": "revision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive first line of the checked slice.",
+          "name": "line_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based inclusive last line of the checked slice; it must be <= the edition line_count.",
+          "name": "line_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 the caller received; it is compared only, never stored.",
+          "name": "digest",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional YYYY-MM-DD date tested against the edition effective window; defaults to today's date taken from the archive clock.",
+          "nullable": true,
+          "name": "evaluation_date",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

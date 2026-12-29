@@ -1,0 +1,489 @@
+{
+  "name": "ReadingArchive",
+  "description": "The meter-data archive of Larkin Municipal Utilities' MeterLab. A meter data archivist resolves a commercial meter and its programmed registers, previews a scoped window of stored 15-minute kWh and kW interval reads, publishes numbered immutable extraction versions carrying VALID/ESTIMATED flags and daily totals, and reads them back by reference for the calibration technician.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "MeterArchiveRecord"
+    },
+    {
+      "name": "IntervalReading"
+    },
+    {
+      "name": "ExtractionVersion"
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_extraction_version",
+      "goal": "Resolve an extraction_reference to the frozen version metadata, counts, window total and daily totals so the calibration technician can mirror it as case evidence and key the same meter, account and window downstream.",
+      "behavior": "Requires extraction_reference. Returns the ExtractionVersion metadata exactly as published: scope (local and UTC bounds), quantity, channel, unit, interval length, reason_code, external_reference, publication stamps, published_by, interval_count/valid_count/estimated_count, window_total, daily_totals (one object per local date in the window), content_digest and version_number. Interval rows are never returned here; they are read one local date at a time with list_interval_readings. An unknown reference is refused with VERSION_NOT_FOUND on extraction_reference. Pure read: the version is unchanged and nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by publish_extraction or list_extraction_versions, e.g. EX-M-44871-KWH-01.",
+          "name": "extraction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction_reference": "EX-M-44871-KWH-01",
+            "version_number": 1,
+            "meter_serial": "M-44871",
+            "account_id": "SVC-20418",
+            "quantity_code": "KWH",
+            "channel_id": 1,
+            "unit": "kWh",
+            "interval_length_seconds": 900,
+            "window_start_local": "2026-07-06T00:00:00-05:00",
+            "window_start_utc": "2026-07-06T05:00:00Z",
+            "window_end_local": "2026-07-19T23:59:00-05:00",
+            "window_end_utc": "2026-07-20T04:59:00Z",
+            "reason_code": "BILLING_DISPUTE",
+            "external_reference": "BD-2026-0719",
+            "published_at_utc": "2026-07-20T14:12:31Z",
+            "published_at_local": "2026-07-20T09:12:31-05:00",
+            "published_by": "METER_DATA_ARCHIVIST",
+            "interval_count": 1344,
+            "valid_count": 1339,
+            "estimated_count": 5,
+            "window_total": {
+              "total_kwh": 12054.318
+            },
+            "daily_totals": [
+              {
+                "local_date": "2026-07-11",
+                "quantity_code": "KWH",
+                "total_kwh": 874.512,
+                "valid_count": 92,
+                "estimated_count": 4
+              }
+            ],
+            "content_digest": "sha256:3f1c9a..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "No extraction version is published under reference EX-M-44871-KWH-09.",
+              "field": "extraction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_extraction_versions",
+      "goal": "Discover every published version for one meter and quantity, with its window, counts and totals, so an operator can find the reference to re-read, compare a re-scoped version against the original, or confirm nothing else was published for that channel.",
+      "behavior": "Requires meter_serial and quantity_code; there is no all-meters listing. Returns versions of that meter_serial + quantity_code lineage ordered by version_number ascending, each with extraction_reference, version_number, window_start_local, window_end_local, published_at_utc, interval_count, valid_count, estimated_count and window_total. Supplying exactly one of window_start_local/window_end_local is refused with INVALID_WINDOW_FILTER on the missing bound; when both are supplied only versions whose window overlaps that window (by resolved instants) are returned, and both bounds are validated with the same offset and ordering rules as preview_extraction. An unknown meter_serial is refused with METER_NOT_FOUND. Pure read: no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archive meter serial, e.g. M-44871.",
+          "name": "meter_serial",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Programmed register quantity, KWH or KW.",
+          "enum": [
+            "KWH",
+            "KW"
+          ],
+          "name": "quantity_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional overlap-filter start as an America/Chicago wall clock with explicit offset; supply together with window_end_local.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional overlap-filter end as an America/Chicago wall clock with explicit offset; supply together with window_start_local.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "window_end_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_serial": "M-44871",
+            "quantity_code": "KWH",
+            "total_count": 1,
+            "versions": [
+              {
+                "extraction_reference": "EX-M-44871-KWH-01",
+                "version_number": 1,
+                "window_start_local": "2026-07-06T00:00:00-05:00",
+                "window_end_local": "2026-07-19T23:59:00-05:00",
+                "published_at_utc": "2026-07-20T14:12:31Z",
+                "interval_count": 1344,
+                "valid_count": 1339,
+                "estimated_count": 5,
+                "window_total": {
+                  "total_kwh": 12054.318
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_WINDOW_FILTER",
+              "message": "window_end_local is required when window_start_local is supplied.",
+              "field": "window_end_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_interval_readings",
+      "goal": "Read the frozen interval values of one published version for exactly one America/Chicago local date, paged, so the technician can inspect the detail behind a version's totals without ever touching an unscoped row set.",
+      "behavior": "Requires extraction_reference and local_date. Returns that version's frozen rows whose interval start falls on the requested America/Chicago local date, in start order, at most limit rows per page starting at offset. A local_date not present in the version is refused with DATE_NOT_IN_VERSION on local_date; offset at or beyond the row count returns an empty intervals array with has_more false. limit must be 1–96. The returned rows are the frozen copies and can never differ from the version's counts or totals. Pure read: no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published version reference, e.g. EX-M-44871-KWH-01.",
+          "name": "extraction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago local date, YYYY-MM-DD, e.g. 2026-07-06; exactly one date per call.",
+          "format": "date",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset into that date's rows; defaults to 0.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-96; defaults to 96.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction_reference": "EX-M-44871-KWH-01",
+            "version_number": 1,
+            "quantity_code": "KWH",
+            "unit": "kWh",
+            "interval_length_seconds": 900,
+            "local_date": "2026-07-06",
+            "total_count": 96,
+            "offset": 0,
+            "limit": 96,
+            "has_more": false,
+            "next_offset": null,
+            "intervals": [
+              {
+                "sequence": 1,
+                "interval_start_utc": "2026-07-06T05:00:00Z",
+                "interval_end_utc": "2026-07-06T05:15:00Z",
+                "interval_start_local": "2026-07-06T00:00:00-05:00",
+                "interval_end_local": "2026-07-06T00:15:00-05:00",
+                "value": 7.24,
+                "quality": "VALID",
+                "unit": "kWh"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATE_NOT_IN_VERSION",
+              "message": "2026-06-14 is not a local date covered by version EX-M-44871-KWH-01.",
+              "field": "local_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lookup_meter",
+      "goal": "Identify the archive's meter record and programmed registers so the archivist can scope an extraction; its account, register units, multiplier, interval length and coverage bounds are the inputs preview_extraction and publish_extraction validate against.",
+      "behavior": "Requires meter_serial. Returns the MeterArchiveRecord for that serial: archive-owned account_id, customer_name, service_address, phase, commodity and each programmed register with channel_id, quantity_code, unit, value_decimals, unit_multiplier, interval_length_seconds, coverage_start_local and coverage_end_local. When account_id is supplied and differs from the stored account the call is refused with ACCOUNT_MISMATCH on field account_id (the archive record wins; nothing is written). An unknown serial is refused with METER_NOT_FOUND on field meter_serial. Pure read: no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archive meter serial, e.g. M-44871.",
+          "name": "meter_serial",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional caller claim for the utility account, e.g. SVC-20418; a mismatch with the archive record is refused with ACCOUNT_MISMATCH.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_serial": "M-44871",
+            "account_id": "SVC-20418",
+            "customer_name": "Prairie Mills Bakery",
+            "service_address": "418 Mill Race Road, Larkin, IA 50111",
+            "phase": "THREE_PHASE",
+            "commodity": "ELECTRICITY",
+            "registers": [
+              {
+                "channel_id": 1,
+                "quantity_code": "KWH",
+                "unit": "kWh",
+                "value_decimals": 3,
+                "unit_multiplier": 40,
+                "interval_length_seconds": 900,
+                "coverage_start_local": "2026-06-01T00:00:00-05:00",
+                "coverage_end_local": "2026-07-20T00:00:00-05:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCOUNT_MISMATCH",
+              "message": "Supplied account does not match the archive record for meter M-44871.",
+              "field": "account_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_extraction",
+      "goal": "Let the archivist confirm an extraction scope before publishing: how many intervals it covers, how they split between VALID and ESTIMATED, whether the window is fully covered, and whether an identical version already exists. Writes nothing.",
+      "behavior": "Validates the scope exactly as publish_extraction does: known meter_serial (else METER_NOT_FOUND on meter_serial); quantity_code programmed on the meter (else QUANTITY_NOT_PROGRAMMED on quantity_code); interval_length_seconds equal to the register's 900 (else INVALID_INTERVAL_LENGTH); both window bounds carrying an explicit America/Chicago UTC offset that is in effect at that instant (else OFFSET_MISMATCH on the offending window field); window_end_local not before window_start_local (else WINDOW_INVERTED on window_end_local); window spanning at most 31 America/Chicago calendar dates (else WINDOW_TOO_LONG on window_end_local). It then counts stored rows of that channel whose start instant falls inside [window_start, window_end] inclusive (both endpoints inclusive; intervals are 900 s start-labeled, so 2026-07-06T00:00:00-05:00 through 2026-07-19T23:59:00-05:00 yields 1,344 intervals). Missing intervals are NOT refused here: complete is false and gaps lists each contiguous missing run with gap_start_local, gap_end_local and missing_interval_count, which also exposes a window reaching past available coverage. publishable is true only when complete is true and existing_identical_version is null. existing_identical_version names an already published version of the same meter_serial + quantity_code with the same resolved window and identical frozen rows, else null. No interval values are returned and no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archive meter serial, e.g. M-44871.",
+          "name": "meter_serial",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Programmed register quantity, KWH (energy) or KW (demand).",
+          "enum": [
+            "KWH",
+            "KW"
+          ],
+          "name": "quantity_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window start as an America/Chicago wall clock with explicit offset, e.g. 2026-07-06T00:00:00-05:00.",
+          "format": "date-time",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window end as an America/Chicago wall clock with explicit offset, e.g. 2026-07-19T23:59:00-05:00.",
+          "format": "date-time",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Interval length in seconds; 900 is the only accepted value.",
+          "name": "interval_length_seconds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meter_serial": "M-44871",
+            "account_id": "SVC-20418",
+            "quantity_code": "KWH",
+            "channel_id": 1,
+            "unit": "kWh",
+            "interval_length_seconds": 900,
+            "window_start_local": "2026-07-06T00:00:00-05:00",
+            "window_start_utc": "2026-07-06T05:00:00Z",
+            "window_end_local": "2026-07-19T23:59:00-05:00",
+            "window_end_utc": "2026-07-20T04:59:00Z",
+            "local_date_count": 14,
+            "interval_count": 1344,
+            "valid_count": 1339,
+            "estimated_count": 5,
+            "first_interval_start_local": "2026-07-06T00:00:00-05:00",
+            "last_interval_start_local": "2026-07-19T23:45:00-05:00",
+            "complete": true,
+            "gaps": [],
+            "existing_identical_version": null,
+            "publishable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFSET_MISMATCH",
+              "message": "Offset -06:00 is not the America/Chicago offset in effect at 2026-07-06T00:00:00.",
+              "field": "window_start_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_extraction",
+      "goal": "Commit one immutable, numbered extraction version of the scoped interval reads and hand its extraction_reference to the calibration technician, who later reads it back with get_extraction_version and list_interval_readings.",
+      "behavior": "Re-validates the scope from scratch with the same rules as preview_extraction (METER_NOT_FOUND, QUANTITY_NOT_PROGRAMMED, INVALID_INTERVAL_LENGTH, OFFSET_MISMATCH, WINDOW_INVERTED, WINDOW_TOO_LONG). It additionally refuses SCOPE_INCOMPLETE on window_end_local when any interval start inside the inclusive window has no stored row, naming the missing runs; and refuses DUPLICATE_EXTRACTION on window_start_local when an existing version of the same meter_serial + quantity_code has the same resolved window and identical frozen rows. On success it assigns version_number = highest existing number for that meter_serial + quantity_code lineage + 1, builds extraction_reference as EX-<meter_serial>-<quantity_code>-<NN> (zero-padded), copies account_id from the meter record, freezes every interval row with its value and quality flag, computes interval_count/valid_count/estimated_count, daily_totals, window_total (sum for KWH, peak with interval bounds for KW) and content_digest, and stamps published_at_utc/published_at_local from current_time with published_by METER_DATA_ARCHIVIST. reason_code and external_reference are stored verbatim as recorded claims. Returns the complete ExtractionVersion in the same shape as get_extraction_version (daily_totals carries one row per local date; the example shows one row). Every refusal is atomic: no version, no rows, no numbering gap.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Archive meter serial, e.g. M-44871.",
+          "name": "meter_serial",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Programmed register quantity, KWH (energy) or KW (demand).",
+          "enum": [
+            "KWH",
+            "KW"
+          ],
+          "name": "quantity_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window start as an America/Chicago wall clock with explicit offset, e.g. 2026-07-06T00:00:00-05:00.",
+          "format": "date-time",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window end as an America/Chicago wall clock with explicit offset, e.g. 2026-07-19T23:59:00-05:00.",
+          "format": "date-time",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded case reason; the only accepted value is BILLING_DISPUTE.",
+          "enum": [
+            "BILLING_DISPUTE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Interval length in seconds; 900 is the only accepted value.",
+          "name": "interval_length_seconds",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text downstream case reference such as BD-2026-0719, stored verbatim as an unverified caller claim; omit or pass null to store null.",
+          "nullable": true,
+          "name": "external_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction_reference": "EX-M-44871-KWH-01",
+            "version_number": 1,
+            "meter_serial": "M-44871",
+            "account_id": "SVC-20418",
+            "quantity_code": "KWH",
+            "channel_id": 1,
+            "unit": "kWh",
+            "interval_length_seconds": 900,
+            "window_start_local": "2026-07-06T00:00:00-05:00",
+            "window_start_utc": "2026-07-06T05:00:00Z",
+            "window_end_local": "2026-07-19T23:59:00-05:00",
+            "window_end_utc": "2026-07-20T04:59:00Z",
+            "reason_code": "BILLING_DISPUTE",
+            "external_reference": "BD-2026-0719",
+            "published_at_utc": "2026-07-20T14:12:31Z",
+            "published_at_local": "2026-07-20T09:12:31-05:00",
+            "published_by": "METER_DATA_ARCHIVIST",
+            "interval_count": 1344,
+            "valid_count": 1339,
+            "estimated_count": 5,
+            "window_total": {
+              "total_kwh": 12054.318
+            },
+            "daily_totals": [
+              {
+                "local_date": "2026-07-06",
+                "quantity_code": "KWH",
+                "total_kwh": 861.247,
+                "valid_count": 96,
+                "estimated_count": 0
+              }
+            ],
+            "content_digest": "sha256:3f1c9a..."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCOPE_INCOMPLETE",
+              "message": "Window is missing 1 interval starting 2026-07-20T00:00:00-05:00; stored coverage ends 2026-07-19T23:45:00-05:00.",
+              "field": "window_end_local"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

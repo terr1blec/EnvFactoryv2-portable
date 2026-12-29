@@ -1,0 +1,814 @@
+{
+  "name": "DepositLedger",
+  "description": "DepositLedger is WorkshopHire's accounts-desk ledger for equipment hire: the accounts clerk records a confirmed BenchBook booking version, places the refundable USD deposit hold, posts one hire charge per version, and settles, releases or deducts once YardDispatch reports collection with a return condition.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "LedgerCase",
+      "role": "Money-side aggregate for one WorkshopHire booking reference: holds the confirmed BenchBook basis (version, client, site, hire window, category codes, deposit and hire-charge cents), the latest accepted YardDispatch standing and the status the accounts clerk works through hold, charge, hire start and settlement. It is the scoped case key for every DepositLedger tool.",
+      "visibility": "direct",
+      "lifecycle": "Absent at opening; record_booking_basis creates it in BASIS_RECORDED for a new WH-YYYY-NNNN reference and adopts a strictly greater BenchBook version as an amendment (cancelling the superseded hire charge, clearing the dispatch standing, back to BASIS_RECORDED); place_deposit_hold then post_hire_charge reach AUTHORIZED; a DELIVERED claim reaches HIRE_STARTED; settle_ledger reaches SETTLED; a BLOCKED claim or void_case reaches VOIDED, and record_booking_basis with a greater version revives a VOIDED case that captured nothing. get_ledger_standing reads it at any point.",
+      "fields": [
+        {
+          "name": "ledger_case_id",
+          "type": "string",
+          "description": "DepositLedger-issued local id (lc_...), never shared with BenchBook or YardDispatch; used to link authorizations, claims and journal entries inside this ledger."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Peer-claimed shared business reference, pattern WH-YYYY-NNNN (opening case WH-2026-0718); the only identifier every public tool accepts."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "BenchBook booking version this ledger currently prices; strictly increasing per reference, never reused; a greater value supersedes the prior hire charge basis."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Hiring client as claimed by the BenchBook version, e.g. Riverside Renovations; display and standing readback only."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Hire site from the BenchBook version, e.g. St. Agnes Lofts, 8 State Street, Troy; display and standing readback only."
+        },
+        {
+          "name": "hire_start_at",
+          "type": "string",
+          "description": "Hire window start from the BenchBook version, ISO-8601 with the America/New_York offset, e.g. 2026-07-21T08:00:00-04:00; replaced only by a greater version."
+        },
+        {
+          "name": "hire_end_at",
+          "type": "string",
+          "description": "Hire window end from the BenchBook version, ISO-8601 with the -04:00 offset, e.g. 2026-07-24T16:00:00-04:00; must be after hire_start_at and is replaced only by a greater version."
+        },
+        {
+          "name": "category_codes",
+          "type": "array of string",
+          "description": "Equipment category codes claimed for the version, a non-empty subset of SCAFF, POWER, LIGHT; carried for readback only and has no money effect."
+        },
+        {
+          "name": "deposit_amount_cents",
+          "type": "integer",
+          "description": "Refundable deposit basis in USD integer cents (50000 for the opening case), fixed once a deposit hold exists because a greater version may not change it."
+        },
+        {
+          "name": "hire_charge_cents",
+          "type": "integer",
+          "description": "Hire charge basis of the current version in USD integer cents (34000 for the opening case), replaced with each greater version."
+        },
+        {
+          "name": "dispatch_state",
+          "type": "string",
+          "description": "Latest accepted YardDispatch claim for the current version: RELEASED, DELIVERED, COLLECTED or BLOCKED; null before any claim and cleared whenever a greater version is adopted."
+        },
+        {
+          "name": "return_condition_code",
+          "type": "string",
+          "description": "Return condition recorded with a COLLECTED claim for the current version: CLEAN, WORN, DAMAGED or MISSING; null otherwise and it alone drives the settlement deduction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: BASIS_RECORDED, AUTHORIZED (deposit hold and hire charge live), HIRE_STARTED (DELIVERED recorded), SETTLED (charge captured, deposit resolved) or VOIDED (blocked, cancelled or mistaken reference, nothing captured)."
+        },
+        {
+          "name": "basis_recorded_at",
+          "type": "string",
+          "description": "When this case was first created by record_booking_basis, ISO-8601 with -04:00 offset."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "When the case last changed through any accepted write, ISO-8601 with -04:00 offset."
+        }
+      ]
+    },
+    {
+      "name": "Authorization",
+      "role": "Simulator-local analogue of a manual-capture card authorization: one DEPOSIT_HOLD or HIRE_CHARGE money object per ledger case, carrying the cents authorized, captured and released and the terminal status settlement, supersession or void leaves it in. It is how the ledger holds and then captures money without a card network.",
+      "visibility": "direct",
+      "lifecycle": "Created in requires_capture by place_deposit_hold (one DEPOSIT_HOLD per case for its whole life) and post_hire_charge (one HIRE_CHARGE per current version); canceled with a reason by record_booking_basis (superseded), a BLOCKED claim (dispatch_blocked for the charge, booking_cancelled for the hold), settle_ledger (deposit_released) or void_case (booking_cancelled or mistaken_reference); captured to succeeded by settle_ledger; never edited back. Read through get_ledger_standing and in settlement results.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "DepositLedger-issued id (dl_pi_...) used to link journal entries and to report the standing."
+        },
+        {
+          "name": "ledger_case_id",
+          "type": "string",
+          "description": "Owning case; every authorization belongs to exactly one booking reference."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Closed pair: DEPOSIT_HOLD (refundable deposit) or HIRE_CHARGE (the single charge for a booking version)."
+        },
+        {
+          "name": "booking_version",
+          "type": "integer",
+          "description": "For DEPOSIT_HOLD the version that first placed the hold and which persists across amendments; for HIRE_CHARGE the version it prices."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Authorized amount in USD integer cents, taken from the stored case basis (50000 deposit, 34000 charge for the opening case) and never typed by the caller."
+        },
+        {
+          "name": "amount_capturable_cents",
+          "type": "integer",
+          "description": "Derived as amount_cents minus captured minus released; 50000 while a fresh hold is live and 0 once captured, released or canceled."
+        },
+        {
+          "name": "amount_captured_cents",
+          "type": "integer",
+          "description": "Cents actually captured: full hire charge on settlement, the scheduled deposit deduction (0, 12000 or the capped amount) on a damaged or missing return."
+        },
+        {
+          "name": "amount_released_cents",
+          "type": "integer",
+          "description": "Cents released back without capture, including the whole hold on a clean return and the remainder after a deduction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requires_capture while live, succeeded once captured, canceled when superseded, voided or released without capture."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Null unless canceled: superseded, booking_cancelled, dispatch_blocked, mistaken_reference or deposit_released."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always usd; all amounts are integer cents in this currency."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "created_at plus 7 days, ISO-8601 with -04:00 offset; informational only, because DepositLedger enforces no card-network expiry and a late collection can still settle."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the authorization was raised, from current_time, ISO-8601 with -04:00 offset."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "When the authorization was captured or canceled; null while it is still live."
+        }
+      ]
+    },
+    {
+      "name": "LedgerEntry",
+      "role": "Immutable journal line recording each money event of a case, so holds, charges, supersession, release, deduction and voids stay auditable and the deposit standing published to BenchBook can be traced to records rather than free text.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by place_deposit_hold (DEPOSIT_HELD), post_hire_charge (HIRE_CHARGE_AUTHORIZED), record_booking_basis (AUTHORIZATION_VOIDED, source correction), record_dispatch_claim (AUTHORIZATION_VOIDED and DEPOSIT_RELEASED, source dispatch_claim), settle_ledger (HIRE_CHARGE_CAPTURED, DEPOSIT_DEDUCTED, DEPOSIT_RELEASED) and void_case; never updated or deleted; read through get_ledger_standing.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "DepositLedger-issued journal line id (le_...)."
+        },
+        {
+          "name": "ledger_case_id",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "booking_version",
+          "type": "integer",
+          "description": "Booking version in force when the line was written, so superseded and current money stay distinguishable."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "The authorization the line refers to; null only for lines not tied to a single authorization."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "DEPOSIT_HELD, DEPOSIT_RELEASED, DEPOSIT_DEDUCTED, HIRE_CHARGE_AUTHORIZED, HIRE_CHARGE_CAPTURED or AUTHORIZATION_VOIDED."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Amount the line moves or records, in USD integer cents."
+        },
+        {
+          "name": "cash_effect",
+          "type": "string",
+          "description": "none for holds, authorizations, releases and voids; debit for captured hire charge and captured deposit deduction."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Which evidence caused the line: booking_basis, dispatch_claim, settlement or correction."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "When the line was written, from current_time, ISO-8601 with -04:00 offset."
+        }
+      ]
+    },
+    {
+      "name": "DispatchClaim",
+      "role": "Recorded copy of a YardDispatch standing claim for one booking version; the newest unsuperseded claim for the current version is authoritative for hire start, the settlement condition and blocking, while older and retired-version claims stay readable for audit. DepositLedger never edits or publishes dispatch facts.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_dispatch_claim only for the case's current_version; a re-published COLLECTED claim with a different condition code marks the earlier claim superseded_by_claim_id and becomes authoritative until the case is SETTLED or VOIDED; nothing removes a claim; read through get_ledger_standing.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "DepositLedger-issued claim id (dc_...)."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Shared business reference the claim was recorded against."
+        },
+        {
+          "name": "booking_version",
+          "type": "integer",
+          "description": "Booking version the claim was published for; it must equal the case's current_version when accepted."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "RELEASED, DELIVERED, COLLECTED or BLOCKED as claimed by YardDispatch."
+        },
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "CLEAN, WORN, DAMAGED or MISSING and only on COLLECTED claims; null for every other state."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "When the clerk recorded the claim, from current_time, ISO-8601 with -04:00 offset."
+        },
+        {
+          "name": "supersedes_claim_id",
+          "type": "string",
+          "description": "The earlier COLLECTED claim for the same version this claim corrects; null for a first claim."
+        },
+        {
+          "name": "superseded_by_claim_id",
+          "type": "string",
+          "description": "Set when a later COLLECTED claim for the same version carried a different condition code; null while this claim is authoritative."
+        }
+      ]
+    },
+    {
+      "name": "ConditionAssessment",
+      "role": "Internal reference policy that maps a YardDispatch return condition code to the deposit deduction used by settle_ledger, so the clerk never types a deduction amount.",
+      "visibility": "internal",
+      "lifecycle": "Fixed table shipped with the environment and read only by settle_ledger; no public tool creates or changes it, and its applied result is observable as deduction_cents in settlement and standing reads.",
+      "fields": [
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "One of the shared return condition codes CLEAN, WORN, DAMAGED, MISSING."
+        },
+        {
+          "name": "deduction_cents",
+          "type": "integer",
+          "description": "Deposit deduction in USD integer cents: CLEAN 0, WORN 0, DAMAGED 12000, MISSING 50000."
+        },
+        {
+          "name": "cap_rule",
+          "type": "string",
+          "description": "The deduction is capped at the deposit hold's uncaptured cents, so MISSING never captures more than the authorized 50000."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_ledger_standing",
+      "goal": "Read the complete money standing of one case so the clerk can verify each write and publish the deposit and charge standing to BenchBook. It reports facts only and can never settle, release, deduct, void or amend anything.",
+      "behavior": "Pure read: nothing is written, no expiry or status is persisted. Requires an existing case for booking_reference (resource_missing otherwise). Returns the current version and full basis (client, site, hire window, category codes, deposit and hire-charge cents), the case status and dispatch standing, deduction_cents (schedule amount for a recorded COLLECTED condition, otherwise null), the current deposit hold and hire charge authorizations with amounts authorized, capturable, captured and released plus status and cancellation reason, every other authorization of the case including superseded and canceled ones, all recorded dispatch claims with their versions and supersession links, and the journal entries in occurrence order, plus basis_recorded_at and updated_at.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference of the case to read, e.g. WH-2026-0718; no other case is returned.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ledger_case_id": "lc_9F2C41",
+            "booking_reference": "WH-2026-0718",
+            "current_version": 1,
+            "status": "AUTHORIZED",
+            "client_name": "Riverside Renovations",
+            "site_address": "St. Agnes Lofts, 8 State Street, Troy",
+            "hire_start_at": "2026-07-21T08:00:00-04:00",
+            "hire_end_at": "2026-07-24T16:00:00-04:00",
+            "category_codes": [
+              "SCAFF",
+              "POWER"
+            ],
+            "deposit_amount_cents": 50000,
+            "hire_charge_cents": 34000,
+            "dispatch_state": "RELEASED",
+            "return_condition_code": null,
+            "deduction_cents": null,
+            "deposit_hold": {
+              "authorization_id": "dl_pi_7Hq2",
+              "purpose": "DEPOSIT_HOLD",
+              "booking_version": 1,
+              "amount_cents": 50000,
+              "amount_capturable_cents": 50000,
+              "amount_captured_cents": 0,
+              "amount_released_cents": 0,
+              "status": "requires_capture",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "created_at": "2026-07-20T09:20:00-04:00",
+              "expires_at": "2026-07-27T09:20:00-04:00",
+              "settled_at": null
+            },
+            "hire_charge": {
+              "authorization_id": "dl_pi_9Kd4",
+              "purpose": "HIRE_CHARGE",
+              "booking_version": 1,
+              "amount_cents": 34000,
+              "amount_capturable_cents": 34000,
+              "amount_captured_cents": 0,
+              "amount_released_cents": 0,
+              "status": "requires_capture",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "created_at": "2026-07-20T09:26:00-04:00",
+              "expires_at": "2026-07-27T09:26:00-04:00",
+              "settled_at": null
+            },
+            "superseded_authorizations": [],
+            "dispatch_claims": [
+              {
+                "claim_id": "dc_3X21",
+                "booking_version": 1,
+                "state": "RELEASED",
+                "condition_code": null,
+                "reported_at": "2026-07-20T09:34:00-04:00",
+                "supersedes_claim_id": null,
+                "superseded_by_claim_id": null
+              }
+            ],
+            "entries": [
+              {
+                "entry_id": "le_5B01",
+                "booking_version": 1,
+                "authorization_id": "dl_pi_7Hq2",
+                "kind": "DEPOSIT_HELD",
+                "amount_cents": 50000,
+                "cash_effect": "none",
+                "source": "booking_basis",
+                "occurred_at": "2026-07-20T09:20:00-04:00"
+              },
+              {
+                "entry_id": "le_5B02",
+                "booking_version": 1,
+                "authorization_id": "dl_pi_9Kd4",
+                "kind": "HIRE_CHARGE_AUTHORIZED",
+                "amount_cents": 34000,
+                "cash_effect": "none",
+                "source": "booking_basis",
+                "occurred_at": "2026-07-20T09:26:00-04:00"
+              }
+            ],
+            "basis_recorded_at": "2026-07-20T09:12:00-04:00",
+            "updated_at": "2026-07-20T09:34:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "param": "booking_reference",
+              "message": "No ledger case exists for WH-2026-0719."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_deposit_hold",
+      "goal": "Raise the single refundable deposit hold for a case's recorded basis so the hire charge can then be posted. The hold is keyed to the case rather than the booking version, so re-reading after an amendment returns the same hold and the USD deposit is never authorized twice.",
+      "behavior": "Preconditions: the case exists for booking_reference (else resource_missing) and its status is BASIS_RECORDED, AUTHORIZED or HIRE_STARTED (case_settled when SETTLED, case_voided when VOIDED). If a DEPOSIT_HOLD already exists in requires_capture or succeeded it is returned unchanged with replayed true and nothing is written, including after an amendment. Only when the case's previous hold is canceled (a revived case) is a new hold created. Creation writes one authorization with purpose DEPOSIT_HOLD, amount_cents equal to the case's deposit_amount_cents, booking_version equal to current_version, currency usd, status requires_capture, captured and released cents 0, created_at from current_time and expires_at created_at plus 7 days (informational only, no expiry enforcement), plus one DEPOSIT_HELD journal entry (source booking_basis, cash_effect none); the case stays in BASIS_RECORDED. Returns the deposit authorization with its amounts, status, version, timestamps, case_status and replayed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference whose recorded basis sets the deposit amount, e.g. WH-2026-0718.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_status": "BASIS_RECORDED",
+            "replayed": false,
+            "deposit_hold": {
+              "authorization_id": "dl_pi_7Hq2",
+              "purpose": "DEPOSIT_HOLD",
+              "booking_version": 1,
+              "amount_cents": 50000,
+              "amount_capturable_cents": 50000,
+              "amount_captured_cents": 0,
+              "amount_released_cents": 0,
+              "status": "requires_capture",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "created_at": "2026-07-20T09:20:00-04:00",
+              "expires_at": "2026-07-27T09:20:00-04:00",
+              "settled_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "case_voided",
+              "param": "booking_reference",
+              "message": "Case WH-2026-0718 is VOIDED; record a greater BenchBook version to revive it."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_hire_charge",
+      "goal": "Post the one hire-charge authorization for the case's current BenchBook version. The amount comes from the stored basis so the clerk cannot type a charge, and repeating the call for the same version returns the same authorization instead of creating a second charge for that version.",
+      "behavior": "Preconditions: the case exists (resource_missing). If a HIRE_CHARGE for the case's current_version is already in requires_capture it is returned with replayed true and nothing is written (a superseding version still needs its own post_hire_charge). Refused with invalid_status unless the case status is BASIS_RECORDED, and with deposit_hold_required unless a DEPOSIT_HOLD for the case is live in requires_capture or already succeeded. Creation writes one HIRE_CHARGE authorization with amount_cents equal to the case's hire_charge_cents, booking_version equal to current_version, currency usd, status requires_capture, created_at from current_time and informational expires_at, plus one HIRE_CHARGE_AUTHORIZED journal entry (source booking_basis, cash_effect none), and moves the case to AUTHORIZED. Returns the charge authorization, case_status and replayed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference whose current version and basis set the charge, e.g. WH-2026-0718.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_status": "AUTHORIZED",
+            "replayed": false,
+            "hire_charge": {
+              "authorization_id": "dl_pi_9Kd4",
+              "purpose": "HIRE_CHARGE",
+              "booking_version": 1,
+              "amount_cents": 34000,
+              "amount_capturable_cents": 34000,
+              "amount_captured_cents": 0,
+              "amount_released_cents": 0,
+              "status": "requires_capture",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "created_at": "2026-07-20T09:26:00-04:00",
+              "expires_at": "2026-07-27T09:26:00-04:00",
+              "settled_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "deposit_hold_required",
+              "param": "booking_reference",
+              "message": "No live deposit hold exists for WH-2026-0718; call place_deposit_hold first."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_booking_basis",
+      "goal": "Enter the confirmed BenchBook version as this ledger's case basis: the accounts clerk copies the reference, version, client, site, hire window, category codes and the USD deposit and hire-charge cents from BenchBook's current confirmed version, which is the only evidence that lets a deposit hold and one hire charge be raised. BenchBook's own deposit-standing readback refers to the case this call creates or amends.",
+      "behavior": "Validation before any write: booking_reference must match ^WH-\\d{4}-\\d{4}$, booking_version must be an integer >= 1, hire_end_at must be later than hire_start_at, category_codes must be a non-empty duplicate-free subset of SCAFF/POWER/LIGHT, deposit_amount_cents must be an integer >= 0 and hire_charge_cents an integer > 0 (cents, no decimals); any violation returns invalid_request_error naming the offending param and stores nothing. New reference: creates the case in BASIS_RECORDED with these facts, no authorization and no journal entry. Same booking_version as the stored current_version with all facts identical: replay, nothing written, replayed true. Same version with any different fact: idempotency_error idempotency_key_in_use and nothing written. booking_version lower than current_version: booking_version_stale. Strictly greater version: refused with charge_already_settled when status is SETTLED or any authorization holds captured cents (DepositLedger has no refund or re-bill path), and with deposit_basis_changed when deposit_amount_cents differs from the stored basis because the deposit hold persists across amendments; otherwise it adopts the new basis and current_version, clears dispatch_state and return_condition_code, cancels every requires_capture HIRE_CHARGE with cancellation_reason superseded plus one AUTHORIZATION_VOIDED entry each (source correction, cash_effect none), appends no new charge, sets status BASIS_RECORDED and reports superseded_authorization_id. A VOIDED case that captured nothing is revived the same way, after which a fresh deposit hold and hire charge are required. Returns the case view with all basis fields, dispatch standing, status, basis_recorded_at, updated_at, replayed and superseded_authorization_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference copied from BenchBook, pattern WH-YYYY-NNNN (opening case WH-2026-0718).",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "BenchBook's confirmed version number for that reference; strictly increasing per reference, and a greater value supersedes the prior hire charge.",
+          "name": "booking_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hiring client from that BenchBook version, e.g. Riverside Renovations.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hire site from that version, e.g. St. Agnes Lofts, 8 State Street, Troy.",
+          "name": "site_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hire window start, ISO-8601 with the local offset, e.g. 2026-07-21T08:00:00-04:00.",
+          "name": "hire_start_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hire window end in the same format; must be later than hire_start_at.",
+          "name": "hire_end_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty duplicate-free array drawn from SCAFF, POWER, LIGHT; carried for readback only.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "SCAFF",
+              "POWER",
+              "LIGHT"
+            ]
+          },
+          "name": "category_codes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Refundable deposit basis in integer USD cents (50000 for the opening case); a greater version may not change it.",
+          "name": "deposit_amount_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hire charge basis of this version in integer USD cents (34000 for the opening case); replaced with each greater version.",
+          "name": "hire_charge_cents",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ledger_case_id": "lc_9F2C41",
+            "booking_reference": "WH-2026-0718",
+            "current_version": 1,
+            "status": "BASIS_RECORDED",
+            "client_name": "Riverside Renovations",
+            "site_address": "St. Agnes Lofts, 8 State Street, Troy",
+            "hire_start_at": "2026-07-21T08:00:00-04:00",
+            "hire_end_at": "2026-07-24T16:00:00-04:00",
+            "category_codes": [
+              "SCAFF",
+              "POWER"
+            ],
+            "deposit_amount_cents": 50000,
+            "hire_charge_cents": 34000,
+            "dispatch_state": null,
+            "return_condition_code": null,
+            "basis_recorded_at": "2026-07-20T09:12:00-04:00",
+            "updated_at": "2026-07-20T09:12:00-04:00",
+            "replayed": false,
+            "superseded_authorization_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "booking_version_stale",
+              "param": "booking_version",
+              "message": "booking_version 1 is not greater than the case's current version 2."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dispatch_claim",
+      "goal": "Record the YardDispatch standing the clerk reads for this booking version, so the ledger can start the hire on DELIVERED, fix the return condition on COLLECTED and void the money on BLOCKED. Claims are stored as received; DepositLedger never edits or republishes them.",
+      "behavior": "Preconditions: the case exists (resource_missing) and its status is BASIS_RECORDED, AUTHORIZED or HIRE_STARTED (case_settled when SETTLED; case_voided when VOIDED, recovered only by recording a greater BenchBook version); booking_version must equal the case's current_version, else claim_version_mismatch with nothing stored, and claims already stored for retired versions stay readable but never affect the case. condition_code is mandatory and must be CLEAN, WORN, DAMAGED or MISSING when state is COLLECTED (condition_code_required or condition_code_invalid) and must be omitted for RELEASED, DELIVERED and BLOCKED (condition_code_unexpected). RELEASED stores the claim and sets dispatch_state RELEASED. DELIVERED requires status AUTHORIZED (charge_not_authorized otherwise) and sets dispatch_state DELIVERED and status HIRE_STARTED with no money movement. COLLECTED requires dispatch_state DELIVERED (claim_state_conflict otherwise): the claim becomes the authoritative condition for the current version; if an earlier COLLECTED claim for that version carried a different code the earlier claim keeps superseded_by_claim_id and stays readable, and an identical repeat is a replay with replayed true and no new claim. BLOCKED cancels every requires_capture authorization (hire charge cancellation_reason dispatch_blocked, deposit hold booking_cancelled) with AUTHORIZATION_VOIDED and DEPOSIT_RELEASED entries (source dispatch_claim, cash_effect none), sets dispatch_state BLOCKED, clears return_condition_code and sets status VOIDED so nothing can be captured. A state that moves the standing backwards from the stored dispatch_state is refused with claim_state_conflict. Returns the claim, case_status, previous_condition_code and voided_authorization_ids.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference the claim belongs to, e.g. WH-2026-0718.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Booking version YardDispatch published the claim for; it must equal the case's current version.",
+          "name": "booking_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dispatch state from the shared set RELEASED, DELIVERED, COLLECTED, BLOCKED.",
+          "enum": [
+            "RELEASED",
+            "DELIVERED",
+            "COLLECTED",
+            "BLOCKED"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return condition from CLEAN, WORN, DAMAGED, MISSING; required only with COLLECTED and refused with every other state.",
+          "enum": [
+            "CLEAN",
+            "WORN",
+            "DAMAGED",
+            "MISSING",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim": {
+              "claim_id": "dc_3XG8",
+              "booking_reference": "WH-2026-0718",
+              "booking_version": 1,
+              "state": "COLLECTED",
+              "condition_code": "DAMAGED",
+              "reported_at": "2026-07-24T15:42:00-04:00",
+              "supersedes_claim_id": null,
+              "superseded_by_claim_id": null
+            },
+            "case_status": "HIRE_STARTED",
+            "previous_condition_code": null,
+            "voided_authorization_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "claim_version_mismatch",
+              "param": "booking_version",
+              "message": "Claim version 1 does not match the case's current version 2."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_ledger",
+      "goal": "Settle one collected hire: capture the current version's hire charge in full and resolve the refundable deposit from the recorded return condition, producing in one atomic write the single final charge and the deposit standing that BenchBook reads.",
+      "behavior": "Preconditions, all checked before any write: case status HIRE_STARTED, dispatch_state COLLECTED with a return_condition_code recorded for the current version, a DEPOSIT_HOLD in requires_capture and the current version's HIRE_CHARGE in requires_capture; otherwise settlement_not_ready naming the first unmet param and storing nothing. A SETTLED case returns the settled standing with replayed true and captures nothing again; a VOIDED case returns case_voided. Settlement writes the hire charge captured at its full authorized amount (amount_captured_cents equal to amount_cents, status succeeded, settled_at from current_time) plus a HIRE_CHARGE_CAPTURED entry (cash_effect debit). The deposit deduction is looked up, never typed: CLEAN 0, WORN 0, DAMAGED 12000, MISSING 50000, capped at the hold's uncaptured cents; a zero deduction cancels the hold in full (status canceled, cancellation_reason deposit_released, amount_released_cents equal to the uncaptured amount) with a DEPOSIT_RELEASED entry (cash_effect none); a positive deduction captures that many cents (status succeeded) and releases the remainder, with DEPOSIT_DEDUCTED (cash_effect debit) and, when a remainder exists, DEPOSIT_RELEASED entries. Sets deduction_cents and status SETTLED. Returns the case id, reference, current version, status, dispatch standing, deduction_cents, both final authorizations, settled_at and replayed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference of the case to settle, e.g. WH-2026-0718.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ledger_case_id": "lc_9F2C41",
+            "booking_reference": "WH-2026-0718",
+            "current_version": 1,
+            "status": "SETTLED",
+            "dispatch_state": "COLLECTED",
+            "return_condition_code": "DAMAGED",
+            "deduction_cents": 12000,
+            "deposit_hold": {
+              "authorization_id": "dl_pi_7Hq2",
+              "purpose": "DEPOSIT_HOLD",
+              "booking_version": 1,
+              "amount_cents": 50000,
+              "amount_capturable_cents": 0,
+              "amount_captured_cents": 12000,
+              "amount_released_cents": 38000,
+              "status": "succeeded",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "settled_at": "2026-07-24T15:48:00-04:00"
+            },
+            "hire_charge": {
+              "authorization_id": "dl_pi_9Kd4",
+              "purpose": "HIRE_CHARGE",
+              "booking_version": 1,
+              "amount_cents": 34000,
+              "amount_capturable_cents": 0,
+              "amount_captured_cents": 34000,
+              "amount_released_cents": 0,
+              "status": "succeeded",
+              "cancellation_reason": null,
+              "currency": "usd",
+              "settled_at": "2026-07-24T15:48:00-04:00"
+            },
+            "settled_at": "2026-07-24T15:48:00-04:00",
+            "replayed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "settlement_not_ready",
+              "param": "dispatch_state",
+              "message": "Case WH-2026-0718 has no COLLECTED dispatch claim for its current version."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_case",
+      "goal": "Void a case before any money is captured, releasing the deposit hold and cancelling the hire charge, as the recovery path for a cancelled booking or a mistaken reference recorded by the accounts clerk.",
+      "behavior": "Preconditions: the case exists (resource_missing) and no authorization holds captured cents (amount_already_captured, because DepositLedger has no refund path once money is taken); a SETTLED case is refused with case_settled. On a live case it cancels every requires_capture authorization with the supplied reason_code as cancellation_reason, appends one AUTHORIZATION_VOIDED entry per cancelled authorization plus a DEPOSIT_RELEASED entry for the cancelled hold (cash_effect none), and sets status VOIDED while keeping the recorded dispatch standing and basis readable. A case already VOIDED returns the standing with replayed true and keeps its original reason. Returns case_status, reason_code, voided_authorization_ids, released_deposit_cents, dispatch_state and replayed; a later record_booking_basis with a strictly greater version revives the reference with a fresh hold and charge.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared business reference of the case to void, e.g. WH-2026-0718.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator reason recorded on the cancelled authorizations: booking_cancelled (client cancelled the hire) or mistaken_reference (wrong reference or basis recorded).",
+          "enum": [
+            "booking_cancelled",
+            "mistaken_reference"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "WH-2026-0718",
+            "status": "VOIDED",
+            "reason_code": "mistaken_reference",
+            "voided_authorization_ids": [
+              "dl_pi_7Hq2",
+              "dl_pi_9Kd4"
+            ],
+            "released_deposit_cents": 50000,
+            "dispatch_state": null,
+            "replayed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "amount_already_captured",
+              "param": "booking_reference",
+              "message": "Case WH-2026-0718 has captured money and cannot be voided here."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

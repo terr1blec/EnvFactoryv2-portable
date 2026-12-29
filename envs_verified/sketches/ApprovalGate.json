@@ -1,0 +1,913 @@
+{
+  "name": "ApprovalGate",
+  "description": "ApprovalGate is the program director's exception-approval desk for Kestrel Ridge Outdoor School's Autumn Discovery Session. It registers one exact RosterGrid candidate roster version with its overtime, certificate or namesake exception, independently re-verifies the cited effective-dated staff references against its own staff mirror, and records the approval or refusal standing that RosterGrid mirrors before publishing.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CandidateSubmission",
+      "role": "The gate's registration of one exact RosterGrid candidate roster version and the exception it carries; external references inside it are claims the gate must verify, not facts it may trust, and it is the object every later decision and standing read hangs from.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_candidate_submission as REGISTERED with received_at from current_time; becomes DECIDED when record_decision writes its current decision; becomes WITHDRAWN only through withdraw_submission while still REGISTERED; becomes SUPERSEDED_BY_NEWER_VERSION when a strictly higher version of AD-2026 is registered. Otherwise immutable, and registration retires the version string permanently so it can never be registered again.",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "Gate-local identifier in the form SUB-0001, allocated in increasing order at registration and stable for the submission's life."
+        },
+        {
+          "name": "roster_record",
+          "type": "string",
+          "description": "Shared roster identity; the only supported value is AD-2026 (Autumn Discovery Session, Main Campus)."
+        },
+        {
+          "name": "roster_version",
+          "type": "string",
+          "description": "Exact RosterGrid version string matching AD-2026-v<integer> (for example AD-2026-v5); echoed unchanged from RosterGrid and used as the key of every later read, decision and withdrawal."
+        },
+        {
+          "name": "site",
+          "type": "string",
+          "description": "Site the candidate covers; Main Campus for AD-2026, and every exception line must name the same site."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Exception the candidate roster carries: OVERTIME, CERT_EXPIRY or NAMESAKE_CORRECTION. The decision reason must equal it."
+        },
+        {
+          "name": "exception_lines",
+          "type": "array",
+          "description": "Ordered lines under exception, each an object with line_index (integer), shift_date (local America/Los_Angeles date inside 2026-10-12..2026-10-23), shift_code (AM 07:00-15:00, PM 15:00-23:00, NIGHT 23:00-07:00 local), role_code (LEAD/FIELD/HEALTH/KITCHEN/MAINT), site, staff_reference (exact, required), claimed_status (nullable ACTIVE/LEAVE/INACTIVE) and claimed_roles (array, may be empty). Claims are recorded but never used as evidence."
+        },
+        {
+          "name": "claimed_submitted_at",
+          "type": "string",
+          "description": "Instant RosterGrid claims it submitted the version; null when not claimed. Refused at registration if later than current_time or at/after the 2026-10-12T14:00:00Z cutoff."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Gate-clock instant (current_time) at which the registration was stored; never caller-supplied."
+        },
+        {
+          "name": "estimated_overtime_cost_usd",
+          "type": "number",
+          "description": "Estimated overtime cost in USD to 2 decimal places, >= 0; required when reason_code is OVERTIME and otherwise null. Becomes the approved overtime amount on an OVERTIME approval."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REGISTERED, DECIDED, WITHDRAWN or SUPERSEDED_BY_NEWER_VERSION; only the listed tools move it."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Free-text reason supplied on withdrawal; null until withdrawn."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant (current_time) of withdrawal; null until withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "StaffStatusMirrorEntry",
+      "role": "Read-only, effective-dated adaptation of StaffAtlas staff facts that the program director consults to verify cited references independently; its revision is the staleness key that invalidates older decision evidence.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with the opening StaffAtlas facts (JR-104, JR-207 and Sam Okafor's reference SO-318); extended only by apply_staff_mirror_correction, which appends one status period and increments revision; consumed by check_staff_status, list_staff_mirror and the verification inside record_decision. No roster or approval operation may edit it.",
+      "fields": [
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Exact key such as JR-104, JR-207 or SO-318. Display names never identify a record because two entries are named 'Jordan Reyes'."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human name from StaffAtlas; 'Jordan Reyes' for both JR-104 and JR-207. Echoed into decision evidence so a wrong-namesake citation is visible rather than silently resolved."
+        },
+        {
+          "name": "role_eligibility",
+          "type": "array",
+          "description": "Roles from LEAD/FIELD/HEALTH/KITCHEN/MAINT the reference may fill: JR-104 holds FIELD only, JR-207 and SO-318 hold HEALTH."
+        },
+        {
+          "name": "status_periods",
+          "type": "array",
+          "description": "Ordered periods {status: ACTIVE|LEAVE|INACTIVE, effective_from: local date, effective_to: local date or null for open-ended}, inclusive at both ends; the period covering the evaluated local date governs. JR-207 is ACTIVE 2026-09-01 to 2026-10-13 and LEAVE from 2026-10-14."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Version counter starting at the seed value (JR-104 2, JR-207 3, SO-318 1) and incremented by exactly one per applied correction; compared with captured decision evidence to compute evidence_stale."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "Instant (current_time) of the seed or of the last applied correction."
+        }
+      ]
+    },
+    {
+      "name": "DecisionRecord",
+      "role": "Immutable named approval or refusal on one exact candidate version, carrying the gate's own verification evidence; it is the only artifact RosterGrid may mirror as authorization to publish.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_decision: APPROVED only after every verification check passes, REFUSED as a completed negative outcome carrying a refusal basis and rationale. Demoted to SUPERSEDED by a superseding decision on the same version, or to SUPERSEDED_BY_NEWER_VERSION when a higher version of AD-2026 is registered at register_candidate_submission. Only the standing field changes after write.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Gate-local identifier in the form DEC-0001, allocated in increasing order and stable for life."
+        },
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "The CandidateSubmission this decision was recorded against."
+        },
+        {
+          "name": "roster_record",
+          "type": "string",
+          "description": "Copied roster identity, AD-2026."
+        },
+        {
+          "name": "roster_version",
+          "type": "string",
+          "description": "Exact version the decision names, copied from the submission; the standing read and RosterGrid publication key on it."
+        },
+        {
+          "name": "decision_reason",
+          "type": "string",
+          "description": "OVERTIME, CERT_EXPIRY or NAMESAKE_CORRECTION; must equal the submission's reason_code."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "APPROVED or REFUSED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Instant (current_time) the decision was recorded; approvals must be strictly before 2026-10-12T14:00:00Z."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Fixed value 'Program Director' for Kestrel Ridge Outdoor School; the gate serves that one operator."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Free-text justification, required when outcome is REFUSED and null on approval."
+        },
+        {
+          "name": "refusal_basis",
+          "type": "string",
+          "description": "Required on REFUSED, null on APPROVED; one of STATUS_NOT_ACTIVE, ROLE_INELIGIBLE, UNKNOWN_REFERENCE, CLAIM_CONFLICT, SUPERSEDED_VERSION, DEADLINE_PASSED, DECISION_EXISTS, OPERATOR_JUDGMENT."
+        },
+        {
+          "name": "verification_evidence",
+          "type": "array",
+          "description": "Captured per cited reference at decision time: {staff_reference, as_of_date (line's local shift date), reference_found (boolean), observed_display_name (nullable), observed_status (nullable ACTIVE/LEAVE/INACTIVE), observed_roles (array), mirror_revision (nullable integer)}."
+        },
+        {
+          "name": "approved_overtime_cost_usd",
+          "type": "number",
+          "description": "Derived, not caller-supplied: equals the submission's estimated_overtime_cost_usd when outcome is APPROVED and reason is OVERTIME, otherwise null."
+        },
+        {
+          "name": "supersedes_decision_id",
+          "type": "string",
+          "description": "Id of the earlier CURRENT decision on the same version that this record replaces; null for a first decision."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED (replaced by a later decision on the same version) or SUPERSEDED_BY_NEWER_VERSION (a higher roster version registered); only CURRENT can make a version publishable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_staff_mirror_correction",
+      "goal": "Store a StaffAtlas late correction that the operator already obtained for one exact staff reference, so the gate's independent verification uses the corrected effective-dated facts and older decision evidence is visibly stale.",
+      "behavior": "Preconditions (atomic, nothing written): staff_reference must exist in the mirror (STAFF_REFERENCE_NOT_FOUND); revision must be exactly the stored revision + 1 (STALE_REVISION); status must be ACTIVE, LEAVE or INACTIVE (UNKNOWN_STAFF_STATUS); effective_from is a local America/Los_Angeles date and optional effective_to must be on or after it (INVALID_EFFECTIVE_PERIOD); effective_from must be strictly later than the latest stored period's effective_from (INVALID_EFFECTIVE_PERIOD). Effect: appends the new period, closes the previously open-ended period at effective_from minus one day, sets revision and mirrored_at = current_time. A correction effective in the future is accepted and takes effect on its own date only; it never makes the observed status on an earlier as-of date anything other than what the governing period says. Existing decisions are not edited, but any current decision whose captured mirror_revision is now behind becomes evidence_stale in read_standing and publishable false until a superseding decision re-verifies. Returns the updated entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference the correction belongs to, for example JR-207; a display name is never accepted.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "StaffAtlas revision this correction carries; must be exactly one greater than the revision currently stored for the reference.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Status becoming effective on effective_from: ACTIVE, LEAVE or INACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "LEAVE",
+            "INACTIVE"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First local America/Los_Angeles date the new status applies, in YYYY-MM-DD format; may be a future date such as 2026-10-14.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last local date the new status applies, inclusive, in YYYY-MM-DD format; omit or pass null for open-ended.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "staff_reference": "JR-207",
+            "display_name": "Jordan Reyes",
+            "role_eligibility": [
+              "HEALTH"
+            ],
+            "status_periods": [
+              {
+                "status": "ACTIVE",
+                "effective_from": "2026-09-01",
+                "effective_to": "2026-10-13"
+              },
+              {
+                "status": "LEAVE",
+                "effective_from": "2026-10-14",
+                "effective_to": null
+              }
+            ],
+            "revision": 3,
+            "mirrored_at": "2026-10-05T15:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "JR-207 is stored at revision 3; the submitted correction carries revision 3 and was not applied.",
+              "field": "revision"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_staff_status",
+      "goal": "Read the effective-dated mirror record behind one exact staff reference at one local date so the director can resolve namesakes and judge role eligibility without a name lookup; the same read backs the verification inside record_decision.",
+      "behavior": "Looks the staff_reference up exactly. There is deliberately no name-keyed or wildcard lookup, so 'Jordan Reyes' never returns a record: JR-104 and JR-207 must be asked for by reference. Returns found=true with display_name, role_eligibility, revision, mirrored_at, all status_periods, and governing_period = the period whose effective_from <= as_of_date <= effective_to (null open-ended) in America/Los_Angeles local dates. For a NIGHT shift (23:00-07:00) pass the shift's start local date, which is the evaluation date used for that line. An unknown reference is a successful read, not an error: found=false with null display_name, edition fields, governing_period and revision, and an empty role_eligibility. Reads never change the mirror.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact StaffAtlas reference, for example JR-104, JR-207 or SO-318; display names are not accepted.",
+          "name": "staff_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Los_Angeles date to evaluate, normally the exception line's shift_date, in YYYY-MM-DD format.",
+          "name": "as_of_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "found",
+          "return": {
+            "staff_reference": "JR-207",
+            "found": true,
+            "as_of_date": "2026-10-16",
+            "display_name": "Jordan Reyes",
+            "role_eligibility": [
+              "HEALTH"
+            ],
+            "governing_period": {
+              "status": "LEAVE",
+              "effective_from": "2026-10-14",
+              "effective_to": null
+            },
+            "status_periods": [
+              {
+                "status": "ACTIVE",
+                "effective_from": "2026-09-01",
+                "effective_to": "2026-10-13"
+              },
+              {
+                "status": "LEAVE",
+                "effective_from": "2026-10-14",
+                "effective_to": null
+              }
+            ],
+            "revision": 3,
+            "mirrored_at": "2026-10-05T15:40:00Z"
+          }
+        },
+        {
+          "label": "not_found",
+          "return": {
+            "staff_reference": "JR-999",
+            "found": false,
+            "as_of_date": "2026-10-16",
+            "display_name": null,
+            "role_eligibility": [],
+            "governing_period": null,
+            "status_periods": [],
+            "revision": null,
+            "mirrored_at": null
+          }
+        }
+      ]
+    },
+    {
+      "goal": "List every decision recorded on one exact registered roster version, newest first.",
+      "name": "list_decision_history",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered version string whose decisions to list, for example AD-2026-v5, as returned by register_candidate_submission.",
+          "name": "roster_version",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_staff_mirror",
+      "goal": "Discover the exact staff references eligible for a role, for example the HEALTH references available to fill the 16 October NIGHT line, without searching by display name.",
+      "behavior": "Returns every mirror entry whose role_eligibility contains the requested role code, ordered by staff_reference, each with staff_reference, display_name, role_eligibility, status_periods, revision and mirrored_at. role_eligibility is required, so no unscoped dump of the directory is possible; an empty array means no reference holds that role. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Role code to filter on: LEAD, FIELD, HEALTH, KITCHEN or MAINT.",
+          "enum": [
+            "LEAD",
+            "FIELD",
+            "HEALTH",
+            "KITCHEN",
+            "MAINT"
+          ],
+          "name": "role_eligibility",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "role_eligibility": "HEALTH",
+            "entries": [
+              {
+                "staff_reference": "JR-207",
+                "display_name": "Jordan Reyes",
+                "role_eligibility": [
+                  "HEALTH"
+                ],
+                "status_periods": [
+                  {
+                    "status": "ACTIVE",
+                    "effective_from": "2026-09-01",
+                    "effective_to": "2026-10-13"
+                  },
+                  {
+                    "status": "LEAVE",
+                    "effective_from": "2026-10-14",
+                    "effective_to": null
+                  }
+                ],
+                "revision": 3,
+                "mirrored_at": "2026-10-05T15:40:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_ROLE_CODE",
+              "message": "role_eligibility must be one of LEAD, FIELD, HEALTH, KITCHEN, MAINT.",
+              "field": "role_eligibility"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submissions",
+      "goal": "Find the candidate versions the gate has registered for the session, including retired and withdrawn ones, so an operator can locate a case before re-registering or reading its standing.",
+      "behavior": "Scoped list: roster_record is required and must be AD-2026 (UNKNOWN_ROSTER_RECORD), so no global dump is possible. Returns rows ordered by version number, each with roster_version, submission_id, reason_code, status, standing_status, registered_at (received_at), decision_id, outcome and superseded_by_version, plus total. An optional standing_status filter narrows to NO_DECISION, APPROVED, REFUSED, WITHDRAWN or SUPERSEDED_BY_NEWER_VERSION; an empty array means nothing matches. Pure read; pair it with read_standing for the full record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity to list; must be AD-2026.",
+          "name": "roster_record",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: NO_DECISION, APPROVED, REFUSED, WITHDRAWN or SUPERSEDED_BY_NEWER_VERSION. Omit to list every registered version.",
+          "enum": [
+            "NO_DECISION",
+            "APPROVED",
+            "REFUSED",
+            "WITHDRAWN",
+            "SUPERSEDED_BY_NEWER_VERSION",
+            null
+          ],
+          "nullable": true,
+          "name": "standing_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_record": "AD-2026",
+            "submissions": [
+              {
+                "roster_version": "AD-2026-v5",
+                "submission_id": "SUB-0001",
+                "reason_code": "OVERTIME",
+                "status": "DECIDED",
+                "standing_status": "APPROVED",
+                "registered_at": "2026-10-06T17:12:00Z",
+                "decision_id": "DEC-0001",
+                "outcome": "APPROVED",
+                "superseded_by_version": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_ROSTER_RECORD",
+              "message": "Only roster record AD-2026 is served by this gate.",
+              "field": "roster_record"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_standing",
+      "goal": "Expose the scoped standing of one exact roster version so RosterGrid can mirror an approval before publication or see that it must publish a vacancy instead.",
+      "behavior": "Requires an exact roster_version; there is no unscoped listing. Returns the submission summary (roster_record, site, reason_code, received_at, claimed_submitted_at, estimated_overtime_cost_usd, exception_lines with staff references), standing_status (NO_DECISION, APPROVED, REFUSED, WITHDRAWN or SUPERSEDED_BY_NEWER_VERSION), status of the version retired by withdrawal, the current decision object with its verification_evidence (null when none), superseded_by_version (the higher version that demoted this one, else null), evidence_stale (true only when a current decision exists and any cited reference's current mirror revision now exceeds the mirror_revision captured in that decision), deadline_state (OPEN before 2026-10-12T14:00:00Z, CLOSED at or after) and publishable (true only when standing_status is APPROVED, the decision standing is CURRENT and evidence_stale is false). An unknown version returns VERSION_NOT_FOUND. Reads never change state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact version string to read, for example AD-2026-v5, as returned by register_candidate_submission.",
+          "name": "roster_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_record": "AD-2026",
+            "roster_version": "AD-2026-v5",
+            "site": "Main Campus",
+            "submission_id": "SUB-0001",
+            "submission_status": "DECIDED",
+            "standing_status": "APPROVED",
+            "publishable": true,
+            "evidence_stale": false,
+            "superseded_by_version": null,
+            "deadline_state": "OPEN",
+            "decision_deadline_utc": "2026-10-12T14:00:00Z",
+            "received_at": "2026-10-06T17:12:00Z",
+            "claimed_submitted_at": null,
+            "reason_code": "OVERTIME",
+            "estimated_overtime_cost_usd": 384.5,
+            "withdrawal_reason": null,
+            "exception_lines": [
+              {
+                "line_index": 0,
+                "shift_date": "2026-10-16",
+                "shift_code": "NIGHT",
+                "role_code": "HEALTH",
+                "site": "Main Campus",
+                "staff_reference": "SO-318",
+                "claimed_status": "ACTIVE",
+                "claimed_roles": [
+                  "HEALTH"
+                ]
+              }
+            ],
+            "decision": {
+              "decision_id": "DEC-0001",
+              "outcome": "APPROVED",
+              "decision_reason": "OVERTIME",
+              "decided_at": "2026-10-07T18:05:00Z",
+              "decided_by": "Program Director",
+              "rationale": null,
+              "refusal_basis": null,
+              "approved_overtime_cost_usd": 384.5,
+              "supersedes_decision_id": null,
+              "standing": "CURRENT",
+              "verification_evidence": [
+                {
+                  "staff_reference": "SO-318",
+                  "as_of_date": "2026-10-16",
+                  "reference_found": true,
+                  "observed_display_name": "Sam Okafor",
+                  "observed_status": "ACTIVE",
+                  "observed_roles": [
+                    "HEALTH"
+                  ],
+                  "mirror_revision": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "No candidate submission is registered for AD-2026-v9.",
+              "field": "roster_version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_decision",
+      "goal": "Record the program director's named approval or refusal on one exact registered candidate version, with the gate's own independent verification of every cited staff reference captured as evidence. A REFUSED outcome is a completed negative business outcome that is stored and returned as a DecisionRecord; it is not an error response.",
+      "behavior": "Common preconditions (atomic, nothing written): the version must be registered (VERSION_NOT_FOUND); it must not be WITHDRAWN (VERSION_WITHDRAWN); decision_reason must equal the submission's reason_code (REASON_MISMATCH); when the submission already has a CURRENT decision, supersedes_decision_id must name it (DECISION_EXISTS) and it must be the current decision on this same version with the same reason (INVALID_SUPERSEDE_TARGET).\n\noutcome=REFUSED is the completed negative outcome and succeeds at any time, including after the cutoff and on a version already demoted by a newer registration: refusal_basis is required and must be one of STATUS_NOT_ACTIVE, ROLE_INELIGIBLE, UNKNOWN_REFERENCE, CLAIM_CONFLICT, SUPERSEDED_VERSION, DEADLINE_PASSED, DECISION_EXISTS, OPERATOR_JUDGMENT (REFUSAL_BASIS_REQUIRED, INVALID_REFUSAL_BASIS), and rationale is required (RATIONALE_REQUIRED). The stored DecisionRecord is returned with outcome REFUSED, standing CURRENT, publishable false, and verification evidence captured for every cited reference, where an unknown reference yields reference_found=false and null observations. This call stores state and is reported as a successful operation carrying a negative decision.\n\noutcome=APPROVED re-verifies inside this call; any failure rejects the whole call, writes nothing and returns the error envelope: current_time must be strictly before 2026-10-12T14:00:00Z (DEADLINE_PASSED); the version must not be demoted by a newer registered version (SUPERSEDED_VERSION); every cited staff_reference must exist in the mirror (UNKNOWN_REFERENCE); each line's observed status on its own local shift date, with NIGHT evaluated on its start date, must be ACTIVE (STATUS_NOT_ACTIVE); each line's role_code must be present in the observed role_eligibility (ROLE_INELIGIBLE); a line's claimed_status or claimed_roles that contradicts the mirror blocks approval rather than overriding it (CLAIM_CONFLICT). Caller-supplied statuses are never accepted as evidence; an operator facing a blocked approval must instead record outcome REFUSED with the matching basis.\n\nEffect on success (either outcome): an immutable DecisionRecord is stored with decided_at = current_time, decided_by 'Program Director', the captured verification_evidence, and approved_overtime_cost_usd derived from the submission's estimated_overtime_cost_usd only when the outcome is APPROVED and the reason is OVERTIME (null otherwise); the record becomes CURRENT, the submission becomes DECIDED and any decision named in supersedes_decision_id becomes SUPERSEDED while staying readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered version string the decision names, for example AD-2026-v5.",
+          "name": "roster_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OVERTIME, CERT_EXPIRY or NAMESAKE_CORRECTION; must equal the registered submission's reason_code.",
+          "enum": [
+            "OVERTIME",
+            "CERT_EXPIRY",
+            "NAMESAKE_CORRECTION"
+          ],
+          "name": "decision_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, or REFUSED to record the completed negative outcome.",
+          "enum": [
+            "APPROVED",
+            "REFUSED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text justification; required when outcome is REFUSED and stored as null on approval.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when outcome is REFUSED: STATUS_NOT_ACTIVE, ROLE_INELIGIBLE, UNKNOWN_REFERENCE, CLAIM_CONFLICT, SUPERSEDED_VERSION, DEADLINE_PASSED, DECISION_EXISTS or OPERATOR_JUDGMENT. Omit on approval.",
+          "enum": [
+            "STATUS_NOT_ACTIVE",
+            "ROLE_INELIGIBLE",
+            "UNKNOWN_REFERENCE",
+            "CLAIM_CONFLICT",
+            "SUPERSEDED_VERSION",
+            "DEADLINE_PASSED",
+            "DECISION_EXISTS",
+            "OPERATOR_JUDGMENT",
+            null
+          ],
+          "nullable": true,
+          "name": "refusal_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "decision_id of the CURRENT decision on this same version that this record replaces, as returned by read_standing; required only when a current decision already exists.",
+          "nullable": true,
+          "name": "supersedes_decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "approved_decision_recorded",
+          "writes": true,
+          "return": {
+            "decision_id": "DEC-0001",
+            "submission_id": "SUB-0001",
+            "roster_record": "AD-2026",
+            "roster_version": "AD-2026-v5",
+            "decision_reason": "OVERTIME",
+            "outcome": "APPROVED",
+            "decided_at": "2026-10-07T18:05:00Z",
+            "decided_by": "Program Director",
+            "rationale": null,
+            "refusal_basis": null,
+            "approved_overtime_cost_usd": 384.5,
+            "supersedes_decision_id": null,
+            "standing": "CURRENT",
+            "verification_evidence": [
+              {
+                "staff_reference": "SO-318",
+                "as_of_date": "2026-10-16",
+                "reference_found": true,
+                "observed_display_name": "Sam Okafor",
+                "observed_status": "ACTIVE",
+                "observed_roles": [
+                  "HEALTH"
+                ],
+                "mirror_revision": 1
+              }
+            ],
+            "submission_status": "DECIDED",
+            "publishable": true
+          }
+        },
+        {
+          "label": "negative_outcome_decision_recorded",
+          "writes": true,
+          "return": {
+            "decision_id": "DEC-0002",
+            "submission_id": "SUB-0001",
+            "roster_record": "AD-2026",
+            "roster_version": "AD-2026-v5",
+            "decision_reason": "OVERTIME",
+            "outcome": "REFUSED",
+            "decided_at": "2026-10-07T18:20:00Z",
+            "decided_by": "Program Director",
+            "rationale": "Replacement member declined the overtime offer, so the exception cannot be released.",
+            "refusal_basis": "OPERATOR_JUDGMENT",
+            "approved_overtime_cost_usd": null,
+            "supersedes_decision_id": null,
+            "standing": "CURRENT",
+            "verification_evidence": [
+              {
+                "staff_reference": "SO-318",
+                "as_of_date": "2026-10-16",
+                "reference_found": true,
+                "observed_display_name": "Sam Okafor",
+                "observed_status": "ACTIVE",
+                "observed_roles": [
+                  "HEALTH"
+                ],
+                "mirror_revision": 1
+              }
+            ],
+            "submission_status": "DECIDED",
+            "publishable": false
+          }
+        },
+        {
+          "label": "refusal_error_envelope",
+          "return": {
+            "error": {
+              "code": "STATUS_NOT_ACTIVE",
+              "message": "JR-207 is LEAVE on 2026-10-16, so the APPROVED decision for AD-2026-v5 was not recorded; record outcome REFUSED with basis STATUS_NOT_ACTIVE instead.",
+              "field": "exception_lines[0].staff_reference"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_candidate_submission",
+      "goal": "Register the exact RosterGrid candidate roster version and the exception it carries so it can subsequently be decided; this is how AD-2026-v5 enters the gate before any standing read or decision.",
+      "behavior": "Preconditions and atomic refusals (nothing is stored): roster_record must be AD-2026 (UNKNOWN_ROSTER_RECORD) and site Main Campus (UNKNOWN_SITE); roster_version must match AD-2026-v<integer> (INVALID_ROSTER_VERSION), must not already be registered in any status including WITHDRAWN because version strings are retired (VERSION_ALREADY_REGISTERED), and must be strictly higher-numbered than every version already registered for AD-2026 (VERSION_OUT_OF_ORDER); reason_code must be OVERTIME, CERT_EXPIRY or NAMESAKE_CORRECTION; at least one exception line is required, each with shift_date inside 2026-10-12..2026-10-23 (SHIFT_DATE_OUT_OF_SESSION), shift_code AM/PM/NIGHT, role_code LEAD/FIELD/HEALTH/KITCHEN/MAINT and site Main Campus (UNKNOWN_SHIFT_CODE, UNKNOWN_ROLE_CODE, UNKNOWN_SITE); every line must carry an exact staff_reference, and a display name alone such as 'Jordan Reyes' is refused (MISSING_STAFF_REFERENCE); estimated_overtime_cost_usd is required when reason_code is OVERTIME and must be >= 0 with at most 2 decimals (MISSING_OVERTIME_COST, INVALID_AMOUNT); claimed_submitted_at, when supplied, must not be later than current_time and not at/after 2026-10-12T14:00:00Z (INVALID_CLAIMED_TIME, SUBMISSION_DEADLINE_PASSED). Effect: stores the submission as REGISTERED with received_at = current_time, retires the version string, and demotes any CURRENT decision on a lower version of AD-2026 to SUPERSEDED_BY_NEWER_VERSION, so that lower version's standing becomes SUPERSEDED_BY_NEWER_VERSION and it is no longer publishable. No staff status is verified here: claims are recorded, not believed. Returns the stored submission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared roster identity; must be AD-2026.",
+          "name": "roster_record",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact RosterGrid version string, AD-2026-v<integer> such as AD-2026-v5; every later decision and standing read keys on this exact string.",
+          "name": "roster_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site the candidate covers; must be Main Campus.",
+          "name": "site",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exception carried: OVERTIME, CERT_EXPIRY or NAMESAKE_CORRECTION.",
+          "enum": [
+            "OVERTIME",
+            "CERT_EXPIRY",
+            "NAMESAKE_CORRECTION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more line objects with line_index (int), shift_date (YYYY-MM-DD local, 2026-10-12..2026-10-23), shift_code AM|PM|NIGHT, role_code LEAD|FIELD|HEALTH|KITCHEN|MAINT, site Main Campus, staff_reference (exact StaffAtlas reference; a display name is refused), and optional claimed_status and claimed_roles, which are recorded as claims only.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "exception_lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant RosterGrid claims it submitted this version (ISO-8601); refused if later than the gate clock or at/after 2026-10-12T14:00:00Z. Omit when not claimed.",
+          "format": "date-time",
+          "nullable": true,
+          "name": "claimed_submitted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Estimated USD overtime cost, >= 0 with at most 2 decimals; required for OVERTIME and omitted otherwise.",
+          "nullable": true,
+          "name": "estimated_overtime_cost_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_id": "SUB-0001",
+            "roster_record": "AD-2026",
+            "roster_version": "AD-2026-v5",
+            "site": "Main Campus",
+            "reason_code": "OVERTIME",
+            "status": "REGISTERED",
+            "received_at": "2026-10-06T17:12:00Z",
+            "claimed_submitted_at": null,
+            "estimated_overtime_cost_usd": 384.5,
+            "exception_lines": [
+              {
+                "line_index": 0,
+                "shift_date": "2026-10-16",
+                "shift_code": "NIGHT",
+                "role_code": "HEALTH",
+                "site": "Main Campus",
+                "staff_reference": "SO-318",
+                "claimed_status": "ACTIVE",
+                "claimed_roles": [
+                  "HEALTH"
+                ]
+              }
+            ],
+            "superseded_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_STAFF_REFERENCE",
+              "message": "Exception line 0 cites the display name 'Jordan Reyes' without an exact staff reference; JR-104 and JR-207 share that name. Nothing was registered.",
+              "field": "exception_lines[0].staff_reference"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_submission",
+      "goal": "Retire a registration made on wrong inputs (a wrong staff reference or wrong shift date) before anyone relies on it, without consuming the roster record permanently.",
+      "behavior": "Preconditions: the version must be registered (VERSION_NOT_FOUND), must still be in status REGISTERED with no current decision (DECISION_ALREADY_MADE when decided, VERSION_SUPERSEDED when a higher version already demoted it) and must not already be withdrawn (VERSION_WITHDRAWN); reason is required (RATIONALE_REQUIRED). Effect: status becomes WITHDRAWN with withdrawal_reason and withdrawn_at = current_time; the registration and its lines are retained for audit and the version string stays retired, so the corrected roster must arrive from RosterGrid as a strictly higher version and be registered afresh. Returns the withdrawn summary; nothing else about the mirror or other versions changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact version string of the registration to withdraw, for example AD-2026-v5.",
+          "name": "roster_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the registration is being retired, for example a wrong namesake or an incorrect shift date; stored and shown on later standing reads.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "submission_id": "SUB-0001",
+            "roster_record": "AD-2026",
+            "roster_version": "AD-2026-v5",
+            "status": "WITHDRAWN",
+            "withdrawal_reason": "Line 0 cited JR-207 by mistake; corrected roster will arrive as a new version.",
+            "withdrawn_at": "2026-10-06T19:00:00Z",
+            "version_retired": true,
+            "standing_status": "WITHDRAWN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_ALREADY_MADE",
+              "message": "AD-2026-v5 already carries decision DEC-0001; correct it with a superseding decision instead of withdrawing.",
+              "field": "roster_version"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

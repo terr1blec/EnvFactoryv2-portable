@@ -342,3 +342,42 @@ def test_history_drops_old_reasoning_before_any_result():
     items = asyncio.run(session.get_items())
     assert not any(item.get("type") == "reasoning" for item in items)
     assert items[2] == result
+
+
+def test_native_post_exploration_validation_retries_compact_and_evict_before_overflow():
+    contract = {"role": "user", "content": "contract"}
+    fresh = [
+        {"type": "reasoning", "id": "r1", "summary": [{"type": "summary_text", "text": "brief"}]},
+        {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "call_1"},
+        {"type": "function_call_output", "call_id": "call_1", "output": "fresh record"},
+    ]
+    retries = [
+        {"role": "assistant", "content": "x" * 12000},
+        {"role": "user", "content": "validation error 1 " + ("e" * 3000)},
+        {"role": "assistant", "content": "y" * 12000},
+    ]
+    session = _session([contract, *fresh, *retries])
+    pending = "validation error 2"
+    try:
+        assert asyncio.run(bound_history(session, ResponsesToolParser(), pending, 6000)) > 0
+        kept = asyncio.run(session.get_items())
+        assert kept[0] == contract
+        assert kept[1:4] == fresh
+        assert len(pending) + sum(len(json.dumps(item, ensure_ascii=False)) for item in kept) <= 6000
+    finally:
+        session.close()
+
+
+def test_native_retry_eviction_keeps_reasoning_paired_with_pending_function_call():
+    contract = {"role": "user", "content": "contract"}
+    paired_reasoning = {"type": "reasoning", "id": "r_call", "summary": [{"type": "summary_text", "text": "t" * 500}]}
+    pending_call = {"type": "function_call", "name": "env_read", "arguments": "{}", "call_id": "call_1"}
+    stale_reply = {"role": "assistant", "content": "z" * 4000}
+    session = _session([contract, stale_reply, paired_reasoning, pending_call])
+    try:
+        assert asyncio.run(bound_history(session, ResponsesToolParser(), "next", 1500)) >= 1
+        kept = asyncio.run(session.get_items())
+        assert paired_reasoning in kept and pending_call in kept
+        assert stale_reply not in kept
+    finally:
+        session.close()

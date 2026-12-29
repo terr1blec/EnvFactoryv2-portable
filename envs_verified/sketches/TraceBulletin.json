@@ -1,0 +1,1295 @@
+{
+  "name": "TraceBulletin",
+  "description": "Recall-coordinator workspace for Northfield Foods' Dock 4 cold warehouse: drafts, validates, dispatches and retires lot-level hold, recall and clearance notices, each citing one final certificate, the re-read supplier recipient block and the inspected exclusions that keep the look-alike lot out.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RecallNotice",
+      "role": "The single case-decision record owned by the recall coordinator: it binds one Dock 4 receipt and one scope lot to a cited final certificate, a captured supplier recipient block and inspected exclusions, so a hold, recall or clearance determination can be dispatched, corrected and read back by any internal operator.",
+      "visibility": "direct",
+      "lifecycle": "Created as an undetermined draft by open_notice_draft (which also stores the stage='draft' supplier snapshot); the draft gains one current CertificateCitation via record_supporting_certificate and ScopeExclusion entries via record_exclusion; it then moves exactly once to recall-issued (issue_recall_notice), hold (issue_hold_notice) or cleared (record_clearance_determination), stamping decided_at; any notice is retired once by retire_notice and is never reactivated. A retired notice stops blocking a new draft for the same receipt_reference + lot_code. Reads: find_notices (summaries only) and get_notice (full record, including nested certificate/history, supplier_snapshots and exclusions). late_determination is derived on read from decided_at versus decision_due_at and is never a caller value. Opening state: no notice exists for RCV-2026-0716-0913; two prior fixture notices exist (BLT-2026-0115-0001, recall-issued to Highmoor Creamery LLC with a plant quality manager recipient who left in February 2026, and BLT-2026-0504-0001, a hold notice dispatched to the suspended Highmoor Creamery Co-operative).",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Local bulletin identifier assigned by open_notice_draft in the form BLT-YYYY-MMDD-NNNN using the America/Chicago date of creation; stable for the life of the record and never reused."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Exact Dock 4 receipt reference from TraceWaybills (e.g. RCV-2026-0716-0913); the mandatory case anchor, used with lot_code as the one-live-notice uniqueness key."
+        },
+        {
+          "name": "shipment_reference",
+          "type": "string",
+          "description": "Shipment reference carried by the alert (e.g. SHP-2026-0716-4821); null when not supplied. Searchable in find_notices and shown on the readback so the bulletin links back to TraceAlertMail."
+        },
+        {
+          "name": "alert_reference",
+          "type": "string",
+          "description": "Cold-chain alert identifier recorded at drafting (e.g. A-7742); null when not supplied; shown on the readback only."
+        },
+        {
+          "name": "gate_site_code",
+          "type": "string",
+          "description": "Supplier site code printed on the receipt at the gate (MW-D-2214 for the opening case). Every supplier snapshot supplied at issue, hold or clearance must carry this same facility_registration, which is what rejects the similarly named Highmoor Creamery Co-operative."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "Case outcome: undetermined (local draft value) until decided, then hold, cleared or recall-issued; the three shared values are never renamed."
+        },
+        {
+          "name": "scope",
+          "type": "object",
+          "description": "The single-lot scope block: lot_code, product_description, production_date and best_before (YYYY-MM-DD), report_reference, report_revision_number, revision_status_at_use (effective|superseded|withdrawn; only effective is accepted when drafting), affected_cases (integer > 0), unit (fixed 'cases') and optional distribution array of {consignee_name, cases} recorded from the receiving facts (60 cases to Lakeside Grocers for the opening case). No parameter can put a second lot code here."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "Class I, Class II or Class III per 21 CFR 7.3(m), caller-supplied judgment (never computed); may be set at drafting and is always required again and recorded by issue_recall_notice; null for hold and cleared notices."
+        },
+        {
+          "name": "decision_due_at",
+          "type": "string",
+          "description": "ISO-8601 date-time deadline for the case determination recorded at drafting (2026-07-20T21:00:00+00:00, i.e. 16:00 CDT, for the opening case); preserved unchanged through publication and read by the lateness derivation."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO-8601 date-time the draft was created, taken from the environment clock; no mutation is accepted from a clock reading earlier than it."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO-8601 date-time the disposition was recorded (hold, cleared or recall-issued); null while undetermined."
+        },
+        {
+          "name": "dispatch_time",
+          "type": "string",
+          "description": "ISO-8601 date-time the notice was dispatched from the environment clock; non-null for hold and recall-issued, null for drafts and cleared determinations, never caller-supplied so no notice can be backdated."
+        },
+        {
+          "name": "recipients_dispatched",
+          "type": "integer",
+          "description": "Count of recipients actually stamped during dispatch; 0 while a draft and 0 for a cleared determination."
+        },
+        {
+          "name": "late_determination",
+          "type": "boolean",
+          "description": "Derived on read: null while undetermined, otherwise decided_at later than decision_due_at. Never stored from caller input."
+        },
+        {
+          "name": "determination_note",
+          "type": "string",
+          "description": "The coordinator's required written basis for a cleared determination, recorded by record_clearance_determination; null otherwise."
+        },
+        {
+          "name": "retirement",
+          "type": "object",
+          "description": "Null while live, otherwise {reason_code, note, retired_at, superseded_by_notice_reference|null}; retirement keeps the record readable, retains its disposition for audit and permanently frees the receipt_reference + lot_code pair for a new draft."
+        }
+      ]
+    },
+    {
+      "name": "SupplierNoticeSnapshot",
+      "role": "Dated capture of the supplier entity and its notice recipients as read from TraceSuppliers, stored twice per case so the draft contact list and the issue-time re-read can be compared and the obsolete list shown to have been superseded.",
+      "visibility": "indirect",
+      "lifecycle": "A stage='draft' snapshot is stored by open_notice_draft; a stage='issue' snapshot is stored by issue_recall_notice, issue_hold_notice or record_clearance_determination. Dispatch validates the incoming block against the notice's gate_site_code, approval status, approval effective date, the three required role codes and read_at freshness. Both snapshots are read back inside get_notice with per-recipient dispatched_at.",
+      "fields": [
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "draft (captured when the notice was opened) or issue (captured by the deciding call); the draft snapshot is never overwritten, so an obsolete recipient list stays inspectable."
+        },
+        {
+          "name": "supplier_key",
+          "type": "string",
+          "description": "Opaque supplier key as read from TraceSuppliers; recorded and displayed, not used as an identity discriminator."
+        },
+        {
+          "name": "legal_entity_name",
+          "type": "string",
+          "description": "Legal entity name exactly as published by TraceSuppliers (Highmoor Creamery LLC for the approved counterparty); shown on the readback but never used alone to settle identity."
+        },
+        {
+          "name": "facility_registration",
+          "type": "string",
+          "description": "Facility registration/site code from TraceSuppliers; must equal the notice's gate_site_code for any dispatch or clearance."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "Supplier approval status as read (approved, suspended, withdrawn); only approved passes the deciding calls."
+        },
+        {
+          "name": "approval_effective_date",
+          "type": "string",
+          "description": "YYYY-MM-DD approval effective date (2024-03-11 for the approved Highmoor Creamery LLC); must not be later than the current moment."
+        },
+        {
+          "name": "recipients",
+          "type": "array",
+          "description": "Array of {role_code, name, channel, contact, dispatched_at}; role_code from plant_quality_manager, after_hours_line, regulatory_affairs, corporate_recall_coordinator, channel from E-Mail, Telephone, Letter, Fax, Visit, Other; dispatched_at is stamped on dispatch and stays null on a cleared determination and on the draft snapshot."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "ISO-8601 instant the block was read from TraceSuppliers; must not be in the future, and for dispatch must fall within the 60 minutes before the current clock."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "ISO-8601 instant the snapshot was stored in the bulletin, taken from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "CertificateCitation",
+      "role": "The cited lab evidence for the scope lot, captured from TraceTests, that decides which disposition is legal; the bulletin keeps only the certificates it cites, never a mirror of the restricted lab table.",
+      "visibility": "indirect",
+      "lifecycle": "Added or replaced on a draft by record_supporting_certificate; the prior citation stays readable with replaced_at and is_current false. issue_recall_notice, issue_hold_notice and record_clearance_determination read the current citation's certificate_status, lot_code and test_result and refuse when they contradict the requested outcome. Read back inside get_notice as certificate (current) plus certificate_history.",
+      "fields": [
+        {
+          "name": "certificate_reference",
+          "type": "string",
+          "description": "Lab certificate reference exactly as reported by TraceTests; the citation identifier used in refusals and on the notice readback."
+        },
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "Lot the certificate covers; must equal the notice scope lot_code or the citation is refused."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "preliminary, final or superseded; only final can support a disposition, and a final certificate that carries a supersession link to an older same-lot certificate is still valid evidence."
+        },
+        {
+          "name": "test_name",
+          "type": "string",
+          "description": "Analyte/organism as reported by the lab (e.g. Listeria monocytogenes); recorded and displayed."
+        },
+        {
+          "name": "test_result",
+          "type": "string",
+          "description": "Result vocabulary from TraceTests, used verbatim: not_detected (clearance only), presumptive_positive or confirmed_positive (recall only), inconclusive (neither). The bulletin never derives a result itself."
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "YYYY-MM-DD sample date reported by the lab; must not be later than the current moment."
+        },
+        {
+          "name": "lab_reference",
+          "type": "string",
+          "description": "Laboratory reference / accession string as reported; recorded and displayed on the readback."
+        },
+        {
+          "name": "supersedes_certificate_reference",
+          "type": "string",
+          "description": "Optional reference to an earlier certificate on the same lot that this one supersedes (e.g. the 2026-07-02 not-detected certificate); recorded and displayed so prior evidence stays traceable."
+        },
+        {
+          "name": "cited_at",
+          "type": "string",
+          "description": "ISO-8601 instant the citation was recorded, from the environment clock."
+        },
+        {
+          "name": "replaced_at",
+          "type": "string",
+          "description": "ISO-8601 instant a later citation replaced this one; null while it is the current citation."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the citation currently governing the notice; exactly one current citation exists once any certificate has been recorded."
+        }
+      ]
+    },
+    {
+      "name": "ScopeExclusion",
+      "role": "An inspected non-scope lot recorded on a draft with its reason codes and evidence, making the decision's affected and unaffected scope independently inspectable; it is the only place a lot code other than the scope lot may appear.",
+      "visibility": "indirect",
+      "lifecycle": "Appended to a draft by record_exclusion; at least one must exist before issue_recall_notice or record_clearance_determination. Entries are immutable once recorded, are never listed in find_notices summaries, and are read back with their reasons and evidence inside get_notice for both a recall-issued notice and a cleared determination.",
+      "fields": [
+        {
+          "name": "lot_code",
+          "type": "string",
+          "description": "The inspected non-scope lot (HM-2606-118 for the opening case); must differ from the scope lot and may be recorded only once per notice."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "One or more codes from superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference; the opening case records the first two."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Required free-text justification written by the coordinator, shown on the readback beside the codes."
+        },
+        {
+          "name": "evidence",
+          "type": "object",
+          "description": "Optional cited evidence block: report_reference, report_revision (integer), revision_status, certificate_reference, certificate_status and test_result, e.g. report revision 1 with revision_status superseded and a final not_detected certificate."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 instant the exclusion was recorded, from the environment clock."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "find_notices",
+      "goal": "Bounded discovery of bulletin notices for one exact case, so the recall coordinator and the other internal readers can locate the notice for a receipt, a shipment or a supplier without browsing or exporting the bulletin.",
+      "behavior": "Exactly one of receipt_reference, shipment_reference or supplier_key must be supplied: zero raises MISSING_ANCHOR and two or more raises MULTIPLE_ANCHORS, both without reading anything. An empty string, whitespace-only value, or a value containing '*', '%' or '?' raises INVALID_ANCHOR; matching is exact and case-sensitive, so no wildcard, prefix, fuzzy or partial lookup exists and there is no free-text, date-range or lot-code browsing and no bulk export. An optional disposition narrows to one of undetermined, hold, cleared, recall-issued. Returns up to 20 matching notices, live and retired, newest first, each as a summary only (no exclusions, certificates or recipients); an anchor matching nothing returns an empty list with count 0 rather than an error. Pure read: nothing is created, expired or changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact Dock 4 receipt reference from TraceWaybills, e.g. RCV-2026-0716-0913.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact shipment reference carried by the cold-chain alert, e.g. SHP-2026-0716-4821.",
+          "nullable": true,
+          "name": "shipment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact supplier key as published by TraceSuppliers.",
+          "nullable": true,
+          "name": "supplier_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of undetermined, hold, cleared, recall-issued.",
+          "enum": [
+            "undetermined",
+            "hold",
+            "cleared",
+            "recall-issued",
+            null
+          ],
+          "nullable": true,
+          "name": "disposition",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_reference": "BLT-2026-0504-0001",
+                "disposition": "hold",
+                "lot_code": "HM-2605-011",
+                "dispatch_time": "2026-05-04T20:20:00+00:00",
+                "retired": false,
+                "opened_at": "2026-05-04T18:05:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MULTIPLE_ANCHORS",
+              "message": "supply exactly one of receipt_reference, shipment_reference or supplier_key; 2 were supplied",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Read one complete notice so the coordinator can check the determination, the affected scope, the cited certificate, both supplier snapshots and the excluded look-alike lot, and so other internal operators can confirm the unaffected state independently.",
+      "behavior": "Exact notice_reference is required; an unknown reference raises NOT_FOUND with nothing else disclosed. Returns the full notice: case anchors, disposition, scope block, current certificate and certificate_history, supplier_snapshots ordered draft then issue (with per-recipient dispatched_at), exclusions with reason codes and evidence, classification, decision_due_at, opened_at, decided_at, dispatch_time, recipients_dispatched, the derived late_determination (null while undetermined, otherwise decided_at later than decision_due_at) and the retirement block. A draft, a hold notice, a recall-issued notice and a cleared determination are all readable through this one call, which is what makes the two outcomes distinguishable from the same read. Pure read; it never expires, dispatches or mutates anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact bulletin identifier such as BLT-2026-0720-0001, obtained from find_notices or from an earlier drafting or dispatch response.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "receipt_reference": "RCV-2026-0716-0913",
+            "shipment_reference": "SHP-2026-0716-4821",
+            "alert_reference": "A-7742",
+            "gate_site_code": "MW-D-2214",
+            "disposition": "undetermined",
+            "scope": {
+              "lot_code": "HM-2606-181",
+              "product_description": "cultured dairy",
+              "production_date": "2026-06-24",
+              "best_before": "2026-07-22",
+              "report_reference": "QDR-2026-0618-HM-04",
+              "report_revision_number": 2,
+              "revision_status_at_use": "effective",
+              "affected_cases": 240,
+              "unit": "cases",
+              "distribution": [
+                {
+                  "consignee_name": "Lakeside Grocers",
+                  "cases": 60
+                }
+              ]
+            },
+            "certificate": {
+              "certificate_reference": "<lab reference from TraceTests>",
+              "lot_code": "HM-2606-181",
+              "certificate_status": "final",
+              "test_name": "Listeria monocytogenes",
+              "test_result": "presumptive_positive",
+              "sample_date": "2026-07-19",
+              "lab_reference": "<lab accession>",
+              "supersedes_certificate_reference": null,
+              "cited_at": "2026-07-20T14:20:00+00:00",
+              "is_current": true
+            },
+            "certificate_history": [
+              {
+                "certificate_reference": "<earlier lab reference>",
+                "certificate_status": "preliminary",
+                "test_result": "presumptive_positive",
+                "cited_at": "2026-07-20T14:12:00+00:00",
+                "replaced_at": "2026-07-20T14:20:00+00:00"
+              }
+            ],
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "supplier_key": "<key from TraceSuppliers>",
+                "legal_entity_name": "Highmoor Creamery LLC",
+                "facility_registration": "MW-D-2214",
+                "approval_status": "approved",
+                "approval_effective_date": "2024-03-11",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "name": "<contact>",
+                    "channel": "E-Mail",
+                    "contact": "<address>",
+                    "dispatched_at": null
+                  }
+                ],
+                "read_at": "2026-07-20T13:58:00+00:00",
+                "captured_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "exclusions": [
+              {
+                "lot_code": "HM-2606-118",
+                "reason_codes": [
+                  "superseded_revision_before_delivery",
+                  "final_test_not_detected"
+                ],
+                "rationale": "report revision 1 superseded before delivery; its final certificate read not detected",
+                "evidence": {
+                  "report_reference": "QDR-2026-0618-HM-04",
+                  "report_revision": 1,
+                  "revision_status": "superseded",
+                  "certificate_reference": "<lab reference>",
+                  "certificate_status": "final",
+                  "test_result": "not_detected"
+                },
+                "recorded_at": "2026-07-20T14:26:00+00:00"
+              }
+            ],
+            "classification": null,
+            "decision_due_at": "2026-07-20T21:00:00+00:00",
+            "opened_at": "2026-07-20T14:00:00+00:00",
+            "decided_at": null,
+            "dispatch_time": null,
+            "recipients_dispatched": 0,
+            "late_determination": null,
+            "determination_note": null,
+            "retirement": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "no notice with reference BLT-2026-0799-0001",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_hold_notice",
+      "goal": "Dispatch a precautionary lot hold notice for the scope lot to the current supplier recipients while the laboratory evidence is still preliminary, giving the coordinator a defensible interim action that can later be escalated to a recall.",
+      "behavior": "Preconditions checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes plant_quality_manager, after_hours_line and regulatory_affairs are present (MISSING_RECIPIENT_ROLE), and read_at lies between current_time minus 60 minutes and current_time inclusive (STALE_SUPPLIER_READ). No certificate and no exclusion are required, because a hold is precautionary. On success it stores the stage='issue' supplier snapshot with per-recipient dispatched_at = current clock, sets disposition 'hold', dispatch_time = decided_at = current clock, recipients_dispatched = recipient count, and leaves classification and determination_note null. A hold notice is terminal and is never reactivated: escalation to a recall means retire_notice on the hold (reason final_result_contradicts_notice, note recording the escalation), then open_notice_draft for the same receipt and lot, then issue_recall_notice; superseded_by_notice_reference is only usable when the replacement notice already exists, which is the case when the replacement covers a different receipt or lot. Returns the full notice object in the get_notice shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice identifier, e.g. BLT-2026-0720-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Fresh re-read from TraceSuppliers with supplier_key, legal_entity_name, facility_registration (must equal the receipt site code), approval_status (approved), approval_effective_date, recipients (plant_quality_manager, after_hours_line and regulatory_affairs required) and read_at within the last 60 minutes of the bulletin clock.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "supplier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "disposition": "hold",
+            "dispatch_time": "2026-07-20T14:35:00+00:00",
+            "decided_at": "2026-07-20T14:35:00+00:00",
+            "recipients_dispatched": 3,
+            "late_determination": false,
+            "classification": null,
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "read_at": "2026-07-20T13:58:00+00:00"
+              },
+              {
+                "stage": "issue",
+                "facility_registration": "MW-D-2214",
+                "approval_status": "approved",
+                "read_at": "2026-07-20T14:32:00+00:00"
+              }
+            ],
+            "note": "full record follows the get_notice shape"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUPPLIER_REGISTRATION_MISMATCH",
+              "message": "supplier facility_registration MW-D-3310 does not match the receipt site code MW-D-2214 recorded on this notice",
+              "field": "supplier.facility_registration"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_recall_notice",
+      "goal": "Dispatch the recall-issued determination for the scope lot, after re-reading the current supplier recipients and validating the cited final certificate and the recorded exclusions, so the notice cannot go out on stale contacts or non-final evidence.",
+      "behavior": "Preconditions, all checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); a current certificate exists (CERTIFICATE_MISSING), its certificate_status is final (CERTIFICATE_NOT_FINAL naming the cited reference and its status), its lot_code equals the scope lot (CERTIFICATE_LOT_MISMATCH), and its test_result is presumptive_positive or confirmed_positive (RESULT_DOES_NOT_SUPPORT_RECALL, naming only the recorded result — an inconclusive or not_detected result blocks issue and never hints at another lot or certificate); at least one exclusion is recorded (EXCLUSION_REQUIRED, local QA policy); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes plant_quality_manager, after_hours_line and regulatory_affairs are present (MISSING_RECIPIENT_ROLE), and read_at lies between current_time minus 60 minutes and current_time inclusive (STALE_SUPPLIER_READ, local policy operationalising the issue-time re-read). classification must be Class I, Class II or Class III (INVALID_CLASSIFICATION). On success it stores the stage='issue' supplier snapshot with captured_at and per-recipient dispatched_at = current clock, keeps the draft snapshot unchanged for comparison, sets disposition 'recall-issued', classification, dispatch_time = decided_at = current clock, recipients_dispatched = recipient count, and leaves determination_note null. Returns the full notice object in the get_notice shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice identifier, e.g. BLT-2026-0720-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Class I, Class II or Class III per 21 CFR 7.3(m), supplied by the coordinator and recorded on the notice.",
+          "enum": [
+            "Class I",
+            "Class II",
+            "Class III"
+          ],
+          "name": "classification",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Fresh re-read from TraceSuppliers with supplier_key, legal_entity_name, facility_registration (must equal the receipt site code), approval_status (approved), approval_effective_date, recipients (plant_quality_manager, after_hours_line and regulatory_affairs required) and read_at within the last 60 minutes of the bulletin clock.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "supplier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "disposition": "recall-issued",
+            "classification": "Class I",
+            "dispatch_time": "2026-07-20T16:20:00+00:00",
+            "decided_at": "2026-07-20T16:20:00+00:00",
+            "recipients_dispatched": 3,
+            "late_determination": false,
+            "scope": {
+              "lot_code": "HM-2606-181",
+              "affected_cases": 240,
+              "best_before": "2026-07-22"
+            },
+            "certificate": {
+              "certificate_reference": "<lab reference>",
+              "certificate_status": "final",
+              "test_result": "presumptive_positive"
+            },
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "read_at": "2026-07-20T13:58:00+00:00"
+              },
+              {
+                "stage": "issue",
+                "facility_registration": "MW-D-2214",
+                "approval_status": "approved",
+                "read_at": "2026-07-20T16:12:00+00:00",
+                "recipients": [
+                  {
+                    "role_code": "plant_quality_manager",
+                    "dispatched_at": "2026-07-20T16:20:00+00:00"
+                  }
+                ]
+              }
+            ],
+            "exclusions": [
+              {
+                "lot_code": "HM-2606-118",
+                "reason_codes": [
+                  "superseded_revision_before_delivery",
+                  "final_test_not_detected"
+                ]
+              }
+            ],
+            "note": "full record follows the get_notice shape"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_DOES_NOT_SUPPORT_RECALL",
+              "message": "certificate <lab reference> for lot HM-2606-118 recorded result not_detected; a recall requires a final adverse result for the scope lot",
+              "field": "certificate.test_result"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_notice_draft",
+      "goal": "Open the case record for one receipt and one scope lot, capturing the resolved report revision, the receiving facts and the first supplier read, so evidence can be cited and the determination prepared before the decision deadline.",
+      "behavior": "Requires receipt_reference, gate_site_code, scope and supplier. Refused state-unchanged when: receipt_reference or gate_site_code is blank or malformed (INVALID_CASE_ANCHOR); scope.revision_status_at_use is not 'effective' (REVISION_NOT_EFFECTIVE, naming only the supplied revision number and lot, telling the coordinator to re-resolve the effective revision in TraceQualityDocs); scope dates are malformed or best_before precedes production_date (INVALID_SCOPE_DATES); affected_cases is not a positive integer (INVALID_SCOPE); a supplier recipient carries a role_code or channel outside the documented sets (INVALID_RECIPIENT); supplier.read_at is later than the current clock instant (FUTURE_READ); decision_due_at is malformed; or a live (non-retired) notice already exists for the same receipt_reference + lot_code (DUPLICATE_LIVE_NOTICE). The supplier block is recorded as the stage='draft' snapshot without approval or registration checks, so a namesake block can be captured, inspected and later refused at dispatch. On success it allocates notice_reference, sets disposition 'undetermined', unit 'cases', opened_at = current clock, and stores the draft supplier snapshot with captured_at. Returns the full notice object in the same shape as get_notice. Recipient channels accept email (E-Mail) and phone (Telephone) aliases.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt reference from TraceWaybills, e.g. RCV-2026-0716-0913.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier site code printed on the receipt, e.g. MW-D-2214.",
+          "name": "gate_site_code",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Single-lot scope object with lot_code, product_description, production_date, best_before, report_reference, report_revision_number, revision_status_at_use (only effective is accepted), affected_cases (> 0) and optional distribution array of {consignee_name, cases}.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Supplier directory record as read, with supplier_key, legal_entity_name, facility_registration, approval_status, approval_effective_date, recipients (role_code, name, channel, contact) and read_at.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "supplier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 determination deadline, e.g. 2026-07-20T21:00:00+00:00.",
+          "name": "decision_due_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shipment reference carried by the cold-chain alert.",
+          "nullable": true,
+          "name": "shipment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Alert identifier from TraceAlertMail, e.g. A-7742.",
+          "nullable": true,
+          "name": "alert_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional Class I, Class II or Class III.",
+          "enum": [
+            "Class I",
+            "Class II",
+            "Class III",
+            null
+          ],
+          "nullable": true,
+          "name": "classification",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "disposition": "undetermined",
+            "opened_at": "2026-07-20T14:00:00+00:00",
+            "scope": {
+              "lot_code": "HM-2606-181",
+              "report_reference": "QDR-2026-0618-HM-04",
+              "report_revision_number": 2,
+              "revision_status_at_use": "effective",
+              "affected_cases": 240,
+              "unit": "cases"
+            },
+            "supplier_snapshots": [
+              {
+                "stage": "draft",
+                "facility_registration": "MW-D-2214",
+                "read_at": "2026-07-20T13:58:00+00:00",
+                "captured_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "certificate": null,
+            "exclusions": [],
+            "decided_at": null,
+            "dispatch_time": null,
+            "recipients_dispatched": 0,
+            "late_determination": null,
+            "retirement": null,
+            "note": "full record follows the get_notice shape"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_LIVE_NOTICE",
+              "message": "a live notice BLT-2026-0720-0001 already covers receipt RCV-2026-0716-0913 and lot HM-2606-181; retire it before opening another",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_clearance_determination",
+      "goal": "Close the case as a no-recall determination when the cited final certificate for the scope lot reports no detection, leaving zero dispatched recipients and the same inspectable exclusions so the cleared outcome can be told apart from a recall on the same read.",
+      "behavior": "Preconditions checked before any state change: the notice exists, is undetermined and not retired (NOT_EDITABLE); scope revision_status_at_use is effective (REVISION_NOT_EFFECTIVE); a current certificate exists (CERTIFICATE_MISSING), its certificate_status is final (CERTIFICATE_NOT_FINAL), its lot_code equals the scope lot (CERTIFICATE_LOT_MISMATCH), and its test_result is exactly not_detected (RESULT_DOES_NOT_SUPPORT_CLEARANCE: 'a clearance determination requires a final certificate reporting no detection for the scope lot', naming only the recorded result); at least one exclusion is recorded (EXCLUSION_REQUIRED, local QA policy); determination_note is not blank (MISSING_DETERMINATION_NOTE); the supplier block's facility_registration equals the notice gate_site_code and its supplier_key matches the draft snapshot (SUPPLIER_REGISTRATION_MISMATCH), approval_status is approved (SUPPLIER_NOT_APPROVED), approval_effective_date is not later than the current date (APPROVAL_NOT_YET_EFFECTIVE), all three required role codes are present (MISSING_RECIPIENT_ROLE), and read_at is not later than current_time (FUTURE_READ — the 60-minute dispatch freshness window is deliberately not applied, because nothing is dispatched). On success it stores the stage='issue' supplier snapshot with every dispatched_at left null, sets disposition 'cleared', determination_note, decided_at = current clock, dispatch_time null and recipients_dispatched 0, and retains the certificate and exclusions unchanged. Returns the full notice object in the get_notice shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice identifier, e.g. BLT-2026-0720-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required written basis for the no-recall determination.",
+          "name": "determination_note",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Current TraceSuppliers record with supplier_key, legal_entity_name, facility_registration (must equal the receipt site code), approval_status (approved), approval_effective_date, recipients (all three required role codes) and read_at, which must not be later than the bulletin clock.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "supplier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0002",
+            "disposition": "cleared",
+            "determination_note": "final certificate on HM-2606-181 read not detected; hold released under monitoring only",
+            "decided_at": "2026-07-20T15:40:00+00:00",
+            "dispatch_time": null,
+            "recipients_dispatched": 0,
+            "late_determination": false,
+            "scope": {
+              "lot_code": "HM-2606-181",
+              "affected_cases": 240
+            },
+            "certificate": {
+              "certificate_reference": "<lab reference>",
+              "certificate_status": "final",
+              "test_result": "not_detected"
+            },
+            "exclusions": [
+              {
+                "lot_code": "HM-2606-118",
+                "reason_codes": [
+                  "superseded_revision_before_delivery",
+                  "final_test_not_detected"
+                ]
+              }
+            ],
+            "note": "full record follows the get_notice shape"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_DOES_NOT_SUPPORT_CLEARANCE",
+              "message": "a clearance determination requires a final certificate reporting no detection for the scope lot; the cited result for lot HM-2606-181 was presumptive_positive",
+              "field": "certificate.test_result"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_exclusion",
+      "goal": "Record one inspected non-scope lot with its reason codes and evidence on a draft, so the bulletin shows which look-alike lot was examined and why it stays out of the notice.",
+      "behavior": "Requires a notice that exists, is undetermined and not retired (NOT_EDITABLE). Refused state-unchanged when lot_code equals the scope lot (SCOPE_LOT_NOT_EXCLUDABLE), when the lot is already excluded on this notice (DUPLICATE_EXCLUSION), when reason_codes is empty (MISSING_REASON_CODE), contains a code outside superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference (UNKNOWN_REASON_CODE), or when rationale is blank (MISSING_RATIONALE). The evidence block is optional but, when present, its keys are stored verbatim and must use revision_status effective|superseded|withdrawn, certificate_status preliminary|final|superseded and the documented test_result vocabulary. On success the entry is appended with recorded_at = current clock; exclusions are immutable afterwards. Returns the new entry and the current exclusion count; at least one exclusion must exist before issue_recall_notice or record_clearance_determination will succeed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice identifier, e.g. BLT-2026-0720-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The inspected non-scope lot, e.g. HM-2606-118; it must differ from the scope lot and may be recorded only once.",
+          "name": "lot_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more of superseded_revision_before_delivery, final_test_not_detected, different_production_run, unapproved_supplier_entity, no_matching_receipt, duplicate_reference.",
+          "items": {
+            "type": "string"
+          },
+          "name": "reason_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required free-text justification shown beside the codes.",
+          "name": "rationale",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional cited evidence with report_reference, report_revision, revision_status, certificate_reference, certificate_status and test_result.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "evidence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "exclusion": {
+              "lot_code": "HM-2606-118",
+              "reason_codes": [
+                "superseded_revision_before_delivery",
+                "final_test_not_detected"
+              ],
+              "rationale": "report revision 1 was superseded on 2026-06-25, before the 2026-07-16 delivery, and its final certificate read not detected",
+              "evidence": {
+                "report_reference": "QDR-2026-0618-HM-04",
+                "report_revision": 1,
+                "revision_status": "superseded",
+                "certificate_status": "final",
+                "test_result": "not_detected"
+              },
+              "recorded_at": "2026-07-20T14:26:00+00:00"
+            },
+            "exclusion_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SCOPE_LOT_NOT_EXCLUDABLE",
+              "message": "lot HM-2606-181 is the notice scope lot and cannot be recorded as an exclusion",
+              "field": "lot_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_supporting_certificate",
+      "goal": "Cite the laboratory certificate for the scope lot on a draft, and replace it when a preliminary result is finalized or a superseded certificate must be swapped, so the disposition is gated by exactly one current piece of evidence.",
+      "behavior": "Requires a notice that exists, is still undetermined and is not retired (NOT_EDITABLE otherwise), and a certificate whose lot_code equals the notice scope lot_code (CERTIFICATE_LOT_MISMATCH, naming only the two supplied lot codes). certificate_status must be one of preliminary, final, superseded (INVALID_CERTIFICATE_STATUS); test_result must be one of not_detected, presumptive_positive, confirmed_positive, inconclusive (INVALID_TEST_RESULT); sample_date must not be later than the current clock instant (FUTURE_SAMPLE); the call is refused with CLOCK_BEFORE_NOTICE if the environment clock reads earlier than the notice's opened_at. On success the previous current citation, if any, is kept with replaced_at = current clock and is_current false, and the new citation becomes current with cited_at = current clock. Recording a preliminary or superseded certificate is allowed on a draft but blocks both issue and clearance until a final certificate is cited. Returns the current citation, the list of replaced citations and the resulting count.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice identifier, e.g. BLT-2026-0720-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Certificate as reported by TraceTests, with certificate_reference, lot_code (must equal the scope lot), certificate_status (preliminary, final, superseded), test_name, test_result (not_detected, presumptive_positive, confirmed_positive, inconclusive), sample_date (YYYY-MM-DD), lab_reference and optional supersedes_certificate_reference.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "certificate",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "certificate": {
+              "certificate_reference": "<lab reference>",
+              "lot_code": "HM-2606-181",
+              "certificate_status": "final",
+              "test_name": "Listeria monocytogenes",
+              "test_result": "presumptive_positive",
+              "sample_date": "2026-07-19",
+              "lab_reference": "<accession>",
+              "supersedes_certificate_reference": "<2026-07-02 certificate>",
+              "cited_at": "2026-07-20T14:20:00+00:00",
+              "is_current": true
+            },
+            "replaced_citations": [
+              {
+                "certificate_reference": "<earlier lab reference>",
+                "certificate_status": "preliminary",
+                "test_result": "presumptive_positive",
+                "cited_at": "2026-07-20T14:12:00+00:00",
+                "replaced_at": "2026-07-20T14:20:00+00:00"
+              }
+            ],
+            "citation_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CERTIFICATE_LOT_MISMATCH",
+              "message": "certificate lot HM-2606-118 does not match scope lot HM-2606-181",
+              "field": "certificate.lot_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_notice",
+      "goal": "Retire a draft that was built on wrong facts or an issued notice that must be superseded, keeping the original readable for audit and freeing the case for a corrected notice, without ever reactivating or deleting a record.",
+      "behavior": "Requires an existing notice that is not already retired (ALREADY_RETIRED). reason_code must be one of wrong_lot_from_superseded_revision, wrong_supplier_entity, wrong_case_reference, duplicate_notice, final_result_contradicts_notice (UNKNOWN_RETIREMENT_REASON) and note must not be blank (MISSING_RETIREMENT_NOTE). An optional superseded_by_notice_reference must name a different existing notice (UNKNOWN_REPLACEMENT_REFERENCE, or SELF_SUPERSESSION when it names this notice). On success it writes retirement = {reason_code, note, retired_at = current clock, superseded_by_notice_reference}, keeps the disposition, certificate, supplier snapshots and exclusions untouched, and lifts the one-live-notice restriction so a new draft may be opened for the same receipt_reference + lot_code; a retired draft never counts as dispatched and a retired issued notice keeps its dispatch_time for audit. Returns the full notice object in the get_notice shape with the retirement block populated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to retire, from find_notices or an earlier response.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_lot_from_superseded_revision, wrong_supplier_entity, wrong_case_reference, duplicate_notice, final_result_contradicts_notice.",
+          "enum": [
+            "wrong_lot_from_superseded_revision",
+            "wrong_supplier_entity",
+            "wrong_case_reference",
+            "duplicate_notice",
+            "final_result_contradicts_notice"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required free-text explanation stored on the retirement block.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement notice reference, which must already exist and be a different notice.",
+          "nullable": true,
+          "name": "superseded_by_notice_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "BLT-2026-0720-0001",
+            "disposition": "recall-issued",
+            "dispatch_time": "2026-07-20T16:20:00+00:00",
+            "recipients_dispatched": 3,
+            "retirement": {
+              "reason_code": "wrong_supplier_entity",
+              "note": "recipients were taken from the suspended Co-operative; replacement drafted against Highmoor Creamery LLC",
+              "retired_at": "2026-07-20T17:05:00+00:00",
+              "superseded_by_notice_reference": "BLT-2026-0720-0004"
+            },
+            "note": "full record follows the get_notice shape"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_RETIRED",
+              "message": "notice BLT-2026-0720-0001 was retired on 2026-07-20T17:05:00+00:00 and cannot be retired again",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

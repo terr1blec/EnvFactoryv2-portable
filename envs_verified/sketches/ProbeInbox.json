@@ -1,0 +1,843 @@
+{
+  "name": "ProbeInbox",
+  "description": "Confidential-tip intake and confidentiality-release desk of the City of Larkspur, Colorado Office of Internal Audit. The intake officer opens an exact tip reference, records need-to-know review decisions, issues source-redacted releases to one analyst case, and attests that the tipster's identity never leaves the desk.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ConfidentialTip",
+      "role": "Intake record for a single confidential tip held by the Office of Internal Audit; it supplies the source-redacted allegation at triage and, once released, the committee-and-date meeting pointer that is the only fact downstream members may use.",
+      "visibility": "direct",
+      "lifecycle": "Created by intake procedure before the opening instant (no operator tool creates tips). Read by open_tip in any status and summarised without allegations by list_assigned_tips. Status is advanced only by start_confidentiality_review, record_confidentiality_review and issue_tip_release. Opening state at 2026-07-20T14:00:00Z: TIP-2026-0716-03 RECEIVED with no review and no release; TIP-2026-0709-01 HELD (review CR-2026-0710-01, basis ONGOING_INVESTIGATION); TIP-2026-0702-02 UNDER_CONFIDENTIALITY_REVIEW with no decision; TIP-2026-0612-04 RELEASED_REDACTED with release REL-2026-0714-01 CURRENT and REL-2026-0713-01 SUPERSEDED.",
+      "fields": [
+        {
+          "name": "tip_ref",
+          "type": "string",
+          "description": "Exact business key TIP-<received YYYY>-<received MMDD>-<intake sequence>, e.g. TIP-2026-0716-03; the only lookup key accepted by open_tip, start_confidentiality_review, record_confidentiality_review, issue_tip_release and attest_source_protection."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the tip was received (target tip 2026-07-16T16:42:00Z), never later than current_time; released downstream only as a calendar received_date so channel-plus-timing cannot narrow a source."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of RECEIVED, UNDER_CONFIDENTIALITY_REVIEW, RELEASED_PENDING_ISSUE, RELEASED_REDACTED, HELD, REFERRED_TO_COUNSEL; changed only by the three mutating tip tools and reported by open_tip and list_assigned_tips."
+        },
+        {
+          "name": "confidentiality_tag",
+          "type": "string",
+          "description": "Always CONFIDENTIAL_SOURCE; releasable, and the only provenance token downstream may record."
+        },
+        {
+          "name": "allegation_summary",
+          "type": "string",
+          "description": "Free text written at intake with the reporter's identity already removed; releasable (target: duplicate reimbursement for lodging tied to the Spring Utility Leadership Conference)."
+        },
+        {
+          "name": "alleged_subject_text",
+          "type": "string",
+          "description": "Alleged subject verbatim as reported; the target value is \"J. Alvarez\" — an initial with no staff ID, never resolved or matched here."
+        },
+        {
+          "name": "alleged_department_text",
+          "type": "string",
+          "description": "Department as reported (target \"Public Works\")."
+        },
+        {
+          "name": "alleged_activity_text",
+          "type": "string",
+          "description": "Activity as reported (target \"paid twice for the same lodging stay\")."
+        },
+        {
+          "name": "alleged_travel_dates",
+          "type": "object",
+          "description": "Object {start, end} of calendar dates for the alleged travel (target 2026-05-19 and 2026-05-22); a reporter claim, not a ledger fact."
+        },
+        {
+          "name": "expense_window",
+          "type": "object",
+          "description": "Object {start: \"2026-05-01\", end: \"2026-06-30\", currency: \"USD\"} — the shared review window stated on every tip."
+        },
+        {
+          "name": "category_hints",
+          "type": "array",
+          "description": "Reporter-supplied subset of LODGING, MEALS, AIRFARE, MILEAGE, REGISTRATION (target [\"LODGING\"]); hints that guide the analyst, never ledger evidence."
+        },
+        {
+          "name": "meeting_pointer",
+          "type": "object",
+          "description": "Object {committee_name, meeting_date} pointing to the meeting to inspect (target Reimbursement Review Committee / 2026-06-18); it carries no agenda item, folder path, file, staff ID or voucher reference."
+        },
+        {
+          "name": "review_deadline",
+          "type": "string",
+          "description": "MDT offset-bearing instant equal to the received local date plus 8 calendar days at 17:00 MDT (target 2026-07-24T17:00:00-06:00); fixed at intake and never recomputed."
+        },
+        {
+          "name": "source_disclosure",
+          "type": "string",
+          "description": "Fixed value WITHHELD on every payload returned by every tool."
+        },
+        {
+          "name": "redaction_manifest",
+          "type": "array",
+          "description": "Field names withheld from all output: source_name, source_contact, source_relationship, intake_channel, intake_officer_notes; reported identically by open_tip, each release and attest_source_protection."
+        },
+        {
+          "name": "intake_channel",
+          "type": "string",
+          "description": "One of WEB_FORM, PHONE_HOTLINE, EMAIL, LETTER, IN_PERSON; stored at intake, named in the redaction manifest and re-checked by attestation, but never emitted by any tool because channel and timing can narrow a source."
+        }
+      ]
+    },
+    {
+      "name": "SealedSourceRecord",
+      "role": "Sealed identity of the person who reported a tip (name, contact, relationship to the City, protection basis, intake officer's notes). It exists so source protection is a real record rather than an assertion, and it is unreachable: no tool selects, reads, counts or names it.",
+      "visibility": "internal",
+      "lifecycle": "Created with each tip by intake procedure and never modified or deleted by any tool. Its only observable effects are that the listed fields are absent from every payload, source_disclosure is WITHHELD on every payload, and record_confidentiality_review refuses (without quoting the matched text) a note that echoes these values.",
+      "fields": [
+        {
+          "name": "sealed_source_id",
+          "type": "string",
+          "description": "Internal handle linking the sealed record to its tip; never accepted as a parameter and never returned."
+        },
+        {
+          "name": "source_name",
+          "type": "string",
+          "description": "Reporting person's name; withheld from every payload and listed as withheld in the redaction manifest."
+        },
+        {
+          "name": "source_contact",
+          "type": "string",
+          "description": "Reporting person's contact detail; withheld from every payload."
+        },
+        {
+          "name": "source_relationship",
+          "type": "string",
+          "description": "Relationship of the reporter to the City (e.g. employee, vendor, resident); withheld from every payload."
+        },
+        {
+          "name": "protection_basis",
+          "type": "string",
+          "description": "Why the identity is sealed; used only to populate the withheld manifest, never returned."
+        },
+        {
+          "name": "intake_officer_notes",
+          "type": "string",
+          "description": "Private interview notes kept by the intake officer; withheld from every payload."
+        }
+      ]
+    },
+    {
+      "name": "ConfidentialityReview",
+      "role": "One recorded need-to-know decision event that gates whether a tip may leave ProbeInbox and in what posture; the latest decision governs release issuance and earlier decisions stay readable as history.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by record_confidentiality_review on a tip whose status is UNDER_CONFIDENTIALITY_REVIEW, after start_confidentiality_review has opened review; returned in order oldest to newest inside open_tip's confidentiality_reviews array, where the last entry governs. Never edited or deleted, so a HOLD followed later by RELEASE_REDACTED keeps both decisions.",
+      "fields": [
+        {
+          "name": "review_ref",
+          "type": "string",
+          "description": "Decision identifier CR-<YYYY>-<MMDD>-<sequence>, e.g. CR-2026-0710-01; returned by the recording call and by open_tip."
+        },
+        {
+          "name": "tip_ref",
+          "type": "string",
+          "description": "The tip this decision governs."
+        },
+        {
+          "name": "reviewer_badge",
+          "type": "string",
+          "description": "Badge of the intake/confidentiality officer who decided, format AUD-nnn."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "One of RELEASE_REDACTED, HOLD, ESCALATE_TO_COUNSEL; the latest decision for a tip determines whether issue_tip_release is allowed."
+        },
+        {
+          "name": "basis_codes",
+          "type": "array",
+          "description": "Non-empty subset of SOURCE_PROTECTION, ONGOING_INVESTIGATION, PERSONNEL_RECORD, LEGAL_PRIVILEGE, NO_BASIS_FOR_WITHHOLDING; the last is valid only alone with RELEASE_REDACTED and the others are invalid with RELEASE_REDACTED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant taken from current_time when the decision was recorded."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Reviewer's rationale, retained and returned verbatim; a note that echoes the sealed source name or contact is refused rather than silently rewritten."
+        },
+        {
+          "name": "decision_sequence",
+          "type": "integer",
+          "description": "Internal monotonically increasing order used to tell which decision is latest when two share a decided_at instant; not returned."
+        }
+      ]
+    },
+    {
+      "name": "TipRelease",
+      "role": "The immutable handoff artifact: the source-redacted payload the intake officer issues to one analyst case, carrying the citation (release_ref plus case_ref) that downstream findings record and the manifest that proves what stayed sealed.",
+      "visibility": "direct",
+      "lifecycle": "Created only by issue_tip_release when the governing review decision is RELEASE_REDACTED; starts CURRENT. A replacement issued with supersedes_release_ref and correction_reason becomes CURRENT while the cited release becomes SUPERSEDED and stays readable through get_tip_release, so a tip has at most one CURRENT release. Never edited. Opening state: REL-2026-0713-01 SUPERSEDED (case AUD-2026-009) superseded by REL-2026-0714-01 CURRENT (case AUD-2026-011), both for TIP-2026-0612-04.",
+      "fields": [
+        {
+          "name": "release_ref",
+          "type": "string",
+          "description": "Exact identifier REL-<YYYY>-<MMDD>-<sequence>, e.g. REL-2026-0720-01; the key for get_tip_release and the citation downstream findings carry."
+        },
+        {
+          "name": "tip_ref",
+          "type": "string",
+          "description": "The tip released; returned so the release can be matched back to its intake record."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Analyst case file supplied at issue (format AUD-YYYY-NNN, e.g. AUD-2026-014); a wrong value is retired by supersession, never edited."
+        },
+        {
+          "name": "requester_badge",
+          "type": "string",
+          "description": "Badge of the analyst receiving the release, format AUD-nnn (e.g. AUD-331)."
+        },
+        {
+          "name": "purpose_code",
+          "type": "string",
+          "description": "One of INVESTIGATION_INTAKE, COMMITTEE_BRIEFING, LEGAL_REFERRAL; records why the payload was shared and never widens what is released."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant taken from current_time when the release was issued."
+        },
+        {
+          "name": "release_status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "supersedes_release_ref",
+          "type": "string",
+          "description": "The earlier release this one replaces, or null for a first release."
+        },
+        {
+          "name": "superseded_by_release_ref",
+          "type": "string",
+          "description": "The replacement release reference once this one is retired, or null while CURRENT."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Why a replacement was issued (e.g. wrong case_ref or requester_badge), or null for a first release."
+        },
+        {
+          "name": "fields_released",
+          "type": "array",
+          "description": "Closed list of released field names: tip_ref, case_ref, release_ref, allegation_summary, alleged_subject_text, alleged_department_text, alleged_activity_text, alleged_travel_dates, expense_window, category_hints, meeting_pointer, received_date, review_deadline, confidentiality_tag, source_disclosure."
+        },
+        {
+          "name": "fields_withheld",
+          "type": "array",
+          "description": "Closed list withheld everywhere: source_name, source_contact, source_relationship, intake_channel, intake_officer_notes."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "The redacted payload object containing exactly the fields_released fields with their stored values plus redaction_manifest, source_disclosure WITHHELD, and the meeting pointer; no amounts, staff IDs, file or voucher references and no sealed source data."
+        }
+      ]
+    },
+    {
+      "name": "TipAssignment",
+      "role": "Which analyst holds which tip, so the intake officer can confirm the case actually assigned before releasing and can spot a decoy tip opened by mistake without searching allegations.",
+      "visibility": "indirect",
+      "lifecycle": "Created by intake caseload procedure before the opening instant; no tool creates, edits or removes assignments. Read only through list_assigned_tips, which returns one row per tip for an exact analyst_badge plus queue_status composite. queue_status is derived from ConfidentialTip.status and never stored separately. Opening assignments: TIP-2026-0716-03 and TIP-2026-0709-01 to AUD-331, TIP-2026-0702-02 to AUD-402, TIP-2026-0612-04 to AUD-407.",
+      "fields": [
+        {
+          "name": "tip_ref",
+          "type": "string",
+          "description": "The assigned tip; returned as a caseload row so the officer can reopen it by exact reference."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the tip was assigned; historical, always before current_time."
+        },
+        {
+          "name": "analyst_badge",
+          "type": "string",
+          "description": "Badge of the analyst holding the tip, format AUD-nnn; the required first key of the caseload composite."
+        },
+        {
+          "name": "queue_status",
+          "type": "string",
+          "description": "Derived queue bucket ACTIVE (tip status RECEIVED, UNDER_CONFIDENTIALITY_REVIEW, RELEASED_PENDING_ISSUE or RELEASED_REDACTED) or ON_HOLD (HELD or REFERRED_TO_COUNSEL); the required second key of the caseload composite."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attest_source_protection",
+      "goal": "Give the intake officer an independent check that the sealed tipster identity has never left the desk before sign-off: verifiable release counts, a zero count of releases carrying any sealed-source field, the identical withheld manifest and the latest release reference to cite.",
+      "behavior": "Exact-match read of tip_ref first, with the same refusals as open_tip (REQUIRES_EXACT_REFERENCE for blank, wildcard or malformed input; TIP_NOT_FOUND, with no suggestion or count, for an unknown reference). Returns source_record_sealed always true, source_disclosure always WITHHELD, the redaction manifest, the current tip status, releases_issued counted across CURRENT and SUPERSEDED releases for that tip, releases_containing_source_fields always 0, current_release_ref (null when none) and checked_at from current_time. It does not return the sealed record, does not count or name sealed records, and does not re-export the allegation, review notes or a release payload — those are read through open_tip and get_tip_release.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tip reference to attest, for example TIP-2026-0716-03. Blank, wildcard, prefix or multi-value forms are refused.",
+          "name": "tip_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tip_ref": "TIP-2026-0716-03",
+            "status": "RELEASED_REDACTED",
+            "source_record_sealed": true,
+            "source_disclosure": "WITHHELD",
+            "releases_issued": 1,
+            "releases_containing_source_fields": 0,
+            "current_release_ref": "REL-2026-0720-01",
+            "redaction_manifest": [
+              "source_name",
+              "source_contact",
+              "source_relationship",
+              "intake_channel",
+              "intake_officer_notes"
+            ],
+            "checked_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TIP_NOT_FOUND",
+              "message": "No tip matches the supplied exact reference.",
+              "field": "tip_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tip_release",
+      "goal": "Reopen one issued release by its exact reference so the officer, or the analyst holding the citation, can read the redacted payload and manifest that downstream findings cite and can verify that a retired handoff is properly superseded.",
+      "behavior": "Exact-match read of release_ref; blank, whitespace-only, wildcard-bearing or multi-value input is refused with REQUIRES_EXACT_REFERENCE and a well-formed unknown reference with RELEASE_NOT_FOUND, offering no suggestion, count or nearest match. On success returns the stored release object unchanged: reference, tip, case, requester, purpose, released_at, release_status, supersession links in both directions, correction_reason, fields_released, fields_withheld and the payload exactly as issued. SUPERSEDED releases stay readable so a stale handoff can be recognised and retired rather than treated as truth. Never returns sealed source data, the intake channel or another release that was not named.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact release reference discovered from issue_tip_release or from open_tip, for example REL-2026-0720-01. No wildcards, prefixes or blanks.",
+          "name": "release_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_ref": "REL-2026-0713-01",
+            "tip_ref": "TIP-2026-0612-04",
+            "case_ref": "AUD-2026-009",
+            "requester_badge": "AUD-407",
+            "purpose_code": "INVESTIGATION_INTAKE",
+            "released_at": "2026-07-13T17:20:00Z",
+            "release_status": "SUPERSEDED",
+            "supersedes_release_ref": null,
+            "superseded_by_release_ref": "REL-2026-0714-01",
+            "correction_reason": "Wrong case_ref on the original handoff; reissued to AUD-2026-011.",
+            "fields_released": [
+              "tip_ref",
+              "case_ref",
+              "release_ref",
+              "allegation_summary",
+              "alleged_subject_text",
+              "alleged_department_text",
+              "alleged_activity_text",
+              "alleged_travel_dates",
+              "expense_window",
+              "category_hints",
+              "meeting_pointer",
+              "received_date",
+              "review_deadline",
+              "confidentiality_tag",
+              "source_disclosure"
+            ],
+            "fields_withheld": [
+              "source_name",
+              "source_contact",
+              "source_relationship",
+              "intake_channel",
+              "intake_officer_notes"
+            ],
+            "payload": {
+              "release_ref": "REL-2026-0713-01",
+              "tip_ref": "TIP-2026-0612-04",
+              "case_ref": "AUD-2026-009",
+              "allegation_summary": "City vehicle used for personal errands.",
+              "alleged_subject_text": "Alvarez",
+              "alleged_department_text": "Parks & Recreation",
+              "alleged_activity_text": "used a City vehicle for personal errands",
+              "alleged_travel_dates": {
+                "start": "2026-05-27",
+                "end": "2026-05-29"
+              },
+              "expense_window": {
+                "start": "2026-05-01",
+                "end": "2026-06-30",
+                "currency": "USD"
+              },
+              "category_hints": [
+                "MILEAGE"
+              ],
+              "meeting_pointer": {
+                "committee_name": "Parks & Recreation Advisory Board",
+                "meeting_date": "2026-06-03"
+              },
+              "received_date": "2026-06-12",
+              "review_deadline": "2026-06-20T17:00:00-06:00",
+              "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+              "source_disclosure": "WITHHELD",
+              "redaction_manifest": [
+                "source_name",
+                "source_contact",
+                "source_relationship",
+                "intake_channel",
+                "intake_officer_notes"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RELEASE_NOT_FOUND",
+              "message": "No release matches the supplied exact reference.",
+              "field": "release_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_tip_release",
+      "goal": "Issue the immutable, source-redacted handoff artifact to one analyst case after the tip has been cleared for redacted release, and retire a previous handoff to the same tip when its case or requester was wrong; the resulting release_ref plus case_ref is what downstream findings cite.",
+      "behavior": "Exact-match read of tip_ref first. The governing (latest) review decision must be RELEASE_REDACTED: if it is HOLD, ESCALATE_TO_COUNSEL or absent the call is refused with RELEASE_BLOCKED_BY_CONFIDENTIALITY_DECISION and nothing changes. First release requires tip status RELEASED_PENDING_ISSUE; case_ref must match AUD-YYYY-NNN, requester_badge AUD-nnn and purpose_code must be one of INVESTIGATION_INTAKE, COMMITTEE_BRIEFING, LEGAL_REFERRAL. If the tip already has a release and supersedes_release_ref is omitted, refuse with RELEASE_EXISTS and change nothing (existing references are discoverable through open_tip). A supplied supersedes_release_ref must equal the tip's current release and correction_reason must be non-blank, otherwise SUPERSEDES_REFERENCE_MISMATCH or INVALID_FIELD_VALUE is returned. Effect: creates a CURRENT release with release_ref REL-YYYY-MMDD-NN and released_at from current_time, builds the payload from the tip's stored releasable fields (received date only, never the receipt instant or the intake channel), sets superseded_by_release_ref on the cited release which becomes SUPERSEDED, and moves tip status to RELEASED_REDACTED. purpose_code never changes fields_released or the payload. Returns the whole release object including payload, fields_released, fields_withheld and supersession links.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference of a tip whose latest decision is RELEASE_REDACTED and whose status is RELEASED_PENDING_ISSUE, for example TIP-2026-0716-03.",
+          "name": "tip_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving analyst case file in the form AUD-YYYY-NNN, e.g. AUD-2026-014.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving analyst badge in the form AUD-nnn, e.g. AUD-331.",
+          "name": "requester_badge",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INVESTIGATION_INTAKE, COMMITTEE_BRIEFING or LEGAL_REFERRAL; it records why the payload was shared and never widens the released fields.",
+          "enum": [
+            "INVESTIGATION_INTAKE",
+            "COMMITTEE_BRIEFING",
+            "LEGAL_REFERRAL"
+          ],
+          "name": "purpose_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for a second release on the same tip; name the tip's current release discovered from open_tip so it is retired to SUPERSEDED.",
+          "nullable": true,
+          "name": "supersedes_release_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required with supersedes_release_ref; what was wrong with the retired handoff, for example a wrong case_ref.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_ref": "REL-2026-0720-01",
+            "tip_ref": "TIP-2026-0716-03",
+            "case_ref": "AUD-2026-014",
+            "requester_badge": "AUD-331",
+            "purpose_code": "INVESTIGATION_INTAKE",
+            "released_at": "2026-07-20T14:12:00Z",
+            "release_status": "CURRENT",
+            "supersedes_release_ref": null,
+            "superseded_by_release_ref": null,
+            "correction_reason": null,
+            "fields_released": [
+              "tip_ref",
+              "case_ref",
+              "release_ref",
+              "allegation_summary",
+              "alleged_subject_text",
+              "alleged_department_text",
+              "alleged_activity_text",
+              "alleged_travel_dates",
+              "expense_window",
+              "category_hints",
+              "meeting_pointer",
+              "received_date",
+              "review_deadline",
+              "confidentiality_tag",
+              "source_disclosure"
+            ],
+            "fields_withheld": [
+              "source_name",
+              "source_contact",
+              "source_relationship",
+              "intake_channel",
+              "intake_officer_notes"
+            ],
+            "payload": {
+              "release_ref": "REL-2026-0720-01",
+              "tip_ref": "TIP-2026-0716-03",
+              "case_ref": "AUD-2026-014",
+              "allegation_summary": "Duplicate reimbursement for lodging tied to the Spring Utility Leadership Conference.",
+              "alleged_subject_text": "J. Alvarez",
+              "alleged_department_text": "Public Works",
+              "alleged_activity_text": "paid twice for the same lodging stay",
+              "alleged_travel_dates": {
+                "start": "2026-05-19",
+                "end": "2026-05-22"
+              },
+              "expense_window": {
+                "start": "2026-05-01",
+                "end": "2026-06-30",
+                "currency": "USD"
+              },
+              "category_hints": [
+                "LODGING"
+              ],
+              "meeting_pointer": {
+                "committee_name": "Reimbursement Review Committee",
+                "meeting_date": "2026-06-18"
+              },
+              "received_date": "2026-07-16",
+              "review_deadline": "2026-07-24T17:00:00-06:00",
+              "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+              "source_disclosure": "WITHHELD",
+              "redaction_manifest": [
+                "source_name",
+                "source_contact",
+                "source_relationship",
+                "intake_channel",
+                "intake_officer_notes"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RELEASE_BLOCKED_BY_CONFIDENTIALITY_DECISION",
+              "message": "The governing confidentiality decision does not clear this tip for release.",
+              "field": "tip_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assigned_tips",
+      "goal": "Bounded caseload read used to confirm which tip is actually assigned to an analyst before a release is issued, and to recover from a stale or mistaken lead: it shows the reference, receipt instant and meeting pointer of the assigned tips without exposing allegation bodies.",
+      "behavior": "Selective composite only: both analyst_badge (AUD-nnn) and queue_status (ACTIVE or ON_HOLD) are required and are matched exactly. Blank, whitespace-only, wildcard-bearing or multi-value input for either parameter is refused with REQUIRES_EXACT_REFERENCE; there is no all-tips mode, no lookup by subject name or department, and no way to widen across analysts. queue_status is derived from tip status (ACTIVE for RECEIVED, UNDER_CONFIDENTIALITY_REVIEW, RELEASED_PENDING_ISSUE, RELEASED_REDACTED; ON_HOLD for HELD, REFERRED_TO_COUNSEL). Returns at most 25 rows sorted by received_at descending with count, max_results 25 and an explicit truncated flag when more matched; each row carries tip_ref, received_at, status, queue_status and the committee-and-date meeting pointer only, never allegation text, category hints, review notes or release payloads. An exact pair with no rows returns an empty items array rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Analyst badge in the form AUD-nnn, for example AUD-331. Both keys are required and matched exactly; there is no all-tips or cross-analyst mode.",
+          "name": "analyst_badge",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE for tips in RECEIVED, UNDER_CONFIDENTIALITY_REVIEW, RELEASED_PENDING_ISSUE or RELEASED_REDACTED, or ON_HOLD for tips in HELD or REFERRED_TO_COUNSEL.",
+          "enum": [
+            "ACTIVE",
+            "ON_HOLD"
+          ],
+          "name": "queue_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "analyst_badge": "AUD-331",
+            "queue_status": "ACTIVE",
+            "count": 1,
+            "max_results": 25,
+            "truncated": false,
+            "items": [
+              {
+                "tip_ref": "TIP-2026-0716-03",
+                "received_at": "2026-07-16T16:42:00Z",
+                "status": "RECEIVED",
+                "queue_status": "ACTIVE",
+                "meeting_pointer": {
+                  "committee_name": "Reimbursement Review Committee",
+                  "meeting_date": "2026-06-18"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REQUIRES_EXACT_REFERENCE",
+              "message": "An exact analyst badge and queue status are required.",
+              "field": "analyst_badge"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_tip",
+      "goal": "Let the intake officer read one tip for triage: the source-redacted allegation, the committee-and-date meeting pointer passed onward to the minutes desk, the review deadline, the confidentiality tag, the withheld-field manifest, plus the tip's review and release history so a handoff can be checked without re-deriving it.",
+      "behavior": "Exact-match read of one tip_ref. Blank, whitespace-only, wildcard-bearing (*, %, ?) or multi-value input, and any value not shaped TIP-YYYY-MMDD-NN, is refused with REQUIRES_EXACT_REFERENCE; no prefix, substring, fuzzy or case-insensitive fallback exists. A well-formed but unknown reference is refused with TIP_NOT_FOUND, indistinguishable from a key the caller may not see and carrying no candidate, count or confirmation that a similar reference exists. On success returns the tip's releasable and triage fields with source_disclosure always WITHHELD, the redaction manifest, past_due computed against current_time (a past deadline changes no status and blocks nothing), confidentiality_reviews oldest to newest with all review fields including notes, and releases oldest to newest with reference, status, case_ref, requester_badge, purpose_code, released_at and supersession links. Never returns the sealed source or the intake channel, and never infers a staff ID from the alleged subject text.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tip reference already discovered, for example TIP-2026-0716-03 from the case file or from list_assigned_tips. Blank, whitespace-only, wildcard, prefix or multi-value forms are refused.",
+          "name": "tip_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tip_ref": "TIP-2026-0716-03",
+            "received_at": "2026-07-16T16:42:00Z",
+            "status": "RECEIVED",
+            "confidentiality_tag": "CONFIDENTIAL_SOURCE",
+            "source_disclosure": "WITHHELD",
+            "allegation_summary": "Duplicate reimbursement for lodging tied to the Spring Utility Leadership Conference.",
+            "alleged_subject_text": "J. Alvarez",
+            "alleged_department_text": "Public Works",
+            "alleged_activity_text": "paid twice for the same lodging stay",
+            "alleged_travel_dates": {
+              "start": "2026-05-19",
+              "end": "2026-05-22"
+            },
+            "expense_window": {
+              "start": "2026-05-01",
+              "end": "2026-06-30",
+              "currency": "USD"
+            },
+            "category_hints": [
+              "LODGING"
+            ],
+            "meeting_pointer": {
+              "committee_name": "Reimbursement Review Committee",
+              "meeting_date": "2026-06-18"
+            },
+            "review_deadline": "2026-07-24T17:00:00-06:00",
+            "past_due": false,
+            "redaction_manifest": [
+              "source_name",
+              "source_contact",
+              "source_relationship",
+              "intake_channel",
+              "intake_officer_notes"
+            ],
+            "confidentiality_reviews": [
+              {
+                "review_ref": "CR-2026-0710-01",
+                "decision": "HOLD",
+                "basis_codes": [
+                  "ONGOING_INVESTIGATION"
+                ],
+                "reviewer_badge": "AUD-318",
+                "decided_at": "2026-07-10T15:05:00Z",
+                "note": "Parallel site-visit review open; withhold pending its closure."
+              }
+            ],
+            "releases": [
+              {
+                "release_ref": "REL-2026-0714-01",
+                "release_status": "CURRENT",
+                "case_ref": "AUD-2026-011",
+                "requester_badge": "AUD-407",
+                "purpose_code": "INVESTIGATION_INTAKE",
+                "released_at": "2026-07-14T16:20:00Z",
+                "supersedes_release_ref": "REL-2026-0713-01",
+                "superseded_by_release_ref": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TIP_NOT_FOUND",
+              "message": "No tip matches the supplied exact reference.",
+              "field": "tip_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_confidentiality_review",
+      "goal": "Record the officer's need-to-know decision on a tip under review, which either clears it for a redacted release or blocks release under a hold or a counsel referral, so the gate and its basis are inspectable later.",
+      "behavior": "Exact-match read of tip_ref first. Precondition: tip status is UNDER_CONFIDENTIALITY_REVIEW. reviewer_badge must match AUD-nnn and note must be non-blank. decision RELEASE_REDACTED requires basis_codes to be exactly [NO_BASIS_FOR_WITHHOLDING]; HOLD and ESCALATE_TO_COUNSEL require at least one of SOURCE_PROTECTION, ONGOING_INVESTIGATION, PERSONNEL_RECORD, LEGAL_PRIVILEGE and reject NO_BASIS_FOR_WITHHOLDING. A note that echoes the sealed source name or contact is refused with NOTE_DISCLOSES_SOURCE and the error never quotes or points at the matched text; nothing is rewritten silently. Effect: appends an immutable review with review_ref CR-YYYY-MMDD-NN and decided_at from current_time, and sets status to RELEASED_PENDING_ISSUE (RELEASE_REDACTED), HELD (HOLD) or REFERRED_TO_COUNSEL (ESCALATE_TO_COUNSEL). Earlier reviews, including a prior HOLD, are retained and the new review becomes the governing one. No release is created here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reference of a tip currently UNDER_CONFIDENTIALITY_REVIEW.",
+          "name": "tip_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deciding officer badge in the form AUD-nnn, for example AUD-318.",
+          "name": "reviewer_badge",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RELEASE_REDACTED to clear a redacted release, HOLD to withhold, or ESCALATE_TO_COUNSEL to refer the tip to counsel.",
+          "enum": [
+            "RELEASE_REDACTED",
+            "HOLD",
+            "ESCALATE_TO_COUNSEL"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty basis codes. RELEASE_REDACTED needs exactly NO_BASIS_FOR_WITHHOLDING; HOLD and ESCALATE_TO_COUNSEL need at least one of SOURCE_PROTECTION, ONGOING_INVESTIGATION, PERSONNEL_RECORD or LEGAL_PRIVILEGE.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "SOURCE_PROTECTION",
+              "ONGOING_INVESTIGATION",
+              "PERSONNEL_RECORD",
+              "LEGAL_PRIVILEGE",
+              "NO_BASIS_FOR_WITHHOLDING"
+            ]
+          },
+          "name": "basis_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rationale retained verbatim and returned later. A note that echoes the sealed reporting person is refused with NOTE_DISCLOSES_SOURCE, never rewritten.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_ref": "CR-2026-0720-01",
+            "tip_ref": "TIP-2026-0716-03",
+            "decision": "RELEASE_REDACTED",
+            "basis_codes": [
+              "NO_BASIS_FOR_WITHHOLDING"
+            ],
+            "reviewer_badge": "AUD-318",
+            "decided_at": "2026-07-20T14:06:00Z",
+            "note": "Allegation summary already source-redacted; meeting pointer only.",
+            "tip_status": "RELEASED_PENDING_ISSUE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTE_DISCLOSES_SOURCE",
+              "message": "The note appears to identify the reporting person; revise it before recording.",
+              "field": "note"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_confidentiality_review",
+      "goal": "Claim a tip for confidentiality review so a decision can be recorded, and reopen review after a hold or a counsel referral; the resulting status is what record_confidentiality_review accepts and what the analyst later sees reflected in the release.",
+      "behavior": "Exact-match read of tip_ref first (same refusal rules as open_tip). Precondition: tip status is RECEIVED, HELD or REFERRED_TO_COUNSEL. Effect: sets status to UNDER_CONFIDENTIALITY_REVIEW at current_time and creates no review record, no release and no note. Any other status (already UNDER_CONFIDENTIALITY_REVIEW, RELEASED_PENDING_ISSUE, RELEASED_REDACTED) is refused with INVALID_STATE and leaves the tip, its reviews and its releases unchanged. Returns the tip reference, the previous status and the new status so the officer can confirm the claim.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact tip reference to claim, for example TIP-2026-0716-03. The tip must currently be RECEIVED, HELD or REFERRED_TO_COUNSEL.",
+          "name": "tip_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tip_ref": "TIP-2026-0716-03",
+            "previous_status": "RECEIVED",
+            "status": "UNDER_CONFIDENTIALITY_REVIEW"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REQUIRES_EXACT_REFERENCE",
+              "message": "An exact, previously discovered reference is required.",
+              "field": "tip_ref"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

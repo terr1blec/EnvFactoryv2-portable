@@ -89,14 +89,14 @@ def test_grader_cannot_pattern_match_text(source):
         bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
 
 
-def test_authored_message_is_collateral_but_passive_audit_additions_are_not():
+def test_messages_and_audit_like_records_require_claims_or_observed_opening_drift():
     from src.gen.grade_gen.helpers import _gg_unclaimed
 
-    final = {"Desk": {name: {"M1": {"id": "M1", "text": "Filed."}}
-                      for name in ("messages", "audit_trail", "logs", "events")}}
+    names = ("messages", "audit_trail", "logs", "events")
+    final = {"Desk": {name: {"M1": {"id": "M1", "text": "Filed."}} for name in names}}
     assert _gg_unclaimed(set(), {}, {}, final) == [
-        {"env": "Desk", "collection": "messages", "id": "M1", "added": True}]
-    assert not _gg_unclaimed({("Desk", "messages", "M1")}, {}, {}, final)
+        {"env": "Desk", "collection": name, "id": "M1", "added": True} for name in names]
+    assert not _gg_unclaimed({("Desk", name, "M1") for name in names}, {}, {}, final)
 
 
 def test_verdict_accepts_list_pairs():
@@ -191,14 +191,16 @@ def test_every_changed_or_added_record_needs_a_claim():
     added["Env"]["invoices"]["in_3"] = {"id": "in_3", "status": "open"}
     added["Env"]["counters"] = {"seq": 2}
     added["Env"]["events"] = [{"id": "ev_1", "kind": "paid"}]
-    # An extra record in a collection the work also writes fails; counters and logs are not records
+    # Counters are not record collections; business events still need explicit claims.
     assert _gg_unclaimed(_claims("in_1"), {}, OPENING, added) == [
-        {"env": "Env", "collection": "invoices", "id": "in_3", "added": True}]
-    assert not _gg_unclaimed(_claims("in_1", "in_3"), {}, OPENING, added)
-    # A claim from a payload-level table() names no env and matches any env
-    assert not _gg_unclaimed({(None, "invoices", "in_1"), (None, "invoices", "in_3")}, {}, OPENING, added)
-    # What the env changes merely on opening is exempt
-    assert not _gg_unclaimed(_claims("in_1"), {"Env": {"invoices": {"*new": ["*"]}}}, OPENING, added)
+        {"env": "Env", "collection": "invoices", "id": "in_3", "added": True},
+        {"env": "Env", "collection": "events", "id": "ev_1", "added": True}]
+    event_claim = {("Env", "events", "ev_1")}
+    assert not _gg_unclaimed(_claims("in_1", "in_3") | event_claim, {}, OPENING, added)
+    # A payload-level claim resolves only with a unique environment owner.
+    assert not _gg_unclaimed({(None, "invoices", "in_1"), (None, "invoices", "in_3")} | event_claim, {}, OPENING, added)
+    # What the env changes merely on opening is exempt.
+    assert not _gg_unclaimed(_claims("in_1") | event_claim, {"Env": {"invoices": {"*new": ["*"]}}}, OPENING, added)
 
 
 def test_removed_records_fail_and_volatile_timestamps_do_not():
