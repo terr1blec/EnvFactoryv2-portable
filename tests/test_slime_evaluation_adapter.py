@@ -355,6 +355,18 @@ def test_eval_closes_environment_when_prompt_does_not_fit(adapter, monkeypatch):
 
 def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatch):
     from src.eval import backend
+    from src.eval.eval_rollout import eval_sampling_params
+
+    thinking = []
+    render = Tokenizer.apply_chat_template
+
+    def observe_template(self, messages, **kwargs):
+        if kwargs["add_generation_prompt"]:
+            thinking.append(kwargs.get("enable_thinking"))
+        return render(self, messages, **kwargs)
+
+    monkeypatch.setattr(Tokenizer, "apply_chat_template", observe_template)
+    params = eval_sampling_params(SimpleNamespace(eval_presence_penalty=1.25, eval_repetition_penalty=1.1, eval_min_p=.03))
 
     documentation = "endpoint " * 200
     manager = SimpleNamespace(tool_schemas=[], tools={"search"}, call_tools=lambda *args: [documentation],
@@ -367,6 +379,7 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
     responses = iter(["search", "done"])
 
     async def post(*args, **kwargs):
+        assert params.items() <= args[1]["sampling_params"].items()
         text = next(responses)
         return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
                 "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
@@ -377,8 +390,9 @@ def test_evaluation_budgets_preserve_full_tool_documentation(adapter, monkeypatc
     config.max_tool_response_length = 10
     config.eval_max_interaction_turns = 2
     config.eval_max_tool_response_length = 0
-    sample = asyncio.run(adapter.generate(config, Sample({}), {}, evaluation=True))
+    sample = asyncio.run(adapter.generate(config, Sample({}), params, evaluation=True))
     assert sample.status == Sample.Status.COMPLETED
+    assert thinking == [True, True]
     assert sample.metadata["messages"][2] == {"role": "tool", "content": documentation}
 
 

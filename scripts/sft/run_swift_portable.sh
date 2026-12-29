@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Portable full-parameter SFT launcher for Qwen3.5 (4B / 9B) on 4x or 8x H100/H200/A100.
-# Zero Slurm / HPC3 assumptions. Preserves exact proven hyperparameters (global_bs=32,
-# SP=2, lr=1e-5, preserve_thinking=true, disable_ignore_empty_think=true, liger_kernel=true).
+# Zero Slurm / HPC3 assumptions. DRAW requires continuous per-token loss weights.
 #
 # Usage (8x H200, 4B):
 #   MODEL_PATH="$PWD/models/Qwen3.5-4B" \
@@ -44,6 +43,7 @@ if [[ -z "${GRADIENT_ACCUMULATION_STEPS:-}" ]]; then
 fi
 
 DEEPSPEED=${DEEPSPEED:-zero2}
+USE_LIGER_KERNEL=${USE_LIGER_KERNEL:-false}
 NUM_TRAIN_EPOCHS=${NUM_TRAIN_EPOCHS:-3}
 LEARNING_RATE=${LEARNING_RATE:-1e-5}
 WARMUP_RATIO=${WARMUP_RATIO:-0.05}
@@ -80,18 +80,20 @@ cmd=(
     "$SWIFT_BIN" sft
     --model "$MODEL_PATH"
     --dataset "$DATA_FILE"
-    --load_from_cache_file true
+    --load_from_cache_file "${LOAD_FROM_CACHE_FILE:-false}"
+    --lazy_tokenize "${LAZY_TOKENIZE:-false}"
     --tuner_type full
     --torch_dtype bfloat16
     --agent_template qwen3_5
     --loss_scale default
+    --is_binary_loss_scale false
     --max_length "$MAX_LENGTH"
     --truncation_strategy delete
     --padding_free true
     --sequence_parallel_size "$SEQUENCE_PARALLEL_SIZE"
     --attn_impl flash_attention_2
-    --use_logits_to_keep false
-    --use_liger_kernel true
+    --use_logits_to_keep "${USE_LOGITS_TO_KEEP:-false}"
+    --use_liger_kernel "$USE_LIGER_KERNEL"
     --gradient_checkpointing true
     --deepspeed "$DEEPSPEED"
     --num_train_epochs "$NUM_TRAIN_EPOCHS"

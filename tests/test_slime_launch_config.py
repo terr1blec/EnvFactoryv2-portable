@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ROOT / "scripts/slime/common.sh"
@@ -45,8 +46,9 @@ make_runtime_env "$2"
     runtime = json.loads(result.stdout)
     assert runtime["working_dir"] == str(project)
     assert runtime["env_vars"]["TOOLAGENT_ROOT"] == str(project / "bundle")
-    assert runtime["env_vars"]["AUTOMATIONBENCH_ROOT"] == str(project.parent / "AutomationBench")
-    assert runtime["env_vars"]["TOOLAGENT_EVAL_PYTHON"] == str(project.parent / "AutomationBench/.venv/bin/python")
+    assert runtime["env_vars"]["AB_VERSION"] == "1.5"
+    assert runtime["env_vars"]["AUTOMATIONBENCH_ROOT"] == str(project.parent / "AutomationBench-1.5")
+    assert runtime["env_vars"]["TOOLAGENT_EVAL_PYTHON"] == str(project.parent / "AutomationBench-1.5/.venv/bin/python")
     assert {"/task", "/tasks", "/data_v*", "/artifacts", "/data", "/envs", "/benchmarks",
             "/tasks_*", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_verified", "/envs_*"} <= set(runtime["excludes"])
     assert runtime["env_vars"]["PYTHONPATH"] == f"{project}:{project}/slime:{project}/megatron"
@@ -260,6 +262,77 @@ def _option(arguments, name):
     raise AssertionError(f"Missing {name} in {arguments}")
 
 
+def test_default_bench_eval_config_preserves_training():
+    cfg = yaml.safe_load((ROOT / "configs/slime/slime_config.yaml").read_text())
+    assert dict(eval_dataset="automationbench", eval_automationbench_version="1.5",
+                eval_tool_mode="limited_zapier", n_samples_per_eval_prompt=5,
+                eval_temperature=1., eval_top_p=.95, eval_top_k=20, eval_min_p=0.,
+                eval_presence_penalty=1.5, eval_repetition_penalty=1.,
+                eval_max_interaction_turns=50, eval_max_concurrent=64,
+                reward_use_shaped=True, reward_step_mode="off").items() <= cfg.items()
+
+
+@pytest.mark.parametrize("key,value", [
+    ("eval_automationbench_version", "1.1"), ("eval_min_p", -1), ("eval_presence_penalty", 3),
+    ("eval_repetition_penalty", 0), ("n_samples_per_eval_prompt", 1.2), ("n_samples_per_eval_prompt", 0),
+])
+def test_eval_config_is_validated_before_ray(fake_ray_launch, key, value):
+    launch, _, project = fake_ray_launch
+    (project / "configs/slime.yaml").write_text(yaml.safe_dump({key: value}))
+    result, calls = launch("run_grpo.sh")
+    assert result.returncode != 0 and not calls
+    assert key in result.stderr
+
+
+@pytest.mark.parametrize("launcher", ["run_grpo.sh", "run_ppo.sh"])
+@pytest.mark.parametrize("version_env,flags,expected", [
+    ({}, [], "1.0"),
+    ({"AB_VERSION": "1.5"}, [], "1.5"),
+    ({"AB_VERSION": "1.5"}, ["--version", "1.0"], "1.0"),
+    ({"AB_VERSION": "1.0"}, ["--version=1.5"], "1.5"),
+])
+def test_training_release_reaches_ray_without_leaking_flags(fake_ray_launch, launcher, version_env, flags, expected):
+    launch, env, project = fake_ray_launch
+    env.update(version_env)
+    (project / "configs/slime.yaml").write_text("eval_dataset: bfcl_v3\neval_automationbench_version: '1.0'\n")
+    result, calls = launch(launcher, *flags, "--eval-interval", "17")
+    assert result.returncode == 0, result.stderr
+    submit = calls[-1]
+    runtime = json.loads(_option(submit, "--runtime-env-json"))["env_vars"]
+    assert runtime["AB_VERSION"] == expected
+    directory = "AutomationBench" if expected == "1.0" else "AutomationBench-1.5"
+    assert runtime["AUTOMATIONBENCH_ROOT"] == str(project.parent / directory)
+    assert submit[-2:] == ["--eval-interval", "17"]
+    assert not any(arg.split("=")[0] == "--version" for arg in submit)
+
+
+@pytest.mark.parametrize("size,env,cli,context,response", [
+    ("4B", {}, [], 262144, 65536),
+    ("9B", {}, [], 262144, 65536),
+    ("4B", {}, ["--sglang-context-length=131072"], 131072, 65536),
+    ("4B", {"EVAL_MAX_CONTEXT_LENGTH": "64000", "EVAL_MAX_RESPONSE_LENGTH": "12000"}, [], 64000, 12000),
+])
+def test_grpo_eval_limits(fake_ray_launch, size, env, cli, context, response):
+    launch, environment, project = fake_ray_launch
+    environment.update(MODEL_SIZE=size, **env)
+    (project / f"slime/scripts/models/qwen3.5-{size}.sh").touch()
+    result, calls = launch("run_grpo.sh", *cli)
+    assert result.returncode == 0, result.stderr
+    assert _option(calls[-1], "--eval-interval") == "5"
+    assert _option(calls[-1], "--eval-max-context-len") == str(context)
+    assert _option(calls[-1], "--eval-max-response-len") == str(response)
+    assert _option(calls[-1], "--rollout-max-context-len") == "131072"
+
+
+def test_context_limit_from_hf_config(fake_ray_launch):
+    launch, env, project = fake_ray_launch
+    (project / "model/config.json").write_text('{"text_config": {"max_position_embeddings": 131072}}')
+    env.update(EVAL_MAX_CONTEXT_LENGTH="262144")
+    result, calls = launch("run_grpo.sh")
+    assert result.returncode != 0 and not calls
+    assert "exceeds SGLang context limit" in result.stderr
+
+
 @pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
 def test_complete_launch_uses_effective_lengths_shared_paths_and_gpu_count(fake_ray_launch, name):
     launch, env, project = fake_ray_launch
@@ -302,6 +375,8 @@ def test_launch_preserves_experiment_agent_port_submission_and_tensorboard(fake_
 
 
 @pytest.mark.parametrize("name,arguments,expected", [
+    ("run_grpo.sh", ["--version"], "--version requires"),
+    ("run_ppo.sh", ["--version=1.1"], "eval_automationbench_version"),
     ("run_grpo.sh", ["--tensor-model-parallel-size", "8"], "TP*CP*PP"),
     ("run_grpo.sh", ["--rollout-max-context-len=131073"], "exceeds CP_SIZE"),
     ("run_ppo.sh", ["--num-critic-only-steps=1"], "critic warmup"),

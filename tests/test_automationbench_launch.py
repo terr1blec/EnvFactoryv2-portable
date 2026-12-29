@@ -15,7 +15,7 @@ HELPER = ROOT / "scripts/eval/automationbench_launch.sh"
 
 def run_helper(script, *arguments, env=None, input=None):
     environment = dict(os.environ)
-    for name in ("AUTOMATIONBENCH_ROOT", "TOOLAGENT_EVAL_PYTHON"):
+    for name in ("AB_VERSION", "AUTOMATIONBENCH_ROOT", "TOOLAGENT_EVAL_PYTHON"):
         environment.pop(name, None)
     environment.update(PYTHON_BIN=sys.executable)
     environment.update(env or {})
@@ -61,6 +61,16 @@ def test_sourcing_has_no_setup_effects():
     assert not result.stdout
 
 
+def test_standalone_preflight_honors_version(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("eval_dataset: bfcl_v3\neval_automationbench_version: '1.5'\n")
+    result = subprocess.run(["bash", str(HELPER), "--version", "1.0", "--custom-config-path", str(config)],
+                            env={"PATH": os.environ["PATH"], "PYTHON_BIN": sys.executable, "AB_VERSION": "1.5"},
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == "export AB_VERSION=1.0"
+
+
 def test_missing_benchmark_fails_before_following_setup(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text("eval_dataset: automationbench\n")
@@ -81,9 +91,40 @@ def test_preflight_preserves_venv_path_and_runtime_json(benchmark):
     assert result.returncode == 0, result.stderr
     runtime = json.loads(result.stdout)
     assert runtime["working_dir"] == original["working_dir"]
-    assert runtime["env_vars"] == {**original["env_vars"], **env}
+    assert runtime["env_vars"] == {**original["env_vars"], **env, "AB_VERSION": "1.5"}
     assert str(python) != str(python.resolve())
     assert runtime["excludes"] == ["/.git", "/data", "/shared benchmark", "/evaluation venv"]
+
+
+@pytest.mark.parametrize("env,flags,version,directory", [
+    ({}, [], "1.5", "AutomationBench-1.5"),
+    ({"AB_VERSION": "1.0"}, [], "1.0", "AutomationBench"),
+    ({"AB_VERSION": "1.5"}, ["--version", "1.0"], "1.0", "AutomationBench"),
+])
+def test_release_selection(tmp_path, env, flags, version, directory):
+    config = tmp_path / "config.yaml"
+    config.write_text("eval_dataset: bfcl_v3\n")
+    result = run_helper('automationbench_preflight "$@"; echo "$AB_VERSION:$AUTOMATIONBENCH_ROOT"',
+                        config, tmp_path, *flags, env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"{version}:{tmp_path.parent / directory}"
+    setup = HELPER.with_name("setup_automationbench.sh")
+    root = tmp_path / directory
+    root.mkdir()
+    # Simulate a checkout at the wrong revision. Never install or fetch.
+    (root / ".git").mkdir()
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\nif [ "$2" != -c ]; then exec "$TEST_PYTHON" "$@"; fi\n')
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\necho wrong-revision\n')
+    for binary in (python, git):
+        binary.chmod(0o755)
+    result = subprocess.run(["bash", str(setup), *flags], capture_output=True, text=True,
+                            env={"PATH": f"{tmp_path}:{os.defpath}", **env, "AUTOMATIONBENCH_ROOT": str(root),
+                                 "TEST_PYTHON": sys.executable, "EVAL_PYTHON_BIN": str(python)})
+    assert result.returncode != 0
+    pin = "4a8e1061254004d9dac807054eed33fad7d1ff14" if version == "1.0" else "e1d85becb7390225abee492e154712c9a2566098"
+    assert f"checkout must be at {pin}" in result.stderr
 
 
 @pytest.mark.parametrize("override", ["separate", "equals"])

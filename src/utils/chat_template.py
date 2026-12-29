@@ -63,11 +63,13 @@ def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
     return sorted(set(ids))
 
 
-def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
+def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool,
+                     template_kwargs=None) -> str:
     """Render with official markup and canonical Qwen null/bool spelling."""
     patch_tokenizer_chat_template(tokenizer)
     return tokenizer.apply_chat_template(
-        messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
+        messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt,
+        **(template_kwargs or {}),
     )
 
 
@@ -87,11 +89,12 @@ def _template_parts(tokenizer, eos: str) -> tuple[str, str]:
 
 def _render_delta(
     tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
+    template_kwargs=None,
 ) -> str | None:
     """Render only the suffix after the last completed history message."""
     if not messages:
         return None
-    before = _render_messages(tokenizer, messages, tools, False)
+    before = _render_messages(tokenizer, messages, tools, False, template_kwargs)
     _, separator = _template_parts(tokenizer, eos)
     # Some official templates delimit turns by roles and never render EOS.
     # Only restore a separator following an actual terminal EOS; a literal
@@ -99,17 +102,17 @@ def _render_delta(
     cut = len(before)
     if separator and before.endswith(eos + separator):
         cut -= len(separator)
-    after = _render_messages(tokenizer, messages + new_messages, tools, True)
+    after = _render_messages(tokenizer, messages + new_messages, tools, True, template_kwargs)
     if not after.startswith(before[:cut]):
         return None
     return after[cut:]
 
 
-def _render_new(tokenizer, new_messages: list[dict], eos: str) -> str:
+def _render_new(tokenizer, new_messages: list[dict], eos: str, template_kwargs=None) -> str:
     """Render new messages after a user anchor, omitting the anchor itself."""
     before, separator = _template_parts(tokenizer, eos)
     probe = [{"role": "user", "content": _TURN_PROBE}]
-    text = _render_messages(tokenizer, probe + new_messages, [], True)
+    text = _render_messages(tokenizer, probe + new_messages, [], True, template_kwargs)
     cut = len(before) - len(separator)
     if not text.startswith(before[:cut]):
         raise ValueError("Chat template cannot append messages after a user turn")
@@ -118,7 +121,8 @@ def _render_new(tokenizer, new_messages: list[dict], eos: str) -> str:
 
 def _render_new_messages(
     tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
+    template_kwargs=None,
 ) -> str:
     """Prefer a full-history suffix, retaining the tokenizer-only fallback."""
-    delta = _render_delta(tokenizer, messages, new_messages, tools, eos)
-    return delta if delta is not None else _render_new(tokenizer, new_messages, eos)
+    delta = _render_delta(tokenizer, messages, new_messages, tools, eos, template_kwargs)
+    return delta if delta is not None else _render_new(tokenizer, new_messages, eos, template_kwargs)

@@ -3,6 +3,8 @@
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+split_training_args "$@"
+set -- ${SLIME_EXTRA_ARGS[@]+"${SLIME_EXTRA_ARGS[@]}"}
 
 project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
 experiment_name=${EXPERIMENT_NAME:-${project_name}-ppo-bf16-128k-32k-40turns-100updates-$(date -u +%Y%m%dT%H%M%SZ)}

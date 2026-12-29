@@ -103,11 +103,13 @@ def _final_reply(content: str) -> str:
 async def _append_messages(
     args, sample, tokenizer, messages: list[dict], new_messages: list[dict], tool_schemas: list[dict],
     eos: str, tool_manager_in_thread: bool, tool_max_workers: int, max_context_len: int,
+    *, evaluation: bool = False,
 ) -> bool:
     """Render, commit, and append a block of non-trainable messages."""
     text = await _offload(
         tool_manager_in_thread, tool_max_workers,
         _render_new_messages, tokenizer, messages, new_messages, tool_schemas, eos,
+        {"enable_thinking": True} if evaluation else None,
     )
     messages.extend(new_messages)
     ids = tokenizer(text, add_special_tokens=False)["input_ids"]
@@ -138,6 +140,7 @@ async def _inject_user_turn(
     await _append_messages(
         args, sample, tokenizer, messages, new_user_message, tool_schemas,
         eos, tool_manager_in_thread, tool_max_workers, max_context_len,
+        evaluation=eval_manager is not None,
     )
     return True
 
@@ -430,7 +433,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
 
     # Apply the chat template and tokenize the prompt
     prompt_text = await _offload(
-        tool_manager_in_thread, tool_max_workers, _render_messages, tokenizer, messages, tool_schemas, True
+        tool_manager_in_thread, tool_max_workers, _render_messages, tokenizer, messages, tool_schemas, True,
+        {"enable_thinking": True} if evaluation else None,
     )
     prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
     read_share = _cfg(args, "reward_step_link_share", 0)
@@ -746,6 +750,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             truncated_by_observation = await _append_messages(
                 args, sample, tokenizer, messages, tool_messages, tool_schemas,
                 eos, tool_manager_in_thread, tool_max_workers, max_context_len,
+                evaluation=evaluation,
             )
             if truncated_by_observation:
                 metadata["termination_reason"] = "context_budget"

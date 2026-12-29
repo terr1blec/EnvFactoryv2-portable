@@ -60,6 +60,25 @@ PYTHON_BIN=$(command -v "$PYTHON_BIN") || die "Python interpreter not found: $PY
 # Keep one implementation of benchmark setup and Ray path propagation.
 source "$(dirname "${BASH_SOURCE[0]}")/../eval/automationbench_launch.sh"
 
+# Consume the benchmark-only flag before building Slime's argument list.
+# Preflight validates AB_VERSION and passes the resolved release to Ray.
+split_training_args() {
+    SLIME_EXTRA_ARGS=()
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --version)
+                shift
+                [ -n "${1:-}" ] || die "--version requires an AutomationBench release."
+                export AB_VERSION="$1"
+                ;;
+            --version=) die "--version requires an AutomationBench release." ;;
+            --version=*) export AB_VERSION="${1#*=}" ;;
+            *) SLIME_EXTRA_ARGS+=("$1") ;;
+        esac
+        shift
+    done
+}
+
 # Read the forwarded values used by our preflight. Slime receives these same
 # arguments last, so checking only the defaults would validate a different run.
 validate_training_settings() {
@@ -82,6 +101,7 @@ validate_training_settings() {
             --rollout-max-prompt-len) name=max_prompt_length; prompt_overridden=1 ;;
             --rollout-batch-size) name=rollout_batch_size ;;
             --n-samples-per-prompt) name=n_samples_per_prompt ;;
+            --n-samples-per-eval-prompt) name=n_samples_per_eval_prompt ;;
             --global-batch-size) name=global_batch_size ;;
             --num-steps-per-rollout) name=num_steps_per_rollout ;;
             --num-critic-only-steps) name=num_critic_only_steps ;;
@@ -95,6 +115,7 @@ validate_training_settings() {
         printf -v "$name" '%s' "$((10#$value))"
         shift
     done
+    [[ "${n_samples_per_eval_prompt:-1}" =~ ^[1-9][0-9]*$ ]] || die "n_samples_per_eval_prompt must be a positive integer."
     for name in NNODES NGPUS_PER_NODE TP_SIZE CP_SIZE PP_SIZE EP_SIZE ETP_SIZE MAX_TOKENS_PER_GPU ROLLOUT_GPUS_PER_ENGINE max_context_length max_response_length rollout_batch_size n_samples_per_prompt global_batch_size; do
         value=${!name}
         [[ "$value" =~ ^[1-9][0-9]*$ ]] || die "$name must be a positive integer."
@@ -216,6 +237,10 @@ keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel
         "context_parallel_size", "rollout_batch_size", "n_samples_per_prompt",
         "global_batch_size", "num_steps_per_rollout", "num_rollout",
         "rollout_max_context_len", "rollout_max_response_len",
+        "eval_dataset", "eval_automationbench_version", "eval_tool_mode", "n_samples_per_eval_prompt",
+        "eval_temperature", "eval_top_p", "eval_top_k", "eval_min_p", "eval_presence_penalty",
+        "eval_repetition_penalty", "eval_max_context_len", "eval_max_response_len", "eval_max_concurrent",
+        "eval_max_interaction_turns", "sglang_context_length",
         "max_interaction_turns", "reward_format_penalty_per_call",
         "reward_length_penalty_per_call", "reward_repetition_penalty_per_call",
         "reward_use_shaped", "reward_step_mode", "reward_step_weight", "reward_step_link_share",
@@ -227,6 +252,10 @@ keys = ("load", "prompt_data", "actor_num_gpus_per_node", "tensor_model_parallel
         "custom_advantage_function_path", "custom_reward_post_process_path", "custom_rm_path", "group_rm",
         "reward_repetition_min_repeats", "reward_validate_tool_schema", "no_save_optim")
 values = {key: getattr(args, key, None) for key in keys}
+from src.eval.eval_rollout import eval_sampling_params
+from src.eval.automationbench.protocol import release_for
+eval_sampling_params(args)
+values["eval_automationbench_version"] = release_for(args).version
 values.update(calibrated_gae_eta=eta, calibrated_gae_rgcc_perms=perms, calibrated_gae_rgcc_timeout=timeout)
 values["training_recovery_enabled"] = training_recovery_enabled(args)
 print("SLIME_PREFLIGHT " + json.dumps(values))

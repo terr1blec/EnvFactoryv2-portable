@@ -223,18 +223,34 @@
             S('Groups','zero_std_groups','Zero-variance groups','',zeroStd),S('Groups','rollout/dynamic_filter/drop_no_valid_reward_variance','Groups dropped (no variance)'),
             S('Throughput','perf/rollout_time','Generation','min'),S('Throughput','perf/tokens_per_gpu_per_sec','Tokens / GPU / s'),
             S('Throughput','rollout/prefix_cache_hit_rate','Prefix cache hit','%'),S('Throughput','rollout/repetition_frac','Repetition','%')],
-        eval: [
-            S('Outcome','eval/automationbench','Strict success','%'),S('Outcome','eval/automationbench/partial_credit','Partial credit','%'),
-            S('Outcome','eval/automationbench-truncated_ratio','Truncated','%'),S('Outcome','eval/automationbench/error_rate','Grader errors','%'),
-            S('Outcome','eval/automationbench/num_samples','Samples'),
-            S('Length','eval/automationbench/response_len/mean','Generated tokens (mean)'),S('Length','eval/automationbench/response_len/median','Generated tokens (median)'),
-            S('Length','eval/automationbench/response_len/max','Generated tokens (max)'),S('Length','eval/automationbench/repetition_frac','Repetition','%')],
+        eval: [],
         train: [
             S('Loss','train/loss','Loss'),S('Loss','train/pg_loss','Policy loss'),S('Loss','train/entropy_loss','Entropy loss'),S('Loss','train/kl_loss','KL loss'),
             S('Stability','train/grad_norm','Gradient Norm (pre-clip)'),S('Stability','train/ess_ratio','ESS ratio'),S('Stability','train/pg_clipfrac','Policy clip fraction','%'),
             S('Stability','train/ppo_kl','PPO KL'),S('Stability','train/train_rollout_kl','Train / serving KL'),
             S('Stability','train/train_rollout_logprob_abs_diff','Train / serving log-prob difference'),S('Optimizer','train/lr-pg_0','Learning rate')]
     };
+    function evalColumns(rows) {
+        // Keep releases separate on resumed runs, even when both appear at one step.
+        const namespaces = new Set();
+        for (const row of rows) {
+            for (const key of Object.keys(row.values)) {
+                const match = key.match(/^eval\/automationbench(?:_v\d+(?:_\d+)*)?(?=$|\/|-truncated_ratio$)/);
+                if (match) namespaces.add(match[0]);
+            }
+        }
+        return [...namespaces].sort().reverse().flatMap(base => {
+            const version = base.split('_v')[1]?.replaceAll('_','.') || '1.0';
+            const metric = (group,suffix,label,unit) => S(group,base+suffix,namespaces.size > 1 ? label+' (v'+version+')' : label,unit);
+            return [
+                metric('Outcome','','Strict success','%'),metric('Outcome','/partial_credit','Partial credit','%'),
+                metric('Outcome','-truncated_ratio','Truncated','%'),metric('Outcome','/error_rate','Grader errors','%'),
+                metric('Outcome','/num_samples','Samples'),
+                metric('Length','/response_len/mean','Generated tokens (mean)'),metric('Length','/response_len/median','Generated tokens (median)'),
+                metric('Length','/response_len/max','Generated tokens (max)'),metric('Length','/repetition_frac','Repetition','%')
+            ];
+        });
+    }
     const rawMetric = key => ({group:'Other (raw keys)',key,label:key,unit:'',derive:null});
     const valueOf = (row, metric) => { const v = metric.derive ? metric.derive(row.values) : row.values[metric.key]; return v === undefined ? null : v; };
     const hasData = (rows, metric) => rows.some(r => Number.isFinite(valueOf(r, metric)));
@@ -280,8 +296,10 @@
         $('run-identity').textContent=data.run.label;
     }
     function renderCards() {
+        const partialKeys = columns.eval.filter(c => c.key.endsWith('/partial_credit')).map(c => c.key);
+        const partial = S('Outcome','partial_credit','Partial credit','%',values => partialKeys.map(k => values[k]).find(Number.isFinite));
         const items = [['Training Reward','rollout',column('rollout','rollout/raw_reward')],['Task Success','rollout',column('rollout','rollout/success')],
-            ['Eval Partial Credit','eval',column('eval','eval/automationbench/partial_credit')],['Gradient Norm','train',column('train','train/grad_norm')]];
+            ['Eval Partial Credit','eval',partial],['Gradient Norm','train',column('train','train/grad_norm')]];
         $('cards').innerHTML = items.map(([label,scope,metric]) => {
             const found = lastValue(data.series[scope],metric);
             return `<div class="card"><span>${label}</span><strong>${esc(format(found.value,metric))}</strong><span class="card-meta">${scope === 'train' ? 'OPTIMIZER STEP' : 'ROLLOUT'} ${found.id} · LATEST LOGGED</span></div>`;
@@ -476,6 +494,7 @@
             const result=await fetchJSON('/api/run?'+new URLSearchParams({run}));
             if (token!==sequence) return;
             data=result;
+            columns.eval=evalColumns(data.series.eval);
             const selectedOption=$('runs').selectedOptions[0];
             if (selectedOption) selectedOption.textContent=`${result.run.label} · ${result.status.state}`;
             $('content').hidden=false;

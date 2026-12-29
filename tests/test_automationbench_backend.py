@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.eval.automationbench import backend
+from src.eval.automationbench import backend, protocol, worker
 
 
 def test_adapter_import_does_not_import_upstream_or_training_runtime():
@@ -21,13 +21,159 @@ def test_adapter_import_does_not_import_upstream_or_training_runtime():
     subprocess.run([sys.executable, "-c", script], check=True)
 
 
+@pytest.mark.parametrize("version,revision,count,directory", [
+    ("1.5", "e1d85becb7390225abee492e154712c9a2566098", 30, "AutomationBench-1.5"),
+    ("1.0", "4a8e1061254004d9dac807054eed33fad7d1ff14", 600, "AutomationBench"),
+])
+def test_version_pins_and_checkout_rejection(tmp_path, monkeypatch, version, revision, count, directory):
+    monkeypatch.delenv("AB_VERSION", raising=False)
+    monkeypatch.delenv("AUTOMATIONBENCH_ROOT", raising=False)
+    args = SimpleNamespace(eval_automationbench_version=version)
+    assert backend._configuration(SimpleNamespace())["version"] == "1.5"
+    config = backend._configuration(args)
+    assert config["version"] == version and Path(config["root"]).name == directory
+    release = protocol.release_for(args)
+    assert (release.revision, release.expected_public_tasks) == (revision, count)
+    world = tmp_path / "automationbench/schema/world.py"
+    world.parent.mkdir(parents=True)
+    world.touch()
+    monkeypatch.setattr(subprocess, "check_output", lambda cmd, **kwargs: revision if "rev-parse" in cmd else "")
+    worker._verify_checkout(tmp_path, release)
+    other = protocol.RELEASES["1.0" if version == "1.5" else "1.5"]
+    with pytest.raises(RuntimeError, match="revision mismatch"):
+        worker._verify_checkout(tmp_path, other)
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.5"])
+@pytest.mark.parametrize("mode", ["limited_zapier", "limited_zapier_drive"])
+def test_task_contract_and_isolated_worlds(monkeypatch, version, mode):
+    monkeypatch.delenv("AB_VERSION", raising=False)
+    events = []
+
+    def google_sheets_get_spreadsheet_by_id():
+        pass
+
+    def google_drive_find_multiple_files():
+        pass
+
+    sheets, drive = google_sheets_get_spreadsheet_by_id.__name__, google_drive_find_multiple_files.__name__
+    tools = [sheets, drive] if mode.endswith("_drive") else [sheets]
+    info = {"task_name": "lookup", "zapier_tools": [sheets], "assertions": [{"test": 1}]}
+
+    def contract(**kwargs):
+        assert kwargs["info"]["zapier_tools"] == tools
+        return hashlib.sha256(json.dumps(kwargs, sort_keys=True).encode()).hexdigest()
+
+    def protect(world, assertions):
+        assert assertions == info["assertions"]
+        events.append("protected")
+
+    def services(initial, assertions, allowed):
+        assert allowed == tools
+        events.append("services")
+        return ["google_sheets"]
+
+    runtime = dict(
+        version=version, ALL_TOOLS=[google_sheets_get_spreadsheet_by_id, google_drive_find_multiple_files],
+        get_domain_dataset=lambda d: [dict(example_id=17, prompt=[], info=info)],
+        task_contract_sha256=contract, filter_signature=lambda f, skipped: f,
+        convert_func_to_tool_def=lambda f: SimpleNamespace(name=f.__name__, description="", parameters={}),
+        WorldState=lambda **kw: SimpleNamespace(meta=SimpleNamespace()), strip_none_values=lambda x: x,
+        initialize_protected_rows=protect, compute_allowed_services=services,
+    )
+    server = worker.Server(runtime)
+    config = backend._configuration(SimpleNamespace(eval_domains=["hr"], eval_tool_mode=mode,
+                                                    eval_automationbench_version=version))
+    with pytest.raises(ValueError, match="version"):
+        server.load({**config, "version": "other"})
+    row, = server.load(config)["rows"]
+    task = row["metadata"]["automationbench"]
+    assert row["metadata"]["eval_id"] == f"{protocol.RELEASES[version].revision}:hr:lookup"
+    assert info["zapier_tools"] == [sheets]
+    for original in ([], [sheets, drive]):
+        assert protocol.task_info({"zapier_tools": original}, mode)["zapier_tools"] == original
+    with pytest.raises(RuntimeError, match="contract"):
+        server.create({**task, "task_contract_sha256": "changed"})
+    with pytest.raises(RuntimeError, match="protocol"):
+        server.create({**task, "protocol": {}})
+    for _ in range(5):
+        session = server.create(task)
+        assert [schema["function"]["name"] for schema in session["tool_schemas"]] == tools
+    assert len({id(s["world"]) for s in server.sessions.values()}) == 5
+    assert events == (["protected", "services"] if version == "1.5" else ["services"]) * 5
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_15_api_schema_only_rewrites_fetch_when_supported(monkeypatch, available):
+    monkeypatch.delenv("AB_VERSION", raising=False)
+
+    def api_fetch():
+        pass
+
+    def api_search():
+        pass
+
+    raw = {"properties": {"body": {}}}
+    updated = {"properties": {"body": {"anyOf": [{"type": "object"}, {"type": "array"}]}}}
+    runtime = dict(
+        version="1.5", API_TOOLS=[api_fetch, api_search],
+        get_domain_dataset=lambda d: [dict(example_id=1, prompt=[], info={"task_name": "fetch"})],
+        task_contract_sha256=lambda **kw: "hash", filter_signature=lambda f, skipped: f,
+        convert_func_to_tool_def=lambda f: SimpleNamespace(name=f.__name__, description="", parameters=raw),
+    )
+    if available:
+        runtime["fetch_tool_parameters"] = lambda params: updated if params == raw else pytest.fail()
+    server = worker.Server(runtime)
+    server.load(backend._configuration(SimpleNamespace(eval_domains=["hr"], eval_tool_mode="api")))
+    schemas = {s["function"]["name"]: s["function"]["parameters"] for s in server.schemas}
+    assert schemas == {"api_fetch": updated if available else raw, "api_search": raw}
+
+
+def test_google_ads_guard_ignores_bad_rows_not_the_entire_assertion():
+    handlers = {}
+
+    def matcher(world, assertion):
+        return any("value" not in assertion or float(c.conversion_value) == assertion["value"]
+                   for c in world.google_ads.conversions)
+
+    registry = SimpleNamespace(register=lambda key: lambda fn: handlers.setdefault(key, fn))
+    module = SimpleNamespace(AssertionRegistry=registry, google_ads_conversion_sent=matcher)
+    protocol.install_conversion_guard(module)
+    guarded = handlers["google_ads_conversion_sent"]
+    assert module.google_ads_conversion_sent is guarded
+    rows = [SimpleNamespace(conversion_value=v) for v in ("bad", [1], "4.5")]
+    world = SimpleNamespace(google_ads=SimpleNamespace(conversions=rows))
+    assert guarded(world, {"value": 4.5})
+    assert not guarded(world, {"value": 0})
+    assert len(world.google_ads.conversions) == 3
+    rows.pop()
+    assert guarded(world, {})
+    assert not guarded(world, {"value": 4.5})
+
+
+def test_real_15_catalog_when_available():
+    if os.environ.get("AB_VERSION") != "1.5" or not os.environ.get("TOOLAGENT_EVAL_PYTHON"):
+        pytest.skip("Set AB_VERSION=1.5 and the isolated runtime paths for real catalog tests")
+    args = SimpleNamespace(eval_automationbench_version="1.5")
+    try:
+        rows = backend.build_eval_rows(args)
+        assert len(rows) == 30
+        for _, _, metadata in rows:
+            manager = backend.create_eval_manager(args, metadata)
+            terminal = manager.close_all()
+            assert backend.grade_sample(args, _sample(metadata, terminal))["graded"] == 1
+    finally:
+        backend.close_workers()
+
+
 @pytest.mark.parametrize("values", [
     {"eval_ratio": 0}, {"eval_ratio": 1.1}, {"eval_samples": 0},
     {"eval_domains": ["unknown"]}, {"eval_tool_mode": "unknown"}, {"eval_tool_mode": ""},
     {"eval_worker_timeout": 0}, {"eval_worker_timeout": float("nan")},
-    {"eval_worker_timeout": float("inf")},
+    {"eval_worker_timeout": float("inf")}, {"eval_automationbench_version": "2.0"},
 ])
-def test_invalid_selection_fails_before_starting_a_worker(values):
+def test_invalid_selection_fails_before_starting_a_worker(values, monkeypatch):
+    monkeypatch.delenv("AB_VERSION", raising=False)
     with pytest.raises(ValueError):
         backend._configuration(SimpleNamespace(**values))
 
@@ -127,7 +273,10 @@ def real_args():
     python = os.environ.get("TOOLAGENT_EVAL_PYTHON")
     if not root or not python or not Path(root).is_dir() or not Path(python).is_file():
         pytest.skip("Set AUTOMATIONBENCH_ROOT and TOOLAGENT_EVAL_PYTHON for real upstream adapter tests")
+    if os.environ.get("AB_VERSION", "1.0") != "1.0":
+        pytest.skip("These integration fixtures use the AutomationBench 1.0 catalog")
     args = SimpleNamespace(
+        eval_automationbench_version="1.0",
         eval_automationbench_root=root, eval_python=python,
         eval_domains=[*backend.PUBLIC_DOMAINS, "simple"],
         eval_ratio=1.0, eval_seed=42, eval_tool_mode="api",
@@ -137,7 +286,8 @@ def real_args():
 
 
 def _simple_row(args):
-    return next(row for row in backend.build_eval_rows(args) if row[2]["eval_id"] == "simple:3001")
+    return next(row for row in backend.build_eval_rows(args)
+                if row[2]["eval_domain"] == "simple" and row[2]["automationbench"]["example_id"] == 3001)
 
 
 def _sample(metadata, state):
@@ -153,7 +303,7 @@ def test_official_dataset_catalog_and_contracts(real_args):
     assert len({row[2]["eval_id"] for row in rows}) == 800
     for prompt, label, metadata in rows:
         assert prompt[0]["role"] == "system"
-        assert metadata["automationbench"]["protocol"]["revision"] == backend.REVISION
+        assert metadata["automationbench"]["protocol"]["revision"] == protocol.RELEASES["1.0"].revision
         assert len(label["task_contract_sha256"]) == 64
         assert "initial_state" not in metadata and "assertions" not in metadata
     rows[0][2]["automationbench"]["domain"] = "mutated"
@@ -263,7 +413,7 @@ def test_error_observations_match_pinned_upstream_environment(real_args):
 import asyncio, json, runpy
 from pathlib import Path
 module = runpy.run_path({str(worker_path)!r}, run_name="automationbench_worker_test")
-runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}))
+runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}), "1.0")
 from automationbench.runner import AutomationBenchEnv
 from automationbench.rubric import create_rubric
 from verifiers.types import AssistantMessage, ToolCall
@@ -338,7 +488,7 @@ def test_worker_strips_credentials_simulates_chatgpt_and_blocks_network(real_arg
 import json, os, runpy, socket
 from pathlib import Path
 module = runpy.run_path({str(worker_path)!r}, run_name="automationbench_worker_test")
-runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}))
+runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}), "1.0")
 assert "OPENAI_API_KEY" not in os.environ
 assert "ANTHROPIC_API_KEY" not in os.environ
 from automationbench.tools.zapier.chatgpt.completions import _call_openai
@@ -367,18 +517,18 @@ def _mode_args(real_args, mode):
     return SimpleNamespace(**{**vars(real_args), "eval_tool_mode": mode})
 
 
-def _official_schemas(real_args, mode):
+def _official_schemas(real_args, mode, domain="simple", example_id=3001):
     """Compare against the real upstream environment after its per-task setup."""
     worker_path = Path(backend.__file__).with_name("worker.py")
     script = f'''
 import asyncio, copy, json, runpy
 from pathlib import Path
 module = runpy.run_path({str(worker_path)!r}, run_name="automationbench_mode_oracle")
-runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}))
+runtime = module["_prepare"](Path({real_args.eval_automationbench_root!r}), {real_args.eval_automationbench_version!r})
 from automationbench.runner import AutomationBenchEnv
 from automationbench.rubric import create_rubric
-dataset = runtime["get_domain_dataset"]("simple")
-row = next(row for row in dataset if row["example_id"] == 3001)
+dataset = runtime["get_domain_dataset"]({domain!r})
+row = next(row for row in dataset if row["example_id"] == {example_id!r})
 env = AutomationBenchEnv(dataset=dataset, rubric=create_rubric(), toolset={mode!r})
 state = asyncio.run(env.setup_state(copy.deepcopy(row)))
 print(json.dumps([{{"type": "function", "function": {{
@@ -389,6 +539,26 @@ print(json.dumps([{{"type": "function", "function": {{
         [real_args.eval_python, "-I", "-c", script], capture_output=True, text=True, timeout=120, check=True,
     )
     return json.loads(result.stdout)
+
+
+def test_15_api_fetch_matches_official_environment():
+    root = os.environ.get("AUTOMATIONBENCH_ROOT")
+    python = os.environ.get("TOOLAGENT_EVAL_PYTHON")
+    if os.environ.get("AB_VERSION") != "1.5" or not root or not python:
+        pytest.skip("Set AB_VERSION=1.5 and the isolated runtime paths for real schema tests")
+    args = SimpleNamespace(eval_automationbench_version="1.5", eval_automationbench_root=root,
+                           eval_python=python, eval_tool_mode="api", eval_domains=["sales"])
+    try:
+        _, _, metadata = backend.build_eval_rows(args)[0]
+        expected = _official_schemas(args, "api", "sales", metadata["automationbench"]["example_id"])
+        manager = backend.create_eval_manager(args, metadata)
+        try:
+            assert "api_fetch" in manager.tools
+            assert manager.tool_schemas == expected
+        finally:
+            manager.close_all()
+    finally:
+        backend.close_workers()
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -488,7 +658,7 @@ def test_full_catalog_worlds_tools_and_native_grades(real_args, mode):
         manager = backend.create_eval_manager(args, metadata)
         terminal = manager.close_all()
         assert backend.grade_sample(args, _sample(metadata, terminal))["graded"] == 1, metadata["eval_id"]
-        if metadata["eval_id"] == "hr:5007":
+        if metadata["eval_domain"] == "hr" and metadata["automationbench"]["example_id"] == 5007:
             assert terminal["protocol"]["tool_registry_patch"] == "register_upstream_slack_find_user_by_id_v1"
             if mode == "limited_zapier":
                 assert "slack_find_user_by_id" in manager.tools
@@ -497,7 +667,8 @@ def test_full_catalog_worlds_tools_and_native_grades(real_args, mode):
 @pytest.mark.parametrize("mode", ("zapier", "limited_zapier"))
 def test_registered_slack_lookup_uses_original_upstream_function(real_args, mode):
     args = _mode_args(real_args, mode)
-    metadata = next(row[2] for row in backend.build_eval_rows(args) if row[2]["eval_id"] == "hr:5007")
+    metadata = next(row[2] for row in backend.build_eval_rows(args)
+                    if row[2]["eval_domain"] == "hr" and row[2]["automationbench"]["example_id"] == 5007)
     manager = backend.create_eval_manager(args, metadata)
     arguments = {"id": "U_LISA"}
     call = {"name": "slack_find_user_by_id", "arguments": json.dumps(arguments)}

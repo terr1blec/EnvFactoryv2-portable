@@ -3,6 +3,8 @@
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+split_training_args "$@"
+set -- ${SLIME_EXTRA_ARGS[@]+"${SLIME_EXTRA_ARGS[@]}"}
 
 project_name=${PROJECT_NAME:-ToolAgent3.5-${MODEL_SIZE}}
 experiment_name=${EXPERIMENT_NAME:-${project_name}-grpo-bf16-$(date -u +%Y%m%dT%H%M%SZ)}
@@ -44,6 +46,8 @@ rollout_top_k=-1
 
 num_rollout=20  # Bounded comparison: two optimizer updates per rollout at the default batch sizes.
 save_interval=10
+# 64 prompts * 8 / GBS 256 = 2 optimizer steps per rollout. Every 5 rollouts
+# is 10 optimizer steps; use --rollout-batch-size 32 for literally 5 steps.
 eval_interval=5
 
 # debug
@@ -52,6 +56,43 @@ debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_dat
 ########################### end user-adjustable ###########################
 
 validate_training_settings "$@"
+
+# Eval uses the shared SGLang server, not Megatron's CP token budget. Slime
+# forwards --sglang-context-length to ServerArgs; otherwise use the HF limit.
+eval_lengths=$("$PYTHON_BIN" - "$MODEL_PATH" "$MODEL_SIZE" "$custom_config" "$max_context_length" "$max_response_length" "$@" <<'PY'
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+import yaml
+
+model, size, config, context, response, *arguments = sys.argv[1:]
+parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+for name in ("sglang-context-length", "eval-max-context-len", "eval-max-response-len",
+             "rollout-max-context-len", "rollout-max-response-len"):
+    parser.add_argument("--" + name, type=int, default=argparse.SUPPRESS)
+cli, _ = parser.parse_known_args(arguments)
+settings = {**vars(cli), **(yaml.safe_load(Path(config).read_text()) or {})}
+hf = Path(model) / "config.json"
+model_config = json.loads(hf.read_text()) if hf.is_file() else {}
+text = model_config.get("text_config") or model_config
+limit = settings.get("sglang_context_length") or text.get("max_position_embeddings")
+default_context = 262144 if size in ("4B", "9B") and "rollout_max_context_len" not in settings else int(context)
+if limit:
+    default_context = min(default_context, int(limit))
+ctx = int(settings.get("eval_max_context_len", os.getenv("EVAL_MAX_CONTEXT_LENGTH", default_context)))
+default_response = int(response) if "rollout_max_response_len" in settings or ctx <= 65536 else 65536
+resp = int(settings.get("eval_max_response_len", os.getenv("EVAL_MAX_RESPONSE_LENGTH", default_response)))
+if limit and ctx > int(limit):
+    raise SystemExit(f"EVAL_MAX_CONTEXT_LENGTH {ctx} exceeds SGLang context limit {limit}")
+if not 0 < resp < ctx:
+    raise SystemExit("EVAL_MAX_RESPONSE_LENGTH must be positive and leave room in EVAL_MAX_CONTEXT_LENGTH")
+print(ctx, resp)
+PY
+)
+read -r eval_max_context_length eval_max_response_length <<< "$eval_lengths"
 
 prepare_launch
 
@@ -97,8 +138,8 @@ ROLLOUT_ARGS=(
 EVAL_ARGS=(
    --eval-interval ${eval_interval}
    --eval-function-path src.eval.eval_rollout.eval_rollout
-   --eval-max-response-len ${max_response_length}
-   --eval-max-context-len ${max_context_length}
+   --eval-max-response-len ${eval_max_response_length}
+   --eval-max-context-len ${eval_max_context_length}
 )
 
 PERF_ARGS=(

@@ -22,14 +22,14 @@ import time
 from typing import Any
 
 
-REVISION = "4a8e1061254004d9dac807054eed33fad7d1ff14"
-PUBLIC_DOMAINS = ("sales", "marketing", "operations", "support", "finance", "hr")
+from src.eval.automationbench.protocol import DEFAULT_MODE, PUBLIC_DOMAINS, TOOL_MODES, release_for
 
 
 def _configuration(args) -> dict[str, Any]:
+    release = release_for(args)
     root = getattr(args, "eval_automationbench_root", None) or os.environ.get("AUTOMATIONBENCH_ROOT")
     if not root:
-        root = Path(__file__).resolve().parents[4] / "AutomationBench"
+        root = Path(__file__).resolve().parents[4] / release.directory
     root = str(Path(root).expanduser().resolve())
     python = getattr(args, "eval_python", None) or os.environ.get("TOOLAGENT_EVAL_PYTHON")
     python = str(Path(python or Path(root) / ".venv" / "bin" / "python").expanduser().absolute())
@@ -54,10 +54,11 @@ def _configuration(args) -> dict[str, Any]:
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("AutomationBench eval_worker_timeout must be finite and positive")
     toolset = getattr(args, "eval_tool_mode", None)
-    toolset = "limited_zapier" if toolset is None else toolset
-    if toolset not in {"api", "zapier", "limited_zapier"}:
-        raise ValueError("AutomationBench eval_tool_mode must be api, zapier, or limited_zapier")
+    toolset = DEFAULT_MODE if toolset is None else toolset
+    if toolset not in TOOL_MODES:
+        raise ValueError(f"AutomationBench eval_tool_mode must be one of {sorted(TOOL_MODES)}")
     return {
+        "version": release.version,
         "root": root,
         "python": python,
         "mode": toolset,
@@ -105,7 +106,8 @@ class _Worker:
         })
         try:
             self._process = subprocess.Popen(
-                [config["python"], "-I", "-u", str(Path(__file__).with_name("worker.py")), "--root", config["root"]],
+                [config["python"], "-I", "-u", str(Path(__file__).with_name("worker.py")),
+                 "--root", config["root"], "--version", config["version"]],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=self._stderr,

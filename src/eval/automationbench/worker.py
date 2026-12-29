@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from contextlib import nullcontext
 import hashlib
 import inspect
 import importlib.metadata
@@ -23,10 +24,13 @@ import traceback
 import uuid
 
 
-REVISION = "4a8e1061254004d9dac807054eed33fad7d1ff14"
+if not __package__:  # python -I excludes the script directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from src.eval.automationbench import protocol
+
 PROTOCOL = {
     "schema": "toolagent.automationbench.v1",
-    "revision": REVISION,
     "offline": True,
     "chatgpt": "upstream_no_key_simulation",
     "assertions": "strict",
@@ -34,7 +38,7 @@ PROTOCOL = {
     "state": "executed_terminal_world",
     "round_boundary": "model_round_limit_before_final_tool_batch",
     "grade_path": "native_world_before_serialization",
-    "tool_registry_patch": "register_upstream_slack_find_user_by_id_v1",
+    "assertion_patch": "google_ads_conversion_value_e4eaa89",
 }
 
 
@@ -70,17 +74,21 @@ def _no_children(event: str, args: tuple) -> None:
         raise OfflineViolation("AutomationBench evaluation cannot launch child processes")
 
 
-def _prepare(root: Path) -> dict:
-    if sys.version_info < (3, 13):
-        raise RuntimeError("AutomationBench requires its isolated Python 3.13+ runtime")
+def _verify_checkout(root: Path, release: protocol.Release) -> None:
     if not (root / "automationbench" / "schema" / "world.py").is_file():
         raise RuntimeError(f"AutomationBench checkout not found: {root}")
     revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-    if revision != REVISION:
-        raise RuntimeError(f"AutomationBench revision mismatch: expected {REVISION}, found {revision}")
+    if revision != release.revision:
+        raise RuntimeError(f"AutomationBench revision mismatch: expected {release.revision}, found {revision}")
     dirty = subprocess.check_output(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"], text=True).strip()
     if dirty:
         raise RuntimeError("AutomationBench has source changes; use the clean pinned checkout")
+
+
+def _prepare(root: Path, version: str) -> dict:
+    if sys.version_info < (3, 13):
+        raise RuntimeError("AutomationBench requires its isolated Python 3.13+ runtime")
+    _verify_checkout(root, protocol.RELEASES[version])
     # This allowlist also applies when worker.py is invoked directly for a smoke
     # test, rather than through the parent's already sanitized subprocess env.
     keep = {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT"}
@@ -106,12 +114,18 @@ def _prepare(root: Path) -> dict:
     from automationbench.task_contract import task_contract_sha256
     from automationbench.tools.api import API_TOOLS
     from automationbench.tools import ALL_TOOLS
-    from automationbench.tools.zapier.slack.users import slack_find_user_by_id
-    # The pinned checkout imports/exports this function and hr:5007 requires it,
-    # but omits it from ALL_TOOLS. Register the original implementation in memory;
-    # the checkout, task contracts, tool arguments, and native assertions stay pinned.
-    if not any(tool.__name__ == slack_find_user_by_id.__name__ for tool in ALL_TOOLS):
-        ALL_TOOLS.append(slack_find_user_by_id)
+    from automationbench.rubric.assertions import google_ads
+    protocol.install_conversion_guard(google_ads)
+    if version == "1.5":
+        # slack_find_user_by_id is already in ALL_TOOLS in 1.5.
+        from automationbench.schema.clock import scenario_clock
+        from automationbench.tools.api import fetch
+        from automationbench.tools.api.impl.google_sheets import initialize_protected_rows
+        fetch_tool_parameters = getattr(fetch, "fetch_tool_parameters", None)
+    else:
+        from automationbench.tools.zapier.slack.users import slack_find_user_by_id
+        if not any(tool.__name__ == slack_find_user_by_id.__name__ for tool in ALL_TOOLS):
+            ALL_TOOLS.append(slack_find_user_by_id)
     from automationbench.tools.zapier.meta import search_tools, execute_tool
     from verifiers.envs.stateful_tool_env import filter_signature
     from verifiers.utils.tool_utils import convert_func_to_tool_def
@@ -135,23 +149,33 @@ class Server:
         if self._loaded:
             raise RuntimeError("AutomationBench worker catalog is immutable after loading")
         mode = config["mode"]
-        if mode not in {"api", "zapier", "limited_zapier"}:
-            raise ValueError("AutomationBench tool mode must be api, zapier, or limited_zapier")
+        if mode not in protocol.TOOL_MODES:
+            raise ValueError(f"Unsupported AutomationBench tool mode: {mode}")
+        release = protocol.RELEASES[self.runtime["version"]]
+        if config["version"] != release.version:
+            raise ValueError("AutomationBench version does not match the worker checkout")
         self.mode = mode
-        self.protocol = {**PROTOCOL, "tool_mode": mode}
+        self.protocol = {**PROTOCOL, "tool_mode": mode, "version": release.version, "revision": release.revision}
+        if release.version == "1.0":
+            self.protocol["tool_registry_patch"] = "register_upstream_slack_find_user_by_id_v1"
         tools = (
             self.runtime["API_TOOLS"] if mode == "api"
             else [self.runtime["search_tools"], self.runtime["execute_tool"]] if mode == "zapier"
             else self.runtime["ALL_TOOLS"]
         )
         self.tools = {tool.__name__: tool for tool in tools}
+        fetch_parameters = self.runtime.get("fetch_tool_parameters")
         for tool in tools:
             skipped = ["world"] if "world" in inspect.signature(tool).parameters else []
             definition = self.runtime["convert_func_to_tool_def"](self.runtime["filter_signature"](tool, skipped))
+            parameters = definition.parameters
+            if mode == "api" and definition.name == "api_fetch" and fetch_parameters is not None:
+                # Like the runner's OAI schema, expose free-form JSON without strict mode.
+                parameters = fetch_parameters(parameters)
             self.schemas.append({"type": "function", "function": {
                 "name": definition.name,
                 "description": definition.description,
-                "parameters": definition.parameters,
+                "parameters": parameters,
             }})
         selected: dict[str, list[dict]] = {}
         counts = {}
@@ -164,11 +188,15 @@ class Server:
                     info = json.loads(info)
                 prompt = row["prompt"]
                 example_id = row["example_id"]
-                task_key = f"{domain}:{example_id}"
+                info = protocol.task_info(info, mode)
+                task_name = info.get("task_name")
+                if not isinstance(task_name, str) or not task_name:
+                    raise ValueError(f"Missing AutomationBench task name: {domain}:{example_id}")
+                task_key = f"{release.revision}:{domain}:{task_name}"
                 contract = self.runtime["task_contract_sha256"](example_id=example_id, prompt=prompt, info=info)
                 if task_key in self.catalog:
                     raise RuntimeError(f"Duplicate AutomationBench task identity: {task_key}")
-                if mode == "limited_zapier":
+                if mode in protocol.LIMITED_MODES:
                     unknown = set(info.get("zapier_tools", [])) - self.tools.keys()
                     if unknown:
                         raise ValueError(f"{task_key}: Unknown tools specified in task: {sorted(unknown)}")
@@ -176,7 +204,7 @@ class Server:
                     "task_key": task_key,
                     "example_id": example_id,
                     "domain": domain,
-                    "task_name": info.get("task_name"),
+                    "task_name": task_name,
                     "task_contract_sha256": contract,
                     "protocol": copy.deepcopy(self.protocol),
                 }
@@ -196,6 +224,10 @@ class Server:
             domain_seed = hashlib.sha256(f"{config['seed']}:{domain}".encode()).digest()
             random.Random(domain_seed).shuffle(records)
             selected[domain] = records[:max(1, math.ceil(len(records) * config["ratio"]))]
+        if set(protocol.PUBLIC_DOMAINS) <= counts.keys():
+            expected = release.expected_public_tasks // len(protocol.PUBLIC_DOMAINS)
+            if any(counts[d] != expected for d in protocol.PUBLIC_DOMAINS):
+                raise RuntimeError(f"Expected {expected} public tasks per domain for {release.version}, found {counts}")
         # Interleave domains so eval_samples remains balanced instead of taking
         # the beginning of one domain. The full default includes every task.
         rows = []
@@ -206,7 +238,7 @@ class Server:
         if not rows:
             raise RuntimeError("AutomationBench selection contains no tasks")
         self._loaded = True
-        return {"rows": rows, "available": counts, "protocol": copy.deepcopy(self.protocol)}
+        return {"rows": copy.deepcopy(rows), "available": counts, "protocol": copy.deepcopy(self.protocol)}
 
     def _record(self, task: dict) -> dict:
         record = self.catalog.get(task.get("task_key"))
@@ -222,12 +254,14 @@ class Server:
         info["assertions"] = [normalize(assertion) for assertion in info.get("assertions", [])]
         # Pydantic can share nested containers; upstream likewise grades against a deep copy of the initial state.
         world = self.runtime["WorldState"](**copy.deepcopy(initial))
+        if self.protocol["version"] == "1.5":
+            self.runtime["initialize_protected_rows"](world, info["assertions"])
         world.meta.allowed_services = self.runtime["compute_allowed_services"](
             initial, info["assertions"], info.get("zapier_tools", []),
         )
         allowed = self.tools.keys()
         schemas = self.schemas
-        if self.mode == "limited_zapier":
+        if self.mode in protocol.LIMITED_MODES:
             allowed = set(info.get("zapier_tools", []))
             unknown = allowed - self.tools.keys()
             if unknown:
@@ -242,6 +276,14 @@ class Server:
 
     def call(self, session: str, calls: list[dict], allowed_tools: list[str]) -> list[str]:
         state = self.sessions[session]
+        # As in 1.5 env_response, bind one scenario timestamp for the whole batch.
+        clock = nullcontext()
+        if self.protocol.get("version") == "1.5":
+            clock = self.runtime["scenario_clock"](state["world"].meta.current_time)
+        with clock:
+            return self._call_tools(state, calls, allowed_tools)
+
+    def _call_tools(self, state: dict, calls: list[dict], allowed_tools: list[str]) -> list[str]:
         allowed = set(allowed_tools) & state["allowed_tools"] & self.tools.keys()
         results = []
         for call in calls:
@@ -344,11 +386,12 @@ class Server:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--version", choices=protocol.RELEASES, required=True)
     args = parser.parse_args()
     wire = sys.stdout
     # Library progress/debug output must never corrupt the JSON-lines channel.
     sys.stdout = sys.stderr
-    server = Server(_prepare(args.root.resolve()))
+    server = Server(_prepare(args.root.resolve(), args.version))
     methods = {name: getattr(server, name) for name in ("load", "create", "call", "close", "grade")}
     for line in sys.stdin:
         request = {}

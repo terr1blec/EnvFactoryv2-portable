@@ -3,10 +3,11 @@
 set -euo pipefail
 
 PROJECT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-AUTOMATIONBENCH_ROOT=${AUTOMATIONBENCH_ROOT:-$(dirname "$PROJECT_DIR")/AutomationBench}
-AUTOMATIONBENCH_VENV=${AUTOMATIONBENCH_VENV:-$AUTOMATIONBENCH_ROOT/.venv}
 EVAL_PYTHON_BIN=${EVAL_PYTHON_BIN:-python3.13}
-PIN=4a8e1061254004d9dac807054eed33fad7d1ff14
+release=$("$EVAL_PYTHON_BIN" -I "$PROJECT_DIR/src/eval/automationbench/protocol.py" "$@")
+read -r AB_VERSION PIN directory <<< "$release"
+AUTOMATIONBENCH_ROOT=${AUTOMATIONBENCH_ROOT:-$(dirname "$PROJECT_DIR")/$directory}
+AUTOMATIONBENCH_VENV=${AUTOMATIONBENCH_VENV:-$AUTOMATIONBENCH_ROOT/.venv}
 
 "$EVAL_PYTHON_BIN" -I -c 'import sys; assert (3, 13) <= sys.version_info < (3, 14), "Use Python 3.13 for the pinned evaluation runtime."'
 if [ ! -e "$AUTOMATIONBENCH_ROOT" ]; then
@@ -38,4 +39,4 @@ eval_python="$AUTOMATIONBENCH_VENV/bin/python"
 "$eval_python" -m pip freeze > "$AUTOMATIONBENCH_VENV/toolagent-requirements.freeze.txt"
 
 printf '\nEvaluation runtime ready. Use the same shared paths on every Ray node:\n'
-printf 'export AUTOMATIONBENCH_ROOT=%q\nexport TOOLAGENT_EVAL_PYTHON=%q\n' "$AUTOMATIONBENCH_ROOT" "$eval_python"
+printf 'export AB_VERSION=%q\nexport AUTOMATIONBENCH_ROOT=%q\nexport TOOLAGENT_EVAL_PYTHON=%q\n' "$AB_VERSION" "$AUTOMATIONBENCH_ROOT" "$eval_python"
